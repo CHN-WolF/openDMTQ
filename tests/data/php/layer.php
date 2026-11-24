@@ -128,6 +128,13 @@ same_write('DB-022 an id of SQLite\'s rowid: a player\'s row', "INSERT INTO Memb
 same_write('DB-022 a DELETE of several', 'DELETE FROM PlayerState WHERE guid > 10');
 same_rows('DB-022 the rows after all of it', 'SELECT guid, mpoint, qpoint, exp, changed_at FROM PlayerState ORDER BY guid');
 same_rows('DB-022 OR REPLACE left the last row whole', 'SELECT puid, kind, at FROM PlayerDevice ORDER BY puid');
+// A column the statement does not name takes its default in the new row, as SQLite's REPLACE makes a new row.
+foreach ([$db, $lite] as $h) {
+    $h->run('DELETE FROM LiveSwitch');
+    $h->run("INSERT INTO LiveSwitch (guid, live, token, toast, toast_id, playing) VALUES (8, 1, 'k', 'on', 4, 1)");
+}
+same_write('DB-022 OR REPLACE naming some columns', "INSERT OR REPLACE INTO LiveSwitch (guid, live, token) VALUES (8, 0, 'k2')");
+same_rows('DB-022 the columns it did not name are back at their defaults', 'SELECT guid, live, token, toast, toast_id, playing FROM LiveSwitch');
 $refused = '';
 try {
     $db->run('INSERT OR IGNORE INTO PlayerUnlock (guid, product_id, at) VALUES (1, 9, NULL), (1, 10, 3)');

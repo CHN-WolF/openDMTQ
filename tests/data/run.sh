@@ -4,7 +4,8 @@
 # PostgreSQL 14 and 19). Each server is started with an account that has only the rights an owner's database account
 # needs (SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, CREATE TEMPORARY TABLES on MySQL and MariaDB; the
 # database's owner, no superuser, on PostgreSQL), MariaDB with its binary log on (as MySQL has it by default, and as a
-# MariaDB that replicates has it), so that what the layer does without triggers is what runs. The tests run in a PHP container on the servers' network.
+# MariaDB that replicates has it), so that what the layer does without triggers is what runs. The tests run in a PHP
+# container on the servers' network.
 #
 # Usage: tests/data/run.sh [--backend NAME]... [--url URL --dialect NAME]... [--only NAME]... [--list]
 #   --backend NAME   sqlite, mariadb1011, mariadb123, mysql84, mysql97, pg14, pg19 (default: all of them)
@@ -18,6 +19,8 @@
 #   TAG              the PHP image's tag (default local); NO_BUILD=1 uses the one already built
 #   KEEP=1           leaves the servers, the network and the image up for the next run (which then reuses them)
 #   JOBS             how many backends' tests run at once (default 3)
+#   DATA_NETWORK     the network the PHP container joins instead of the servers' (host: a CI job's services on localhost)
+#   PHP=local        the php on the PATH instead of the container (with pdo_mysql, pdo_pgsql and pdo_sqlite)
 # Needs Docker. Every other suite under tests/data/ (tests/data/*.sh) runs after the PHP tests on each backend with
 # OPENDMTQ_TEST_DATABASE_URL, OPENDMTQ_TEST_DIALECT and OPENDMTQ_TEST_PHP (the command that runs this PHP) set.
 set -euo pipefail
@@ -85,12 +88,12 @@ cleanup() {
   [ "${KEEP:-0}" = 1 ] && return 0
   for c in "${started[@]}"; do docker rm -f "$c" >/dev/null 2>&1 || true; done
   [ "$made_net" = 1 ] && docker network rm "$NET" >/dev/null 2>&1 || true
-  [ "${NO_BUILD:-0}" = 1 ] || docker image rm "$IMAGE" >/dev/null 2>&1 || true
+  [ "${NO_BUILD:-0}" = 1 ] || [ "${PHP:-}" = local ] || docker image rm "$IMAGE" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
-# The PHP the tests run in.
-if [ "${NO_BUILD:-0}" != 1 ]; then
+# The PHP the tests run in (none to build for the PATH's).
+if [ "${NO_BUILD:-0}" != 1 ] && [ "${PHP:-}" != local ]; then
   docker build -q -t "$IMAGE" "$ROOT/tests/data/php" >/dev/null
 fi
 # The network, unless a kept run left it.
@@ -190,12 +193,17 @@ fi
 LOGS=$(mktemp -d)
 run_one() {
   local name=$1 url=$2 dialect=$3 log=$LOGS/$1.log
-  local php=(docker run --rm --network "$NET" -v "$ROOT:/repo:ro" -w /repo -e "OPENDMTQ_TEST_DATABASE_URL=$url"
+  local php=(docker run --rm --network "${DATA_NETWORK:-$NET}" -v "$ROOT:/repo:ro" -w /repo -e "OPENDMTQ_TEST_DATABASE_URL=$url"
              -e "OPENDMTQ_TEST_DATABASE_PASSWORD=${OPENDMTQ_TEST_DATABASE_PASSWORD:-}" -e "OPENDMTQ_TEST_DIALECT=$dialect"
              -e "OPENDMTQ_TEST_ONLY=${only[*]:-}" "$IMAGE")
+  # The PATH's php: the same variables in its environment, the repository as the working folder.
+  if [ "${PHP:-}" = local ]; then
+    php=(env "OPENDMTQ_TEST_DATABASE_URL=$url" "OPENDMTQ_TEST_DATABASE_PASSWORD=${OPENDMTQ_TEST_DATABASE_PASSWORD:-}"
+         "OPENDMTQ_TEST_DIALECT=$dialect" "OPENDMTQ_TEST_ONLY=${only[*]:-}")
+  fi
   {
     echo "== $name ($dialect)"
-    "${php[@]}" php tests/data/php/run.php || true
+    (cd "$ROOT" && "${php[@]}" php tests/data/php/run.php) || true
     for suite in "$ROOT"/tests/data/*.sh; do
       [ "$(basename "$suite")" = run.sh ] && continue
       [ -n "${only[*]:-}" ] && continue
