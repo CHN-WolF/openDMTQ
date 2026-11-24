@@ -208,7 +208,9 @@ def load_schema(root):
     tables = [t["name"] for t in schema["tables"]]
     text_cols = {f"{t['name']}.{c['name']}" for t in schema["tables"] for c in t["columns"]
                  if not c["type"].startswith(("int", "auto", "real", "hash"))}
-    names = set(tables) | {c["name"] for t in schema["tables"] for c in t["columns"]}
+    # Every name the schema has: tables, columns, indexes and unique keys (an index's name is mixed-case too).
+    names = set(tables) | {c["name"] for t in schema["tables"] for c in t["columns"]} \
+        | {i["name"] for t in schema["tables"] for i in t.get("indexes", []) + t.get("unique", [])}
     return tables, text_cols, names
 
 
@@ -414,6 +416,7 @@ def detect(st, source_lines, text_cols, schema_names):
     def add(rule, note=""):
         flags.append((rule, note))
 
+    # Each test below finds one rule of RULES (its id says which; RULES has its words), in RULES' order.
     if re.search(r"\browid\b", sql, re.I):
         add("ROWID")
     verb = re.match(r"\s*(\w+)", up)
@@ -425,22 +428,26 @@ def detect(st, source_lines, text_cols, schema_names):
     aggregate_only = re.match(r"\s*SELECT\s+(COUNT|MAX|MIN|SUM|AVG|TOTAL|EXISTS|1\b|\d)", up)
     if verb == "SELECT" and single and "ORDER BY" not in up and not aggregate_only and " FROM " in up:
         add("FIRST_ROW_NO_ORDER")
+    # A LIMIT anywhere inside an IN (SELECT ...): the rewriter refuses it at its own depth, this flags any.
     for m in re.finditer(r"\bIN\s*\(\s*SELECT\b", up):
         close = balanced(up, up.index("(", m.start()))
         if re.search(r"\bLIMIT\b", up[m.start():close]):
             add("LIMIT_IN_SUBQUERY")
+    # An UPDATE or DELETE whose subquery names its own table (MySQL refuses it outside a derived table).
     m = re.match(r"\s*(DELETE\s+FROM|UPDATE)\s+(\w+)", up)
     if m:
         table = m.group(2)
         rest = up[m.end():]
         if re.search(r"\(\s*SELECT\b[^()]*\bFROM\s+" + table + r"\b", rest) or re.search(r"\bFROM\s+" + table + r"\b", rest):
             add("DML_READS_OWN_TABLE", table)
+    # A SET read from left to right (MySQL) against SQLite's old row: an UPDATE's, and an upsert's.
     m = re.match(r"\s*UPDATE\s+\w+(?:\s+\w+)?\s+SET\s+(.*?)(?:\bWHERE\b|$)", sql, re.S | re.I)
     if m:
         set_order(add, m.group(1), "UPDATE_SET_ORDER")
     m = re.search(r"\bDO\s+UPDATE\s+SET\s+(.*?)(?:\bWHERE\b|$)", sql, re.S | re.I)
     if m:
         set_order(add, m.group(1), "UPSERT_SET_ORDER")
+    # max and min of two values or more (the aggregate takes one).
     for m in re.finditer(r"\b(max|min|MAX|MIN|Max|Min)\s*\(", sql):
         close = balanced(sql, m.end() - 1)
         if len(split_top(sql[m.end():close])) > 1:
@@ -470,6 +477,7 @@ def detect(st, source_lines, text_cols, schema_names):
         add("PRAGMA", p.group(1).lower() if p else "")
     if re.search(r"\bsqlite_(master|schema|sequence|temp_master)\b", sql, re.I):
         add("SQLITE_MASTER")
+    # A division, comments aside (a /* */ has slashes of its own).
     body = re.sub(r"/\*.*?\*/", "", sql, flags=re.S)
     if re.search(r"[\w)\s]\s*/\s*[\w(]", body):
         add("DIVISION")
@@ -518,11 +526,13 @@ def detect(st, source_lines, text_cols, schema_names):
         add("DOUBLE_QUOTED", ", ".join(sorted(set(re.findall(r'"([^"]*)"', sql))))[:60])
     if "`" in sql:
         add("QUOTED_IDENTIFIER", "backticks")
+    # MySQL's reserved names among the schema's, as names (not a call's name).
     words = set(re.findall(r"(?<![\w$:.'])(?:\w+\.)?(" + "|".join(MYSQL_RESERVED) + r")\b(?!\s*\()", sql))
     if words:
         add("RESERVED_WORD", ", ".join(sorted(words)))
     if re.search(r"\b(order|group)\s+by\b", sql):
         add("LOWER_KEYWORD", "by")
+    # A mixed-case word that is no name of the schema: PostgreSQL's rendering would quote it as one.
     mixed = sorted({w for w in re.findall(r"(?<![\w$:{])([A-Za-z_]\w*)", re.sub(r"\{[^{}]*\}", " ", sql))
                     if re.search(r"[a-z]", w) and re.search(r"[A-Z]", w) and w not in schema_names and w != "PlayMerged"})
     if mixed:
@@ -544,6 +554,7 @@ def detect(st, source_lines, text_cols, schema_names):
     other = re.findall(r"\b(group_concat|instr|printf|format|random|hex|json_\w+|total|nullif|abs|substr|trim|replace)\s*\(", sql, re.I)
     if other:
         add("OTHER_FUNCTION", ", ".join(sorted({o.lower() for o in other})))
+    # What only Python's statements meet (its drivers' parameter style), then only PHP's.
     if st["file"].endswith(".py"):
         if re.search(r"\?|(?<![:\w]):[a-z_]\w*", sql):
             add("PARAM_STYLE")
@@ -562,6 +573,7 @@ def detect(st, source_lines, text_cols, schema_names):
         add("PARAM_PAIR")
     if re.search(r"\b(LIMIT|OFFSET)\s+[:?]", up) or re.search(r"\b(LIMIT|OFFSET)\s+\{", raw):
         add("LIMIT_PARAM")
+    # A derived table with no name after it (each piece {...} stands as one word here).
     for m in re.finditer(r"\b(FROM|JOIN)\s*\(", updyn):
         close = balanced(updyn, updyn.index("(", m.start()))
         tail = updyn[close + 1:close + 12].strip()
@@ -569,6 +581,7 @@ def detect(st, source_lines, text_cols, schema_names):
             add("DERIVED_NO_ALIAS")
     if re.match(r"\s*(INSERT\s+INTO\s+\w+\s*(\([^)]*\))?\s*)?SELECT\s+[^()]*?\bWHERE\b", up) and not re.search(r"\bFROM\b", up.split("WHERE")[0]):
         add("SELECT_NO_FROM_WHERE")
+    # Member.guid (text) against a number: a parameter the code binds as an int there, a number written in, a cast.
     if re.search(r"(?<![\w.])(m\.)?guid\s*=\s*(CAST|\d|:g\b|\?|\{|:found)", sql) and re.search(r"\bMember\b", sql):
         add("TEXT_EQ_NUMBER", "Member.guid")
     if re.search(r"\b(VACUUM|ANALYZE|REINDEX)\b", up):
@@ -644,6 +657,7 @@ def collect(root):
     php_files = [f for f in files if f.endswith(".php") and (f.startswith("server/") or f.startswith("tests/"))]
     py_files = [f for f in files if f.endswith(".py") and f.split("/")[0] in ("tools", "cli", "host", "tests", "client")]
     sh_files = [f for f in files if f.endswith(".sh") and (f.startswith("tests/") or f.startswith("server/") or f.startswith("cli/"))]
+    # PHP's strings by PHP's own tokenizer, Python's by ast, the shell's by their lines.
     rows = [json.loads(line) for line in php(root, ["strings", root] + php_files).splitlines() if line.strip()]
     for f in py_files:
         try:
@@ -661,6 +675,7 @@ def collect(root):
     rows = [x for x in rows if looks_like_sql(x["text"])]
     cache_lines, cache_docs = {}, {}
     out = []
+    # Each statement with what its file says of it (the comment above it, its function's) and the rules it meets.
     for x in sorted(rows, key=lambda s: (s["file"], s["line"])):
         path = os.path.join(root, x["file"])
         if x["file"] not in cache_lines:
@@ -778,10 +793,12 @@ def make_corpus(root, statements, old):
         e.update(r)
     for c, r in zip(cases, renders[len(entries):]):
         c.update(r)
+    # The commit it was made from changes only with what it holds (no churn when nothing in it changed).
+    same = entries == old.get("statements") and cases == old.get("cases")
     return {
         "about": old.get("about", ""),
         "rules": old.get("rules", []),
-        "commit": tree_commit(root),
+        "commit": old.get("commit", "") if same and old.get("commit") else tree_commit(root),
         "dialects": ["mysql", "mariadb", "pgsql"],
         "cases": cases,
         "statements": entries,
@@ -817,6 +834,7 @@ def check(root, statements):
                 if o.get(d) != f.get(d):
                     problems.append(f"the corpus's {d} form of a statement is not what the layer renders now: "
                                     f"{o['sqlite'][:80]} (run --write)")
+    # The port's list: every product statement outside SQLite-only code that meets a hand rule or is refused.
     by_text = {e["sqlite"]: e for e in fresh["statements"]}
     for s in statements:
         if s["area"] == "tests" or s["sqlite_only"]:
@@ -838,6 +856,7 @@ def main():
     ap.add_argument("--check", action="store_true", help="the corpus is the tree's, and nothing is left to port by hand")
     args = ap.parse_args()
     root = os.path.abspath(args.root)
+    # The tree's statements once, for whatever was asked.
     statements = collect(root)
     if args.inventory:
         write_inventory(root, statements, args.inventory)
