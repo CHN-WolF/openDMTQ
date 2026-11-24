@@ -1,0 +1,226 @@
+<?php
+/*
+ * DB-009 to DB-019: the schema as server/schema/schema.json defines it and OdqSchema renders it.
+ *   On every backend: SQLite's rendering is the database the server makes today, word for word: a database made by
+ *   today's setup-db.php and the admin pages' own statements (read from their files, not copied) holds the same tables,
+ *   columns, keys, indexes and triggers as one made from the schema as of version 0, and their statements are the same
+ *   tokens; the newest SQLite rendering makes what a migrated old database holds.
+ *   On a network backend: the schema made from nothing there has every table, column, type, key, index, collation and
+ *   first row the schema names, and PostgreSQL's functions answer as SQLite does.
+ *
+ * Usage: php tests/data/php/schema.php      (OPENDMTQ_TEST_DATABASE_URL: the backend; SQLite without it)
+ */
+
+require __DIR__ . '/lib.php';
+require_once ODQ_REPO . '/server/game/src/data/db.php';
+require_once ODQ_REPO . '/server/game/src/data/migrate.php';
+
+$schema = OdqSchema::main();
+$dir = odq_test_dir();
+
+/* A statement's tokens with its whitespace made one space (and none inside parentheses' edges), for word-for-word. */
+function words(string $sql): string
+{
+    $s = preg_replace('/\s+/', ' ', trim($sql));
+    return preg_replace(['/\(\s+/', '/\s+\)/', '/\s*,\s*/'], ['(', ')', ', '], $s);
+}
+
+/* A Python constant's string (NAME = """...""" or "...") as its file has it: the admin pages' own statements. */
+function python_constant(string $file, string $name): string
+{
+    $src = file_get_contents(ODQ_REPO . "/$file");
+    if (preg_match('/^' . $name . ' = """(.*?)"""/ms', $src, $m) || preg_match('/^' . $name . ' = "(.*?)"$/m', $src, $m)) {
+        return $m[1];
+    }
+    throw new RuntimeException("no $name in $file");
+}
+
+/* Every table, column, index and trigger of a SQLite file, as SQLite itself reports them. */
+function sqlite_shape(string $path): array
+{
+    $pdo = new PDO("sqlite:$path");
+    $out = [];
+    foreach ($pdo->query("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name")->fetchAll(PDO::FETCH_ASSOC) as $o) {
+        if ($o['type'] === 'table') {
+            $out["table {$o['name']}"] = ['sql' => words($o['sql']),
+                'columns' => $pdo->query("PRAGMA table_info(\"{$o['name']}\")")->fetchAll(PDO::FETCH_ASSOC)];
+            // Its indexes, the keys' own (sqlite_autoindex_) too, each with its columns and whether it is unique.
+            foreach ($pdo->query("PRAGMA index_list(\"{$o['name']}\")")->fetchAll(PDO::FETCH_ASSOC) as $ix) {
+                $cols = array_column($pdo->query("PRAGMA index_info(\"{$ix['name']}\")")->fetchAll(PDO::FETCH_ASSOC), 'name');
+                // With its statement, read before (indexes come first in the catalogue's order), kept.
+                $out["index {$ix['name']}"] = array_merge($out["index {$ix['name']}"] ?? [], ['table' => $o['name'],
+                    'unique' => (int)$ix['unique'], 'origin' => $ix['origin'], 'partial' => (int)$ix['partial'], 'columns' => $cols]);
+            }
+        } elseif ($o['sql'] !== null) {
+            // A made index's and a trigger's statement, word for word.
+            $out["{$o['type']} {$o['name']}"]['sql'] = words($o['sql']);
+        }
+    }
+    $out['BoardStamp rows'] = $pdo->query('SELECT n FROM BoardStamp')->fetchAll(PDO::FETCH_COLUMN);
+    return $out;
+}
+
+// ---------------------------------------------------------------------------------------------------------- SQLite
+
+// Today's database: setup-db.php on a new file (its folder its state folder, for the address it notes), then the
+// statements the admin pages and the platform's login make where they are first needed.
+mkdir("$dir/today");
+$cmd = 'OPENDMTQ_STATE=' . escapeshellarg("$dir/today") . ' ' . escapeshellarg(PHP_BINARY) . ' '
+    . escapeshellarg(ODQ_REPO . '/server/game/bin/setup-db.php') . ' ' . escapeshellarg("$dir/today/dmtq.db3") . ' 2>&1';
+exec($cmd, $said, $code);
+check('DB-009 setup-db.php makes a new database', $code === 0, implode(' ', $said));
+$today = new PDO("sqlite:$dir/today/dmtq.db3");
+$admin = [
+    python_constant('tools/opendmtq_tools/admin/webhooks.py', 'HOOK_TABLE'),
+    python_constant('tools/opendmtq_tools/admin/webhooks.py', 'MESSAGE_TABLE'),
+    python_constant('tools/opendmtq_tools/admin/webhooks.py', 'STATE_TABLE'),
+    python_constant('tools/opendmtq_tools/admin/webhooks.py', 'TOP_TABLE'),
+    python_constant('tools/opendmtq_tools/admin/webhooks.py', 'MESSAGE_INDEX'),
+    python_constant('tools/opendmtq_tools/admin/auth.py', 'ACCOUNT_TABLE'),
+    python_constant('tools/opendmtq_tools/admin/tokens.py', 'TOKEN_TABLE'),
+    python_constant('tools/opendmtq_tools/admin/recordings.py', 'LIVE_TABLE'),
+    python_constant('tools/opendmtq_tools/admin/recordings.py', 'SETTING_TABLE'),
+];
+require_once ODQ_REPO . '/server/game/src/device.php';
+$admin[] = OPENDMTQ_DEVICE_TABLE;
+foreach ($admin as $sql) {
+    $today->exec($sql);
+}
+// The admin pages' account_table(): the game player's column on a table setup-db.php made.
+$have = array_column($today->query('PRAGMA table_info(SiteUser)')->fetchAll(PDO::FETCH_ASSOC), 'name');
+if (!in_array('guid', $have, true)) {
+    $today->exec('ALTER TABLE SiteUser ADD COLUMN guid INTEGER');
+}
+$today = null;
+
+// The schema's database as of version 0: what the server made before the versions began.
+$pdo = new PDO("sqlite:$dir/schema0.db3", null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+foreach ($schema->createAll('sqlite', 0) as [$sql, $params]) {
+    $pdo->prepare($sql)->execute($params);
+}
+$pdo = null;
+$a = sqlite_shape("$dir/today/dmtq.db3");
+$b = sqlite_shape("$dir/schema0.db3");
+check_same("DB-010 SQLite's rendering has today's tables, indexes and triggers, no more, no fewer", array_keys($a), array_keys($b));
+foreach ($a as $what => $shape) {
+    if (str_starts_with($what, 'table ')) {
+        check_same("DB-010 $what: today's statement, word for word", $shape['sql'], $b[$what]['sql'] ?? null);
+        check_same("DB-010 $what: its columns as SQLite reads them (type, NOT NULL, default, key)", $shape['columns'], $b[$what]['columns'] ?? null);
+    } elseif (str_starts_with($what, 'index ') || str_starts_with($what, 'trigger ')) {
+        check_same("DB-010 $what", $shape, $b[$what] ?? null);
+    }
+}
+check_same("DB-010 BoardStamp's one row", $a['BoardStamp rows'], $b['BoardStamp rows']);
+
+// The newest rendering on SQLite is what an old database becomes when it is migrated: today's file brought to the code's
+// version (no step 0: setup-db.php ran above), against a file made new from the schema.
+$old = OdqDb::open(OdqDbSettings::parse(['DATABASE_URL' => "sqlite:$dir/today/dmtq.db3"])->forTool(), 'opendmtq-test');
+$report = OdqMigrate::run($old, ['step0' => false, 'state' => "$dir/today"]);
+check_same('DB-011 an old SQLite database is migrated to the code\'s version', $schema->version(), $report['to']);
+$old->close();
+$pdo = new PDO("sqlite:$dir/new.db3", null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+foreach ($schema->createAll('sqlite') as [$sql, $params]) {
+    $pdo->prepare($sql)->execute($params);
+}
+$pdo = null;
+$a = sqlite_shape("$dir/today/dmtq.db3");
+$b = sqlite_shape("$dir/new.db3");
+check_same('DB-011 the migrated database and a new one have the same tables, indexes and triggers', array_keys($a), array_keys($b));
+foreach ($a as $what => $shape) {
+    if (str_starts_with($what, 'table ')) {
+        check_same("DB-011 $what: the same columns migrated or new", $shape['columns'], $b[$what]['columns'] ?? null);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- a network backend
+
+if (odq_test_network()) {
+    $db = odq_test_db();
+    $dialect = $db->dialect();
+    // As the migrations make it: in their transaction (PostgreSQL), their writes without the guards (MySQL).
+    $db->plain(function (OdqDb $db) use ($schema, $dialect) {
+        foreach ($schema->createAll($dialect) as [$sql, $params]) {
+            $db->native($sql, $params);
+        }
+    });
+    // Every table, and each one's columns with their types and NOT NULL, from the server's own catalogue.
+    $tables = OdqMigrate::tablesOf($db);
+    sort($tables);
+    $want = $schema->tableNames($dialect);
+    sort($want);
+    check_same("DB-012 every table of the schema is made on $dialect", $want, $tables);
+    $bad = [];
+    foreach ($schema->tableNames($dialect) as $table) {
+        $cols = OdqMigrate::columnsOf($db, $table);
+        if ($cols !== array_column($schema->columns($table, $dialect), 'name')) {
+            $bad[] = "$table: " . implode(',', $cols);
+        }
+    }
+    check("DB-012 every table has the schema's columns in its order", !$bad, implode(' | ', $bad));
+    if ($dialect === 'pgsql') {
+        $types = [];
+        foreach ($db->native("SELECT table_name, column_name, data_type, is_nullable, is_identity, column_default FROM information_schema.columns WHERE table_schema = current_schema()")->all() as $r) {
+            $types["{$r['table_name']}.{$r['column_name']}"] = $r;
+        }
+        check_same('DB-013 a 64-bit integer is bigint', 'bigint', $types['PlayLog.score']['data_type'] ?? null);
+        check_same('DB-013 an auto id is an identity', 'YES', $types['PlayLog.id']['is_identity'] ?? null);
+        check_same("DB-013 SQLite's rowid is an identity column of its own", 'YES', $types['Member.rowid']['is_identity'] ?? null);
+        check_same('DB-013 a case-free name is citext', 'USER-DEFINED', $types['SiteUser.name']['data_type'] ?? null);
+        check_same('DB-013 a real is double precision', 'double precision', $types['WebhookMessage.next_at']['data_type'] ?? null);
+        check_same('DB-013 NOT NULL as the schema says', 'NO', $types['PlayerState.mpoint']['is_nullable'] ?? null);
+        check_same('DB-013 a default as the schema says', "''::text", $types['PlayerBan.by']['column_default'] ?? null);
+        $def = (string)$db->value("SELECT indexdef FROM pg_indexes WHERE indexname = 'PlayLog_records'");
+        check('DB-013 an index is NULLS FIRST, a partial one keeps its WHERE', str_contains($def, 'NULLS FIRST') && str_contains($def, 'WHERE (is_record = 1)'), $def);
+        // The functions the rewriter names, against SQLite's own answers.
+        $sqlite = new PDO('sqlite::memory:');
+        foreach (["'12abc'", "'  -7x'", "'abc'", "''", "'+5'", "NULL", '3.9', '-3.9', "'99999999999999999999'"] as $v) {
+            $want = $sqlite->query("SELECT CAST($v AS INTEGER)")->fetchColumn();
+            $want = $want === null ? null : (int)$want;
+            $pgv = str_contains($v, "'") || $v === 'NULL' ? ($v === 'NULL' ? 'CAST(NULL AS text)' : $v . '::text') : $v;
+            $got = $db->native("SELECT odq_int($pgv) AS v")->fetch()['v'];
+            check_same("DB-014 odq_int($v) is SQLite's CAST", $want, $got);
+        }
+        check_same('DB-014 odq_greatest(1, NULL) is NULL as SQLite\'s max(1, NULL)', null, $db->native('SELECT odq_greatest(1, NULL) AS v')->fetch()['v']);
+        check_same('DB-014 odq_least(3, 2) is 2', 2, $db->native('SELECT odq_least(3, 2) AS v')->fetch()['v']);
+    } else {
+        $cols = [];
+        // Each name given as it is read back (MySQL 8 names the catalogue's columns in capitals).
+        foreach ($db->native("SELECT table_name AS t, column_name AS c, column_type AS column_type, is_nullable AS is_nullable,
+                              collation_name AS collation_name, extra AS extra, column_default AS column_default
+                              FROM information_schema.columns WHERE table_schema = DATABASE()")->all() as $r) {
+            $cols["{$r['t']}.{$r['c']}"] = $r;
+        }
+        $collation = OdqSchema::BINARY[$dialect];
+        check_same('DB-013 a 64-bit integer is bigint', 'bigint', preg_replace('/\(\d+\)/', '', $cols['PlayLog.score']['column_type'] ?? ''));
+        check_same('DB-013 an auto id is AUTO_INCREMENT', 'auto_increment', $cols['PlayLog.id']['extra'] ?? null);
+        check_same('DB-013 text is MEDIUMTEXT', 'mediumtext', $cols['PlayerBan.reason']['column_type'] ?? null);
+        check_same('DB-013 a key of text is VARCHAR of its length', 'varchar(64)', $cols['SignIn.access']['column_type'] ?? null);
+        check_same('DB-013 text compares byte for byte, no padding', $collation, $cols['SignIn.access']['collation_name'] ?? null);
+        check_same('DB-013 a case-free name has its case-free NO PAD collation', OdqSchema::NOCASE[$dialect], $cols['SiteUser.name']['collation_name'] ?? null);
+        check('DB-013 the long address is unique by its stored hash', str_contains(strtolower((string)($cols['Webhook.url_hash']['extra'] ?? '')), 'stored')
+            || str_contains(strtolower((string)($cols['Webhook.url_hash']['extra'] ?? '')), 'persistent'), json_encode($cols['Webhook.url_hash'] ?? null));
+        $tableCollations = array_unique(array_column($db->native("SELECT table_collation AS c FROM information_schema.tables WHERE table_schema = DATABASE()")->all(), 'c'));
+        check_same("DB-013 every table's collation is $collation", [$collation], array_values($tableCollations));
+        $prefix = $db->native("SELECT sub_part AS p FROM information_schema.statistics WHERE table_schema = DATABASE() AND index_name = 'Member_udid'")->fetch()['p'] ?? null;
+        check_same('DB-013 unlimited text is indexed by its first 191 characters', 191, (int)$prefix);
+    }
+    // The first rows: BoardStamp's 16 slots, OdqLock's global row (MySQL and MariaDB).
+    check_same('DB-015 BoardStamp has its 16 slots', 16, (int)$db->value('SELECT COUNT(*) FROM BoardStamp'));
+    check_same('DB-015 the change number starts at 0', 0, (int)$db->value('SELECT SUM(n) FROM BoardStamp'));
+    if ($dialect !== 'pgsql') {
+        check_same('DB-015 the global guard has its row', 'global', $db->native('SELECT name FROM `OdqLock`')->fetch()['name'] ?? null);
+    }
+    // Unique keys as SQLite has them: the long address, a message's key per webhook, a chart's row per player.
+    $db->run("INSERT INTO Webhook (url, kind, lang, events, made_at) VALUES (:u, 'discord', 'en', 'record', 1)", [':u' => str_repeat('a', 900)]);
+    $refused = false;
+    try {
+        $db->run("INSERT INTO Webhook (url, kind, lang, events, made_at) VALUES (:u, 'discord', 'en', 'record', 1)", [':u' => str_repeat('a', 900)]);
+    } catch (OdqDbError $e) {
+        $refused = $e->kind === 'constraint';
+    }
+    check('DB-016 a webhook\'s address of 900 characters is unique', $refused);
+    $db->run("INSERT INTO Webhook (url, kind, lang, events, made_at) VALUES (:u, 'discord', 'en', 'record', 1)", [':u' => str_repeat('a', 899) . 'b']);
+    check_same('DB-016 another address of the same length is taken', 2, (int)$db->value('SELECT COUNT(*) FROM Webhook'));
+}
+
+finish();
