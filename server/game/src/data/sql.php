@@ -396,6 +396,12 @@ final class OdqSql
         return self::isOp($t, $end, ';') ? self::prevSig($t, $end - 1) : $end;
     }
 
+    /* True when token $i is an arithmetic operator or ||, which binds tighter than IS and looser than COLLATE. */
+    private static function isArithmetic(array $t, int $i): bool
+    {
+        return isset($t[$i]) && $t[$i][0] === self::OP && in_array($t[$i][1], ['+', '-', '*', '/', '%', '||', '&', '|', '<<', '>>', '~'], true);
+    }
+
     /* A token a rule writes: text no later rule reads or changes. */
     private static function gen(string $text): array
     {
@@ -644,7 +650,8 @@ final class OdqSql
     {
         foreach ($t as $i => $tok) {
             if ($tok[0] === self::WORD && strtolower($tok[1]) === 'ifnull' && self::isOp($t, self::nextSig($t, $i + 1), '(')) {
-                $t[$i] = self::gen('COALESCE');
+                // A word still (no later rule changes it): an operand before IS or COLLATE takes the call whole.
+                $t[$i] = [self::WORD, 'COALESCE'];
             }
         }
         return $t;
@@ -693,7 +700,8 @@ final class OdqSql
             $args = array_map(fn($a) => self::minMax($a, $my), $args);
             if ($my) {
                 // GREATEST(a, b, ...) takes them all; the whitespace before "(" goes with the name.
-                $out[] = self::gen($lower === 'max' ? 'GREATEST' : 'LEAST');
+                // Words, as COALESCE is (rule 3).
+                $out[] = [self::WORD, $lower === 'max' ? 'GREATEST' : 'LEAST'];
                 $out[] = [self::OP, '('];
                 foreach ($args as $k => $a) {
                     if ($k > 0) {
@@ -706,7 +714,7 @@ final class OdqSql
                 // odq_greatest of two, nested: the function's "(" once per argument after the first.
                 $name = $lower === 'max' ? 'odq_greatest' : 'odq_least';
                 for ($k = 1; $k < count($args); $k++) {
-                    $out[] = self::gen($name);
+                    $out[] = [self::WORD, $name];
                     $out[] = [self::OP, '('];
                 }
                 array_push($out, ...$args[0]);
@@ -746,10 +754,14 @@ final class OdqSql
                 array_splice($t, $i, $last - $i + 1, [self::gen($not ? 'IS DISTINCT FROM' : 'IS NOT DISTINCT FROM')]);
                 continue;
             }
-            // MySQL: the operands on both sides, then NOT (x <=> y) in their place.
+            // MySQL: the operands on both sides, then NOT (x <=> y) in their place. An operand with an arithmetic operator
+            // or || beside it (x IS NOT y + 1: SQLite reads y + 1) would change what the statement means: refused.
             $leftEnd = self::prevSig($t, $i - 1);
             $leftStart = self::operandStart($t, $leftEnd);
             $rightEnd = self::operandEnd($t, $k);
+            if (self::isArithmetic($t, self::prevSig($t, $leftStart - 1)) || self::isArithmetic($t, self::nextSig($t, $rightEnd + 1))) {
+                throw new OdqSqlRefused('is_operand', $my ? 'mysql' : 'pgsql');
+            }
             $left = array_slice($t, $leftStart, $leftEnd - $leftStart + 1);
             $right = array_slice($t, $k, $rightEnd - $k + 1);
             $new = array_merge([self::gen($not ? 'NOT (' : '(')], $left, [self::gen(' <=> ')], $right, [self::gen(')')]);
@@ -841,9 +853,13 @@ final class OdqSql
             if (self::upper($t, $i) !== 'COLLATE' || self::upper($t, $k) !== 'NOCASE') {
                 continue;
             }
-            // The operand before COLLATE (rule 1 refused one outside an ORDER BY).
+            // The operand before COLLATE (rule 1 refused one outside an ORDER BY); one with an arithmetic operator before it
+            // (a || b COLLATE NOCASE: SQLite collates b alone) refused.
             $end = self::prevSig($t, $i - 1);
             $start = self::operandStart($t, $end);
+            if (self::isArithmetic($t, self::prevSig($t, $start - 1))) {
+                throw new OdqSqlRefused('is_operand', $dialect);
+            }
             $new = array_merge([self::gen($dialect === 'pgsql' ? 'lower(' : 'LOWER(')], array_slice($t, $start, $end - $start + 1),
                 [self::gen(') COLLATE ' . $bin)]);
             array_splice($t, $start, $k - $start + 1, $new);

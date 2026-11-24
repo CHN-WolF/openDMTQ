@@ -71,7 +71,7 @@ foreach ($corpus['cases'] as $case) {
     }
 }
 foreach (['pragma', 'sqlite_master', 'transaction', 'attach', 'vacuum', 'ddl', 'derived_alias', 'limit_in', 'own_table',
-          'upsert_where', 'nocase_compare', 'cast_param', 'replace_table'] as $why) {
+          'upsert_where', 'nocase_compare', 'cast_param', 'replace_table', 'is_operand'] as $why) {
     check("DB-008 a case shows the refusal $why", isset($codes[$why]));
 }
 check('DB-008 the corpus writes its rules down for the Python layer', count($corpus['rules']) >= 10);
