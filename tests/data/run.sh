@@ -1,0 +1,238 @@
+#!/usr/bin/env bash
+# The data layer's tests (tests/data/php/run.php) on SQLite and on real MySQL, MariaDB and PostgreSQL servers in
+# containers: the oldest version OpenDMTQ works with and the newest of each (MariaDB 10.11 and 12.3, MySQL 8.4 and 9.7,
+# PostgreSQL 14 and 19). Each server is started with an account that has only the rights an owner's database account
+# needs (SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, CREATE TEMPORARY TABLES on MySQL and MariaDB; the
+# database's owner, no superuser, on PostgreSQL), MariaDB 10.11 with its binary log on (as MySQL has it by default), so
+# that what the layer does without triggers is what runs. The tests run in a PHP container on the servers' network.
+#
+# Usage: tests/data/run.sh [--backend NAME]... [--url URL --dialect NAME]... [--only NAME]... [--list]
+#   --backend NAME   sqlite, mariadb1011, mariadb123, mysql84, mysql97, pg14, pg19 (default: all of them)
+#   --url URL        a server of your own instead (DATABASE_URL's form, its password in it or in
+#                    OPENDMTQ_TEST_DATABASE_PASSWORD), for a CI job's service; --dialect names what it is for the summary
+#   --only NAME      only the test files tests/data/php/NAME.php (several allowed)
+#   --list           the backends and the images they run, and nothing else
+#   --up             starts the servers and prints their URLs, runs no test and leaves them up (as KEEP=1)
+#   NAME_PREFIX      names the containers, the network and the image (default odq): <prefix>-data-<backend>
+#   DATA_SUBNET      the network's addresses (default: Docker's choice), e.g. 192.168.208.0/24
+#   TAG              the PHP image's tag (default local); NO_BUILD=1 uses the one already built
+#   KEEP=1           leaves the servers, the network and the image up for the next run (which then reuses them)
+#   JOBS             how many backends' tests run at once (default 3)
+# Needs Docker. Every other suite under tests/data/ (tests/data/*.sh) runs after the PHP tests on each backend with
+# OPENDMTQ_TEST_DATABASE_URL, OPENDMTQ_TEST_DIALECT and OPENDMTQ_TEST_PHP (the command that runs this PHP) set.
+set -euo pipefail
+
+# The repository: two folders up from this script.
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+# Names: every container, the network and the image carry the prefix, so that two runs on one machine never meet.
+NAME_PREFIX=${NAME_PREFIX:-odq}
+NET=$NAME_PREFIX-data-net
+TAG=${TAG:-local}
+IMAGE=$NAME_PREFIX-data-php:$TAG
+JOBS=${JOBS:-3}
+# The test account's password: made up, the servers live only as long as the run (or KEEP's next runs).
+PASSWORD=odq-data-test
+# The administrator's password of each server, for setting the test account up.
+ROOT_PASSWORD=odq-data-root
+
+# Every backend: its image, what it is, and the server's own options. The oldest and the newest of each.
+declare -A IMAGES=(
+  [mariadb1011]=mariadb:10.11.19 [mariadb123]=mariadb:12.3.3
+  [mysql84]=mysql:8.4.13 [mysql97]=mysql:9.7.4
+  [pg14]=postgres:14.25 [pg19]=postgres:19.0
+)
+declare -A DIALECTS=(
+  [sqlite]=sqlite [mariadb1011]=mariadb [mariadb123]=mariadb [mysql84]=mysql [mysql97]=mysql [pg14]=pgsql [pg19]=pgsql
+)
+ALL=(sqlite mariadb1011 mariadb123 mysql84 mysql97 pg14 pg19)
+
+backends=()
+urls=()
+url_dialects=()
+only=()
+list=0
+up=0
+# The command line: backends, own servers, test files.
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --backend) backends+=("$2"); shift 2 ;;
+    --url) urls+=("$2"); url_dialects+=(""); shift 2 ;;
+    --dialect) url_dialects[$((${#urls[@]} - 1))]=$2; shift 2 ;;
+    --only) only+=("$2"); shift 2 ;;
+    --list) list=1; shift ;;
+    --up) up=1; shift ;;
+    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+    *) echo "run.sh: unknown argument $1" >&2; exit 2 ;;
+  esac
+done
+# No backend and no server named: all of them.
+if [ ${#backends[@]} -eq 0 ] && [ ${#urls[@]} -eq 0 ]; then
+  backends=("${ALL[@]}")
+fi
+# A name that is no backend stops the run before anything starts.
+for b in "${backends[@]}"; do
+  [ -n "${DIALECTS[$b]:-}" ] || { echo "run.sh: no backend named $b (${ALL[*]})" >&2; exit 2; }
+done
+if [ "$list" = 1 ]; then
+  for b in "${ALL[@]}"; do echo "$b ${IMAGES[$b]:-built in}"; done
+  exit 0
+fi
+
+# What this run started, so that the end removes exactly that (and nothing that was up before it, with KEEP).
+started=()
+made_net=0
+cleanup() {
+  [ "${KEEP:-0}" = 1 ] && return 0
+  for c in "${started[@]}"; do docker rm -f "$c" >/dev/null 2>&1 || true; done
+  [ "$made_net" = 1 ] && docker network rm "$NET" >/dev/null 2>&1 || true
+  [ "${NO_BUILD:-0}" = 1 ] || docker image rm "$IMAGE" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+# The PHP the tests run in.
+if [ "${NO_BUILD:-0}" != 1 ]; then
+  docker build -q -t "$IMAGE" "$ROOT/tests/data/php" >/dev/null
+fi
+# The network, unless a kept run left it.
+if ! docker network inspect "$NET" >/dev/null 2>&1; then
+  docker network create ${DATA_SUBNET:+--subnet "$DATA_SUBNET"} "$NET" >/dev/null
+  made_net=1
+fi
+
+# Starts one server, unless it is running already (a kept run's): its container, with the test account's database.
+start_server() {
+  local b=$1 c=$NAME_PREFIX-data-$1
+  if [ "$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null || true)" = true ]; then
+    return 0
+  fi
+  docker rm -f "$c" >/dev/null 2>&1 || true
+  case "$b" in
+    mariadb*)
+      # The binary log on MariaDB 10.11 as MySQL has it by default: an account without SUPER may then make no trigger.
+      docker run -d --name "$c" --network "$NET" -e MARIADB_ROOT_PASSWORD=$ROOT_PASSWORD -e MARIADB_DATABASE=opendmtq \
+        -e MARIADB_USER=opendmtq -e MARIADB_PASSWORD=$PASSWORD "${IMAGES[$b]}" \
+        $([ "$b" = mariadb1011 ] && echo --log-bin=odq-bin --server-id=1) >/dev/null ;;
+    mysql*)
+      docker run -d --name "$c" --network "$NET" -e MYSQL_ROOT_PASSWORD=$ROOT_PASSWORD -e MYSQL_DATABASE=opendmtq \
+        -e MYSQL_USER=opendmtq -e MYSQL_PASSWORD=$PASSWORD "${IMAGES[$b]}" >/dev/null ;;
+    pg*)
+      docker run -d --name "$c" --network "$NET" -e POSTGRES_PASSWORD=$ROOT_PASSWORD "${IMAGES[$b]}" >/dev/null ;;
+  esac
+  started+=("$c")
+}
+
+# Waits for one server to take connections over TCP (the images' first start runs a server of their own without a
+# network first), then gives the test account exactly the rights an owner's account needs, and a second, empty database.
+prepare_server() {
+  local b=$1 c=$NAME_PREFIX-data-$1 i
+  for i in $(seq 1 180); do
+    case "$b" in
+      mariadb*) docker exec "$c" mariadb -h127.0.0.1 -uroot -p$ROOT_PASSWORD -e 'SELECT 1' >/dev/null 2>&1 && break ;;
+      mysql*) docker exec "$c" mysql -h127.0.0.1 -uroot -p$ROOT_PASSWORD -e 'SELECT 1' >/dev/null 2>&1 && break ;;
+      pg*) docker exec "$c" psql -h 127.0.0.1 -U postgres -c 'SELECT 1' >/dev/null 2>&1 && break ;;
+    esac
+    sleep 1
+  done
+  [ "$i" -lt 180 ] || { echo "run.sh: $b did not start" >&2; docker logs --tail 30 "$c" >&2; return 1; }
+  case "$b" in
+    mariadb*|mysql*)
+      local client=mysql
+      [ "${b#mariadb}" != "$b" ] && client=mariadb
+      # The image's account has every right on its database: only the ones DESIGN.md names are left (probe A.12).
+      docker exec -i "$c" "$client" -h127.0.0.1 -uroot -p$ROOT_PASSWORD >/dev/null 2>&1 <<SQL
+CREATE DATABASE IF NOT EXISTS opendmtq_b CHARACTER SET utf8mb4;
+REVOKE ALL PRIVILEGES ON opendmtq.* FROM 'opendmtq'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, CREATE TEMPORARY TABLES ON opendmtq.* TO 'opendmtq'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, CREATE TEMPORARY TABLES ON opendmtq_b.* TO 'opendmtq'@'%';
+FLUSH PRIVILEGES;
+SQL
+      ;;
+    pg*)
+      # The account owns its two databases and is no superuser (it makes citext, which PostgreSQL trusts to an owner).
+      docker exec -i "$c" psql -q -h 127.0.0.1 -U postgres >/dev/null 2>&1 <<SQL
+DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'opendmtq') THEN
+  CREATE ROLE opendmtq LOGIN PASSWORD '$PASSWORD'; END IF; END \$\$;
+SQL
+      for d in opendmtq opendmtq_b; do
+        docker exec "$c" psql -q -h 127.0.0.1 -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname = '$d'" | grep -q 1 \
+          || docker exec "$c" psql -q -h 127.0.0.1 -U postgres -c "CREATE DATABASE $d OWNER opendmtq" >/dev/null
+      done
+      ;;
+  esac
+}
+
+# The URL the tests take for a backend (the account's password in it, percent-encoded as DATABASE_URL takes it).
+url_of() {
+  local b=$1 c=$NAME_PREFIX-data-$1
+  case "$b" in
+    # SQLite: none, so that each test makes a file in a folder of its own.
+    sqlite) echo "" ;;
+    mariadb*) echo "mariadb://opendmtq:$PASSWORD@$c:3306/opendmtq" ;;
+    mysql*) echo "mysql://opendmtq:$PASSWORD@$c:3306/opendmtq" ;;
+    pg*) echo "postgres://opendmtq:$PASSWORD@$c:5432/opendmtq" ;;
+  esac
+}
+
+# The servers start together (each takes 10 to 60 s), then each is made ready.
+for b in "${backends[@]}"; do
+  [ "$b" = sqlite ] || start_server "$b"
+done
+for b in "${backends[@]}"; do
+  [ "$b" = sqlite ] || prepare_server "$b"
+done
+# Only the servers: their URLs, as the tests take them, and everything left up.
+if [ "$up" = 1 ]; then
+  KEEP=1
+  for b in "${backends[@]}"; do echo "$b $(url_of "$b")"; done | grep -v '^sqlite $' || true
+  exit 0
+fi
+
+# One backend's tests: the PHP tests, then every other suite under tests/data, each line kept in the backend's log.
+LOGS=$(mktemp -d)
+run_one() {
+  local name=$1 url=$2 dialect=$3 log=$LOGS/$1.log
+  local php=(docker run --rm --network "$NET" -v "$ROOT:/repo:ro" -w /repo -e "OPENDMTQ_TEST_DATABASE_URL=$url"
+             -e "OPENDMTQ_TEST_DATABASE_PASSWORD=${OPENDMTQ_TEST_DATABASE_PASSWORD:-}" -e "OPENDMTQ_TEST_DIALECT=$dialect"
+             -e "OPENDMTQ_TEST_ONLY=${only[*]:-}" "$IMAGE")
+  {
+    echo "== $name ($dialect)"
+    "${php[@]}" php tests/data/php/run.php || true
+    for suite in "$ROOT"/tests/data/*.sh; do
+      [ "$(basename "$suite")" = run.sh ] && continue
+      [ -n "${only[*]:-}" ] && continue
+      OPENDMTQ_TEST_DATABASE_URL=$url OPENDMTQ_TEST_DIALECT=$dialect OPENDMTQ_TEST_PHP="${php[*]} php" "$suite" || true
+    done
+  } >"$log" 2>&1
+}
+
+# Every backend's tests, JOBS at a time (the machine may be shared).
+pids=()
+names=()
+for b in "${backends[@]}"; do
+  run_one "$b" "$(url_of "$b")" "${DIALECTS[$b]}" &
+  pids+=($!)
+  names+=("$b")
+  while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do sleep 0.5; done
+done
+for i in "${!urls[@]}"; do
+  run_one "server$i" "${urls[$i]}" "${url_dialects[$i]:-server}" &
+  pids+=($!)
+  names+=("server$i")
+  while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do sleep 0.5; done
+done
+wait
+
+# The summary: each backend's log, then its count of passed and failed checks; the exit status counts the failures.
+failed=0
+for n in "${names[@]}"; do
+  cat "$LOGS/$n.log"
+  p=$(grep -c '^PASS ' "$LOGS/$n.log" || true)
+  f=$(grep -c '^FAIL ' "$LOGS/$n.log" || true)
+  # A backend whose tests printed nothing at all failed to run: that is a failure too.
+  [ "$p" -eq 0 ] && [ "$f" -eq 0 ] && f=1
+  echo "== $n: $p passed, $f failed"
+  failed=$((failed + f))
+done
+rm -rf "$LOGS"
+echo "== all: $failed failed"
+[ "$failed" -eq 0 ]
