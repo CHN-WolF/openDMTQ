@@ -295,15 +295,8 @@ final class OdqSchema
      */
     public function triggerSql(string $table, string $dialect): array
     {
-        if ($dialect !== 'sqlite' || empty($this->tables[$table]['stamp'])) {
-            return [];
-        }
-        $out = [];
-        foreach (['INSERT', 'UPDATE', 'DELETE'] as $change) {
-            $out[] = "CREATE TRIGGER IF NOT EXISTS {$table}_stamp_" . strtolower($change)
-                . " AFTER $change ON $table BEGIN UPDATE BoardStamp SET n = n + 1; END";
-        }
-        return $out;
+        // The file's own statements (setup-db.php's, word for word), so that the Python layer's snapshot runs the same.
+        return $dialect === 'sqlite' ? ($this->tables[$table]['sqlite_triggers'] ?? []) : [];
     }
 
     /*

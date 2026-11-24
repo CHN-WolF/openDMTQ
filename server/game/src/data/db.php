@@ -602,9 +602,9 @@ final class OdqDb
         $text = $render ? $this->sql($sql) : $sql;
         $my = $this->dialect === 'mysql' || $this->dialect === 'mariadb';
         // MySQL's insert-if-absent of one row (the rewriter's mark): a duplicate key is the row SQLite ignores.
-        $ignoreOne = $my && str_ends_with($text, '/* odq:ignore */');
+        $ignoreOne = $my && str_contains($text, '/* odq-ignore */');
         // Of several rows: INSERT IGNORE in a savepoint, refused when a warning other than a duplicate came.
-        $ignoreMany = $my && str_ends_with($text, '/* odq:ignore-many */');
+        $ignoreMany = $my && str_contains($text, '/* odq-ignore-many */');
         $insert = preg_match('/^\s*(?:INSERT|REPLACE)\b/i', $text) === 1;
         // PostgreSQL gives an INSERT's id by RETURNING (lastval() would abort a transaction where no id was drawn).
         $idColumn = $insert ? $this->idColumn($sql) : null;

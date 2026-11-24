@@ -8,13 +8,13 @@
   "3. A word ifnull (any case) whose next significant token is (: COALESCE.",
   "4. A word max or min (any case) whose next significant token is (, with two arguments or more (commas at the call's own depth): its arguments' tokens as they are (each argument gets rules 4 itself first), joined by , with nothing added: mysql, mariadb GREATEST(a,b,...) and LEAST(...); pgsql odq_greatest and odq_least nested from the left, odq_greatest(odq_greatest(a, b), c). The tokens between the name and its ( go. One argument: the aggregate, as written.",
   "5. A word IS, then NOT or not, then a significant token that is none of NULL, TRUE, FALSE, DISTINCT (any case). pgsql: IS (and NOT with the whitespace between) becomes IS DISTINCT FROM after NOT, IS NOT DISTINCT FROM without it. mysql, mariadb: the left operand (back from IS: a ) and its ( with a word right before it, whitespace between allowed, unless that word is AND OR NOT WHERE ON WHEN THEN ELSE IN IS SELECT BY SET AS CASE VALUES FROM JOIN HAVING BETWEEN LIKE EXISTS USING LIMIT OFFSET DISTINCT ALL ANY SOME UNION RETURN; else a word, quoted name, piece, parameter, text or number with dotted names before it) and the right operand (forward: a ( to its ); a - or + right before a number or parameter; a word with a ( next: its call; a word, quoted name or piece with dotted names after it; else one token) become NOT ( left <=> right ) without the spaces inside the parentheses: 'NOT (' + left + ' <=> ' + right + ')', or '(' + left + ' <=> ' + right + ')' for IS.",
-  "6. CAST, its (, and at the cast's own depth AS and one word before the ) (any case). INTEGER: the operand x is the tokens between ( and AS without whitespace or comments at its ends; mysql, mariadb: '(CASE WHEN (' + x + ') IS NULL THEN NULL ELSE CAST(COALESCE(NULLIF(REGEXP_SUBSTR(' + x + \", '^[[:space:]]*[-+]?[0-9]+'), ''), '0') AS SIGNED) END)\" (a ? parameter in x: refused, cast_param); pgsql: 'odq_int(' + x + ')'. TEXT: mysql, mariadb CHAR. REAL: mysql, mariadb DOUBLE; pgsql DOUBLE PRECISION.",
+  "6. CAST, its (, and at the cast's own depth AS and one word before the ) (any case). INTEGER: the operand x is the tokens between ( and AS without whitespace or comments at its ends, its own casts rendered first by this rule; mysql, mariadb: '(CASE WHEN (' + x + ') IS NULL THEN NULL ELSE CAST(COALESCE(NULLIF(REGEXP_SUBSTR(' + x + \", '^[[:space:]]*[-+]?[0-9]+'), ''), '0') AS SIGNED) END)\" (a ? parameter in x: refused, cast_param); pgsql: 'odq_int(' + x + ')'. TEXT: mysql, mariadb CHAR. REAL: mysql, mariadb DOUBLE; pgsql DOUBLE PRECISION.",
   "7. COLLATE NOCASE (rule 1 left only those of an ORDER BY): the operand before COLLATE (as rule 5's left one) and the tokens to NOCASE become mysql 'LOWER(' + x + ') COLLATE utf8mb4_0900_bin', mariadb the same with utf8mb4_nopad_bin, pgsql 'lower(' + x + ') COLLATE \"C\"'.",
-  "8. An INSERT (INSERT [OR word] INTO, or REPLACE INTO) and its ON CONFLICT at depth 0 ([( target )] DO NOTHING, or DO UPDATE SET ... [WHERE ...]). One row: VALUES ( ... ) with no comma after its ). mysql, mariadb: OR REPLACE: INSERT to REPLACE becomes REPLACE (REPLACE INTO as it is); DO UPDATE SET: after SET, a word excluded (any case), . and a name become, mysql with one row: odq_new . name, else VALUES( name ); then ON to SET becomes ON DUPLICATE KEY UPDATE, and mysql with one row gets ' AS odq_new' right after the row's ); OR IGNORE or DO NOTHING: the ON CONFLICT clause goes from the whitespace after the significant token before ON to its last token, OR IGNORE goes from the whitespace after INSERT to IGNORE, then one row gets ' /* odq:ignore */' at the very end, several rows (or a SELECT) ' IGNORE' right after INSERT and ' /* odq:ignore-many */' at the very end. pgsql: OR IGNORE: it goes as above and ' ON CONFLICT DO NOTHING' comes after the last significant token (before a closing ;); OR REPLACE and REPLACE INTO: the table must be the schema's, with a key and a column list, and no ON CONFLICT (else refused, replace_table): INSERT INTO, and after the last significant token ' ON CONFLICT (' + the key's columns joined by ', ' + ') DO UPDATE SET ' + each of the schema's columns on pgsql, in its order, but the key's: c = excluded.c when listed, c = DEFAULT when not, joined by ', ' (none: ') DO NOTHING'); SQLite's upsert: as written.",
+  "8. An INSERT (INSERT [OR word] INTO, or REPLACE INTO) and its ON CONFLICT at depth 0 ([( target )] DO NOTHING, or DO UPDATE SET ... [WHERE ...]). One row: VALUES ( ... ) with no comma after its ). mysql, mariadb: OR REPLACE: INSERT to REPLACE becomes REPLACE (REPLACE INTO as it is); DO UPDATE SET: after SET, a word excluded (any case), . and a name become, mysql with one row: odq_new . name, else VALUES( name ); then ON to SET becomes ON DUPLICATE KEY UPDATE, and mysql with one row gets ' AS odq_new' right after the row's ); OR IGNORE or DO NOTHING: the ON CONFLICT clause goes from the whitespace after the significant token before ON to its last token, OR IGNORE goes from the whitespace after INSERT to IGNORE, then one row gets ' /* odq-ignore */' after the last significant token (before a closing ;), several rows (or a SELECT) ' IGNORE' right after INSERT and ' /* odq-ignore-many */' after the last significant token. pgsql: OR IGNORE: it goes as above and ' ON CONFLICT DO NOTHING' comes after the last significant token (before a closing ;); OR REPLACE and REPLACE INTO: the table must be the schema's, with a key and a column list, and no ON CONFLICT (else refused, replace_table): INSERT INTO, and after the last significant token ' ON CONFLICT (' + the key's columns joined by ', ' + ') DO UPDATE SET ' + each of the schema's columns on pgsql, in its order, but the key's: c = excluded.c when listed, c = DEFAULT when not, joined by ', ' (none: ') DO NOTHING'); SQLite's upsert: as written.",
   "9. pgsql: the ORDER BY terms (after ORDER BY, split by commas at the clause's depth, to a ) closing that depth, a ;, the statement's end, or LIMIT OFFSET FETCH FOR UNION EXCEPT INTERSECT WINDOW ROWS RANGE GROUPS at that depth), from the one that ends last: unless it says NULLS, ' NULLS LAST' right after its last significant token when that is DESC, else ' NULLS FIRST'.",
   "10. Names. mysql, mariadb: a word that is exactly before, by, key or keys (as written, small letters) in backticks; a double-quoted name in backticks (\"\" inside is \", ` inside doubled). pgsql: a word with both a small and a capital ASCII letter in double quotes; a backticked name in double quotes (`` inside is `, \" inside doubled)."
  ],
- "commit": "38b1826d",
+ "commit": "82d1eb93",
  "dialects": [
   "mysql",
   "mariadb",
@@ -115,32 +115,32 @@
    "id": "C11",
    "note": "insert-if-absent of one row",
    "sqlite": "INSERT OR IGNORE INTO AchievementDate (user_id, achievement_id, earned_at) VALUES (:g, :a, :t)",
-   "mysql": "INSERT INTO AchievementDate (user_id, achievement_id, earned_at) VALUES (:g, :a, :t) /* odq:ignore */",
-   "mariadb": "INSERT INTO AchievementDate (user_id, achievement_id, earned_at) VALUES (:g, :a, :t) /* odq:ignore */",
+   "mysql": "INSERT INTO AchievementDate (user_id, achievement_id, earned_at) VALUES (:g, :a, :t) /* odq-ignore */",
+   "mariadb": "INSERT INTO AchievementDate (user_id, achievement_id, earned_at) VALUES (:g, :a, :t) /* odq-ignore */",
    "pgsql": "INSERT INTO \"AchievementDate\" (user_id, achievement_id, earned_at) VALUES (:g, :a, :t) ON CONFLICT DO NOTHING"
   },
   {
    "id": "C12",
    "note": "insert-if-absent of several rows",
    "sqlite": "INSERT OR IGNORE INTO PlayerUnlock (guid, product_id, at) VALUES (1, 2, 3), (1, 4, 3)",
-   "mysql": "INSERT IGNORE INTO PlayerUnlock (guid, product_id, at) VALUES (1, 2, 3), (1, 4, 3) /* odq:ignore-many */",
-   "mariadb": "INSERT IGNORE INTO PlayerUnlock (guid, product_id, at) VALUES (1, 2, 3), (1, 4, 3) /* odq:ignore-many */",
+   "mysql": "INSERT IGNORE INTO PlayerUnlock (guid, product_id, at) VALUES (1, 2, 3), (1, 4, 3) /* odq-ignore-many */",
+   "mariadb": "INSERT IGNORE INTO PlayerUnlock (guid, product_id, at) VALUES (1, 2, 3), (1, 4, 3) /* odq-ignore-many */",
    "pgsql": "INSERT INTO \"PlayerUnlock\" (guid, product_id, at) VALUES (1, 2, 3), (1, 4, 3) ON CONFLICT DO NOTHING"
   },
   {
    "id": "C13",
    "note": "DO NOTHING of one row, and of a SELECT",
    "sqlite": "INSERT INTO LiveSetting (name, value) VALUES ('on', :v) ON CONFLICT (name) DO NOTHING",
-   "mysql": "INSERT INTO LiveSetting (name, value) VALUES ('on', :v) /* odq:ignore */",
-   "mariadb": "INSERT INTO LiveSetting (name, value) VALUES ('on', :v) /* odq:ignore */",
+   "mysql": "INSERT INTO LiveSetting (name, value) VALUES ('on', :v) /* odq-ignore */",
+   "mariadb": "INSERT INTO LiveSetting (name, value) VALUES ('on', :v) /* odq-ignore */",
    "pgsql": "INSERT INTO \"LiveSetting\" (name, value) VALUES ('on', :v) ON CONFLICT (name) DO NOTHING"
   },
   {
    "id": "C14",
    "note": "DO NOTHING of a SELECT",
    "sqlite": "INSERT INTO LiveSwitch (guid, live, changed_at) SELECT guid, 0, ? FROM PlayerState WHERE guid > 0 ON CONFLICT (guid) DO NOTHING",
-   "mysql": "INSERT IGNORE INTO LiveSwitch (guid, live, changed_at) SELECT guid, 0, ? FROM PlayerState WHERE guid > 0 /* odq:ignore-many */",
-   "mariadb": "INSERT IGNORE INTO LiveSwitch (guid, live, changed_at) SELECT guid, 0, ? FROM PlayerState WHERE guid > 0 /* odq:ignore-many */",
+   "mysql": "INSERT IGNORE INTO LiveSwitch (guid, live, changed_at) SELECT guid, 0, ? FROM PlayerState WHERE guid > 0 /* odq-ignore-many */",
+   "mariadb": "INSERT IGNORE INTO LiveSwitch (guid, live, changed_at) SELECT guid, 0, ? FROM PlayerState WHERE guid > 0 /* odq-ignore-many */",
    "pgsql": "INSERT INTO \"LiveSwitch\" (guid, live, changed_at) SELECT guid, 0, ? FROM \"PlayerState\" WHERE guid > 0 ON CONFLICT (guid) DO NOTHING"
   },
   {
@@ -412,6 +412,22 @@
    "pgsql": {
     "refused": "vacuum"
    }
+  },
+  {
+   "id": "C41",
+   "note": "a cast inside a cast: the inner one rendered first",
+   "sqlite": "SELECT CAST(CAST(guid AS INTEGER) AS INTEGER) FROM Member",
+   "mysql": "SELECT (CASE WHEN ((CASE WHEN (guid) IS NULL THEN NULL ELSE CAST(COALESCE(NULLIF(REGEXP_SUBSTR(guid, '^[[:space:]]*[-+]?[0-9]+'), ''), '0') AS SIGNED) END)) IS NULL THEN NULL ELSE CAST(COALESCE(NULLIF(REGEXP_SUBSTR((CASE WHEN (guid) IS NULL THEN NULL ELSE CAST(COALESCE(NULLIF(REGEXP_SUBSTR(guid, '^[[:space:]]*[-+]?[0-9]+'), ''), '0') AS SIGNED) END), '^[[:space:]]*[-+]?[0-9]+'), ''), '0') AS SIGNED) END) FROM Member",
+   "mariadb": "SELECT (CASE WHEN ((CASE WHEN (guid) IS NULL THEN NULL ELSE CAST(COALESCE(NULLIF(REGEXP_SUBSTR(guid, '^[[:space:]]*[-+]?[0-9]+'), ''), '0') AS SIGNED) END)) IS NULL THEN NULL ELSE CAST(COALESCE(NULLIF(REGEXP_SUBSTR((CASE WHEN (guid) IS NULL THEN NULL ELSE CAST(COALESCE(NULLIF(REGEXP_SUBSTR(guid, '^[[:space:]]*[-+]?[0-9]+'), ''), '0') AS SIGNED) END), '^[[:space:]]*[-+]?[0-9]+'), ''), '0') AS SIGNED) END) FROM Member",
+   "pgsql": "SELECT odq_int(odq_int(guid)) FROM \"Member\""
+  },
+  {
+   "id": "C42",
+   "note": "the marks and PostgreSQL's clause go after the last word, before the whitespace and the ; that end the statement",
+   "sqlite": "INSERT OR IGNORE INTO GameSetting (name, value)\n  VALUES (:n, :v) ;\n",
+   "mysql": "INSERT INTO GameSetting (name, value)\n  VALUES (:n, :v) /* odq-ignore */ ;\n",
+   "mariadb": "INSERT INTO GameSetting (name, value)\n  VALUES (:n, :v) /* odq-ignore */ ;\n",
+   "pgsql": "INSERT INTO \"GameSetting\" (name, value)\n  VALUES (:n, :v) ON CONFLICT DO NOTHING ;\n"
   }
  ],
  "statements": [
@@ -2012,8 +2028,8 @@
    "where": [
     "server/game/src/achievement.php:312"
    ],
-   "mysql": "INSERT INTO AchievementDate (user_id, achievement_id, earned_at) VALUES (:g, :a, :t) /* odq:ignore */",
-   "mariadb": "INSERT INTO AchievementDate (user_id, achievement_id, earned_at) VALUES (:g, :a, :t) /* odq:ignore */",
+   "mysql": "INSERT INTO AchievementDate (user_id, achievement_id, earned_at) VALUES (:g, :a, :t) /* odq-ignore */",
+   "mariadb": "INSERT INTO AchievementDate (user_id, achievement_id, earned_at) VALUES (:g, :a, :t) /* odq-ignore */",
    "pgsql": "INSERT INTO \"AchievementDate\" (user_id, achievement_id, earned_at) VALUES (:g, :a, :t) ON CONFLICT DO NOTHING"
   },
   {
@@ -2309,8 +2325,8 @@
    "where": [
     "server/game/src/shop.php:94"
    ],
-   "mysql": "INSERT INTO PlayerUnlock (guid, product_id, at) VALUES (:g, :p, :now) /* odq:ignore */",
-   "mariadb": "INSERT INTO PlayerUnlock (guid, product_id, at) VALUES (:g, :p, :now) /* odq:ignore */",
+   "mysql": "INSERT INTO PlayerUnlock (guid, product_id, at) VALUES (:g, :p, :now) /* odq-ignore */",
+   "mariadb": "INSERT INTO PlayerUnlock (guid, product_id, at) VALUES (:g, :p, :now) /* odq-ignore */",
    "pgsql": "INSERT INTO \"PlayerUnlock\" (guid, product_id, at) VALUES (:g, :p, :now) ON CONFLICT DO NOTHING"
   },
   {
@@ -2644,8 +2660,8 @@
    "where": [
     "server/portal/live_lib.php:120"
    ],
-   "mysql": "INSERT INTO LiveSetting (name, value) VALUES ('on', :v) /* odq:ignore */",
-   "mariadb": "INSERT INTO LiveSetting (name, value) VALUES ('on', :v) /* odq:ignore */",
+   "mysql": "INSERT INTO LiveSetting (name, value) VALUES ('on', :v) /* odq-ignore */",
+   "mariadb": "INSERT INTO LiveSetting (name, value) VALUES ('on', :v) /* odq-ignore */",
    "pgsql": "INSERT INTO \"LiveSetting\" (name, value) VALUES ('on', :v) ON CONFLICT DO NOTHING"
   },
   {
@@ -3938,8 +3954,8 @@
     "tools/opendmtq_tools/admin/recordings.py:143",
     "tools/opendmtq_tools/admin/recordings.py:250"
    ],
-   "mysql": "INSERT INTO LiveSetting (name, value) VALUES ('on', ?) /* odq:ignore */",
-   "mariadb": "INSERT INTO LiveSetting (name, value) VALUES ('on', ?) /* odq:ignore */",
+   "mysql": "INSERT INTO LiveSetting (name, value) VALUES ('on', ?) /* odq-ignore */",
+   "mariadb": "INSERT INTO LiveSetting (name, value) VALUES ('on', ?) /* odq-ignore */",
    "pgsql": "INSERT INTO \"LiveSetting\" (name, value) VALUES ('on', ?) ON CONFLICT DO NOTHING"
   },
   {
@@ -4660,8 +4676,8 @@
    "where": [
     "tools/opendmtq_tools/admin/webhooks.py:1022"
    ],
-   "mysql": "INSERT INTO WebhookMessage (hook, `key`, kind, event, made_at, next_at) VALUES (?, ?, ?, ?, ?, ?) /* odq:ignore */",
-   "mariadb": "INSERT INTO WebhookMessage (hook, `key`, kind, event, made_at, next_at) VALUES (?, ?, ?, ?, ?, ?) /* odq:ignore */",
+   "mysql": "INSERT INTO WebhookMessage (hook, `key`, kind, event, made_at, next_at) VALUES (?, ?, ?, ?, ?, ?) /* odq-ignore */",
+   "mariadb": "INSERT INTO WebhookMessage (hook, `key`, kind, event, made_at, next_at) VALUES (?, ?, ?, ?, ?, ?) /* odq-ignore */",
    "pgsql": "INSERT INTO \"WebhookMessage\" (hook, key, kind, event, made_at, next_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
   },
   {

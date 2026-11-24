@@ -807,7 +807,8 @@ final class OdqSql
             if ($name !== 'INTEGER' || self::nextSig($t, $type + 1) !== $close) {
                 continue;
             }
-            $x = self::trimmed($t, $open + 1, $as - 1);
+            // The operand, its own casts rendered first (CAST(CAST(x AS INTEGER) AS INTEGER)).
+            $x = self::casts(self::trimmed($t, $open + 1, $as - 1), $dialect);
             if ($my) {
                 // The operand is written twice: a ? parameter would then take two values.
                 foreach ($x as $tok) {
@@ -952,9 +953,9 @@ final class OdqSql
 
     /*
      * INSERT OR IGNORE, INSERT OR REPLACE, REPLACE INTO and SQLite's upsert, as each dialect has them.
-     *   MySQL, MariaDB: insert-if-absent of one row is the plain INSERT marked /* odq:ignore *\/ (the layer takes a
+     *   MySQL, MariaDB: insert-if-absent of one row is the plain INSERT marked /* odq-ignore *\/ (the layer takes a
      *   duplicate key as the ignored row, 0 changed, as SQLite counts it: ON DUPLICATE KEY UPDATE k = k counts 1, and
-     *   INSERT IGNORE swallows other errors too); of several rows INSERT IGNORE marked /* odq:ignore-many *\/ (the layer
+     *   INSERT IGNORE swallows other errors too); of several rows INSERT IGNORE marked /* odq-ignore-many *\/ (the layer
      *   refuses it when a warning other than a duplicate came); OR REPLACE is REPLACE; DO UPDATE SET is ON DUPLICATE KEY
      *   UPDATE with the new row as odq_new (MySQL's row alias, one row of VALUES) or VALUES(c) (MariaDB, and a SELECT).
      *   PostgreSQL: OR IGNORE is ON CONFLICT DO NOTHING; OR REPLACE is ON CONFLICT on the table's key DO UPDATE SET every
@@ -1018,13 +1019,15 @@ final class OdqSql
                     $ignoreAt = self::nextSig($t, $shape['orAt'] + 1);
                     array_splice($t, $shape['verb'] + 1, $ignoreAt - $shape['verb']);
                 }
+                // The mark after the statement's last word (no colon in it: a parser that does not skip comments would
+                // take ":ignore" for a parameter).
                 if ($shape['one']) {
                     // One row: the plain INSERT, a duplicate key taken by the layer.
-                    $t[] = self::gen(' /* odq:ignore */');
+                    array_splice($t, self::statementEnd($t) + 1, 0, [self::gen(' /* odq-ignore */')]);
                 } else {
                     // Several rows: INSERT IGNORE, its warnings read by the layer.
                     array_splice($t, $shape['verb'] + 1, 0, [self::gen(' IGNORE')]);
-                    $t[] = self::gen(' /* odq:ignore-many */');
+                    array_splice($t, self::statementEnd($t) + 1, 0, [self::gen(' /* odq-ignore-many */')]);
                 }
             }
             return $t;

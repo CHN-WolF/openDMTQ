@@ -18,6 +18,7 @@
       "about": "One row per account and phone, as earlier DMTQ servers made it (the game's own column names and types). Its order by rowid is the code's: a transfer code can give two rows one guid, and the game reads the older one.",
       "backup": true,
       "stamp": true,
+      "sqlite_triggers": ["CREATE TRIGGER IF NOT EXISTS Member_stamp_insert AFTER INSERT ON Member BEGIN UPDATE BoardStamp SET n = n + 1; END", "CREATE TRIGGER IF NOT EXISTS Member_stamp_update AFTER UPDATE ON Member BEGIN UPDATE BoardStamp SET n = n + 1; END", "CREATE TRIGGER IF NOT EXISTS Member_stamp_delete AFTER DELETE ON Member BEGIN UPDATE BoardStamp SET n = n + 1; END"],
       "rowid": true,
       "columns": [
         {"name": "id", "type": "int", "sqlite": "INTEGER"},
@@ -45,6 +46,7 @@
       "about": "Each player's best on each chart (the game's own table), one row per chart and player, with the keyboard's mark of the play that set the score.",
       "backup": true,
       "stamp": true,
+      "sqlite_triggers": ["CREATE TRIGGER IF NOT EXISTS Play_stamp_insert AFTER INSERT ON Play BEGIN UPDATE BoardStamp SET n = n + 1; END", "CREATE TRIGGER IF NOT EXISTS Play_stamp_update AFTER UPDATE ON Play BEGIN UPDATE BoardStamp SET n = n + 1; END", "CREATE TRIGGER IF NOT EXISTS Play_stamp_delete AFTER DELETE ON Play BEGIN UPDATE BoardStamp SET n = n + 1; END"],
       "rowid": true,
       "columns": [
         {"name": "pattern_id", "type": "int", "sqlite": "INTEGER"},
@@ -71,6 +73,7 @@
       "about": "Every saved play, for the monthly rankings, the achievements' dates and the web pages; a year of it is kept.",
       "backup": true,
       "stamp": true,
+      "sqlite_triggers": ["CREATE TRIGGER IF NOT EXISTS PlayLog_stamp_insert AFTER INSERT ON PlayLog BEGIN UPDATE BoardStamp SET n = n + 1; END", "CREATE TRIGGER IF NOT EXISTS PlayLog_stamp_update AFTER UPDATE ON PlayLog BEGIN UPDATE BoardStamp SET n = n + 1; END", "CREATE TRIGGER IF NOT EXISTS PlayLog_stamp_delete AFTER DELETE ON PlayLog BEGIN UPDATE BoardStamp SET n = n + 1; END"],
       "columns": [
         {"name": "id", "type": "auto", "sqlite": "INTEGER PRIMARY KEY"},
         {"name": "user_id", "type": "int", "sqlite": "INTEGER"},
