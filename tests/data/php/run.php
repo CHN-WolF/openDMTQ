@@ -19,11 +19,23 @@ foreach ($all as $name) {
     if (!is_file($file)) {
         continue;
     }
-    // Its own process: a test's functions, statics and connections never meet another's.
-    passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($file), $code);
+    // Its own process: a test's functions, statics and connections never meet another's. Its lines pass through as they
+    // come, and whether one of them was a FAIL is noted.
+    $p = proc_open([PHP_BINARY, $file], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    $said = false;
+    while (($line = fgets($pipes[1])) !== false) {
+        echo $line;
+        $said = $said || str_starts_with($line, 'FAIL ');
+    }
+    // What it wrote to its errors (a fatal error's trace) after its lines.
+    echo stream_get_contents($pipes[2]);
+    $code = proc_close($p);
     if ($code !== 0) {
         $failed++;
-        echo "FAIL [" . (getenv('OPENDMTQ_TEST_DIALECT') ?: 'sqlite') . "] $name.php ended with $code\n";
+        // A file that ended badly without a FAIL of its own (it died before its checks): that is a failure too.
+        if (!$said) {
+            echo 'FAIL [' . (getenv('OPENDMTQ_TEST_DIALECT') ?: 'sqlite') . "] $name.php ended with $code before its checks\n";
+        }
     }
 }
 exit($failed > 0 ? 1 : 0);
