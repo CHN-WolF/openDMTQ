@@ -3,8 +3,8 @@
 # containers: the oldest version OpenDMTQ works with and the newest of each (MariaDB 10.11 and 12.3, MySQL 8.4 and 9.7,
 # PostgreSQL 14 and 19). Each server is started with an account that has only the rights an owner's database account
 # needs (SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, CREATE TEMPORARY TABLES on MySQL and MariaDB; the
-# database's owner, no superuser, on PostgreSQL), MariaDB 10.11 with its binary log on (as MySQL has it by default), so
-# that what the layer does without triggers is what runs. The tests run in a PHP container on the servers' network.
+# database's owner, no superuser, on PostgreSQL), MariaDB with its binary log on (as MySQL has it by default, and as a
+# MariaDB that replicates has it), so that what the layer does without triggers is what runs. The tests run in a PHP container on the servers' network.
 #
 # Usage: tests/data/run.sh [--backend NAME]... [--url URL --dialect NAME]... [--only NAME]... [--list]
 #   --backend NAME   sqlite, mariadb1011, mariadb123, mysql84, mysql97, pg14, pg19 (default: all of them)
@@ -108,10 +108,9 @@ start_server() {
   docker rm -f "$c" >/dev/null 2>&1 || true
   case "$b" in
     mariadb*)
-      # The binary log on MariaDB 10.11 as MySQL has it by default: an account without SUPER may then make no trigger.
+      # The binary log on, as MySQL has it by default: an account without SUPER may then make no trigger.
       docker run -d --name "$c" --network "$NET" -e MARIADB_ROOT_PASSWORD=$ROOT_PASSWORD -e MARIADB_DATABASE=opendmtq \
-        -e MARIADB_USER=opendmtq -e MARIADB_PASSWORD=$PASSWORD "${IMAGES[$b]}" \
-        $([ "$b" = mariadb1011 ] && echo --log-bin=odq-bin --server-id=1) >/dev/null ;;
+        -e MARIADB_USER=opendmtq -e MARIADB_PASSWORD=$PASSWORD "${IMAGES[$b]}" --log-bin=odq-bin --server-id=1 >/dev/null ;;
     mysql*)
       docker run -d --name "$c" --network "$NET" -e MYSQL_ROOT_PASSWORD=$ROOT_PASSWORD -e MYSQL_DATABASE=opendmtq \
         -e MYSQL_USER=opendmtq -e MYSQL_PASSWORD=$PASSWORD "${IMAGES[$b]}" >/dev/null ;;

@@ -409,7 +409,7 @@ if (odq_test_network()) {
     check_same('DB-033 tls=prefer a second time (remembered, no second try)', $offers ? 'encrypted' : 'plain', $tls('prefer'));
     check_same('DB-033 tls=off: plain', 'plain', $tls('off'));
     $on = $tls('on');
-    check('DB-033 tls=on: encrypted, or no connection', $offers ? $on === 'encrypted' : str_starts_with($on, 'refused:'), $on);
+    check_same('DB-033 tls=on: encrypted, or no connection because the server has no TLS', $offers ? 'encrypted' : 'refused:no_tls', $on);
     // The reasons a connection fails, in the Database card's words.
     $fail = function (callable $change) {
         $s = odq_test_settings();
@@ -430,5 +430,107 @@ if (odq_test_network()) {
     check_same('DB-033 no such name: name', 'name', $fail(fn($s) => $s->host = 'odq-no-such-host.invalid'));
     check_same('DB-033 nothing listening: refused', 'refused', $fail(fn($s) => $s->port = 1));
 }
+
+// ---------------------------------------------------------------------------------------------- DB-034 a request's
+
+// The request's handle on the server's own settings (the environment), as the game's code takes it.
+$url = getenv('OPENDMTQ_TEST_DATABASE_URL') ?: 'sqlite:' . $db->settings()->path;
+putenv("DATABASE_URL=$url");
+$main = OdqDb::main();
+check('DB-034 the request\'s handle is one per request', $main === OdqDb::main());
+check_same('DB-034 it opens no connection while no statement asks', 0, $main->connects);
+$main->value('SELECT 1');
+check_same('DB-034 its first statement opens one', 1, $main->connects);
+OdqDb::closeMain();
+check('DB-034 closed at the request\'s end, the next request has a handle of its own', $main !== OdqDb::main());
+OdqDb::closeMain();
+putenv('DATABASE_URL');
+
+// ---------------------------------------------------------------------------------------------- DB-035 persistent
+
+if (odq_test_network()) {
+    $p = odq_test_settings();
+    $p->persistent = true;
+    $idq = $dialect === 'pgsql' ? 'SELECT pg_backend_pid()' : 'SELECT CONNECTION_ID()';
+    $a = OdqDb::open($p, 'opendmtq-test');
+    $ida = $a->value($idq);
+    // A request that ends inside a transaction (its handle dropped with the transaction open).
+    $a->pdo()->beginTransaction();
+    $a->pdo()->exec($a->sql("INSERT INTO GameSetting (name, value) VALUES ('left-open', '1')"));
+    $a->close();
+    $b = OdqDb::open($p, 'opendmtq-test');
+    check('DB-035 DATABASE_PERSISTENT: the next request takes the same connection', $ida === $b->value($idq));
+    check('DB-035 and finds no transaction of the last one, nor its rows', !$b->pdo()->inTransaction()
+        && (int)$b->value("SELECT COUNT(*) FROM GameSetting WHERE name = 'left-open'") === 0);
+    $b->close();
+}
+
+// ---------------------------------------------------------------------------------------------- DB-036 the password
+
+if (odq_test_network()) {
+    $plain = odq_test_settings();
+    $bare = preg_replace('#//([^:@/]+):[^@]*@#', '//$1@', getenv('OPENDMTQ_TEST_DATABASE_URL'));
+    $file = odq_test_dir() . '/db-password';
+    file_put_contents($file, $plain->password . "\n");
+    foreach (['DATABASE_PASSWORD' => ['DATABASE_URL' => $bare, 'DATABASE_PASSWORD' => $plain->password],
+              'DATABASE_PASSWORD_FILE' => ['DATABASE_URL' => $bare, 'DATABASE_PASSWORD_FILE' => $file]] as $how => $env) {
+        $ok = '';
+        try {
+            $ok = (string)OdqDb::open(OdqDbSettings::parse($env), 'opendmtq-test')->value('SELECT 7');
+        } catch (OdqDbError $e) {
+            $ok = $e->reason;
+        }
+        check_same("DB-036 the password from $how signs in", '7', $ok);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- DB-037 verify
+
+if (odq_test_network()) {
+    // None of the test's servers has a certificate the system's authorities sign: verify refuses each.
+    $v = odq_test_settings();
+    $v->tls = 'verify';
+    $v->connectTimeout = 3;
+    $reason = 'connected';
+    try {
+        OdqDb::open($v, 'opendmtq-test')->value('SELECT 1');
+    } catch (OdqDbError $e) {
+        $reason = $e->reason;
+    }
+    check('DB-037 tls=verify refuses a server whose certificate no authority signed (or that has none)',
+        $reason !== 'connected', $reason);
+    // MySQL's and MariaDB 12.3's own certificates are made up at their start; the others have no TLS at all.
+    $offers = $dialect === 'mysql' || ($dialect === 'mariadb' && version_compare(explode('-', $db->serverVersion())[0], '11.4', '>='));
+    check_same('DB-037 and says why: the certificate, or no TLS there', $offers ? 'certificate' : 'no_tls', $reason);
+}
+
+// ---------------------------------------------------------------------------------------------- DB-038 the observer
+
+$seen = [];
+OdqDb::$observer = function (string $event, array $data) use (&$seen) {
+    $seen[] = $event . ':' . ($data['kind'] ?? $data['outcome'] ?? $data['why'] ?? '');
+};
+$o = OdqDb::open(odq_test_settings(), 'opendmtq-test');
+$o->value('SELECT 1');
+$o->write('player:9', fn(OdqDb $d) => $d->run("UPDATE GameSetting SET value = value WHERE name = 'a'"));
+try {
+    $o->run('SELECT no_such_column FROM GameSetting');
+} catch (OdqDbError $e) {
+}
+OdqDb::$observer = null;
+check_same('DB-038 the metrics hear of the connection, each statement, the transaction and an error',
+    ['connect:', 'query:read', 'query:write', 'transaction:committed', 'error:other'], $seen);
+
+// ---------------------------------------------------------------------------------------------- DB-039 parameters
+
+foreach ([$db, $lite] as $h) {
+    $h->run('DELETE FROM WebhookMessage');
+}
+same_write('DB-039 a named parameter used twice, a float, a bool and NULL',
+    "INSERT INTO WebhookMessage (hook, key, kind, event, made_at, next_at, tries, claim) VALUES (:h, :k, 'discord', :k, :t, :f, :b, :n)",
+    [':h' => 1, ':k' => 'event-1', ':t' => 100, ':f' => 1.5, ':b' => true, ':n' => null]);
+same_rows('DB-039 they come back as they went', 'SELECT hook, key, event, next_at, tries, claim FROM WebhookMessage');
+same_rows('DB-039 LIMIT and OFFSET bound as integers', 'SELECT name FROM SiteUser ORDER BY name LIMIT :n OFFSET :o', [':n' => 2, ':o' => 1]);
+same_rows('DB-039 a number given as text compares as text with a text column', "SELECT id FROM Member WHERE guid = :g ORDER BY id", [':g' => '2']);
 
 finish();

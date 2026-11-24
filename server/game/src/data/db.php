@@ -29,8 +29,9 @@ final class OdqDbError extends RuntimeException
     public int $driverCode;
     // busy, deadlock, lock_wait, serialization, connect, gone, timeout, constraint, read_only, refused, lost, other.
     public string $kind;
-    // For a connection that failed: refused, name, timeout, login, no_database, privileges, certificate, tls_needed,
-    // other (the Database card's words, DESIGN.md 10.2: db.why_*).
+    // For a connection that failed: refused, name, timeout, login, no_database, privileges, certificate, tls_needed (the
+    // server takes encrypted connections only), no_tls (TLS asked for, the server has none), other (the Database card's
+    // words, DESIGN.md 10.2: db.why_*).
     public string $reason = '';
     // True when the failure came before the busy timeout ran out (SQLite only: such a BUSY is worth another try).
     public bool $quick = false;
@@ -178,8 +179,9 @@ final class OdqResult implements IteratorAggregate
 
     /*
      * A row as SQLite would give it: MySQL's DECIMAL and PostgreSQL's numeric (SUM, AVG) as an int when they have no
-     * point (a sum of integers) and a float when they have one (an average, as SQLite's is a float), PostgreSQL's booleans
-     * (a comparison used as a value) as 0 or 1. SQLite's own rows are as they come.
+     * point (a sum of integers) and a float when they have one (an average, as SQLite's is a float), PostgreSQL's double
+     * precision (which PDO gives as text) as a float, its booleans (a comparison used as a value) as 0 or 1. SQLite's own
+     * rows are as they come.
      */
     private function typed(array $row): array
     {
@@ -197,7 +199,10 @@ final class OdqResult implements IteratorAggregate
         $i = 0;
         foreach ($row as $k => $v) {
             $type = $this->types[$i++] ?? '';
-            if (is_string($v) && in_array($type, ['newdecimal', 'decimal', 'numeric'], true)) {
+            if (is_string($v) && in_array($type, ['float4', 'float8'], true)) {
+                // PostgreSQL's double precision comes through PDO as text: a real, as SQLite's.
+                $row[$k] = (float)$v;
+            } elseif (is_string($v) && in_array($type, ['newdecimal', 'decimal', 'numeric'], true)) {
                 $row[$k] = str_contains($v, '.') || str_contains($v, 'e') || str_contains($v, 'E') ? (float)$v
                     : (PHP_INT_SIZE >= 8 && preg_match('/^-?[0-9]{1,18}$/', $v) ? (int)$v : (float)$v);
             } elseif (is_bool($v)) {
@@ -354,6 +359,16 @@ final class OdqDb
         } catch (PDOException $e) {
             $this->pdo = null;
             $err = OdqDbError::from($e, $s->driver, true);
+            // TLS asked for and not set up: mysqlnd says only that (a server without TLS ends the handshake, 2006; one
+            // whose certificate failed the check, 2002 "using SSL"), libpq that the server does not support it.
+            $m = $e->getMessage();
+            if ($s->tls !== 'off' && $err->reason === 'other') {
+                if (str_contains($m, '[2006]') || stripos($m, 'does not support SSL') !== false) {
+                    $err->reason = 'no_tls';
+                } elseif (stripos($m, 'using SSL') !== false) {
+                    $err->reason = 'certificate';
+                }
+            }
             self::observe('error', ['kind' => 'connect', 'reason' => $err->reason]);
             throw $err;
         }
