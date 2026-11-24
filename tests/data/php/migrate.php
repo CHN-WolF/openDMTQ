@@ -204,4 +204,23 @@ check_same('DB-056 a second database on the same server is migrated meanwhile', 
 check('DB-056 without waiting for the first one\'s lock', $report['waited'] < 1, sprintf('%.2f s', $report['waited']));
 odq_test_empty($second);
 
+// ---------------------------------------------------------------------------------------------- DB-057 a schema of its own
+
+if ($dialect === 'pgsql') {
+    // PostgreSQL's schema= option: the whole schema made in a schema of the database's own, its catalogue read there.
+    $db->native('DROP SCHEMA IF EXISTS odqtest CASCADE');
+    $db->native('CREATE SCHEMA odqtest');
+    $in = odq_test_settings()->forTool();
+    $in->schema = 'odqtest';
+    $other = OdqDb::open($in, 'opendmtq-test');
+    $report = OdqMigrate::run($other, ['step0' => false, 'state' => $none]);
+    check_same('DB-057 schema=: migrated in a schema of its own', 1, $report['to']);
+    check_same('DB-057 every table is made there', count($schema->tableNames('pgsql')),
+        (int)$db->value("SELECT COUNT(*) FROM pg_tables WHERE schemaname = 'odqtest'"));
+    $other->run("INSERT INTO GameSetting (name, value) VALUES ('where', 'odqtest')");
+    check_same('DB-057 and the statements run there', 'odqtest', $other->value("SELECT value FROM GameSetting WHERE name = 'where'"));
+    $other->close();
+    $db->native('DROP SCHEMA odqtest CASCADE');
+}
+
 finish();

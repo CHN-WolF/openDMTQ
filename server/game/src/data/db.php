@@ -436,11 +436,17 @@ final class OdqDb
         $this->pdo->exec('SET SESSION ' . implode(', ', $sets));
     }
 
+    /* The system's authorities' file, as OpenSSL knows it ('' where PHP has no openssl: verify then names no file). */
+    private static function systemAuthorities(): string
+    {
+        return function_exists('openssl_get_cert_locations') ? (string)(openssl_get_cert_locations()['default_cert_file'] ?? '') : '';
+    }
+
     /* The PDO options of MySQL's TLS: on and prefer encrypt without checking; verify checks against ca or the system's. */
     private static function mysqlTls(OdqDbSettings $s): array
     {
         if ($s->tls === 'verify') {
-            $ca = $s->ca !== '' ? $s->ca : (openssl_get_cert_locations()['default_cert_file'] ?? '');
+            $ca = $s->ca !== '' ? $s->ca : self::systemAuthorities();
             return [PDO::MYSQL_ATTR_SSL_CA => $ca, PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT => true];
         }
         // An empty authority turns TLS on in mysqlnd (the check is off): what "encrypted, not checked" needs.
@@ -483,7 +489,7 @@ final class OdqDb
             . ";application_name={$this->role};sslmode=$mode";
         if ($s->tls === 'verify') {
             // The owner's authority, else the system's (libpq's own default is a file in the account's home).
-            $ca = $s->ca !== '' ? $s->ca : (openssl_get_cert_locations()['default_cert_file'] ?? '');
+            $ca = $s->ca !== '' ? $s->ca : self::systemAuthorities();
             $dsn .= ";sslrootcert=$ca";
         }
         $this->pdo = new PDO($dsn, $s->user, $s->password, $common + [PDO::ATTR_PERSISTENT => $s->persistent]);
@@ -497,7 +503,9 @@ final class OdqDb
             "SET client_encoding = 'UTF8'",
         ];
         if ($s->schema !== '') {
-            $sets[] = 'SET search_path TO ' . OdqSchema::q('pgsql', $s->schema);
+            // The schema first, then public, where an extension made before (citext of another schema's server in the same
+            // database) stays: CREATE EXTENSION makes one per database, in the first schema of the path then.
+            $sets[] = 'SET search_path TO ' . OdqSchema::q('pgsql', $s->schema) . ($s->schema !== 'public' ? ', public' : '');
         }
         // One round trip: PostgreSQL takes several statements in one simple query.
         $this->pdo->exec(implode('; ', $sets));
@@ -799,6 +807,8 @@ final class OdqDb
             $committing = false;
             $t0 = microtime(true);
             try {
+                // A connection a lost one left closed (below) is opened again here.
+                $this->connect();
                 $this->begin($guard);
                 $out = $work($this);
                 if ($this->stampDue) {
@@ -819,7 +829,13 @@ final class OdqDb
                 if ($err instanceof OdqDbError && $err->kind === 'busy') {
                     $err->quick = microtime(true) - $t0 < max(1, $this->settings->lockTimeout) - 0.5;
                 }
-                $again = $err instanceof OdqDbError && $err->retryable() && !$committing && $attempt < $tries;
+                // A connection lost before COMMIT was sent lost the transaction with it (the server rolls back what it
+                // had): a new connection runs the work again. Lost at the COMMIT, the outcome is unknown: no second run.
+                $gone = $err instanceof OdqDbError && $err->kind === 'gone' && !$committing;
+                if ($gone) {
+                    $this->close();
+                }
+                $again = $err instanceof OdqDbError && ($err->retryable() || $gone) && !$committing && $attempt < $tries;
                 self::observe('transaction', ['guard' => self::guardKind($guard), 'outcome' => $again ? 'retried' : 'rolled_back']);
                 if (!$again) {
                     throw $err;
@@ -1022,7 +1038,8 @@ final class OdqDb
             return (bool)$this->native("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = :t", [':t' => $table])->fetch();
         }
         if ($this->dialect === 'pgsql') {
-            return $this->native('SELECT to_regclass(:t) IS NOT NULL AS there', [':t' => OdqSchema::q('pgsql', $table)])->fetch()['there'] === 1;
+            // In this server's own schema only (the path also holds public, for an extension made there).
+            return (bool)$this->native('SELECT 1 FROM pg_tables WHERE schemaname = current_schema() AND tablename = :t', [':t' => $table])->fetch();
         }
         return (bool)$this->native('SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = :t',
             [':t' => $table])->fetch();

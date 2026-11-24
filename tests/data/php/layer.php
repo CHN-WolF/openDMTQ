@@ -391,6 +391,21 @@ if (odq_test_network()) {
     }
     check_same('DB-032 a connection the server closed is opened again for the next statement', '42', $ok);
     check_same('DB-032 once', 2, $victim->connects);
+    // The same before a write of its own and before a write transaction: the work runs on a new connection.
+    foreach (['a lone write' => fn(OdqDb $v) => $v->run("UPDATE GameSetting SET value = value WHERE name = 'a'"),
+              'a write transaction' => fn(OdqDb $v) => $v->write('player:1', fn(OdqDb $d) => $d->run("UPDATE GameSetting SET value = value WHERE name = 'a'"))]
+             as $what => $write) {
+        $id = (int)$victim->value($dialect === 'pgsql' ? 'SELECT pg_backend_pid()' : 'SELECT CONNECTION_ID()');
+        $killer->native($dialect === 'pgsql' ? 'SELECT pg_terminate_backend(:p)' : "KILL $id", $dialect === 'pgsql' ? [':p' => $id] : []);
+        usleep(200000);
+        $done = 'done';
+        try {
+            $write($victim);
+        } catch (OdqDbError $e) {
+            $done = $e->kind . ': ' . $e->getMessage();
+        }
+        check_same("DB-032 $what on a connection the server closed is done on a new one", 'done', $done);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------- DB-033 TLS and failures
