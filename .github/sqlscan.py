@@ -93,6 +93,9 @@ RULES = {
     "DIVISION": ("/ in SQL", "averages, shares",
                  "/ is decimal division: CAST or the program for SQLite's integer division of integers",
                  "integer / integer truncates as SQLite; numeric otherwise"),
+    "BOOL_IN_AGGREGATE": ("an aggregate of a comparison (SUM(off = 0))", "counts by a condition",
+                          "works (a comparison is 0 or 1)", "refused: there is no sum(boolean); SUM(CASE WHEN x THEN 1 ELSE 0 END) "
+                          "is the same everywhere"),
     "AGGREGATE_TYPE": ("SUM / AVG / TOTAL", "totals, averages",
                        "DECIMAL (a PHP string through PDO): the layer gives an int without a point, a float with one",
                        "numeric: the same"),
@@ -196,6 +199,7 @@ HAND = {
     "LOWER_KEYWORD": "keywords in capitals",
     "MIXED_NOT_SCHEMA": "keywords and functions in capitals, aliases in small letters",
     "PARAM_PAIR": "compute it in the program, or cast one side",
+    "BOOL_IN_AGGREGATE": "SUM(CASE WHEN x THEN 1 ELSE 0 END)",
 }
 
 
@@ -484,6 +488,18 @@ def detect(st, source_lines, text_cols, schema_names):
     for fn in ("SUM", "AVG", "TOTAL"):
         if re.search(r"\b" + fn + r"\s*\(", up):
             add("AGGREGATE_TYPE", fn)
+    # An aggregate of one argument that is a comparison at its own depth (PostgreSQL has no sum of booleans).
+    for m in re.finditer(r"\b(SUM|AVG|TOTAL|MAX|MIN)\s*\(", up):
+        close = balanced(up, m.end() - 1)
+        arg = up[m.end():close]
+        top, depth = [], 0
+        for ch in arg:
+            depth += ch == "("
+            depth -= ch == ")"
+            top.append(ch if depth == 0 else " ")
+        top = "".join(top)
+        if "," not in top and re.search(r"<>|!=|<=|>=|=|<|>|\b(AND|OR|NOT|IS|IN|LIKE|BETWEEN)\b", top):
+            add("BOOL_IN_AGGREGATE", m.group(1).lower())
     if re.search(r"\b(strftime|datetime|julianday|unixepoch)\s*\(|\bdate\s*\(", sql, re.I) or "'now'" in raw.lower():
         add("DATE_FUNCTION")
     if re.search(r"\bLIKE\b", up):
@@ -774,9 +790,21 @@ def product_statements(statements):
     for s in statements:
         if s["area"] == "tests":
             continue
-        entry = by_text.setdefault(s["text"], {"sqlite": s["text"], "where": []})
+        entry = by_text.setdefault(s["text"], {"sqlite": s["text"], "where": [], "port": set(), "sqlite_only": True})
         entry["where"].append(f"{s['file']}:{s['line']}")
-    return list(by_text.values())
+        # The rules the port still answers by hand, and whether every place it is at runs on SQLite alone.
+        entry["port"] |= {r for r, _ in s["rules"] if r in HAND}
+        entry["sqlite_only"] = entry["sqlite_only"] and s["sqlite_only"]
+    out = []
+    for e in by_text.values():
+        e["port"] = sorted(e["port"])
+        # Written only where they say something, so that most entries stay as short as before.
+        if not e["port"]:
+            del e["port"]
+        if not e["sqlite_only"]:
+            del e["sqlite_only"]
+        out.append(e)
+    return out
 
 
 def rendered(root, texts):
@@ -790,7 +818,10 @@ def make_corpus(root, statements, old):
     cases = old.get("cases", [])
     renders = rendered(root, [e["sqlite"] for e in entries] + [c["sqlite"] for c in cases])
     for e, r in zip(entries, renders):
+        # The renderings right after the text, the scanner's notes after them (a diff then reads in that order).
+        notes = {k: e.pop(k) for k in ("where", "port", "sqlite_only") if k in e}
         e.update(r)
+        e.update(notes)
     for c, r in zip(cases, renders[len(entries):]):
         c.update(r)
     # The commit it was made from changes only with what it holds (no churn when nothing in it changed).
