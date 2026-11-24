@@ -555,4 +555,20 @@ same_rows('DB-039 they come back as they went', 'SELECT hook, key, event, next_a
 same_rows('DB-039 LIMIT and OFFSET bound as integers', 'SELECT name FROM SiteUser ORDER BY name LIMIT :n OFFSET :o', [':n' => 2, ':o' => 1]);
 same_rows('DB-039 a number given as text compares as text with a text column', "SELECT id FROM Member WHERE guid = :g ORDER BY id", [':g' => '2']);
 
+// ---------------------------------------------------------------------------------------------- DB-058 read-only, size
+
+check_same('DB-058 a database that takes writes is not read-only', false, $db->readOnly());
+if (odq_test_network()) {
+    // A session made read-only, as a replica's is: readiness must see it.
+    $ro = OdqDb::open(odq_test_settings(), 'opendmtq-test');
+    $ro->native($dialect === 'pgsql' ? 'SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY' : 'SET SESSION TRANSACTION READ ONLY');
+    check_same('DB-058 a session that takes no writes is read-only', true, $ro->readOnly());
+    $ro->close();
+}
+$size = $db->size();
+check('DB-059 the database says its size', $size > 0, (string)$size);
+if ($dialect === 'sqlite') {
+    check_same("DB-059 SQLite's size is its file's (and its log's)", (int)filesize($db->settings()->path) + (int)@filesize($db->settings()->path . '-wal'), $size);
+}
+
 finish();

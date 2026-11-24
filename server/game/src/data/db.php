@@ -1055,6 +1055,45 @@ final class OdqDb
         return $v === null ? null : (int)$v;
     }
 
+    /*
+     * True when the database takes no writes (readiness says read_only then, DESIGN.md 6.3: a replica would take every read
+     * and lose every save): MySQL's and MariaDB's read_only (super_read_only with it) or a read-only session, PostgreSQL in
+     * recovery (a standby) or a read-only session, a SQLite file the process may not write (or its folder, for its
+     * journal).
+     */
+    public function readOnly(): bool
+    {
+        $this->connect();
+        if ($this->dialect === 'sqlite') {
+            $path = $this->settings->path;
+            return !is_writable($path) || !is_writable(dirname($path));
+        }
+        if ($this->dialect === 'pgsql') {
+            return $this->native("SELECT (pg_is_in_recovery() OR current_setting('transaction_read_only') = 'on') AS ro")->fetch()['ro'] === 1;
+        }
+        // MySQL's transaction_read_only, MariaDB's tx_read_only: the session's own.
+        $session = $this->dialect === 'mariadb' ? '@@session.tx_read_only' : '@@session.transaction_read_only';
+        return (int)$this->native("SELECT (@@global.read_only OR $session) AS ro")->fetch()['ro'] === 1;
+    }
+
+    /*
+     * The database's size in bytes, for the Database card and the metrics: the SQLite file (with its write-ahead log), the
+     * data and indexes of this database's tables on MySQL and MariaDB, pg_database_size on PostgreSQL.
+     */
+    public function size(): int
+    {
+        $this->connect();
+        if ($this->dialect === 'sqlite') {
+            $path = $this->settings->path;
+            return (int)@filesize($path) + (int)@filesize("$path-wal");
+        }
+        if ($this->dialect === 'pgsql') {
+            return (int)$this->native('SELECT pg_database_size(current_database()) AS n')->fetch()['n'];
+        }
+        return (int)$this->native('SELECT COALESCE(SUM(data_length + index_length), 0) AS n FROM information_schema.tables
+            WHERE table_schema = DATABASE()')->fetch()['n'];
+    }
+
     // ---------------------------------------------------------------------------------------------- local dates
 
     /* A Unix time column's day in the server's zone, as SQLite's date(col, 'unixepoch', 'localtime') gives it. */
