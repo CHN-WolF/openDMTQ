@@ -60,6 +60,18 @@ check_same('DB-040 two transactions in a deadlock both end committed (each row r
 check('DB-040 the one that lost ran its work again', $dialect === 'sqlite' || ($ra['retries'] ?? 0) + ($rb['retries'] ?? 0) >= 1,
     json_encode([$ra, $rb]));
 
+// A deadlock the work lets go (it catches the error and writes on): the layer must not keep half of the work (MySQL rolled
+// all of it back, and the rest would run outside any transaction): the work runs again, whole.
+$db->run('UPDATE PlayerState SET mpoint = 0');
+$db->run("DELETE FROM GameSetting WHERE name = 'swallow-mark'");
+$a = odq_test_spawn($process, ['deadlock-a']);
+usleep(100000);
+$b = odq_test_spawn($process, ['deadlock-swallow']);
+[$ra, $rb] = [result($a), result($b)];
+check_same('DB-040 a deadlock the work let go: both rows raised twice, no half work kept', [['guid' => 1, 'mpoint' => 2], ['guid' => 2, 'mpoint' => 2]],
+    $db->rows('SELECT guid, mpoint FROM PlayerState ORDER BY guid'));
+check_same('DB-040 and its own row written once', '1', $db->value("SELECT value FROM GameSetting WHERE name = 'swallow-mark'"));
+
 // ---------------------------------------------------------------------------------------------- DB-041 a lone statement
 
 $db->run('UPDATE PlayerState SET mpoint = 0');
@@ -109,6 +121,24 @@ if ($dialect !== 'sqlite') {
     result($p1);
     check("DB-043 one player's guard does not wait for another's", $waited < 0.8, sprintf('%.2f s', $waited));
 }
+
+// Guards by name whatever the case of its letters (an account's name is case-free), and a name of any length.
+if ($dialect !== 'sqlite') {
+    $holder = odq_test_spawn($process, ['hold-guard', 'site-user:Ann', '1.5']);
+    check('DB-043 an account\'s guard is held', wait_for($holder, 'held'));
+    $t0 = microtime(true);
+    $db->write('site-user:ann', fn(OdqDb $d) => $d->value('SELECT 1'));
+    $waited = microtime(true) - $t0;
+    result($holder);
+    check("DB-043 the same account's guard in other letters waits for it", $waited > 0.8, sprintf('%.2f s', $waited));
+}
+$long = '';
+try {
+    $db->write('site-user:' . str_repeat('x', 300), fn(OdqDb $d) => $d->value('SELECT 1'));
+} catch (OdqDbError $e) {
+    $long = $e->getMessage();
+}
+check_same('DB-043 a guard of a long name is taken', '', $long);
 
 // ---------------------------------------------------------------------------------------------- DB-044 a restore
 

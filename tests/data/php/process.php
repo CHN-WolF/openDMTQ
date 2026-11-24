@@ -13,6 +13,12 @@
  *   migrate-hold SECONDS            the migration lock taken, the migration run, the lock held that long more
  *   migrate                         the migration, as a start runs it: what it found and how long it waited
  *   lock-forever                    the migration lock taken and held until the process is killed
+ *   deadlock-swallow                deadlock-b, but its work catches the error of its second UPDATE and goes on to write
+ *                                   a row of its own (code that lets a statement fail inside a transaction)
+ *   hold-guard NAME SECONDS         the guard NAME held that long
+ *   silent PORT SECONDS             a listener on 127.0.0.1:PORT that takes connections and says nothing
+ *   local-hours ZONE                in the zone ZONE from the start: local hours of a summer and a winter time, by the
+ *                                   layer on the backend and by SQLite's own 'localtime'
  *
  * Usage: php tests/data/php/process.php MODE [ARGS]
  */
@@ -137,6 +143,56 @@ switch ($mode) {
         $release = OdqMigrate::lock($db, 30);
         echo "locked\n";
         sleep(60);
+        break;
+    case 'deadlock-swallow':
+        // As deadlock-b; the work lets its second statement fail and writes on: the layer must run it again whole.
+        $runs = 0;
+        $db->write('dead-swallow', function (OdqDb $d) use (&$runs) {
+            $runs++;
+            $d->run('UPDATE PlayerState SET mpoint = mpoint + 1 WHERE guid = 2');
+            usleep(400000);
+            try {
+                $d->run('UPDATE PlayerState SET mpoint = mpoint + 1 WHERE guid = 1');
+            } catch (OdqDbError $e) {
+                // Let go, as code that thinks a failed statement leaves the rest of its transaction as it was.
+            }
+            $d->run("INSERT INTO GameSetting (name, value) VALUES (:n, '1') ON CONFLICT (name) DO UPDATE SET value = value || '1'", [':n' => 'swallow-mark']);
+        });
+        $out += ['runs' => $runs, 'retries' => $db->retries];
+        break;
+    case 'hold-guard':
+        $db->write($argv[2], function (OdqDb $d) use ($argv) {
+            echo "held\n";
+            usleep((int)((float)$argv[3] * 1e6));
+        });
+        break;
+    case 'silent':
+        // Takes every connection and answers nothing, for a connect's time limit.
+        $server = stream_socket_server('tcp://127.0.0.1:' . (int)$argv[2]);
+        echo "listening\n";
+        $held = [];
+        $until = microtime(true) + (float)$argv[3];
+        while (microtime(true) < $until) {
+            $c = @stream_socket_accept($server, 0.2);
+            if ($c) {
+                $held[] = $c;
+            }
+        }
+        break;
+    case 'local-hours':
+        // The zone before anything reads the clock (SQLite's localtime reads TZ once, the layer at its connect).
+        date_default_timezone_set($argv[2]);
+        putenv('TZ=' . $argv[2]);
+        $lite = OdqDb::open(OdqDbSettings::parse(['DATABASE_URL' => 'sqlite:' . sys_get_temp_dir() . '/odq-zone-' . getmypid() . '.db3'])->forTool());
+        $lite->native('CREATE TABLE IF NOT EXISTS PlayLog (user_id INTEGER, played_at INTEGER)');
+        $out['layer'] = [];
+        $out['sqlite'] = [];
+        // 2026-07-01 12:30 UTC (summer) and 2026-11-24 12:30 UTC (winter), and just before a summer midnight there.
+        foreach ([1782909000, 1795437000, 1782858600] as $t) {
+            $out['layer'][] = $db->value('SELECT ' . $db->localDay(':t') . ' || \' \' || ' . $db->localHour(':t') . ' AS v', [':t' => $t]);
+            $out['sqlite'][] = $lite->value('SELECT ' . $lite->localDay(':t') . " || ' ' || " . $lite->localHour(':t') . ' AS v', [':t' => $t]);
+        }
+        @unlink(sys_get_temp_dir() . '/odq-zone-' . getmypid() . '.db3');
         break;
     default:
         fwrite(STDERR, "process.php: no mode $mode\n");

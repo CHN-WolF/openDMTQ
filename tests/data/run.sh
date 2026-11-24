@@ -175,6 +175,17 @@ url_of() {
   esac
 }
 
+# The server's administrator, for the few checks that change the server itself (made read-only, then back): the root of
+# the run's own MySQL and MariaDB containers; none for SQLite, PostgreSQL or a server of your own (--url).
+root_url_of() {
+  local b=$1 c=$NAME_PREFIX-data-$1
+  case "$b" in
+    mariadb*) echo "mariadb://root:$ROOT_PASSWORD@$c:3306/opendmtq" ;;
+    mysql*) echo "mysql://root:$ROOT_PASSWORD@$c:3306/opendmtq" ;;
+    *) echo "" ;;
+  esac
+}
+
 # The servers start together (each takes 10 to 60 s), then each is made ready.
 for b in "${backends[@]}"; do
   [ "$b" = sqlite ] || start_server "$b"
@@ -193,13 +204,15 @@ fi
 LOGS=$(mktemp -d)
 run_one() {
   local name=$1 url=$2 dialect=$3 log=$LOGS/$1.log
+  local root
+  root=$(root_url_of "$name")
   local php=(docker run --rm --network "${DATA_NETWORK:-$NET}" -v "$ROOT:/repo:ro" -w /repo -e "OPENDMTQ_TEST_DATABASE_URL=$url"
              -e "OPENDMTQ_TEST_DATABASE_PASSWORD=${OPENDMTQ_TEST_DATABASE_PASSWORD:-}" -e "OPENDMTQ_TEST_DIALECT=$dialect"
-             -e "OPENDMTQ_TEST_ONLY=${only[*]:-}" "$IMAGE")
+             -e "OPENDMTQ_TEST_ROOT_URL=$root" -e "OPENDMTQ_TEST_ONLY=${only[*]:-}" "$IMAGE")
   # The PATH's php: the same variables in its environment, the repository as the working folder.
   if [ "${PHP:-}" = local ]; then
     php=(env "OPENDMTQ_TEST_DATABASE_URL=$url" "OPENDMTQ_TEST_DATABASE_PASSWORD=${OPENDMTQ_TEST_DATABASE_PASSWORD:-}"
-         "OPENDMTQ_TEST_DIALECT=$dialect" "OPENDMTQ_TEST_ONLY=${only[*]:-}")
+         "OPENDMTQ_TEST_DIALECT=$dialect" "OPENDMTQ_TEST_ROOT_URL=$root" "OPENDMTQ_TEST_ONLY=${only[*]:-}")
   fi
   {
     echo "== $name ($dialect)"

@@ -78,9 +78,13 @@ final class OdqDbError extends RuntimeException
             return 'connect';
         }
         if ($dialect === 'sqlite') {
-            // SQLITE_BUSY and SQLITE_LOCKED (another writer), else a constraint, else anything.
+            // SQLITE_BUSY and SQLITE_LOCKED (another writer), SQLITE_READONLY (a file or a connection that takes no
+            // writes: as the other databases' read-only server), else a constraint, else anything.
             if ($code === 5 || $code === 6) {
                 return 'busy';
+            }
+            if ($code === 8) {
+                return 'read_only';
             }
             return str_starts_with($state, '23') ? 'constraint' : 'other';
         }
@@ -152,10 +156,20 @@ final class OdqResult implements IteratorAggregate
         $this->db = $db;
     }
 
+    // The columns' names by position (the network databases' rows are read by position, then named).
+    private ?array $names = null;
+
     /* The next row (column name => value), or null after the last. */
     public function fetch(): ?array
     {
-        $row = $this->st->fetch(PDO::FETCH_ASSOC);
+        // SQLite's rows as PDO names them, as today's code reads them.
+        if ($this->db->dialect() === 'sqlite') {
+            $row = $this->st->fetch(PDO::FETCH_ASSOC);
+            return $row === false ? null : $row;
+        }
+        // Elsewhere by position, so that each value gets its own column's type even where two columns share a name (the
+        // later one then names the value, as PDO's own named rows have it).
+        $row = $this->st->fetch(PDO::FETCH_NUM);
         return $row === false ? null : $this->typed($row);
     }
 
@@ -185,31 +199,32 @@ final class OdqResult implements IteratorAggregate
      */
     private function typed(array $row): array
     {
-        if ($this->db->dialect() === 'sqlite') {
-            return $row;
-        }
         if ($this->types === null) {
-            // The columns' native types, once per statement (by position: a row's keys may repeat a name).
+            // The columns' native types and names, once per statement, by position.
             $this->types = [];
+            $this->names = [];
             for ($i = 0; $i < $this->st->columnCount(); $i++) {
                 $meta = $this->st->getColumnMeta($i) ?: [];
                 $this->types[] = strtolower((string)($meta['native_type'] ?? ''));
+                $this->names[] = (string)($meta['name'] ?? $i);
             }
         }
-        $i = 0;
-        foreach ($row as $k => $v) {
-            $type = $this->types[$i++] ?? '';
+        $out = [];
+        foreach ($row as $i => $v) {
+            $type = $this->types[$i] ?? '';
             if (is_string($v) && in_array($type, ['float4', 'float8'], true)) {
                 // PostgreSQL's double precision comes through PDO as text: a real, as SQLite's.
-                $row[$k] = (float)$v;
+                $v = (float)$v;
             } elseif (is_string($v) && in_array($type, ['newdecimal', 'decimal', 'numeric'], true)) {
-                $row[$k] = str_contains($v, '.') || str_contains($v, 'e') || str_contains($v, 'E') ? (float)$v
+                $v = str_contains($v, '.') || str_contains($v, 'e') || str_contains($v, 'E') ? (float)$v
                     : (PHP_INT_SIZE >= 8 && preg_match('/^-?[0-9]{1,18}$/', $v) ? (int)$v : (float)$v);
             } elseif (is_bool($v)) {
-                $row[$k] = $v ? 1 : 0;
+                $v = $v ? 1 : 0;
             }
+            // Named by its column (a later column of the same name takes the key, as PDO's own named rows do).
+            $out[$this->names[$i] ?? $i] = $v;
         }
-        return $row;
+        return $out;
     }
 }
 
@@ -225,12 +240,17 @@ final class OdqDb
     // Rows the last INSERT, UPDATE or DELETE changed, as SQLite counts them; the id the last INSERT made.
     private int $changes = 0;
     private int $lastId = 0;
+    // MySQL's step between the ids it hands out (auto_increment_increment), read at the first INSERT of several rows.
+    private ?int $idStep = null;
     // The open write transaction's depth (0: none), its guards, whether it changed a table the boards are made of, and
-    // whether a statement in it failed (PostgreSQL then commits nothing: COMMIT is refused instead of losing it quietly).
+    // the error that broke it, if one did: on PostgreSQL any failed statement (it then commits nothing), on MySQL and
+    // MariaDB a deadlock (InnoDB rolls the whole transaction back and frees its locks, and what came after would run in
+    // autocommit). No statement runs on a broken transaction: the next one, and its COMMIT, throw brokenError() (a
+    // deadlock's own error, which write() answers by running the work again), however the work caught the first.
     private int $depth = 0;
     private array $guards = [];
     private bool $stampDue = false;
-    private bool $failedInside = false;
+    private ?OdqDbError $broken = null;
     // Savepoints made by soft(), numbered within the handle.
     private int $savepoints = 0;
     // True while plain() runs the migrations' work on MySQL or MariaDB: their writes take no guard (the migration's own
@@ -334,6 +354,8 @@ final class OdqDb
         $this->pdo = null;
         $this->depth = 0;
         $this->guards = [];
+        // The next connection may be another server's.
+        $this->idStep = null;
     }
 
     // ---------------------------------------------------------------------------------------------- the connection
@@ -403,20 +425,37 @@ final class OdqDb
                            PDO::MYSQL_ATTR_MULTI_STATEMENTS => false, PDO::ATTR_TIMEOUT => max(1, $s->connectTimeout),
                            PDO::ATTR_PERSISTENT => $s->persistent];
         $plain = $s->tls === 'off' || ($s->tls === 'prefer' && self::knownPlain($s));
-        if ($plain) {
-            $this->pdo = new PDO($dsn, $s->user, $s->password, $opts);
-        } else {
-            try {
-                $this->pdo = new PDO($dsn, $s->user, $s->password, $opts + self::mysqlTls($s));
-            } catch (PDOException $e) {
-                // prefer: a server without TLS ends the encrypted handshake (2006, or SSL in the words): plain then.
-                $noTls = (int)($e->errorInfo[1] ?? 0) === 2006 || str_contains($e->getMessage(), '[2006]')
-                    || stripos($e->getMessage(), 'ssl') !== false;
-                if ($s->tls !== 'prefer' || !$noTls) {
-                    throw $e;
-                }
+        // A server that takes the connection and then says nothing (a hung one, another service on that port): mysqlnd's
+        // connect timeout covers the TCP connect alone, and its read timeout (a day) every answer after it, the greeting
+        // too. A request's connection waits for an answer at most as long as its longest statement may rightly take (its
+        // connect, statement and lock times); a tool's (no statement time) keeps mysqlnd's own. mysqlnd reads the
+        // setting when it opens the connection, which keeps it.
+        $readTimeout = $s->statementTimeout > 0 ? max(1, $s->connectTimeout) + $s->statementTimeout + max(1, $s->lockTimeout) : 0;
+        $before = $readTimeout > 0 ? ini_get('mysqlnd.net_read_timeout') : false;
+        if ($before !== false) {
+            ini_set('mysqlnd.net_read_timeout', (string)$readTimeout);
+        }
+        try {
+            if ($plain) {
                 $this->pdo = new PDO($dsn, $s->user, $s->password, $opts);
-                self::knownPlain($s, true);
+            } else {
+                try {
+                    $this->pdo = new PDO($dsn, $s->user, $s->password, $opts + self::mysqlTls($s));
+                } catch (PDOException $e) {
+                    // prefer: a server without TLS ends the encrypted handshake (2006, or SSL in the words): plain then.
+                    $noTls = (int)($e->errorInfo[1] ?? 0) === 2006 || str_contains($e->getMessage(), '[2006]')
+                        || stripos($e->getMessage(), 'ssl') !== false;
+                    if ($s->tls !== 'prefer' || !$noTls) {
+                        throw $e;
+                    }
+                    $this->pdo = new PDO($dsn, $s->user, $s->password, $opts);
+                    self::knownPlain($s, true);
+                }
+            }
+        } finally {
+            // The process's own setting again, for whatever else it connects to.
+            if ($before !== false) {
+                ini_set('mysqlnd.net_read_timeout', $before);
             }
         }
         $this->version = (string)$this->pdo->getAttribute(PDO::ATTR_SERVER_VERSION);
@@ -429,11 +468,35 @@ final class OdqDb
             "sql_mode = '" . self::MYSQL_MODE . "'",
             'innodb_lock_wait_timeout = ' . max(1, $s->lockTimeout),
             'lock_wait_timeout = ' . max(1, $s->lockTimeout),
-            "time_zone = '" . (new DateTime())->format('P') . "'",
             $maria ? 'max_statement_time = ' . $s->statementTimeout : 'max_execution_time = ' . ($s->statementTimeout * 1000),
             "collation_connection = '" . OdqSchema::BINARY[$this->dialect] . "'",
         ];
-        $this->pdo->exec('SET SESSION ' . implode(', ', $sets));
+        // The process's zone by its name, so that a time in summer and one in winter both read as SQLite's 'localtime'
+        // reads them (the official images load the zones' tables); a server without them takes the offset of now.
+        $zone = date_default_timezone_get();
+        $offset = (new DateTime())->format('P');
+        $byName = $zone !== 'UTC' && !self::knownNoZones($s);
+        try {
+            $this->pdo->exec('SET SESSION ' . implode(', ', array_merge($sets, ["time_zone = " . $this->pdo->quote($byName ? $zone : $offset)])));
+        } catch (PDOException $e) {
+            // 1298: no such zone there; the offset then, and no second try for a while.
+            if (!$byName || (int)($e->errorInfo[1] ?? 0) !== 1298) {
+                throw $e;
+            }
+            self::knownNoZones($s, true);
+            $this->pdo->exec('SET SESSION ' . implode(', ', array_merge($sets, ["time_zone = '$offset'"])));
+        }
+    }
+
+    /* Whether a MySQL server is known to have no zones' tables ($mark: note it), for ten minutes, in this process. */
+    private static function knownNoZones(OdqDbSettings $s, bool $mark = false): bool
+    {
+        static $known = [];
+        $key = "{$s->host}:{$s->port}";
+        if ($mark) {
+            $known[$key] = time();
+        }
+        return isset($known[$key]) && $known[$key] > time() - 600;
     }
 
     /* The system's authorities' file, as OpenSSL knows it ('' where PHP has no openssl: verify then names no file). */
@@ -485,14 +548,18 @@ final class OdqDb
     private function connectPgsql(OdqDbSettings $s, array $common): void
     {
         $mode = ['prefer' => 'prefer', 'off' => 'disable', 'on' => 'require', 'verify' => 'verify-full'][$s->tls];
-        $dsn = "pgsql:host={$s->host};port={$s->port};dbname={$s->name};connect_timeout=" . max(1, $s->connectTimeout)
-            . ";application_name={$this->role};sslmode=$mode";
+        // libpq's values in quotes, a backslash and a quote escaped (a Windows path, a name with a space).
+        $v = fn(string $x) => "'" . str_replace(['\\', "'"], ['\\\\', "\\'"], $x) . "'";
+        $dsn = 'pgsql:host=' . $v($s->host) . ";port={$s->port};dbname=" . $v($s->name) . ';application_name=' . $v($this->role)
+            . ";sslmode=$mode";
         if ($s->tls === 'verify') {
             // The owner's authority, else the system's (libpq's own default is a file in the account's home).
             $ca = $s->ca !== '' ? $s->ca : self::systemAuthorities();
-            $dsn .= ";sslrootcert=$ca";
+            $dsn .= ';sslrootcert=' . $v($ca);
         }
-        $this->pdo = new PDO($dsn, $s->user, $s->password, $common + [PDO::ATTR_PERSISTENT => $s->persistent]);
+        // The connect timeout as PDO's own: pdo_pgsql adds its own connect_timeout (30) after the DSN's otherwise.
+        $this->pdo = new PDO($dsn, $s->user, $s->password, $common + [PDO::ATTR_PERSISTENT => $s->persistent,
+            PDO::ATTR_TIMEOUT => max(1, $s->connectTimeout)]);
         $this->dialect = 'pgsql';
         $this->version = (string)$this->pdo->getAttribute(PDO::ATTR_SERVER_VERSION);
         $sets = [
@@ -509,6 +576,13 @@ final class OdqDb
         }
         // One round trip: PostgreSQL takes several statements in one simple query.
         $this->pdo->exec(implode('; ', $sets));
+        // A schema the path skipped (not there, or not the account's to use): PostgreSQL would quietly use public.
+        if ($s->schema !== '' && $this->pdo->query('SELECT current_schema()')->fetchColumn() !== $s->schema) {
+            $this->pdo = null;
+            $err = new OdqDbError("there is no schema {$s->schema} this account may use", '3F000', 0, 'connect');
+            $err->reason = 'no_schema';
+            throw $err;
+        }
     }
 
     // ---------------------------------------------------------------------------------------------- statements
@@ -584,7 +658,7 @@ final class OdqDb
     {
         $this->connect();
         // A lone write on a network database: its own transaction, behind the global guard, retried as write() retries.
-        if ($this->depth === 0 && !$this->bare && $this->dialect !== 'sqlite' && self::isWrite($sql)) {
+        if ($this->depth === 0 && !$this->bare && $this->dialect !== 'sqlite' && OdqSql::isWrite($sql)) {
             return $this->write('', fn(OdqDb $db) => $db->once($sql, $params, $render));
         }
         for ($attempt = 1; ; $attempt++) {
@@ -605,12 +679,6 @@ final class OdqDb
         }
     }
 
-    /* True for a statement that writes (INSERT, UPDATE, DELETE, REPLACE): by its first word. */
-    private static function isWrite(string $sql): bool
-    {
-        return preg_match('/^\s*(?:INSERT|UPDATE|DELETE|REPLACE)\b/i', $sql) === 1;
-    }
-
     /* Notes a retry and waits before it: 2 to 10 ms times the try, at random. */
     private function retried(OdqDbError $e, int $attempt): void
     {
@@ -622,17 +690,45 @@ final class OdqDb
     /* One statement, once: rendered, bound, run; its changed rows, its id, the change number's mark. */
     private function once(string $sql, array $params, bool $render): OdqResult
     {
+        // A transaction a statement broke runs nothing more: the work hears of it at once, and write() at its COMMIT.
+        if ($this->depth > 0 && $this->broken !== null) {
+            throw $this->brokenError();
+        }
         $text = $render ? $this->sql($sql) : $sql;
+        // A float bound as a value: PDO binds it as text (SQLite then compares it as text, PostgreSQL types it by its
+        // column), so it goes into the statement as its own literal, a real everywhere, as SQLite3 bound it.
+        [$text, $params] = self::floatsInline($text, $params, $this->dialect);
         $my = $this->dialect === 'mysql' || $this->dialect === 'mariadb';
         // MySQL's insert-if-absent of one row (the rewriter's mark): a duplicate key is the row SQLite ignores.
         $ignoreOne = $my && str_contains($text, '/* odq-ignore */');
         // Of several rows: INSERT IGNORE in a savepoint, refused when a warning other than a duplicate came.
         $ignoreMany = $my && str_contains($text, '/* odq-ignore-many */');
-        $insert = preg_match('/^\s*(?:INSERT|REPLACE)\b/i', $text) === 1;
-        // PostgreSQL gives an INSERT's id by RETURNING (lastval() would abort a transaction where no id was drawn).
+        $verb = OdqSql::verb($text)[0];
+        $insert = $verb === 'INSERT' || $verb === 'REPLACE';
+        // PostgreSQL gives an INSERT's id by RETURNING (lastval() would abort a transaction where no id was drawn), added
+        // by the layer before the statement's closing ";", and read only when the layer added it.
         $idColumn = $insert ? $this->idColumn($sql) : null;
-        if ($idColumn !== null && $this->dialect === 'pgsql' && stripos($text, 'RETURNING') === false) {
-            $text .= "\nRETURNING " . OdqSchema::q('pgsql', $idColumn) . ', (xmax = 0) AS odq_inserted';
+        $returning = false;
+        if ($idColumn !== null && $this->dialect === 'pgsql') {
+            $tokens = OdqSql::tokens($text);
+            $words = array_map('strtoupper', array_column(array_filter($tokens, fn($tok) => $tok[0] === OdqSql::WORD), 1));
+            // A statement with a RETURNING of its own (a word, not a text that says it) gives its rows to the caller.
+            if (!in_array('RETURNING', $words, true)) {
+                // The end: before a closing ";" (and a comment after it), else after the last token.
+                $end = count($tokens);
+                for ($k = count($tokens) - 1; $k >= 0; $k--) {
+                    if ($tokens[$k][0] === OdqSql::WS || $tokens[$k][0] === OdqSql::CMT) {
+                        continue;
+                    }
+                    if ($tokens[$k][0] === OdqSql::OP && $tokens[$k][1] === ';') {
+                        $end = $k;
+                    }
+                    break;
+                }
+                $text = implode('', array_column(array_slice($tokens, 0, $end), 1))
+                    . "\nRETURNING " . OdqSchema::q('pgsql', $idColumn) . ', (xmax = 0) AS odq_inserted';
+                $returning = true;
+            }
         }
         $t0 = hrtime(true);
         try {
@@ -666,29 +762,81 @@ final class OdqDb
             }
         } catch (PDOException $e) {
             $err = OdqDbError::from($e, $this->dialect);
-            // PostgreSQL: the transaction is lost with its statement (COMMIT would keep nothing and say nothing).
-            if ($this->depth > 0 && $this->dialect === 'pgsql') {
-                $this->failedInside = true;
+            // A transaction this statement broke: PostgreSQL's by any failure (COMMIT would keep nothing and say nothing),
+            // MySQL's by a deadlock (the server rolled all of it back).
+            if ($this->depth > 0 && ($this->dialect === 'pgsql' || ($my && $err->kind === 'deadlock'))) {
+                $this->broken = $err;
             }
             self::observe('error', ['kind' => $err->kind]);
             throw $err;
         }
         $this->statements++;
-        $write = self::isWrite($text);
+        $write = in_array($verb, ['INSERT', 'UPDATE', 'DELETE', 'REPLACE'], true);
         self::observe('query', ['kind' => $write ? 'write' : 'read', 'ms' => (hrtime(true) - $t0) / 1e6]);
         if ($write) {
             $this->changes = $st->rowCount();
-            // MySQL counts an upsert's update and a REPLACE of a row there as 2; SQLite as 1.
-            if ($my && $this->changes === 2 && (stripos($text, 'ON DUPLICATE KEY UPDATE') !== false
-                    || preg_match('/^\s*REPLACE\b/i', $text))) {
-                $this->changes = 1;
+            // MySQL counts an upsert's updated row and a REPLACE of a row there as 2, SQLite every row it inserted or
+            // updated as 1: of VALUES, the rows given (an INSERT ... SELECT's count stays MySQL's).
+            if ($my && $this->changes > 0 && (stripos($text, 'ON DUPLICATE KEY UPDATE') !== false || $verb === 'REPLACE')) {
+                $this->changes = OdqSql::valuesRows($text) ?? $this->changes;
             }
             if ($insert) {
-                $this->noteId($st, $idColumn);
+                // A plain INSERT's rows of VALUES (its ids are handed out together); none for an upsert, a REPLACE or an
+                // insert-if-absent, whose rows are not all new.
+                // (MySQL's alone: SQLite and PostgreSQL name the last row themselves.)
+                $plainRows = $my && $verb === 'INSERT' && !$ignoreOne && !$ignoreMany && stripos($text, 'ON DUPLICATE KEY UPDATE') === false
+                    ? OdqSql::valuesRows($text) : null;
+                $this->noteId($st, $returning ? $idColumn : null, $plainRows);
             }
             $this->noteStamp($sql);
         }
         return new OdqResult($st, $this);
+    }
+
+    /*
+     * $text with every finite float of $params written in as a literal of $dialect's double (in parentheses: a minus
+     * after a minus would start a comment), and those parameters taken out: PDO has no real type to bind one with.
+     * Integers, texts and NULLs stay bound (an integer bound to a text column compares as text, as on SQLite).
+     */
+    private static function floatsInline(string $text, array $params, string $dialect): array
+    {
+        $floats = array_filter($params, fn($v) => is_float($v) && is_finite($v));
+        if (!$floats) {
+            return [$text, $params];
+        }
+        $out = '';
+        $position = 0;
+        $kept = [];
+        foreach (OdqSql::tokens($text) as [$type, $tok]) {
+            if ($type !== OdqSql::PARAM) {
+                $out .= $tok;
+                continue;
+            }
+            // ? takes the next positional value (0-based keys), :name its own (with or without its colon).
+            $key = $tok[0] === '?' ? $position++ : (array_key_exists($tok, $params) ? $tok : substr($tok, 1));
+            $value = $params[$key] ?? null;
+            if (is_float($value) && is_finite($value)) {
+                // var_export writes the shortest text that reads back as the same float (850.5, 1.0E+25). A double, as
+                // SQLite3 bound it: SQLite's is any such literal, MySQL's one with an exponent (850.5 alone is a DECIMAL),
+                // PostgreSQL's a cast (its literal is a numeric).
+                $literal = var_export($value, true);
+                if ($dialect === 'mysql' || $dialect === 'mariadb') {
+                    $literal .= stripos($literal, 'E') === false ? 'E0' : '';
+                } elseif ($dialect === 'pgsql') {
+                    $literal = "CAST($literal AS DOUBLE PRECISION)";
+                }
+                $out .= "($literal)";
+                continue;
+            }
+            $out .= $tok;
+            // A positional value kept moves to its new place; a named one stays named.
+            if ($tok[0] === '?') {
+                $kept[] = $value;
+            }
+        }
+        // Named values that are no float stay as they were; positional ones are the kept list.
+        $named = array_filter($params, fn($v, $k) => !is_int($k) && !(is_float($v) && is_finite($v)), ARRAY_FILTER_USE_BOTH);
+        return [$out, $named + $kept];
     }
 
     /* A prepared statement: PostgreSQL's without a named statement of the server's (one round trip, not two). */
@@ -698,8 +846,8 @@ final class OdqDb
             : $this->pdo->prepare($text);
     }
 
-    /* A parameter's value as it is bound: a bool as 0 or 1 (SQLite3 bound it as an integer), a float as its text on the
-       network databases (PDO has no type of its own for it), anything else as it is. */
+    /* A parameter's value as it is bound: a bool as 0 or 1 (SQLite3 bound it as an integer), anything else as it is (a
+       finite float is no parameter by now: floatsInline() wrote it into the statement; INF and NAN go as their text). */
     private static function bound($v)
     {
         return is_bool($v) ? (int)$v : $v;
@@ -733,8 +881,12 @@ final class OdqDb
         return !empty($def['rowid']) ? 'rowid' : null;
     }
 
-    /* The id an INSERT made: SQLite's and MySQL's from the connection, PostgreSQL's from RETURNING's inserted rows. */
-    private function noteId(PDOStatement $st, ?string $idColumn): void
+    /*
+     * The id an INSERT made: SQLite's and MySQL's from the connection, PostgreSQL's from the RETURNING the layer added
+     * ($idColumn null: none added, the caller's own RETURNING left to the caller). MySQL names the first of the rows a plain
+     * INSERT of VALUES inserted ($rows of them), SQLite the last: the last, as SQLite.
+     */
+    private function noteId(PDOStatement $st, ?string $idColumn, ?int $rows = null): void
     {
         if ($this->dialect === 'pgsql') {
             if ($idColumn === null) {
@@ -750,6 +902,12 @@ final class OdqDb
         }
         // SQLite: the connection's last rowid; MySQL: the AUTO_INCREMENT value this statement made (0 when it made none).
         $id = (int)$this->pdo->lastInsertId();
+        if ($id > 0 && $this->dialect !== 'sqlite' && $rows !== null && $rows > 1 && $this->changes === $rows) {
+            // Their ids follow each other by the server's step (InnoDB hands a statement's out together; replication may
+            // set a step of more than 1), read the first time it is needed.
+            $this->idStep ??= max(1, (int)$this->pdo->query('SELECT @@auto_increment_increment')->fetchColumn());
+            $id += ($rows - 1) * $this->idStep;
+        }
         if ($id > 0 && ($this->changes > 0 || $this->dialect === 'sqlite')) {
             $this->lastId = $id;
         }
@@ -814,9 +972,10 @@ final class OdqDb
                 if ($this->stampDue) {
                     $this->raiseStamp();
                 }
-                // PostgreSQL after a failed statement: COMMIT would roll back and return true; the caller hears of it.
-                if ($this->failedInside) {
-                    throw new OdqDbError('a statement of the transaction failed, so PostgreSQL keeps none of it', '25P02', 0, 'lost');
+                // A statement broke the transaction (and the work went on): its error now, a deadlock's to be run again; a
+                // PostgreSQL failure the work let go would otherwise COMMIT nothing and say nothing.
+                if ($this->broken !== null) {
+                    throw $this->brokenError();
                 }
                 $committing = true;
                 $this->commit();
@@ -877,14 +1036,14 @@ final class OdqDb
         }
         $this->depth = 1;
         $this->stampDue = false;
-        $this->failedInside = false;
+        $this->broken = null;
         try {
             $out = $work($this);
             if ($this->stampDue) {
                 $this->raiseStamp();
             }
-            if ($this->failedInside) {
-                throw new OdqDbError('a statement of the transaction failed, so PostgreSQL keeps none of it', '25P02', 0, 'lost');
+            if ($this->broken !== null) {
+                throw $this->brokenError();
             }
             $this->commit();
             return $out;
@@ -905,7 +1064,7 @@ final class OdqDb
     private function begin(string $guard): void
     {
         $this->stampDue = false;
-        $this->failedInside = false;
+        $this->broken = null;
         $this->guards = [];
         try {
             if ($this->dialect === 'sqlite') {
@@ -940,6 +1099,9 @@ final class OdqDb
     /* A guard's own lock, held to the end of the transaction (taken once per transaction; '' takes none). */
     private function takeGuard(string $guard): void
     {
+        // One lock whatever the case of its ASCII letters ('site-user:Ann' is 'site-user:ann': the accounts' names are
+        // case-free, and SQLite's one lock kept both out), and a long one by its hash (OdqLock's key takes 191 characters).
+        $guard = strtolower($guard);
         if ($guard === '' || $this->dialect === 'sqlite' || isset($this->guards[$guard])) {
             return;
         }
@@ -950,7 +1112,8 @@ final class OdqDb
         } else {
             // The row's lock is taken by the upsert itself (an exclusive lock on the key, made where it is missing).
             $st = $this->pdo->prepare('INSERT INTO `OdqLock` (name) VALUES (:g) ON DUPLICATE KEY UPDATE name = name');
-            $st->execute([':g' => $guard]);
+            // Bytes are never fewer than characters: a name of 191 bytes fits the key's 191 characters.
+            $st->execute([':g' => strlen($guard) <= 191 ? $guard : 'sha256:' . hash('sha256', $guard)]);
         }
         $this->guards[$guard] = true;
     }
@@ -978,7 +1141,7 @@ final class OdqDb
         $this->depth = 0;
         $this->guards = [];
         $this->stampDue = false;
-        $this->failedInside = false;
+        $this->broken = null;
         if ($this->pdo === null) {
             return;
         }
@@ -1002,9 +1165,13 @@ final class OdqDb
     public function soft(string $sql, array $params = []): bool
     {
         $this->connect();
+        // On a broken transaction not even a savepoint is taken (PostgreSQL refuses every statement there).
+        if ($this->depth > 0 && $this->broken !== null) {
+            throw $this->brokenError();
+        }
         $savepoint = $this->dialect === 'pgsql' && $this->depth > 0;
-        // A statement the code let fail before this one still loses the transaction: its mark is kept.
-        $failedBefore = $this->failedInside;
+        // A statement the code let fail before this one still broke the transaction: that stays.
+        $brokenBefore = $this->broken;
         $name = 'odq_soft_' . (++$this->savepoints);
         if ($savepoint) {
             $this->pdo->exec("SAVEPOINT $name");
@@ -1022,10 +1189,22 @@ final class OdqDb
             if ($savepoint) {
                 // Back to before it: the transaction goes on, its other statements kept.
                 $this->pdo->exec("ROLLBACK TO SAVEPOINT $name");
-                $this->failedInside = $failedBefore;
+                $this->broken = $brokenBefore;
             }
             return false;
         }
+    }
+
+    /*
+     * What a statement on a broken transaction, and its COMMIT, throw: a deadlock's or a serialization failure's own error
+     * (write() runs the work again), else 'lost' (the database keeps none of the transaction), the first error inside.
+     */
+    private function brokenError(): OdqDbError
+    {
+        if ($this->broken->retryable()) {
+            return $this->broken;
+        }
+        return new OdqDbError('a statement of the transaction failed, so the database keeps none of it', '25P02', 0, 'lost', $this->broken);
     }
 
     // ---------------------------------------------------------------------------------------------- the schema
@@ -1071,9 +1250,13 @@ final class OdqDb
         if ($this->dialect === 'pgsql') {
             return $this->native("SELECT (pg_is_in_recovery() OR current_setting('transaction_read_only') = 'on') AS ro")->fetch()['ro'] === 1;
         }
-        // MySQL's transaction_read_only, MariaDB's tx_read_only: the session's own.
+        // The server's read_only and the session's own (MySQL's transaction_read_only, MariaDB's tx_read_only), each as
+        // text: MySQL's read_only is 0 or 1, MariaDB's from 11.0 on OFF, ON, NO_LOCK or NO_LOCK_NO_ADMIN (and ON is 0 as a
+        // number). Read-only unless 0 or OFF.
         $session = $this->dialect === 'mariadb' ? '@@session.tx_read_only' : '@@session.transaction_read_only';
-        return (int)$this->native("SELECT (@@global.read_only OR $session) AS ro")->fetch()['ro'] === 1;
+        $row = $this->native("SELECT @@global.read_only AS g, $session AS s")->fetch();
+        $on = fn($v) => !in_array(strtoupper(trim((string)$v)), ['', '0', 'OFF'], true);
+        return $on($row['g']) || $on($row['s']);
     }
 
     /*

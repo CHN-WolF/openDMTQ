@@ -565,10 +565,165 @@ if (odq_test_network()) {
     check_same('DB-058 a session that takes no writes is read-only', true, $ro->readOnly());
     $ro->close();
 }
+// The server made read-only, as a replica is (OPENDMTQ_TEST_ROOT_URL: run.sh's own MySQL and MariaDB containers): MariaDB
+// 11 and later say ON, which is 0 as a number.
+$root = getenv('OPENDMTQ_TEST_ROOT_URL') ?: '';
+if ($root !== '' && ($dialect === 'mysql' || $dialect === 'mariadb')) {
+    $admin = OdqDb::open(OdqDbSettings::parse(['DATABASE_URL' => $root])->forTool(), 'opendmtq-test');
+    $admin->native('SET GLOBAL read_only = ON');
+    try {
+        $fresh = OdqDb::open(odq_test_settings(), 'opendmtq-test');
+        check_same('DB-058 a server made read-only is read-only', true, $fresh->readOnly());
+        $kind = 'written';
+        try {
+            $fresh->run("INSERT INTO GameSetting (name, value) VALUES ('ro-try', '1')");
+        } catch (OdqDbError $e) {
+            $kind = $e->kind;
+        }
+        check_same('DB-058 and a write there is refused as read_only', 'read_only', $kind);
+        $fresh->close();
+    } finally {
+        // Writable again, whatever the checks did.
+        $admin->native('SET GLOBAL read_only = OFF');
+        $admin->close();
+    }
+}
+if ($dialect === 'sqlite') {
+    // SQLite's own read-only error (a file or a connection that takes no writes) is the same kind as the servers'.
+    $ro = OdqDb::open(odq_test_settings(), 'opendmtq-test');
+    $ro->native('PRAGMA query_only = ON');
+    $kind = 'written';
+    try {
+        $ro->run("INSERT INTO GameSetting (name, value) VALUES ('ro-try', '1')");
+    } catch (OdqDbError $e) {
+        $kind = $e->kind;
+    }
+    check_same("DB-058 SQLite's refused write is read_only", 'read_only', $kind);
+    $ro->close();
+}
 $size = $db->size();
 check('DB-059 the database says its size', $size > 0, (string)$size);
 if ($dialect === 'sqlite') {
     check_same("DB-059 SQLite's size is its file's (and its log's)", (int)filesize($db->settings()->path) + (int)@filesize($db->settings()->path . '-wal'), $size);
 }
+
+// ---------------------------------------------------------------------------------- DB-021 to DB-039: more of each
+
+// A float as a double, as SQLite3 bound it (PDO binds it as text: SQLite then took it as greater than every number, and
+// PostgreSQL as an integer next to one). max()'s own type is SQLite's alone (the other databases' GREATEST of an integer
+// and a double is a double): its value is what is compared.
+same_rows('DB-039 a float compares as a number', 'SELECT max(900, :r) = 900 AS m, (:r < 900) AS lt, :f AS f, 5 - :g AS d, :r * 3 AS t',
+    [':r' => 850.1, ':f' => 1795447800.123456, ':g' => -1.5]);
+check_same("DB-039 and is SQLite3's answer", ['m' => 1, 'lt' => 1, 'f' => 1795447800.123456, 'd' => 6.5, 't' => 850.1 * 3],
+    $db->row('SELECT max(900, :r) = 900 AS m, (:r < 900) AS lt, :f AS f, 5 - :g AS d, :r * 3 AS t', [':r' => 850.1, ':f' => 1795447800.123456, ':g' => -1.5]));
+// Positional values around a float keep their places (a bare one in a SELECT list is text on PostgreSQL: + 0 types it).
+same_rows('DB-039 a float next to positional values', 'SELECT ? + 0 AS a, ? AS b, ? AS c', [1, 2.25, 'x']);
+// Two columns of one name: each value with its own column's type, the later one naming it.
+same_rows('DB-021 two columns of one name', 'SELECT 1 AS n, COUNT(*) AS n, SUM(score) AS s FROM Play');
+// Text in byte order, as SQLite sorts and compares it (PostgreSQL's database collation would put a before B).
+foreach ([$db, $lite] as $h) {
+    $h->run('DELETE FROM GameSetting');
+    foreach (['b', 'B', 'a', 'A', '_', 'a b', 'Z', 'ä', '가'] as $k => $name) {
+        $h->run('INSERT INTO GameSetting (name, value) VALUES (:n, :v)', [':n' => $name, ':v' => (string)$k]);
+    }
+}
+same_rows('DB-023 text sorts byte by byte', 'SELECT name FROM GameSetting ORDER BY name');
+same_rows('DB-023 and compares byte by byte', "SELECT COUNT(*) AS n FROM GameSetting WHERE name < 'a'");
+
+/*
+ * Writes $sql on both handles right after a row of PlayLog of their own, and compares the rows it changed and how far
+ * past that row's id the id it made is (the two tables' ids differ by what the tests before wrote) with $expect, what
+ * SQLite itself counts, and with each other.
+ */
+function same_write_after(string $name, string $sql, array $expect): void
+{
+    global $db, $lite;
+    $seen = [];
+    foreach (['want' => $lite, 'got' => $db] as $which => $h) {
+        $h->run("INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at) VALUES (0, 0, 0, 'A', 0, 0, 0)");
+        $before = $h->insertId();
+        try {
+            $h->run($sql);
+            $seen[$which] = [$h->changes(), $h->insertId() - $before];
+        } catch (Throwable $e) {
+            $seen[$which] = $e->getMessage();
+        }
+    }
+    check_same("$name: rows changed and the id made, on SQLite", $expect, $seen['want']);
+    check_same("$name: rows changed and the id made", $seen['want'], $seen['got']);
+}
+
+// A statement after a comment, and one ending in ";": still a write, its rows and its id counted.
+same_write_after('DB-022 a write after a comment', "/* a note */ INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at) VALUES (3, 3, 3, 'A', 3, 0, 3)", [1, 1]);
+same_write_after('DB-022 a write ending in ;', "INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at) VALUES (4, 4, 4, 'A', 4, 0, 4);", [1, 1]);
+same_write_after('DB-022 an INSERT of two rows: the last id, as SQLite', "INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at) VALUES (5, 5, 5, 'A', 5, 0, 5), (6, 6, 6, 'A', 6, 0, 6)", [2, 2]);
+foreach ([$db, $lite] as $h) {
+    $h->run('DELETE FROM PlayerState');
+    $h->run('INSERT INTO PlayerState (guid, mpoint, qpoint, exp) VALUES (1, 0, 0, 0)');
+}
+// An UPDATE after a comment counts its rows too: none here (the INSERT before it counted one).
+foreach (['SQLite' => $lite, $dialect => $db] as $which => $h) {
+    $h->run('/* a note */ UPDATE PlayerState SET exp = exp + 1 WHERE guid = 99');
+    check_same("DB-022 an UPDATE after a comment counts its own rows ($which)", 0, $h->changes());
+}
+same_write('DB-022 an upsert of two rows, one there', 'INSERT INTO PlayerState (guid, mpoint, qpoint, exp) VALUES (1, 5, 5, 5), (2, 5, 5, 5) ON CONFLICT (guid) DO UPDATE SET mpoint = excluded.mpoint');
+same_write('DB-022 OR REPLACE of two rows, one there', "INSERT OR REPLACE INTO PlayerDevice (puid, kind, at) VALUES ('7', 'pc', 3), ('8', 'pc', 3)");
+// An upsert whose SET reads the row there unqualified, as SQLite reads it (ambiguous on MySQL's alias and PostgreSQL).
+same_write('DB-026 an upsert reading the row there by its bare names', 'INSERT INTO PlayerState (guid, mpoint, qpoint, exp) VALUES (1, 1, 1, 1) ON CONFLICT (guid) DO UPDATE SET mpoint = mpoint + excluded.mpoint, exp = exp + 10');
+same_rows('DB-026 and what it made', 'SELECT guid, mpoint, exp FROM PlayerState ORDER BY guid');
+if ($dialect !== 'mysql' && $dialect !== 'mariadb') {
+    // The caller's own RETURNING comes back to the caller (MySQL has none).
+    check_same("DB-022 the caller's own RETURNING", [['user_id' => 9]], $db->rows("INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at) VALUES (9, 9, 9, 'A', 9, 0, 9) RETURNING user_id"));
+}
+if (odq_test_network()) {
+    // A connect's time limit, against a listener that says nothing (pdo_pgsql's own 30 s used to win).
+    $silent = odq_test_spawn(__DIR__ . '/process.php', ['silent', '19409', '20']);
+    usleep(500000);
+    $s = odq_test_settings();
+    $s->host = '127.0.0.1';
+    $s->port = 19409;
+    $s->connectTimeout = 2;
+    // MySQL waits for an answer as long as a statement may take (connect, statement and lock times): 4 s here.
+    $s->statementTimeout = 1;
+    $s->lockTimeout = 1;
+    $s->tls = 'off';
+    $t0 = microtime(true);
+    $reason = 'connected';
+    try {
+        OdqDb::open($s, 'opendmtq-test')->value('SELECT 1');
+    } catch (OdqDbError $e) {
+        $reason = $e->reason;
+    }
+    $took = microtime(true) - $t0;
+    proc_terminate($silent[0]);
+    odq_test_wait($silent);
+    check('DB-033 a server that says nothing is given up on in time', $took < 6.5 && $reason !== 'connected', sprintf('%.1f s, %s', $took, $reason));
+    // A database's name with a space reaches the server as that name (libpq's values in quotes).
+    $s = odq_test_settings();
+    $s->name = 'no such db';
+    $reason = 'connected';
+    try {
+        OdqDb::open($s, 'opendmtq-test')->value('SELECT 1');
+    } catch (OdqDbError $e) {
+        $reason = $e->reason;
+    }
+    check('DB-033 a database\'s name with a space is asked for as it is', in_array($reason, ['no_database', 'privileges'], true), $reason);
+}
+if ($dialect === 'pgsql') {
+    // A schema the path cannot reach: refused, never public in its place.
+    $s = odq_test_settings();
+    $s->schema = 'odq_not_there';
+    $reason = 'connected';
+    try {
+        OdqDb::open($s, 'opendmtq-test')->value('SELECT 1');
+    } catch (OdqDbError $e) {
+        $reason = $e->reason;
+    }
+    check_same('DB-033 schema= naming no schema there: refused', 'no_schema', $reason);
+}
+// A zone with summer time: the local hours of a summer and a winter play, and a summer midnight, as SQLite's.
+$zone = odq_test_wait(odq_test_spawn(__DIR__ . '/process.php', ['local-hours', 'Europe/Berlin']));
+$zoned = json_decode(trim(explode("\n", trim($zone[0]))[0] ?? ''), true) ?: ['error' => $zone[1]];
+check_same("DB-029 in a zone with summer time, local days and hours as SQLite's 'localtime'", $zoned['sqlite'] ?? 'none', $zoned['layer'] ?? $zoned);
 
 finish();

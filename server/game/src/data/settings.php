@@ -104,7 +104,15 @@ final class OdqDbSettings
         }
         $s->driver = self::SCHEMES[$scheme];
         $rest = substr($url, $colon + 3);
-        // The account: everything before the last "@" (a password may hold "@", "/", "?" or "#" unencoded).
+        // The options: from the first "?" that an option's name and "=" follow (a password may hold a "?", an option's
+        // value an "@": /certs/a@b/ca.pem), else none.
+        $query = '';
+        if (preg_match('/\?(?=(?:' . implode('|', array_map('preg_quote', array_keys(self::OPTIONS))) . ')=)/', $rest, $m, PREG_OFFSET_CAPTURE)) {
+            $query = substr($rest, $m[0][1] + 1);
+            $rest = substr($rest, 0, $m[0][1]);
+        }
+        // The account: everything before the last "@" of what is left (a password may hold "@", "/", "?" or "#"
+        // unencoded).
         $at = strrpos($rest, '@');
         if ($at !== false) {
             $account = substr($rest, 0, $at);
@@ -116,10 +124,12 @@ final class OdqDbSettings
                 $s->passwordFrom = 'url';
             }
         }
-        // The options after "?".
+        // A "?" that no option follows ends the address too (an empty or unknown option is said below).
         $q = strpos($rest, '?');
-        $query = $q === false ? '' : substr($rest, $q + 1);
-        $rest = $q === false ? $rest : substr($rest, 0, $q);
+        if ($q !== false) {
+            $query = substr($rest, $q + 1) . ($query !== '' ? "&$query" : '');
+            $rest = substr($rest, 0, $q);
+        }
         // The database's name after the first "/".
         $slash = strpos($rest, '/');
         $hostPort = $slash === false ? $rest : substr($rest, 0, $slash);
