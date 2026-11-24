@@ -4,6 +4,7 @@
   "Tokens, left to right, the first that applies at each place: ' to the next lone ' ('' inside is part of it), or to the end: a text; \" the same (\"\" inside): a quoted name; ` the same (`` inside): a backticked name; { to the } that brings the brace depth back to 0, or to the end: a piece (opaque, an operand); -- to the end of the line (the newline not in it), /* to the next */ (in it) or the end: a comment; : and an ASCII letter or _, then [A-Za-z0-9_]*: a parameter; ? and the ASCII digits after it: a parameter; an ASCII letter or _, then [A-Za-z0-9_]*: a word; an ASCII digit: a number (digits, then . and at least one digit if they follow, then e or E, an optional + or -, at least one digit, if they follow); a run of the six ASCII spaces (space, tab, newline, carriage return, form feed, vertical tab): whitespace; else <= >= <> != == || << >> when they start here, else one character: an operator. Joined, the tokens are the statement exactly. Significant: not whitespace, not a comment. Keywords match words in any case. Text a rule writes is never read again by a later rule, but the function names rules 3 and 4 write, which stay words.",
   "SQLite: the statement as it is. The dialects: mysql, mariadb, pgsql. The rules run in this order, each on the result of the one before.",
   "1. Refusals, the first that applies, as {\"refused\": rule}. By the first significant word: PRAGMA: pragma; BEGIN, COMMIT, END, ROLLBACK, SAVEPOINT, RELEASE: transaction; ATTACH, DETACH: attach; VACUUM, REINDEX: vacuum; CREATE but CREATE TEMP and CREATE TEMPORARY, ALTER, DROP: ddl. Then the tokens in order: a word sqlite_master, sqlite_schema, sqlite_temp_master or sqlite_sequence (any case): sqlite_master; COLLATE followed by NOCASE outside the terms of an ORDER BY (rule 9's terms): nocase_compare; on mysql and mariadb, in an UPDATE or a DELETE (its table: the word after UPDATE, after UPDATE OR x, after DELETE FROM), a FROM or JOIN inside parentheses followed by that table's name, with no open parenthesis around it that opened a derived table: own_table; at each (: when its next significant token is SELECT, WITH or a piece it opens a subquery; a subquery after FROM or JOIN, or after a comma while the clause at that depth is FROM (FROM sets it; WHERE, GROUP, HAVING, ORDER, LIMIT, WINDOW, UNION, EXCEPT, INTERSECT, ON, USING, SET, VALUES and SELECT clear it), is a derived table, and unless the significant token after its ) is AS, or a word or quoted name that is none of WHERE GROUP ORDER LIMIT ON USING JOIN LEFT RIGHT INNER OUTER CROSS NATURAL FULL UNION EXCEPT INTERSECT HAVING WINDOW OFFSET SET VALUES SELECT: derived_alias; then on mysql and mariadb a subquery after IN, ANY, ALL or SOME with LIMIT at its own depth: limit_in. After the tokens, on mysql and mariadb, an INSERT whose ON CONFLICT (rule 8) does UPDATE with a WHERE after it: upsert_where. Rules 5 and 7 refuse is_operand, rule 6 cast_param, rule 8 replace_table.",
+  "1b. mysql when rule 8 gives the INSERT one row (rule 8's one row), pgsql: an INSERT whose ON CONFLICT is DO UPDATE SET (rule 8's shapes, read on the tokens as rule 1 left them). Its names, in small letters: the INSERT's column list (words, and quoted and backticked names without their quotes), and the schema's columns of the INSERT's table on that dialect (server/schema/schema.json, a column with no \"only\" or with that dialect in it) when the dialect is pgsql or the INSERT lists no columns; none of the schema's for a table it does not have. After SET, the depth counted from 0 by ( and ), to a word RETURNING at depth 0 or the end: the first word, quoted or backticked name after SET and after each , at depth 0 is a target and stays, and a ( in a target's place stays with every token to its ); a ( whose next significant token is the word SELECT or WITH opens a subquery, and no token stays changed until its ); every other word, quoted or backticked name whose name is one of the names, whose previous significant token is not . and whose next significant token is neither . nor (, gets the INSERT's table token as written and an operator . right before it (rule 10 then quotes both as names).",
   "2. mysql, mariadb: CREATE TEMP TABLE: TEMP is TEMPORARY.",
   "3. A word ifnull (any case) whose next significant token is (: COALESCE (a word still: rules 5 and 7 take its call as an operand).",
   "4. A word max or min (any case) whose next significant token is (, with two arguments or more (commas at the call's own depth): its arguments' tokens as they are (each argument gets rules 4 itself first), joined by , with nothing added: mysql, mariadb GREATEST(a,b,...) and LEAST(...); pgsql odq_greatest and odq_least nested from the left, odq_greatest(odq_greatest(a, b), c) (the names words still, as rule 3's). The tokens between the name and its ( go. One argument: the aggregate, as written.",
@@ -462,6 +463,30 @@
    "pgsql": {
     "refused": "is_operand"
    }
+  },
+  {
+   "id": "C46",
+   "note": "an upsert's SET naming a column of the new row: SQLite reads the row there; qualified by the table on MySQL (its row alias holds the listed columns) and PostgreSQL (excluded holds every column)",
+   "sqlite": "INSERT INTO GameSetting (name, value) VALUES (:n, :v) ON CONFLICT (name) DO UPDATE SET value = value || excluded.value",
+   "mysql": "INSERT INTO GameSetting (name, value) VALUES (:n, :v) AS odq_new ON DUPLICATE KEY UPDATE value = GameSetting.value || odq_new.value",
+   "mariadb": "INSERT INTO GameSetting (name, value) VALUES (:n, :v) ON DUPLICATE KEY UPDATE value = value || VALUES(value)",
+   "pgsql": "INSERT INTO \"GameSetting\" (name, value) VALUES (:n, :v) ON CONFLICT (name) DO UPDATE SET value = \"GameSetting\".value || excluded.value"
+  },
+  {
+   "id": "C47",
+   "note": "an upsert of two rows: MySQL's VALUES(c) has no second row in scope; PostgreSQL qualifies a column the INSERT does not list too",
+   "sqlite": "INSERT INTO PlayerState (guid, mpoint) VALUES (1, 2), (3, 4) ON CONFLICT (guid) DO UPDATE SET mpoint = mpoint + excluded.mpoint, exp = exp + 1",
+   "mysql": "INSERT INTO PlayerState (guid, mpoint) VALUES (1, 2), (3, 4) ON DUPLICATE KEY UPDATE mpoint = mpoint + VALUES(mpoint), exp = exp + 1",
+   "mariadb": "INSERT INTO PlayerState (guid, mpoint) VALUES (1, 2), (3, 4) ON DUPLICATE KEY UPDATE mpoint = mpoint + VALUES(mpoint), exp = exp + 1",
+   "pgsql": "INSERT INTO \"PlayerState\" (guid, mpoint) VALUES (1, 2), (3, 4) ON CONFLICT (guid) DO UPDATE SET mpoint = \"PlayerState\".mpoint + excluded.mpoint, exp = \"PlayerState\".exp + 1"
+  },
+  {
+   "id": "C48",
+   "note": "an upsert's targets, calls, subquery and RETURNING keep their names",
+   "sqlite": "INSERT INTO PlayerState (guid, mpoint) VALUES (1, 2) ON CONFLICT (guid) DO UPDATE SET mpoint = max(mpoint, (SELECT max(guid) FROM PlayerItem)) RETURNING mpoint",
+   "mysql": "INSERT INTO PlayerState (guid, mpoint) VALUES (1, 2) AS odq_new ON DUPLICATE KEY UPDATE mpoint = GREATEST(PlayerState.mpoint, (SELECT max(guid) FROM PlayerItem)) RETURNING mpoint",
+   "mariadb": "INSERT INTO PlayerState (guid, mpoint) VALUES (1, 2) ON DUPLICATE KEY UPDATE mpoint = GREATEST(mpoint, (SELECT max(guid) FROM PlayerItem)) RETURNING mpoint",
+   "pgsql": "INSERT INTO \"PlayerState\" (guid, mpoint) VALUES (1, 2) ON CONFLICT (guid) DO UPDATE SET mpoint = odq_greatest(\"PlayerState\".mpoint, (SELECT max(guid) FROM \"PlayerItem\")) RETURNING mpoint"
   }
  ],
  "statements": [

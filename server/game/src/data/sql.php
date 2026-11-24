@@ -14,6 +14,8 @@
  *   1. refusals: PRAGMA, sqlite_master, transactions written as SQL, schema statements (but a temporary table), ATTACH,
  *      VACUUM; a derived table without a name (all three); on MySQL and MariaDB a LIMIT inside IN (...), an UPDATE or
  *      DELETE whose subquery reads its own table outside a derived table, and an upsert's DO UPDATE ... WHERE.
+ *  1b. an upsert's DO UPDATE SET: a name of the new row there qualified by the table (MySQL with one row of VALUES,
+ *      PostgreSQL), where the new row's names make it ambiguous; on the code's own tokens, before any rule writes.
  *   2. CREATE TEMP TABLE: TEMPORARY on MySQL and MariaDB.
  *   3. ifnull( as COALESCE(.
  *   4. max(a, b) and min(a, b) of two values or more: GREATEST and LEAST on MySQL and MariaDB (NULL when one is NULL, as
@@ -253,13 +255,92 @@ final class OdqSql
         return $c === ' ' || $c === "\t" || $c === "\n" || $c === "\r" || $c === "\f" || $c === "\v";
     }
 
+    /*
+     * A statement's verb (SELECT, INSERT, UPDATE, DELETE, REPLACE, ...) and where it is: its first word past whitespace and
+     * comments, and after a WITH the first of those at the statement's own depth (the CTEs' own SELECTs are inside
+     * parentheses). ['', -1] for none.
+     */
+    public static function verb(string $sql): array
+    {
+        // The usual statement, its verb its first word (no comment before it, no WITH), without a scan of the rest: every
+        // statement goes through here. Its index is that of the tokens (the spaces before it are one token).
+        if (preg_match('/^([ \t\n\r\f\x0B]*)([A-Za-z]+)(?![A-Za-z0-9_])/', $sql, $m) && strtoupper($m[2]) !== 'WITH') {
+            return [strtoupper($m[2]), $m[1] === '' ? 0 : 1];
+        }
+        $t = self::tokens($sql);
+        return self::verbAt($t);
+    }
+
+    /* The verb of tokens $t and its index, as verb() says. */
+    private static function verbAt(array $t): array
+    {
+        $i = self::nextSig($t, 0);
+        $verb = self::upper($t, $i);
+        if ($verb !== 'WITH') {
+            return [$verb, $verb === '' ? -1 : $i];
+        }
+        $depth = 0;
+        for ($j = $i + 1; $j < count($t); $j++) {
+            if (self::isOp($t, $j, '(')) {
+                $depth++;
+            } elseif (self::isOp($t, $j, ')')) {
+                $depth--;
+            } elseif ($depth === 0 && in_array(self::upper($t, $j), ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'REPLACE'], true)) {
+                return [self::upper($t, $j), $j];
+            }
+        }
+        return ['WITH', $i];
+    }
+
+    /* True for a statement that writes (INSERT, UPDATE, DELETE, REPLACE), by its verb: a comment or a WITH before it too. */
+    public static function isWrite(string $sql): bool
+    {
+        return in_array(self::verb($sql)[0], ['INSERT', 'UPDATE', 'DELETE', 'REPLACE'], true);
+    }
+
+    /*
+     * How many rows an INSERT or REPLACE of VALUES inserts (its tuples at the statement's depth after VALUES), or null for
+     * one that takes them from a SELECT, or no INSERT: what MySQL's counts of an upsert of several rows are read against.
+     */
+    public static function valuesRows(string $sql): ?int
+    {
+        $t = self::tokens($sql);
+        [$verb, $i] = self::verbAt($t);
+        if ($verb !== 'INSERT' && $verb !== 'REPLACE') {
+            return null;
+        }
+        $depth = 0;
+        for ($j = $i + 1; $j < count($t); $j++) {
+            if (self::isOp($t, $j, '(')) {
+                $depth++;
+            } elseif (self::isOp($t, $j, ')')) {
+                $depth--;
+            } elseif ($depth === 0 && in_array(self::upper($t, $j), ['SELECT', 'WITH'], true)) {
+                return null;
+            } elseif ($depth === 0 && self::upper($t, $j) === 'VALUES') {
+                // The tuples: each "(" at this depth, one after another, separated by commas.
+                $rows = 0;
+                $k = self::nextSig($t, $j + 1);
+                while (self::isOp($t, $k, '(')) {
+                    $rows++;
+                    $k = self::nextSig($t, self::closing($t, $k) + 1);
+                    if (!self::isOp($t, $k, ',')) {
+                        break;
+                    }
+                    $k = self::nextSig($t, $k + 1);
+                }
+                return $rows;
+            }
+        }
+        return null;
+    }
+
     /* The tables a statement changes, for the rankings' change number: INSERT, UPDATE, DELETE, REPLACE and their table, or
        null for a statement that changes none (a SELECT, a statement in another shape). */
     public static function changedTable(string $sql): ?string
     {
         $t = self::tokens($sql);
-        $i = self::nextSig($t, 0);
-        $verb = self::upper($t, $i);
+        [$verb, $i] = self::verbAt($t);
         // INSERT [OR x] INTO t, REPLACE INTO t: the word after INTO.
         if ($verb === 'INSERT' || $verb === 'REPLACE') {
             for ($j = $i + 1; $j < count($t); $j++) {
@@ -307,6 +388,7 @@ final class OdqSql
     {
         $my = $dialect !== 'pgsql';
         self::refusals($t, $dialect);
+        $t = self::upsertNames($t, $dialect);
         $t = self::tempTable($t, $my);
         $t = self::ifnull($t);
         $t = self::minMax($t, $my);
@@ -628,6 +710,97 @@ final class OdqSql
                 throw new OdqSqlRefused('upsert_where', $dialect);
             }
         }
+    }
+
+    // ------------------------------------------------------------------------------------------------------ rule 1b
+
+    /*
+     * An upsert's DO UPDATE SET with the names of the table's row written as the table's. SQLite reads an unqualified
+     * name there as the row that is there; MySQL's row alias (rule 8, one row of VALUES) holds the INSERT's columns, and
+     * PostgreSQL's excluded every column of the table, so such a name is ambiguous on both (MySQL 1052, PostgreSQL 42702).
+     * MariaDB and MySQL's VALUES(c) have no second row in scope. Untouched: an assignment's target (SET's targets are the
+     * table's own), a name after or before a ".", a call (a name before "("), a subquery's names (its own tables first),
+     * and what follows RETURNING.
+     */
+    private static function upsertNames(array $t, string $dialect): array
+    {
+        if ($dialect === 'mariadb') {
+            return $t;
+        }
+        $shape = self::insertShape($t);
+        $conflict = $shape !== null ? self::conflictClause($t) : null;
+        // An upsert that updates, and on MySQL one with the alias.
+        if ($conflict === null || !$conflict['update'] || ($dialect === 'mysql' && !$shape['one'])) {
+            return $t;
+        }
+        // The new row's names: the INSERT's columns, and every column of the table where the new row has them all
+        // (PostgreSQL's excluded; MySQL's alias of an INSERT that lists none), as the schema knows the table.
+        $names = [];
+        if ($shape['cols'] !== null) {
+            for ($k = $shape['cols'][0] + 1; $k < $shape['cols'][1]; $k++) {
+                if (in_array($t[$k][0], [self::WORD, self::QID, self::BQ], true)) {
+                    $names[] = strtolower((string)self::nameAt($t, $k));
+                }
+            }
+        }
+        $table = $shape['table'] !== null ? OdqSchema::main()->table($shape['table']) : null;
+        if ($table !== null && ($dialect === 'pgsql' || $shape['cols'] === null)) {
+            foreach ($table['columns'] as $col) {
+                if (OdqSchema::onDialect($col, $dialect)) {
+                    $names[] = strtolower($col['name']);
+                }
+            }
+        }
+        $out = [];
+        $n = count($t);
+        // The depth of parentheses after SET, the depths a subquery opened, and whether the next name is an assignment's
+        // target (after SET, and after each comma at the clause's own depth).
+        $depth = 0;
+        $sub = [];
+        $target = true;
+        for ($k = 0; $k < $n; $k++) {
+            $tok = $t[$k];
+            if ($k <= $conflict['set'] || $tok[0] === self::WS || $tok[0] === self::CMT) {
+                $out[] = $tok;
+                continue;
+            }
+            if ($depth === 0 && self::upper($t, $k) === 'RETURNING') {
+                // RETURNING's names are the table's alone: the rest as written.
+                return array_merge($out, array_slice($t, $k));
+            }
+            if (self::isOp($t, $k, '(')) {
+                if ($target) {
+                    // SET (a, b) = ...: the targets' list, as written.
+                    $close = self::closing($t, $k);
+                    array_push($out, ...array_slice($t, $k, $close - $k + 1));
+                    $k = $close;
+                    $target = false;
+                    continue;
+                }
+                $depth++;
+                // A "(" that a SELECT or a WITH follows opens a subquery.
+                if (in_array(self::upper($t, self::nextSig($t, $k + 1)), ['SELECT', 'WITH'], true)) {
+                    $sub[$depth] = true;
+                }
+            } elseif (self::isOp($t, $k, ')')) {
+                unset($sub[$depth]);
+                $depth--;
+            } elseif ($depth === 0 && self::isOp($t, $k, ',')) {
+                $target = true;
+            } elseif (in_array($tok[0], [self::WORD, self::QID, self::BQ], true)) {
+                if ($target) {
+                    $target = false;
+                } elseif (!$sub && in_array(strtolower((string)self::nameAt($t, $k)), $names, true)
+                    && !self::isOp($t, self::prevSig($t, $k - 1), '.') && !self::isOp($t, self::nextSig($t, $k + 1), '.')
+                    && !self::isOp($t, self::nextSig($t, $k + 1), '(')) {
+                    // The table as the INSERT names it, then the name.
+                    array_push($out, $t[$shape['tableAt']], [self::OP, '.'], $tok);
+                    continue;
+                }
+            }
+            $out[] = $tok;
+        }
+        return $out;
     }
 
     // ------------------------------------------------------------------------------------------------------- rule 2
@@ -963,8 +1136,8 @@ final class OdqSql
             $valuesEnd = self::closing($t, $open);
             $one = !self::isOp($t, self::nextSig($t, $valuesEnd + 1), ',');
         }
-        return ['verb' => $verbAt, 'or' => $or, 'orAt' => $orAt, 'table' => self::nameAt($t, $tableAt), 'cols' => $cols,
-                'one' => $one, 'valuesEnd' => $valuesEnd];
+        return ['verb' => $verbAt, 'or' => $or, 'orAt' => $orAt, 'table' => self::nameAt($t, $tableAt), 'tableAt' => $tableAt,
+                'cols' => $cols, 'one' => $one, 'valuesEnd' => $valuesEnd];
     }
 
     /*
