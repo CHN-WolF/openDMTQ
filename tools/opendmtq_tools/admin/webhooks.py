@@ -1089,7 +1089,8 @@ def claim(con, me, now):
         tx.execute("UPDATE WebhookMessage SET state = 'dropped', done_at = ? WHERE state = 'waiting' AND made_at < ?", (int(now), int(now) - GIVE_UP))
         # Being sent for longer than any send takes: its process stopped. Never sent again (the chat may have it); the claim
         # stays, so that a send that does end still notes how it went.
-        tx.execute("UPDATE WebhookMessage SET state = 'failed', done_at = ? WHERE state = 'sending' AND claim_until < ?", (int(now), now))
+        tx.execute("UPDATE WebhookMessage SET state = 'failed', done_at = ? WHERE state = 'sending' AND claim_until < ?",
+                   (int(now), math.ceil(now)))
         tx.execute("DELETE FROM WebhookMessage WHERE state NOT IN ('waiting', 'sending') AND done_at < ?", (int(now) - KEEP_DONE,))
         row = tx.execute("""SELECT m.id, m.hook, m.kind, m.event, m.made_at, m.tries, w.url, w.kind AS chat, w.lang
                               FROM WebhookMessage m JOIN Webhook w ON w.id = m.hook

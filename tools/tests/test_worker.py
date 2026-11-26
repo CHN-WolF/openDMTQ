@@ -300,5 +300,90 @@ class ProbesTest(unittest.TestCase):
             self.assertEqual((r.status_code, r.get_json()["why"]), (503, "database"))
 
 
+@unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
+class NetworkLeaseTest(unittest.TestCase):
+    """SVC-049: the leases and the values shown once on the run's network database (OPENDMTQ_TEST_DATABASE_URL, as
+    tests/data/run.sh and CI's db job set it): one holder of eight takers at once, renewed, run out, given back by its
+    holder alone; of two takers of a value shown once, one gets it. Skipped without a network database."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.settings = backend_settings()
+        if cls.settings is None:
+            raise unittest.SkipTest("no network database: OPENDMTQ_TEST_DATABASE_URL is not set")
+        cls.schema = schema_or_skip()
+
+    def handle(self):
+        """A connection of the test's own to the network database, closed with the test."""
+        con = dbm.connect(self.settings, "test", timed=False, schema=self.schema)
+        self.addCleanup(con.close)
+        return con
+
+    def setUp(self):
+        con = self.handle()
+        # The tables as the migrations leave them, made once a run (MySQL takes seconds), emptied for each test.
+        if self.settings.url not in MADE:
+            make_schema(con, self.schema)
+            MADE.add(self.settings.url)
+        else:
+            empty_tables(con, self.schema)
+
+    def test_one_holder_at_a_time_and_its_time_runs_out(self):
+        con = self.handle()
+        self.assertTrue(shared.take_lease(con, "worker", 30, holder="a"))
+        self.assertFalse(shared.take_lease(con, "worker", 30, holder="b"))
+        # Renewed by its holder, also within the same second (the count of rows it matched, not of rows it changed).
+        self.assertTrue(shared.take_lease(con, "worker", 30, holder="a"))
+        self.assertTrue(shared.take_lease(con, "worker", 30, holder="a"))
+        self.assertEqual(shared.lease_holder(con, "worker")[0], "a")
+        con.execute("UPDATE Lease SET until = ? WHERE name = 'worker'", (int(time.time()) - 1,))
+        self.assertIsNone(shared.lease_holder(con, "worker"))
+        self.assertTrue(shared.take_lease(con, "worker", 30, holder="b"))
+        self.assertFalse(shared.give_back(con, "worker", holder="a"))
+        self.assertTrue(shared.give_back(con, "worker", holder="b"))
+
+    def test_eight_takers_at_once_one_gets_it(self):
+        won, start = [], threading.Barrier(8)
+        handles = [self.handle() for _ in range(8)]
+
+        def take(i):
+            start.wait()
+            if shared.take_lease(handles[i], "build", 30, holder=f"h{i}"):
+                won.append(i)
+
+        threads = [threading.Thread(target=take, args=(i,)) for i in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(len(won), 1, won)
+
+    def test_a_value_shown_once_goes_to_one_of_two_takers(self):
+        con = self.handle()
+        token = shared.keep_once(con, "shown", {"name": "sena"})
+        got, start = [], threading.Barrier(2)
+        handles = [self.handle(), self.handle()]
+
+        def take(i):
+            start.wait()
+            found = shared.take_once(handles[i], "shown", token)
+            if found is not None:
+                got.append(found["name"])
+
+        threads = [threading.Thread(target=take, args=(i,)) for i in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(got, ["sena"])
+
+    def test_a_refused_sign_in_counts_under_its_doors_guard(self):
+        con = self.handle()
+        for _ in range(3):
+            shared.note_try(con, "admin", "192.0.2.7")
+        self.assertEqual(shared.tries(con, "admin", "192.0.2.7"), 3)
+        self.assertEqual(shared.tries(con, "site", "192.0.2.7"), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

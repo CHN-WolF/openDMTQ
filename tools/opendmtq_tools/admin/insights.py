@@ -3,6 +3,7 @@
 import collections
 import datetime
 import json
+import math
 import os
 import re
 import sqlite3
@@ -46,7 +47,9 @@ def _local_day(t):
 def plays_by_day(con, days=30, now=None):
     """Plays on each of the last days, oldest first, with the days nobody played: [(date, count), ...]."""
     now = now or time.time()
-    since = now - days * DAY
+    # Whole seconds, as played_at holds them (PostgreSQL compares no fraction with a whole number's column): a play after
+    # the moment is one after its whole second.
+    since = math.floor(now - days * DAY)
     counts = collections.Counter()
     try:
         # Counted by the database, on this server's clock as _local_day counts: a month can be many thousands of plays.
@@ -66,7 +69,7 @@ def plays_by_hour(con, days=28, now=None):
     try:
         for weekday, hour, n in con.execute(
                 f"""SELECT {local_weekday(con, 'played_at')}, {local_hour(con, 'played_at')}, COUNT(*)
-                     FROM PlayLog WHERE played_at > ? GROUP BY 1, 2""", (now - days * DAY,)):
+                     FROM PlayLog WHERE played_at > ? GROUP BY 1, 2""", (math.floor(now - days * DAY),)):
             # The database counts the week from Sunday; the grid starts on Monday.
             grid[(int(weekday) + 6) % 7][int(hour)] = n
     except DB_ERRORS:
@@ -90,7 +93,7 @@ def top_players(con, rows_sql, check, days=30, limit=6, now=None):
             # that is neither grouped nor counted (DESIGN 2.4 rule 4), and the counts are the same.
             f"""SELECT m.guid, m.nickname, COUNT(*) AS n FROM PlayLog l JOIN ({rows_sql}) m ON m.guid = l.user_id
                  WHERE l.played_at > ? GROUP BY m.guid, m.nickname ORDER BY n DESC, m.guid LIMIT ?""",
-            (check, now - days * DAY, limit))]
+            (check, math.floor(now - days * DAY), limit))]
     except DB_ERRORS:
         return []
 
@@ -100,7 +103,8 @@ def top_songs(con, chart_names, days=30, limit=6, now=None):
     now = now or time.time()
     counts = collections.Counter()
     try:
-        for pattern, n in con.execute("SELECT pattern_id, COUNT(*) FROM PlayLog WHERE played_at > ? GROUP BY pattern_id", (now - days * DAY,)):
+        for pattern, n in con.execute("SELECT pattern_id, COUNT(*) FROM PlayLog WHERE played_at > ? GROUP BY pattern_id",
+                                      (math.floor(now - days * DAY),)):
             title = chart_names.get(pattern, ("", ""))[0]
             if title:
                 counts[title] += n
@@ -118,13 +122,15 @@ def player_activity(con, days=14, now=None, only=None):
     # One player's plays, or everyone's.
     who, whose = (" AND user_id = ?", (only,)) if only is not None else ("", ())
     try:
-        for guid, n in con.execute(f"SELECT user_id, COUNT(*) FROM PlayLog WHERE played_at > ?{who} GROUP BY user_id", (now - 30 * DAY,) + whose):
+        # Whole seconds, as played_at holds them (PostgreSQL compares no fraction with a whole number's column).
+        for guid, n in con.execute(f"SELECT user_id, COUNT(*) FROM PlayLog WHERE played_at > ?{who} GROUP BY user_id",
+                                   (math.floor(now - 30 * DAY),) + whose):
             out[guid]["recent"] = n
         # By the day on this server's clock, counted by the database. One day more than asked for: a day reaches back
         # further than that many times 24 hours from now, up to a whole day.
         for guid, day, n in con.execute(
                 f"SELECT user_id, {local_day(con, 'played_at')}, COUNT(*) FROM PlayLog WHERE played_at > ?{who} GROUP BY 1, 2",
-                (now - (days + 1) * DAY,) + whose):
+                (math.floor(now - (days + 1) * DAY),) + whose):
             back = (today - datetime.date.fromisoformat(day)).days
             # (A play dated after today: a clock that was wrong then. It counts for the plays, not for a day here.)
             if 0 <= back < days:

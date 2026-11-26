@@ -74,9 +74,11 @@ def player_rows(only=None):
             seen = players_seen(con)
         # How each has been playing, for the list's last played column and its small line.
         activity = insights.player_activity(con, only=only)
+        # Each player's phones, counted by the player's number: grouped by a column of a derived table, since MariaDB takes
+        # no grouping by an expression the list repeats (DESIGN 2.4 rule 4).
         phones = {r[0]: r[1] for r in con.execute(
-            "SELECT CAST(guid AS INTEGER), COUNT(*) FROM Member WHERE udid IS NOT ? AND guid IS NOT NULL"
-            + (" AND CAST(guid AS INTEGER) = ?" if one else "") + " GROUP BY CAST(guid AS INTEGER)",
+            "SELECT phone.guid, COUNT(*) FROM (SELECT CAST(guid AS INTEGER) AS guid FROM Member WHERE udid IS NOT ? AND guid IS NOT NULL"
+            + (" AND CAST(guid AS INTEGER) = ?" if one else "") + ") phone GROUP BY phone.guid",
             (core.CHECK_UDID, only) if one else (core.CHECK_UDID,)).fetchall()}
     return rows, live, seen, activity, phones
 

@@ -4,6 +4,7 @@ as well (api.py)."""
 
 import collections
 import json
+import math
 import os
 import tempfile
 import time
@@ -42,7 +43,9 @@ def song_plays(days=30):
     out = collections.defaultdict(lambda: {"n": 0, "last": 0})
     try:
         with db() as con:
-            for pattern, n in con.execute("SELECT pattern_id, COUNT(*) FROM PlayLog WHERE played_at > ? GROUP BY pattern_id", (time.time() - days * 86400,)):
+            # Whole seconds, as played_at holds them (PostgreSQL compares no fraction with a whole number's column).
+            for pattern, n in con.execute("SELECT pattern_id, COUNT(*) FROM PlayLog WHERE played_at > ? GROUP BY pattern_id",
+                                          (math.floor(time.time() - days * 86400),)):
                 if owner.get(pattern) is not None:
                     out[owner[pattern]]["n"] += n
             for pattern, last in con.execute("SELECT pattern_id, MAX(played_at) FROM PlayLog GROUP BY pattern_id"):

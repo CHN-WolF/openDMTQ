@@ -481,7 +481,8 @@ def recent_plays(con, limit, records_only=False, player=None):
     if not has_playlog(con):
         return []
     charts, by_id = chart_map(), songs_by_id()
-    where, args = ["1"], [core.CHECK_UDID]
+    # A condition that always holds as the first: a comparison, since PostgreSQL takes no number for a truth.
+    where, args = ["1 = 1"], [core.CHECK_UDID]
     if records_only:
         where.append("l.is_record = 1")
     if player is not None:
