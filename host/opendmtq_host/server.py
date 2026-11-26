@@ -23,6 +23,7 @@ from .settings import (admin_port, admin_url, choose_admin_port, forget_old_admi
                        require_settings, settings, site_url)
 from .folders import php_command, server_env, tool, tools_env
 from .apache import write_configs
+from .database import database_problem, keeper_file
 
 # The PHP program that keeps one database handle open while the server runs (server/entrypoint.sh says why: a save
 # then waits for the disk once instead of twice).
@@ -286,19 +287,22 @@ class Server:
         self.log = open(os.path.join(LOGS, "programs.log"), "ab", buffering=0)
 
     def commands(self):
-        """The programs to run, by name: (command, environment)."""
+        """The programs to run, by name: (command, environment). The database keeper only while the data is in a SQLite
+        file: a network database has no file to keep open."""
         senv = server_env(self.values, self.found)
         tenv = tools_env(self.values, self.found)
-        db = os.path.join(DATA, "state", "dmtq.db3")
         conf = os.path.join(RUN, "httpd.conf")
         httpd = [self.found["httpd"], "-f", conf] + ([] if WINDOWS else ["-DFOREGROUND"])
         admin = PYTHON + ["-m", "waitress", f"--listen=127.0.0.1:{admin_port(self.values)}", "--threads=8",
                           "opendmtq_tools.admin:app"]
-        return {
-            "keeper": (php_command(self.found) + ["-r", KEEPER, db], senv),
-            "admin": (admin, tenv),
-            "apache": (httpd, senv),
-        }
+        run = {}
+        # The SQLite file the server keeps its data in (data/state/dmtq.db3, or the one a sqlite: DATABASE_URL names).
+        db = keeper_file(self.values)
+        if db:
+            run["keeper"] = (php_command(self.found) + ["-r", KEEPER, db], senv)
+        run["admin"] = (admin, tenv)
+        run["apache"] = (httpd, senv)
+        return run
 
     def prepare(self):
         """What a start does before the server runs (server/entrypoint.sh in the image): the database, the song list,
@@ -306,14 +310,21 @@ class Server:
         # The admin service's own port for this run, on loopback, before anything is written that names it.
         choose_admin_port(self.values)
         senv = server_env(self.values, self.found)
-        db = os.path.join(DATA, "state", "dmtq.db3")
         # Apache's configuration first: on Windows it brings the php.ini the database's setup needs.
         write_configs(self.values, self.found)
         # The site's document root: empty, every path has its own door (site.conf). Git keeps no empty folder, so a
         # clone has none; the image makes its own.
         os.makedirs(os.path.join(APP, "server", "game", "public"), exist_ok=True)
-        # The database: created on a first start, its journal mode picked for this disk, repairs and additions.
-        r = subprocess.run(php_command(self.found) + [os.path.join(APP, "server", "game", "bin", "setup-db.php"), db],
+        # A network database that does not answer (or cannot be used) is said in the Database group's words, before
+        # PHP would say it in its own.
+        problem = database_problem(self.values)
+        if problem:
+            die(f"the database cannot be used: {problem}. The server keeps its data there (DATABASE_URL in .env); "
+                f"{CLI} db says more")
+        # The database, by the migrations' runner: the one the programs' environment names (DATABASE_URL, else the
+        # SQLite file OPENDMTQ_DB names: created on a first start, its journal mode picked for this disk, repairs and
+        # additions), brought to this release's schema under the lock every part shares.
+        r = subprocess.run(php_command(self.found) + [os.path.join(APP, "server", "game", "bin", "setup-db.php")],
                            env=senv, stdout=self.log, stderr=subprocess.STDOUT)
         if r.returncode != 0:
             die(f"the database could not be prepared (see {os.path.join(LOGS, 'programs.log')})")
@@ -412,6 +423,8 @@ class Server:
         stop_process(self.builder, "app builder", asked=False)
         for name in ("apache", "admin", "keeper"):
             stop_process(self.procs.get(name), name, asked=False)
+        # The programs of this run (a move to another database takes the keeper away, or brings it).
+        self.procs = {}
         self.values = settings()
         self.prepare()
         self.start()

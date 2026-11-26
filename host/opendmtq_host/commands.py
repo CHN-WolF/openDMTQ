@@ -17,6 +17,7 @@ from .programs import programs
 from .settings import admin_url, leave_port_80, listen_port, require_settings, settings, site_url
 from .folders import make_folders, tool, version
 from .server import health, running_pid, wait_healthy
+from .database import described as database_described
 
 
 def cmd_start(args):
@@ -125,7 +126,9 @@ def cmd_status(args):
     # are on the server's own port.
     lines = [("Address", site_url(values)),
              ("Admin pages", f"{admin_url(values)}  (ID {user}, password ADMIN_PASSWORD in .env)"),
-             ("Server", ("running", "ok") if h is not None else ("not running", "warn"))]
+             ("Server", ("running", "ok") if h is not None else ("not running", "warn")),
+             # Where the data is: SQLite's file, or the database DATABASE_URL names (./opendmtq db says more).
+             ("Database", database_described(values))]
     if h is not None:
         lines += [("Client data", ("yes", "ok") if h.get("game_data") else (f"missing: {CLI} import <folder>", "warn")),
                   ("Songs", str(h.get("songs", 0))), ("Players", str(h.get("players", 0)))]

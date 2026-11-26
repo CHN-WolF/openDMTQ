@@ -1,0 +1,214 @@
+"""Tests for a host install's and the Windows bundle's database (host/opendmtq_host/database.py and its callers): the
+settings .env hands the server's programs, the database keeper on SQLite alone, the start's migrations by the runner on
+whichever database .env names, the setup's look at the accounts, status, and what the install brings for the drivers."""
+
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def read(*parts):
+    """A file of the repository, whole."""
+    with open(os.path.join(REPO, *parts), encoding="utf-8") as f:
+        return f.read()
+
+
+class HostCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # The host program as its own Python finds it (its paths module puts the command line and the tools on the path).
+        sys.path.insert(0, os.path.join(REPO, "host"))
+        from opendmtq_host import commands, database, folders, server, setup
+        cls.database, cls.folders, cls.server, cls.setup, cls.commands = database, folders, server, setup, commands
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = self._tmp.name
+        self.data = os.path.join(self.root, "data")
+        os.makedirs(os.path.join(self.data, "state"))
+        self.sqlite = os.path.join(self.data, "state", "dmtq.db3")
+        patches = [mock.patch.multiple(self.database, SQLITE_FILE=self.sqlite, DATA=self.data, ROOT=self.root),
+                   # The process's own settings never count here, but where a test sets them.
+                   mock.patch.dict(os.environ, {k: "" for k in self.database.db.PART_KEYS})]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def accounts_file(self, path, n):
+        """A SQLite file with n site accounts (the table as the server makes it)."""
+        con = sqlite3.connect(path)
+        con.execute("CREATE TABLE SiteUser (name TEXT PRIMARY KEY COLLATE NOCASE, pass TEXT NOT NULL)")
+        con.executemany("INSERT INTO SiteUser (name, pass) VALUES (?, 'x')", [(f"player{i}",) for i in range(n)])
+        con.commit()
+        con.close()
+
+
+class ProgramsEnvironmentTest(HostCase):
+    def test_env_hands_the_database_the_cache_and_the_behaviour_settings_on(self):
+        # DEP-300: Apache with PHP and the admin pages get DATABASE_URL, its password's file, CACHE_URL and METRICS from
+        # .env as every other setting; the process's own environment counts over .env; an empty line is no setting.
+        values = {"PUBLIC_HOST": "192.168.1.10:8791", "DATABASE_URL": "mariadb://opendmtq@192.168.1.20/opendmtq",
+                  "DATABASE_PASSWORD_FILE": "/srv/secrets/db", "CACHE_URL": "redis://192.168.1.20:6379/0",
+                  "METRICS": "off", "LOG_FORMAT": ""}
+        found = {"php": "php", "java": "java"}
+        for make in (self.folders.server_env, self.folders.tools_env):
+            e = make(values, found)
+            self.assertEqual(e["DATABASE_URL"], "mariadb://opendmtq@192.168.1.20/opendmtq", make.__name__)
+            self.assertEqual(e["DATABASE_PASSWORD_FILE"], "/srv/secrets/db")
+            self.assertEqual(e["CACHE_URL"], "redis://192.168.1.20:6379/0")
+            self.assertEqual(e["METRICS"], "off")
+            self.assertEqual(e.get("LOG_FORMAT", ""), "")
+            # The SQLite file still named, for whatever reads it without DATABASE_URL (the layer reads DATABASE_URL first).
+            self.assertTrue(e["OPENDMTQ_DB"].replace("\\", "/").endswith("data/state/dmtq.db3"))
+        with mock.patch.dict(os.environ, {"DATABASE_URL": "postgres://opendmtq@other/opendmtq"}):
+            self.assertEqual(self.folders.server_env(values, found)["DATABASE_URL"], "postgres://opendmtq@other/opendmtq")
+            self.assertEqual(self.database.database_environ(values)["DATABASE_URL"], "postgres://opendmtq@other/opendmtq")
+
+    def test_the_data_layer_reads_the_installs_own_file_by_default(self):
+        # DEP-300: nothing set: the SQLite file in data/state, as before 0.12.0.
+        s = self.database.database_settings({})
+        self.assertEqual((s.dialect, s.path), ("sqlite", self.sqlite))
+        self.assertEqual(self.database.described({}), "SQLite, a file on this PC")
+        self.assertEqual(self.database.described({"DATABASE_URL": "postgres://odq:pw@192.168.1.20/opendmtq"}),
+                         "postgres://odq@192.168.1.20:5432/opendmtq")
+
+
+class KeeperTest(HostCase):
+    def make_server(self, values):
+        """The server's program, its programs' commands only (nothing started, no log opened)."""
+        s = self.server.Server.__new__(self.server.Server)
+        s.values, s.found = dict(values, PUBLIC_HOST="192.168.1.10:8791"), {"php": "php", "httpd": "httpd"}
+        return s
+
+    def test_the_keeper_keeps_sqlite_alone(self):
+        # DEP-301: the default file and a sqlite: DATABASE_URL's file have their keeper; a network database none (it has
+        # no file to keep open).
+        self.assertEqual(self.make_server({}).commands()["keeper"][0][-1], self.sqlite)
+        other = os.path.join(self.root, "other.db3")
+        self.assertEqual(self.make_server({"DATABASE_URL": f"sqlite://{other}"}).commands()["keeper"][0][-1], other)
+        programs = self.make_server({"DATABASE_URL": "mariadb://opendmtq@192.168.1.20/opendmtq"}).commands()
+        self.assertNotIn("keeper", programs)
+        self.assertEqual(sorted(programs), ["admin", "apache"])
+
+
+class StartTest(HostCase):
+    def prepare(self, values, problem=None):
+        """Server.prepare() with everything it starts stood in for: (the runner's command, what die() said or None)."""
+        s = self.server.Server.__new__(self.server.Server)
+        s.values, s.found = dict(values, PUBLIC_HOST="192.168.1.10:8791"), {"php": "php", "httpd": "httpd"}
+        s.log = subprocess.DEVNULL
+        ran = []
+
+        def run(cmd, **kwargs):
+            ran.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        said = []
+        patches = [mock.patch.multiple(self.server, choose_admin_port=lambda v: 18791, write_configs=lambda v, f: None,
+                                       tool=lambda *a, **k: 0, DATA=self.data, APP=self.root,
+                                       database_problem=lambda v: problem,
+                                       die=lambda msg, code=1: (said.append(msg), sys.exit(code))),
+                   mock.patch.object(self.server.subprocess, "run", run),
+                   mock.patch.object(self.server.env, "write_private", lambda path, text: None)]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        try:
+            s.prepare()
+        except SystemExit:
+            pass
+        return ran, (said[0] if said else None)
+
+    def test_the_runner_prepares_the_database_env_names(self):
+        # DEP-302: setup-db.php without a file: the programs' environment names the database (DATABASE_URL, else the
+        # SQLite file), so that a network database is prepared too.
+        ran, said = self.prepare({})
+        self.assertIsNone(said)
+        runner = next(cmd for cmd in ran if any(str(part).endswith("setup-db.php") for part in cmd))
+        self.assertTrue(runner[-1].endswith(os.path.join("server", "game", "bin", "setup-db.php")), runner)
+
+    def test_a_network_database_that_does_not_answer_stops_the_start_in_words(self):
+        # DEP-302: said before PHP would say it in its own words, with the command that says more; nothing run.
+        ran, said = self.prepare({"DATABASE_URL": "mariadb://opendmtq@192.168.1.20/opendmtq"},
+                                 problem="mariadb://opendmtq@192.168.1.20:3306/opendmtq: nothing answers at 192.168.1.20:3306")
+        self.assertEqual(said, "the database cannot be used: mariadb://opendmtq@192.168.1.20:3306/opendmtq: nothing answers "
+                               "at 192.168.1.20:3306. The server keeps its data there (DATABASE_URL in .env); ./opendmtq "
+                               "db says more")
+        self.assertFalse(any(any(str(part).endswith("setup-db.php") for part in cmd) for cmd in ran))
+
+    def test_the_problem_is_said_in_the_database_groups_words(self):
+        # DEP-302: database_problem() from the layer's look, None on SQLite without asking anything.
+        self.assertIsNone(self.database.database_problem({}))
+        look = {"state": "down", "why": "login", "detail": "Access denied", "dialect": "mariadb",
+                "shown": "mariadb://opendmtq@192.168.1.20:3306/opendmtq", "host": "192.168.1.20", "port": 3306}
+        with mock.patch.object(self.database.db, "step_look", return_value=look):
+            self.assertEqual(self.database.database_problem({"DATABASE_URL": "mariadb://opendmtq@192.168.1.20/opendmtq"}),
+                             "mariadb://opendmtq@192.168.1.20:3306/opendmtq: the user or the password is not right")
+        with mock.patch.object(self.database.db, "step_look", return_value=dict(look, state="preparing")):
+            self.assertIsNone(self.database.database_problem({"DATABASE_URL": "mariadb://opendmtq@192.168.1.20/opendmtq"}))
+
+
+class SetupTest(HostCase):
+    def test_the_setup_counts_the_accounts_in_the_database_env_names(self):
+        # DEP-303: the accounts of the server's database, whichever it is: the install's own file, another a sqlite: URL
+        # names; none in a file without the table or with no file at all.
+        self.assertEqual(self.database.accounts({}), 0)
+        self.accounts_file(self.sqlite, 2)
+        self.assertEqual(self.database.accounts({}), 2)
+        other = os.path.join(self.root, "other.db3")
+        self.accounts_file(other, 5)
+        self.assertEqual(self.database.accounts({"DATABASE_URL": f"sqlite://{other}"}), 5)
+        sqlite3.connect(os.path.join(self.root, "empty.db3")).close()
+        self.assertEqual(self.database.accounts({"DATABASE_URL": f"sqlite://{self.root}/empty.db3"}), 0)
+        with mock.patch.multiple(self.setup, have_game_data=lambda: True, have_base_apk=lambda: True,
+                                 app_manifest=lambda: {"host": "192.168.1.10:8791"}):
+            self.assertTrue(self.setup.setup_finished({"PUBLIC_HOST": "192.168.1.10:8791"}))
+
+    def test_status_names_the_database(self):
+        # DEP-304: status's Database line: SQLite's file, or the address without its password.
+        said = []
+        values = {"PUBLIC_HOST": "192.168.1.10:8791", "DATABASE_URL": "postgres://odq:secret@192.168.1.20/opendmtq"}
+        with mock.patch.multiple(self.commands, settings=lambda: values, health=lambda v: None, say=said.append,
+                                 tell=said.append, app_manifest=lambda: None, build_status=lambda: {}), \
+                mock.patch.object(self.commands.look, "banner", lambda version: None):
+            self.commands.cmd_status(None)
+        line = next(s for s in said if "Database" in s)
+        self.assertRegex(line, r"Database\s+postgres://odq@192\.168\.1\.20:5432/opendmtq$")
+        self.assertNotIn("secret", " ".join(said))
+
+
+class InstallTest(unittest.TestCase):
+    def test_the_install_brings_the_drivers(self):
+        # DEP-305: PHP's PDO drivers and Python's, and the cache's client, in the system's packages; Debian 12's newer
+        # pg8000 from host/requirements-db.txt by its hashes, the same files the Windows bundle pins; macOS's from PyPI.
+        install = read("host", "install.sh")
+        packages = re.search(r"^APT_PACKAGES=\((.*?)^\)", install, re.S | re.M).group(1).split()
+        for package in ("php-sqlite3", "php-mysql", "php-pgsql", "python3-pymysql", "python3-pg8000", "python3-redis"):
+            self.assertIn(package, packages)
+        self.assertIn('--require-hashes -r "$REPO/host/requirements-db.txt"', install)
+        self.assertIn('--no-index --find-links "$KIT/wheels"', install)
+        self.assertIn('"PyMySQL>=1.0" "pg8000>=1.30" "redis>=4.3"', install)
+        wanted = [line for line in read("host", "requirements-db.txt").splitlines() if line and not line.startswith("#")]
+        self.assertEqual([line.split("==")[0] for line in wanted], ["asn1crypto", "pg8000", "scramp"])
+        # Each pinned by its hash.
+        for line in wanted:
+            self.assertRegex(line, r"^[a-z0-9-]+==[0-9.]+ --hash=sha256:[0-9a-f]{64}$")
+
+    def test_the_kit_guide_names_the_wheels(self):
+        # DEP-305: the folder carried in has them for Debian 12 (docs/closed-network.md).
+        guide = read("docs", "closed-network.md")
+        self.assertIn("pip download --no-deps --require-hashes -r host/requirements-db.txt -d kit/wheels", guide)
+
+
+if __name__ == "__main__":
+    unittest.main()

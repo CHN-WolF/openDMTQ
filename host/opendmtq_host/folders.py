@@ -10,6 +10,7 @@ from .paths import APP, BUNDLE, DATA, ENV_FILE, LOGS, PYTHON, ROOT, RUN, WINDOWS
 from .output import die
 from .programs import find_programs
 from .settings import admin_port, listen_port, settings
+from .database import part_settings
 
 # The folders the server and the tools write, created before anything runs.
 FOLDERS = ("content", "state", os.path.join("state", "logs"), os.path.join("apk", "base"), os.path.join("apk", "out"),
@@ -52,6 +53,9 @@ def server_env(values, found):
         "ADMIN_URL": f"http://127.0.0.1:{admin_port(values)}",
         "ADMIN_ON_PUBLIC_PORT": values.get("ADMIN_ON_PUBLIC_PORT", "yes"),
     })
+    # The database (DATABASE_URL: unset, the SQLite file above), the cache and the behaviour settings, from .env as the
+    # rest; what the process's own environment sets counts over .env (DESIGN.md 4.2).
+    e.update(part_settings(values))
     if WINDOWS and BUNDLE:
         # Apache loads PHP, and PHP its extensions, whose own DLLs (SQLite's, Apache's) Windows looks for on the PATH.
         rt = os.path.join(BUNDLE, "runtime")
@@ -102,7 +106,12 @@ def tools_env(values, found):
         # The install's folder: the repair checks the program's files there against its list (manifest.py), and the
         # Server page names it for an uninstall.
         "OPENDMTQ_ROOT": ROOT,
+        # The state folder, where the data layer finds the SQLite file when nothing names another (and the files that
+        # went into the database at 0.12.0's first start).
+        "OPENDMTQ_STATE": os.path.join(DATA, "state"),
     })
+    # The database, the cache and the behaviour settings, as the server's programs get them (server_env).
+    e.update(part_settings(values))
     return e
 
 

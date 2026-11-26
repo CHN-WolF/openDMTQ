@@ -1,0 +1,8 @@
+# The database driver a host install adds to its own Python environment (.host/venv) where the system's is too old to
+# sign in to PostgreSQL 14 and later (SCRAM): Debian 12's python3-pg8000 is 1.10.6, and the release has no
+# python3-scramp. host/install.sh installs these by their hashes (pip --no-deps --require-hashes), from PyPI or with
+# --from from the folder carried in (kit/wheels, docs/closed-network.md). The same wheels and hashes as the Windows
+# bundle's (host/windows/requirements.txt), all pure Python; python-dateutil, which pg8000 needs too, is the system's.
+asn1crypto==1.5.1 --hash=sha256:db4e40728b728508912cbb3d44f19ce188f218e9eba635821bb4b68564f8fd67
+pg8000==1.31.6 --hash=sha256:1ffe27af94fa5b37ce6885b98d591dc75562ff076859bf50ca7729af59345a80
+scramp==1.5.0 --hash=sha256:8280608f568e81da9e9c9d69cac1331b836622d9b48bf5c5e400e16129c6d1fa

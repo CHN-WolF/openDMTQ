@@ -102,10 +102,15 @@ the server. In a container, for Ubuntu 24.04 (for an ARM server, add `--platform
 mkdir -p kit/debs
 docker run --rm -v "$PWD/kit/debs:/debs" ubuntu:24.04 sh -c 'apt-get update && \
   apt-get install -y --download-only --no-install-recommends -o Dir::Cache::archives=/debs \
-    apache2 libapache2-mod-php php-cli php-sqlite3 php-mbstring default-jre-headless python3 python3-venv \
-    python3-flask python3-waitress python3-lz4 python3-pil python3-qrcode ca-certificates curl xz-utils && \
+    apache2 libapache2-mod-php php-cli php-sqlite3 php-mbstring php-mysql php-pgsql default-jre-headless python3 \
+    python3-venv python3-flask python3-waitress python3-lz4 python3-pil python3-qrcode python3-pymysql python3-pg8000 \
+    python3-redis ca-certificates curl xz-utils && \
   rm -rf /debs/partial /debs/lock && chmod -R a+rX /debs'
 ```
+
+On Debian 12, whose own pg8000 cannot sign in to PostgreSQL 14 and later, the install also takes the three pure-Python
+files of `host/requirements-db.txt` from `kit/wheels`:
+`pip download --no-deps --require-hashes -r host/requirements-db.txt -d kit/wheels`.
 
 If the closed network has a mirror of your distribution's packages, the system finds them itself: leave out `debs`. Use
 a mirror too if the server refuses these packages because they depend on versions other than the ones it has.

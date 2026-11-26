@@ -5,10 +5,12 @@
 #   host/install.sh --from DIR   Debian or Ubuntu with no internet: all of it from a folder carried in (docs/closed-network.md)
 #   host/install.sh --uninstall  removes .host/ and the link on the PATH (data/ and the system packages stay)
 #
-# System packages: Apache with PHP's module, the PHP command line with SQLite and mbstring, Java, and Python with the
-# admin pages' libraries. Into .host/ (beside data/, never committed): a Python environment that sees them, the pinned
-# Android tools (apktool, uber-apk-signer) and the official 7-Zip, each checked against the hash of the copy that was
-# tested. Safe to run again: it only does what is missing.
+# System packages: Apache with PHP's module, the PHP command line with SQLite, MySQL's and PostgreSQL's drivers and
+# mbstring, Java, and Python with the admin pages' libraries and the database drivers (PyMySQL, pg8000) and the cache's
+# (redis). Into .host/ (beside data/, never committed): a Python environment that sees them (on Debian 12, whose pg8000
+# cannot sign in to PostgreSQL 14 and later, with the newer pg8000 of host/requirements-db.txt), the pinned Android
+# tools (apktool, uber-apk-signer) and the official 7-Zip, each checked against the hash of the copy that was tested.
+# Safe to run again: it only does what is missing.
 set -euo pipefail
 
 # The clone this script is in, and this install's own folder in it.
@@ -44,12 +46,19 @@ SEVENZIP_MAC_URL=https://www.7-zip.org/a/7z2501-mac.tar.xz
 SEVENZIP_MAC_SHA=26aa75bc262bb10bf0805617b95569c3035c2c590a99f7db55c7e9607b2685e0
 
 # Debian's and Ubuntu's packages: what the system asks for, from its own sources or from the folder carried in.
+# The database's drivers beside SQLite's: PHP's PDO for MySQL and MariaDB (php-mysql) and for PostgreSQL (php-pgsql), and
+# Python's (python3-pymysql, python3-pg8000); and the cache's client for the Python parts (python3-redis). A server that
+# keeps SQLite runs none of them.
 APT_PACKAGES=(
-  apache2 libapache2-mod-php php-cli php-sqlite3 php-mbstring
+  apache2 libapache2-mod-php php-cli php-sqlite3 php-mbstring php-mysql php-pgsql
   default-jre-headless
   python3 python3-venv python3-flask python3-waitress python3-lz4 python3-pil python3-qrcode
+  python3-pymysql python3-pg8000 python3-redis
   ca-certificates curl xz-utils
 )
+# The oldest pg8000 the data layer signs in to PostgreSQL with (SCRAM, which PostgreSQL 14 and later ask for): Debian
+# 12's own is 1.10.6, and the release has no scramp.
+PG8000_OLDEST=1.30
 # The folder carried in (--from), on a network with no way out: empty when things are downloaded.
 KIT=""
 
@@ -146,13 +155,36 @@ install_apt() {
     $SUDO env DEBIAN_FRONTEND=noninteractive apt-get update -qq
     $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${APT_PACKAGES[@]}" >/dev/null
   fi
-  ok "Apache, PHP, Java and Python's libraries"
+  ok "Apache, PHP, Java, Python's libraries and the database drivers"
   if [[ $had_apache == no ]] && command -v systemctl >/dev/null && systemctl is-enabled apache2 >/dev/null 2>&1; then
     $SUDO systemctl disable --now apache2 >/dev/null 2>&1 || true
     ok "the system's own Apache service is off (OpenDMTQ starts its own)"
   fi
   # A Python environment that sees the distribution's libraries.
   python3 -m venv --system-site-packages "$LOCAL/venv"
+  # Where the distribution's pg8000 is older than the data layer's oldest (Debian 12): the pinned one, with the two
+  # libraries it needs, into the environment, where it comes before the system's (host/requirements-db.txt, each file
+  # by its hash; from the folder carried in with --from).
+  if ! "$LOCAL/venv/bin/python" - "$PG8000_OLDEST" <<'PY'
+import sys
+try:
+    import pg8000
+except ImportError:
+    sys.exit(1)
+have = tuple(int(p) for p in pg8000.__version__.split(".")[:2] if p.isdigit())
+sys.exit(0 if have >= tuple(int(p) for p in sys.argv[1].split(".")) else 1)
+PY
+  then
+    if [[ -n $KIT ]]; then
+      [[ -d $KIT/wheels ]] || fail "$KIT/wheels is not there: this system's pg8000 needs the newer one (docs/closed-network.md)"
+      "$LOCAL/venv/bin/pip" install -q --no-index --find-links "$KIT/wheels" --no-deps --require-hashes \
+        -r "$REPO/host/requirements-db.txt" || fail "the database drivers in $KIT/wheels are not the tested ones"
+    else
+      "$LOCAL/venv/bin/pip" install -q --no-deps --require-hashes -r "$REPO/host/requirements-db.txt" \
+        || fail "could not install the database drivers of host/requirements-db.txt"
+    fi
+    ok "pg8000 for PostgreSQL's sign-in (host/requirements-db.txt)"
+  fi
 }
 
 # macOS: Homebrew's Apache, PHP, Java and Python; the Python libraries into the environment from PyPI.
@@ -163,8 +195,9 @@ install_brew() {
   ok "Apache, PHP, Java and Python"
   # Homebrew's Apache is a service only when asked (brew services); nothing to turn off.
   "$(brew --prefix)/opt/python@3.12/bin/python3.12" -m venv "$LOCAL/venv"
-  "$LOCAL/venv/bin/pip" install -q "Flask>=3.0" "waitress>=3.0" "lz4>=4.3" "Pillow>=10.2" "qrcode>=7.4"
-  ok "Flask, waitress, lz4, Pillow and qrcode"
+  "$LOCAL/venv/bin/pip" install -q "Flask>=3.0" "waitress>=3.0" "lz4>=4.3" "Pillow>=10.2" "qrcode>=7.4" \
+    "PyMySQL>=1.0" "pg8000>=1.30" "redis>=4.3"
+  ok "Flask, waitress, lz4, Pillow, qrcode, and the database's and the cache's drivers"
 }
 
 main() {

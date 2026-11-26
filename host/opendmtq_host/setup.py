@@ -14,6 +14,7 @@ from .settings import admin_url, ensure_settings, leave_port_80, settings, site_
 from .folders import make_folders, version
 from .server import cmd_run, open_setup
 from .commands import app_manifest, build_status, cmd_import, cmd_start, show_address
+from .database import accounts
 
 
 def search_dirs():
@@ -131,17 +132,9 @@ def setup_finished(values):
     address (tools/opendmtq_tools/admin/setup.py says the same of each)."""
     if not (have_game_data() and have_base_apk()):
         return False
-    try:
-        import sqlite3
-        con = sqlite3.connect(os.path.join(DATA, "state", "dmtq.db3"))
-        try:
-            accounts = con.execute("SELECT COUNT(*) FROM SiteUser").fetchone()[0]
-        finally:
-            con.close()
-    except Exception:  # pylint: disable=broad-except  (no database or no table yet: no account)
-        accounts = 0
+    # The accounts in the server's database, whichever it is (no database or no table yet: none).
     m = app_manifest()
-    return bool(accounts) and bool(m) and m.get("host") == values["PUBLIC_HOST"]
+    return bool(accounts(values)) and bool(m) and m.get("host") == values["PUBLIC_HOST"]
 
 
 def summary(values):
