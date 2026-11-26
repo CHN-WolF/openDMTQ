@@ -135,6 +135,12 @@ locked() {
 server_db() {
   dc exec -T server php -r 'require "/opt/opendmtq/game/src/data/db.php"; $d = OdqDb::main(); echo $d->dialect(), " ", $d->schemaVersion();'
 }
+# One value the server's data layer reads from its database ($1, a statement): 0 when it cannot say.
+server_rows() {
+  # shellcheck disable=SC2016  # PHP code: its $variables are PHP's, not the shell's.
+  dc exec -T server php -r 'require "/opt/opendmtq/game/src/data/db.php"; try { echo (int)OdqDb::main()->value($argv[1]); }
+    catch (Throwable $e) { echo 0; }' "$1" 2>/dev/null || echo 0
+}
 # Python in the admin pages' container: the same, by the Python data layer.
 admin_db() {
   dc exec -T admin python3 -I -c 'from opendmtq_tools.data import db, settings
@@ -244,6 +250,13 @@ print(cache.Cache.main(database=lambda: d).get("compose-check"))')" = yes
       prepare cli
       expect "the stack starts on SQLite" up
       expect "the server answers on its port" answers "http://127.0.0.1:$PORT/opendmtq/health.php"
+      # DB-148: players, plays and accounts as the game makes them (the game's contract against this server), so that
+      # the moves carry something; the canonical dump (./opendmtq db dump) made on SQLite first and after each move, the
+      # same bytes every time: SQLite, MariaDB, PostgreSQL and SQLite again.
+      python3 "$ROOT/tests/game/protocol.py" "http://127.0.0.1:$PORT" > "$WORK/cli-protocol.log" 2>&1 || true
+      expect "the game made players and plays there" test "$(server_rows 'SELECT COUNT(*) FROM PlayLog')" -gt 0
+      cli db dump "$WORK/dump-first.jsonl" > "$WORK/dump-first.log" 2>&1 || true
+      expect "a canonical dump of the SQLite file" test -s "$WORK/dump-first.jsonl"
       for target in mariadb postgres sqlite; do
         cli db use "$target" > "$WORK/use-$target.log" 2>&1 || true
         sed 's/^/    /' "$WORK/use-$target.log" | tail -n 6
@@ -253,6 +266,11 @@ print(cache.Cache.main(database=lambda: d).get("compose-check"))')" = yes
         expect "the server answers on its port again" answers "http://127.0.0.1:$PORT/opendmtq/health.php"
         expect "the server's data layer is on $target at the schema's version" test "$(server_db)" = "$dialect 1"
         expect "and the admin pages'" test "$(admin_db)" = "$dialect 1"
+        cli db dump "$WORK/dump-$target.jsonl" > "$WORK/dump-$target.log" 2>&1 || true
+        expect "DB-148 the dump on $target is SQLite's of before, byte for byte" cmp -s "$WORK/dump-first.jsonl" "$WORK/dump-$target.jsonl"
+        # Where they differ, when they do.
+        cmp -s "$WORK/dump-first.jsonl" "$WORK/dump-$target.jsonl" \
+          || { diff "$WORK/dump-first.jsonl" "$WORK/dump-$target.jsonl" | head -n 12 | cut -c1-200 | sed 's/^/    /' || true; }
       done
       expect "back on SQLite the bundled databases are stopped" test "$(running)" = "admin edge server "
       cli cache use valkey > "$WORK/use-valkey.log" 2>&1 || true
