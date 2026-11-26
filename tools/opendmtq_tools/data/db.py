@@ -25,6 +25,7 @@ log on refuses them to an account without SUPER).
 
 import decimal
 import hashlib
+import math
 import os
 import random
 import re
@@ -804,11 +805,19 @@ class Database:
     def params(self, text, params):
         """The rendered statement and its parameters in the driver's form: ? and :name as %s with the values in their
         order (a name used twice gives its value twice), and a literal % doubled where the driver formats (PyMySQL: the
-        whole text; pg8000: outside quotes). A statement without parameters goes as it is."""
+        whole text; pg8000: outside quotes). A float on PostgreSQL goes in as a double (pg8000 sends its text, which
+        PostgreSQL would take as the type of the column it meets: a whole number's column then refused 100.5), as SQLite
+        and PyMySQL bind one. A statement without parameters goes as it is."""
         named = isinstance(params, dict)
         if not params:
             return text, None
         out, values = [], []
+
+        def placeholder(value):
+            # A finite float on PostgreSQL typed as a double; anything else as the driver binds it.
+            if self.dialect == "pgsql" and isinstance(value, float) and math.isfinite(value):
+                return "CAST(%s AS DOUBLE PRECISION)"
+            return "%s"
         # ? takes the next value; ?N (SQLite's numbered form) the Nth.
         following = 0
         for kind, tok in sql_module.tokens(text):
@@ -818,13 +827,13 @@ class Database:
                 if not 0 <= place < len(params):
                     raise DbError(f"no value for {tok}: {len(params)} given", kind="other")
                 values.append(params[place])
-                out.append("%s")
+                out.append(placeholder(params[place]))
             elif kind == sql_module.PARAM and tok[0] == ":" and named:
                 key = tok[1:]
                 if key not in params:
                     raise DbError(f"no value for :{key}", kind="other")
                 values.append(params[key])
-                out.append("%s")
+                out.append(placeholder(params[key]))
             elif "%" in tok and (self.dialect != "pgsql" or not (kind in (sql_module.STR, sql_module.QID) or
                                                                   (kind == sql_module.CMT and tok.startswith("--")))):
                 # PyMySQL formats the whole text with %; pg8000 reads quotes and line comments as they are.

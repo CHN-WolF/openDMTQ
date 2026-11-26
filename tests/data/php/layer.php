@@ -618,6 +618,10 @@ check_same("DB-039 and is SQLite3's answer", ['m' => 1, 'lt' => 1, 'f' => 179544
     $db->row('SELECT max(900, :r) = 900 AS m, (:r < 900) AS lt, :f AS f, 5 - :g AS d, :r * 3 AS t', [':r' => 850.1, ':f' => 1795447800.123456, ':g' => -1.5]));
 // Positional values around a float keep their places (a bare one in a SELECT list is text on PostgreSQL: + 0 types it).
 same_rows('DB-039 a float next to positional values', 'SELECT ? + 0 AS a, ? AS b, ? AS c', [1, 2.25, 'x']);
+// A moment with its fraction (microtime(true)) against a column of whole seconds: a number there too, SQLite's rows (the
+// Python layer's driver once sent such a float as text, which PostgreSQL took for the column's type and refused).
+same_rows('DB-039 a float against a column of whole numbers', 'SELECT COUNT(*) AS n, MIN(played_at) AS m FROM PlayLog WHERE played_at >= :t AND played_at < :u',
+    [':t' => 1000.5, ':u' => 1001.5]);
 // Two columns of one name: each value with its own column's type, the later one naming it.
 same_rows('DB-021 two columns of one name', 'SELECT 1 AS n, COUNT(*) AS n, SUM(score) AS s FROM Play');
 // Text in byte order, as SQLite sorts and compares it (PostgreSQL's database collation would put a before B).

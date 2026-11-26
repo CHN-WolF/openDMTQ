@@ -139,6 +139,21 @@ class Parameters(FreshDatabases):
             with self.assertRaises(dbm.DbError):
                 d.value("SELECT ? + ?", (1,))
 
+    def test_a_float_against_whole_numbers(self):
+        # A moment of time.time() against a column of whole seconds, as the admin pages and the worker compare them: a
+        # number on every database (PostgreSQL took pg8000's text of it for the column's type, and refused 100.5).
+        for d in self.dbs:
+            for at in (100, 101):
+                d.execute("INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at) VALUES "
+                          "(1, 1, 3, 'A', 10, 1, ?)", (at,))
+            self.assertEqual(d.value("SELECT COUNT(*) FROM PlayLog WHERE played_at < ?", (100.5,)), 1)
+            self.assertEqual(d.value("SELECT COUNT(*) FROM PlayLog WHERE played_at >= :t", {"t": 100.5}), 1)
+            self.assertEqual(d.value("SELECT COUNT(*) FROM PlayLog WHERE played_at > ? AND played_at <= ?", (99.5, 100.0)), 1)
+            # A clean-up's DELETE by such a moment, as the worker's.
+            d.execute("DELETE FROM PlayLog WHERE played_at < ?", (100.25,))
+            self.assertEqual(d.changes(), 1)
+            self.assertEqual(d.value("SELECT played_at FROM PlayLog"), 101)
+
 
 class Counts(FreshDatabases):
     """DB-086, DB-087: changes() and insert_id() as SQLite counts them, and insert-if-absent of several rows."""
