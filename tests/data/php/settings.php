@@ -21,6 +21,12 @@ foreach ($doc['examples'] as $n => $ex) {
         file_put_contents($file, $ex['password_file']);
         $env = array_map(fn($v) => str_replace('{password_file}', $file, $v), $env);
     }
+    if (isset($ex['key_password_file'])) {
+        // The example's file of the key's password, the same way.
+        $file = odq_test_dir() . "/key-password-$n";
+        file_put_contents($file, $ex['key_password_file']);
+        $env = array_map(fn($v) => str_replace('{key_password_file}', $file, $v), $env);
+    }
     try {
         $got = OdqDbSettings::parse($env)->described();
         if (isset($ex['error'])) {
@@ -43,6 +49,8 @@ foreach ($doc['examples'] as $n => $ex) {
 $s = OdqDbSettings::parse(['DATABASE_URL' => 'mysql://opendmtq:made-up-secret@192.168.1.20:3306/opendmtq']);
 check('DB-002 the shown address leaves the password out', !str_contains($s->shown(), 'made-up-secret'), $s->shown());
 check_same('DB-002 the shown address', 'mysql://opendmtq@192.168.1.20:3306/opendmtq', $s->shown());
+$k = OdqDbSettings::parse(['DATABASE_URL' => 'mysql://opendmtq@192.168.1.20/opendmtq?cert=/c.pem&key=/c.key', 'DATABASE_KEY_PASSWORD' => 'made-up-key-secret']);
+check("DB-002 nor the key's password", !str_contains($k->shown(), 'made-up-key-secret'), $k->shown());
 
 // DB-003: a tool's settings have no time limit on one statement; a request's keep 30 s.
 check_same("DB-003 a request's statement time limit", 30, $s->statementTimeout);
@@ -61,8 +69,9 @@ foreach ($doc['settings'] as $row) {
     }
 }
 check('DB-004 every setting has a kind, a change, its parts and a default among its choices', !$bad, implode(', ', $bad));
-foreach (['DATABASE_URL', 'DATABASE_PASSWORD', 'DATABASE_PASSWORD_FILE', 'DATABASE_PERSISTENT', 'CACHE_URL', 'CACHE_PASSWORD',
-          'CACHE_PASSWORD_FILE', 'METRICS', 'METRICS_FROM', 'LOG_FORMAT', 'LOG_LEVEL'] as $k) {
+foreach (['DATABASE_URL', 'DATABASE_PASSWORD', 'DATABASE_PASSWORD_FILE', 'DATABASE_KEY_PASSWORD', 'DATABASE_KEY_PASSWORD_FILE',
+          'DATABASE_PERSISTENT', 'CACHE_URL', 'CACHE_PASSWORD', 'CACHE_PASSWORD_FILE', 'METRICS', 'METRICS_FROM', 'LOG_FORMAT',
+          'LOG_LEVEL'] as $k) {
     check("DB-004 the registry has $k", in_array($k, $keys, true));
 }
 

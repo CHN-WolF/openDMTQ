@@ -1,9 +1,11 @@
 {
   "about": "The server's settings, named once (DESIGN.md 4.2): each with its kind (connection: read at a start; behaviour: read as the server runs), its default, what a change needs (nothing, a reload of the part, a restart), the parts that read it and the words' key of its row on the admin pages. Where a value comes from, in this order: the process's environment (Docker Compose's environment, the Helm chart's), then .env (a host install and the Windows zip), then the database (ServerState: behaviour settings only), then the default. Then \"examples\": DATABASE_URL and its password as both data layers parse them (server/game/src/data/settings.php, tools/opendmtq_tools/data/settings.py); a test in each language runs every one. In an example's env, {password_file} is a file the test makes with the example's password_file text.",
   "settings": [
-    {"key": "DATABASE_URL", "kind": "connection", "default": "", "change": "restart", "parts": ["game", "site", "live", "admin", "worker", "migrate"], "words": "db.title", "about": "unset: the SQLite file data/state/dmtq.db3, as before 0.12.0; else sqlite:PATH, mysql://, mariadb://, postgres:// (see the examples)"},
+    {"key": "DATABASE_URL", "kind": "connection", "default": "", "change": "restart", "parts": ["game", "site", "live", "admin", "worker", "migrate"], "words": "db.title", "about": "unset: the SQLite file data/state/dmtq.db3, as before 0.12.0; else sqlite:PATH, mysql://, mariadb://, postgres:// (see the examples); its options tls=, ca=, cert= and key= (a client certificate and its key, for a server that asks for one)"},
     {"key": "DATABASE_PASSWORD", "kind": "connection", "default": "", "change": "restart", "parts": ["game", "site", "live", "admin", "worker", "migrate"], "words": "db.field_password", "secret": true, "about": "the database account's password, when DATABASE_PASSWORD_FILE is not set; beats the URL's own"},
     {"key": "DATABASE_PASSWORD_FILE", "kind": "connection", "default": "", "change": "restart", "parts": ["game", "site", "live", "admin", "worker", "migrate"], "words": "db.field_password", "about": "a file whose first line is the password (a Docker or Kubernetes secret); beats DATABASE_PASSWORD"},
+    {"key": "DATABASE_KEY_PASSWORD", "kind": "connection", "default": "", "change": "restart", "parts": ["game", "site", "live", "admin", "worker", "migrate"], "words": "db.field_key_password", "secret": true, "about": "the password of the client certificate's key (DATABASE_URL's key=) when it is encrypted, when DATABASE_KEY_PASSWORD_FILE is not set"},
+    {"key": "DATABASE_KEY_PASSWORD_FILE", "kind": "connection", "default": "", "change": "restart", "parts": ["game", "site", "live", "admin", "worker", "migrate"], "words": "db.field_key_password", "about": "a file whose first line is the client certificate key's password (a Docker or Kubernetes secret); beats DATABASE_KEY_PASSWORD"},
     {"key": "DATABASE_PERSISTENT", "kind": "connection", "default": "no", "choices": ["yes", "no"], "change": "restart", "parts": ["game", "site", "live"], "words": "db.persistent", "about": "yes: each PHP process keeps one connection; no: one per request (an Apache with 150 processes would hold 150)"},
     {"key": "CACHE_URL", "kind": "connection", "default": "", "change": "restart", "parts": ["game", "site", "live", "admin", "worker"], "words": "cache.title", "about": "unset: no cache; redis://[user[:password]@]host[:6379][/database][?prefix=name:], rediss:// for TLS"},
     {"key": "CACHE_PASSWORD", "kind": "connection", "default": "", "change": "restart", "parts": ["game", "site", "live", "admin", "worker"], "words": "cache.field_password", "secret": true, "about": "the cache's password, when CACHE_PASSWORD_FILE is not set"},
@@ -65,6 +67,25 @@
     {"about": "an option nobody knows", "env": {"DATABASE_URL": "mysql://opendmtq@192.168.1.20/opendmtq?colour=red"}, "error": "url_option"},
     {"about": "a value an option does not take", "env": {"DATABASE_URL": "mysql://opendmtq@192.168.1.20/opendmtq?tls=maybe"}, "error": "url_value"},
     {"about": "a time limit that is no number", "env": {"DATABASE_URL": "mysql://opendmtq@192.168.1.20/opendmtq?lock_timeout=5s"}, "error": "url_value"},
-    {"about": "a password file that is not there", "env": {"DATABASE_URL": "mysql://opendmtq@192.168.1.20/opendmtq", "DATABASE_PASSWORD_FILE": "/nonexistent/opendmtq-password"}, "error": "password_file"}
+    {"about": "a password file that is not there", "env": {"DATABASE_URL": "mysql://opendmtq@192.168.1.20/opendmtq", "DATABASE_PASSWORD_FILE": "/nonexistent/opendmtq-password"}, "error": "password_file"},
+    {"about": "a client certificate and its key, the server's certificate checked against the owner's authority", "env": {"DATABASE_URL": "mysql://opendmtq@192.168.1.20/opendmtq?tls=verify&ca=/run/secrets/ca.pem&cert=/run/secrets/client.pem&key=/run/secrets/client.key"},
+     "expect": {"tls": "verify", "ca": "/run/secrets/ca.pem", "cert": "/run/secrets/client.pem", "key": "/run/secrets/client.key", "key_password": "", "key_password_from": "", "shown": "mysql://opendmtq@192.168.1.20:3306/opendmtq"}},
+    {"about": "a client certificate under the default tls: on (encrypted, the server's certificate not checked)", "env": {"DATABASE_URL": "postgres://opendmtq@192.168.1.20/opendmtq?cert=/run/secrets/client.pem&key=/run/secrets/client.key"},
+     "expect": {"tls": "on", "cert": "/run/secrets/client.pem", "key": "/run/secrets/client.key"}},
+    {"about": "a client certificate with tls=on and paths percent-encoded", "env": {"DATABASE_URL": "mariadb://opendmtq@192.168.1.20/opendmtq?tls=on&cert=/certs/odq%20client.pem&key=/certs/odq%20client.key"},
+     "expect": {"tls": "on", "cert": "/certs/odq client.pem", "key": "/certs/odq client.key"}},
+    {"about": "the key's password from its variable", "env": {"DATABASE_URL": "mysql://opendmtq@192.168.1.20/opendmtq?cert=/c.pem&key=/c.key", "DATABASE_KEY_PASSWORD": "made-up-key-secret"},
+     "expect": {"key_password": "made-up-key-secret", "key_password_from": "env", "shown": "mysql://opendmtq@192.168.1.20:3306/opendmtq"}},
+    {"about": "the key's password file beats its variable; its first line only", "env": {"DATABASE_URL": "mysql://opendmtq@192.168.1.20/opendmtq?cert=/c.pem&key=/c.key", "DATABASE_KEY_PASSWORD": "in-env", "DATABASE_KEY_PASSWORD_FILE": "{key_password_file}"}, "key_password_file": "from-the-file\r\nnot this line\n",
+     "expect": {"key_password": "from-the-file", "key_password_from": "file"}},
+    {"about": "an empty key password variable is none", "env": {"DATABASE_URL": "mysql://opendmtq@192.168.1.20/opendmtq?cert=/c.pem&key=/c.key", "DATABASE_KEY_PASSWORD": ""},
+     "expect": {"key_password": "", "key_password_from": ""}},
+    {"about": "the account's password and the key's apart", "env": {"DATABASE_URL": "mysql://opendmtq:in-url@192.168.1.20/opendmtq?cert=/c.pem&key=/c.key", "DATABASE_KEY_PASSWORD": "key-secret"},
+     "expect": {"password": "in-url", "password_from": "url", "key_password": "key-secret", "key_password_from": "env"}},
+    {"about": "cert= without its key=", "env": {"DATABASE_URL": "mysql://opendmtq@192.168.1.20/opendmtq?cert=/run/secrets/client.pem"}, "error": "url_cert"},
+    {"about": "key= without its cert=", "env": {"DATABASE_URL": "postgres://opendmtq@192.168.1.20/opendmtq?key=/run/secrets/client.key"}, "error": "url_cert"},
+    {"about": "a client certificate with tls=off", "env": {"DATABASE_URL": "mysql://opendmtq@192.168.1.20/opendmtq?tls=off&cert=/c.pem&key=/c.key"}, "error": "url_cert"},
+    {"about": "an empty cert=", "env": {"DATABASE_URL": "mysql://opendmtq@192.168.1.20/opendmtq?cert=&key=/c.key"}, "error": "url_value"},
+    {"about": "a key password file that is not there", "env": {"DATABASE_URL": "mysql://opendmtq@192.168.1.20/opendmtq?cert=/c.pem&key=/c.key", "DATABASE_KEY_PASSWORD_FILE": "/nonexistent/opendmtq-key-password"}, "error": "key_password_file"}
   ]
 }

@@ -10,14 +10,20 @@
  *   mysql://user[:password]@host[:3306]/name     MySQL 8.4 or later (MariaDB when the server says it is)
  *   mariadb://user@host[:3306]/name              MariaDB 10.11 or later
  *   postgres://user@host[:5432]/name             PostgreSQL 14 or later (postgresql:// too)
- *   ?tls=prefer|off|on|verify&ca=/path/ca.pem&connect_timeout=5&lock_timeout=5&statement_timeout=30&schema=public
- *    &persistent=no
+ *   ?tls=prefer|off|on|verify&ca=/path/ca.pem&cert=/path/client.pem&key=/path/client.key&connect_timeout=5
+ *    &lock_timeout=5&statement_timeout=30&schema=public&persistent=no
+ *
+ * cert= and key= are a client certificate (PEM: the certificate first, then any chain) and its private key (PEM, plain
+ * or encrypted), for a server that asks for one (MySQL's and MariaDB's REQUIRE X509, PostgreSQL's cert authentication):
+ * both or neither, never with tls=off, and under the default prefer they make TLS required (prefer is on then). The key's
+ * password: DATABASE_KEY_PASSWORD_FILE's first line, else DATABASE_KEY_PASSWORD; never in the URL.
  */
 
 /* A DATABASE_URL (or its password's file) that names nothing the layer can open: $why says which part. */
 final class OdqDbSettingsError extends RuntimeException
 {
-    // url_scheme, url_host, url_port, url_name, url_option, url_value, password_file: the same in both languages.
+    // url_scheme, url_host, url_port, url_name, url_option, url_value, url_cert, password_file, key_password_file: the
+    // same in both languages.
     public string $why;
 
     public function __construct(string $why, string $message)
@@ -45,6 +51,12 @@ final class OdqDbSettings
     // (encrypted, the certificate checked against ca or the system's authorities, and the server's name).
     public string $tls = 'prefer';
     public string $ca = '';
+    // A client certificate and its key (paths, both or neither), and the key's password (never shown, never in a log
+    // line) with where it came from: file, env, or '' (none).
+    public string $cert = '';
+    public string $key = '';
+    public string $keyPassword = '';
+    public string $keyPasswordFrom = '';
     // Seconds: to connect, to wait for another writer's lock, for one statement of a request (0: none, as a tool has).
     public int $connectTimeout = 5;
     public int $lockTimeout = 5;
@@ -58,15 +70,16 @@ final class OdqDbSettings
     private const SCHEMES = ['mysql' => 'mysql', 'mariadb' => 'mariadb', 'postgres' => 'pgsql', 'postgresql' => 'pgsql'];
     private const PORTS = ['mysql' => 3306, 'mariadb' => 3306, 'pgsql' => 5432];
     // The options after "?", each with the values it takes (null: a number of seconds, '': any text).
-    private const OPTIONS = ['tls' => ['prefer', 'off', 'on', 'verify'], 'ca' => '', 'connect_timeout' => null,
-        'lock_timeout' => null, 'statement_timeout' => null, 'schema' => '', 'persistent' => ['yes', 'no']];
+    private const OPTIONS = ['tls' => ['prefer', 'off', 'on', 'verify'], 'ca' => '', 'cert' => '', 'key' => '',
+        'connect_timeout' => null, 'lock_timeout' => null, 'statement_timeout' => null, 'schema' => '',
+        'persistent' => ['yes', 'no']];
 
     /* The settings of this process: its environment (Apache's variables too, as odq_env() reads them). */
     public static function current(): OdqDbSettings
     {
         $env = [];
-        foreach (['DATABASE_URL', 'DATABASE_PASSWORD', 'DATABASE_PASSWORD_FILE', 'DATABASE_PERSISTENT', 'OPENDMTQ_DB',
-                  'OPENDMTQ_STATE', 'OPENDMTQ_ROOT'] as $name) {
+        foreach (['DATABASE_URL', 'DATABASE_PASSWORD', 'DATABASE_PASSWORD_FILE', 'DATABASE_KEY_PASSWORD',
+                  'DATABASE_KEY_PASSWORD_FILE', 'DATABASE_PERSISTENT', 'OPENDMTQ_DB', 'OPENDMTQ_STATE', 'OPENDMTQ_ROOT'] as $name) {
             // The real environment first, then Apache's own (only visible without the flag).
             $value = getenv($name, true);
             if ($value === false) {
@@ -176,12 +189,26 @@ final class OdqDbSettings
             match ($key) {
                 'tls' => $s->tls = $value,
                 'ca' => $s->ca = $value,
+                'cert' => $s->cert = $value,
+                'key' => $s->key = $value,
                 'connect_timeout' => $s->connectTimeout = (int)$value,
                 'lock_timeout' => $s->lockTimeout = (int)$value,
                 'statement_timeout' => $s->statementTimeout = (int)$value,
                 'schema' => $s->schema = $value,
                 'persistent' => $s->persistent = $value === 'yes',
             };
+        }
+        // A client certificate takes its key, and TLS: refused here, before anything tries the server.
+        if (($s->cert === '') !== ($s->key === '')) {
+            throw new OdqDbSettingsError('url_cert', "DATABASE_URL gives a client certificate's " . ($s->cert === '' ? 'key= without its cert=' : 'cert= without its key='));
+        }
+        if ($s->cert !== '' && $s->tls === 'off') {
+            throw new OdqDbSettingsError('url_cert', 'DATABASE_URL gives a client certificate with tls=off: a client certificate needs TLS');
+        }
+        // A server that asks for a client certificate takes no plain connection: prefer is on then (encrypted, the
+        // server's certificate not checked; verify checks it).
+        if ($s->cert !== '' && $s->tls === 'prefer') {
+            $s->tls = 'on';
         }
         // DATABASE_PERSISTENT beats the URL's option (the Helm chart and .env set it on its own).
         $persistent = strtolower(trim((string)($env['DATABASE_PERSISTENT'] ?? '')));
@@ -200,6 +227,19 @@ final class OdqDbSettings
         } elseif ((string)($env['DATABASE_PASSWORD'] ?? '') !== '') {
             $s->password = $env['DATABASE_PASSWORD'];
             $s->passwordFrom = 'env';
+        }
+        // The key's password the same way: its file's first line, else its variable (never the URL).
+        $keyFile = (string)($env['DATABASE_KEY_PASSWORD_FILE'] ?? '');
+        if ($keyFile !== '') {
+            $text = @file_get_contents($keyFile);
+            if ($text === false) {
+                throw new OdqDbSettingsError('key_password_file', "cannot read DATABASE_KEY_PASSWORD_FILE: $keyFile");
+            }
+            $s->keyPassword = preg_split('/\r?\n/', $text, 2)[0];
+            $s->keyPasswordFrom = 'file';
+        } elseif ((string)($env['DATABASE_KEY_PASSWORD'] ?? '') !== '') {
+            $s->keyPassword = $env['DATABASE_KEY_PASSWORD'];
+            $s->keyPasswordFrom = 'env';
         }
         return $s;
     }
@@ -247,12 +287,14 @@ final class OdqDbSettings
         return $copy;
     }
 
-    /* Every setting as the examples' table (server/schema/settings.json) writes them, the made-up password included. */
+    /* Every setting as the examples' table (server/schema/settings.json) writes them, the made-up passwords included. */
     public function described(): array
     {
         return ['driver' => $this->driver, 'path' => $this->path, 'host' => $this->host, 'port' => $this->port,
                 'name' => $this->name, 'user' => $this->user, 'password' => $this->password, 'password_from' => $this->passwordFrom,
-                'tls' => $this->tls, 'ca' => $this->ca, 'connect_timeout' => $this->connectTimeout,
+                'tls' => $this->tls, 'ca' => $this->ca, 'cert' => $this->cert, 'key' => $this->key,
+                'key_password' => $this->keyPassword, 'key_password_from' => $this->keyPasswordFrom,
+                'connect_timeout' => $this->connectTimeout,
                 'lock_timeout' => $this->lockTimeout, 'statement_timeout' => $this->statementTimeout, 'schema' => $this->schema,
                 'persistent' => $this->persistent, 'shown' => $this->shown()];
     }
