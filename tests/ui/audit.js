@@ -774,80 +774,134 @@ async function serverForms(contexts) {
   }
 }
 
-// The Server page's Settings card (settings_card.html): at a laptop's width, a phone's and 200 % (a 1280 px window zoomed in:
-// 640 CSS px at twice the pixels), in both languages, closed and with each panel its button opens, measured whole by the
-// layout and spacing checks, with one main button on the page (the open panel's own action while a panel is open, the
-// repair's otherwise); Esc closes the open panel and puts the keyboard's place back on its button; the Monitoring group's
-// Save answers in place with the server's words, and back again. Before: no such card; then the panels' actions plain and
-// the repair's lime under an open panel.
+// The Server page's Settings card (settings_card.html, settings_sheets.html): at a laptop's width, a phone's and 200 % (a
+// 1280 px window zoomed in: 640 CSS px at twice the pixels), in both languages: the overview, each tile's details, and each
+// change's sheet docked to the window's right edge, measured whole by the layout and spacing checks; the open sheet on top
+// of the page (elementFromPoint at its middle) and the screen's one main button its own; the database's steps walked with
+// real presses (Next without a kind says so under the cards, the kind's own port, the certificates' step asked for, the
+// check run by itself, a file on this PC through to its last page); Esc closes a sheet and puts the keyboard's place back
+// on the button that opened it; the Monitoring sheet's Save answers in place with the server's words and closes the sheet,
+// and back again. Before: rows of every setting and panels of fields under each group.
 async function settingsCard(contexts) {
   const findings = [];
   const mains = [];
+  const tops = [];
   let views = 0;
+  // What the measurers find in the card, or in the open sheet.
+  const mine = async (page, sheet) => (await audit(page)).filter(f => (sheet
+    ? /sheet|step|seg|pick|pem|check|happens|copy|cert|field|btn|moving|linkish|recap|more-settings/
+    : /set-|settings|tile|cert/).test(`${f.at} ${f.detail}`));
+  // The main buttons the screen shows: within the open sheet when one is open (the page behind it is darkened and takes no
+  // press), else on the page; by the sheet or the card they are in.
+  const lime = page => page.evaluate(() => {
+    const sheet = document.querySelector('dialog.sheet[open]');
+    return [...document.querySelectorAll('.btn-primary')].filter(b => {
+      const s = getComputedStyle(b), r = b.getBoundingClientRect();
+      return !b.disabled && s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0 && (!sheet || sheet.contains(b));
+    }).map(b => (b.closest('dialog.sheet') || b.closest('.card') || {}).id || '');
+  });
+  const onTop = page => page.evaluate(() => {
+    const sheet = document.querySelector('dialog.sheet[open]');
+    if (!sheet) return false;
+    const r = sheet.getBoundingClientRect();
+    return sheet.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+  });
   for (const lang of ['en', 'ko']) {
     for (const [width, height, scale, mobile] of [[1280, 900, 1, false], [360, 740, 2, true], [640, 450, 2, false]]) {
       const page = await contexts.signed.newPage();
       await page.setViewport({ width, height, deviceScaleFactor: scale, isMobile: mobile, hasTouch: mobile });
       await page.setCookie({ name: 'opendmtq_lang', value: lang, url: A });
       await page.goto(`${A}/server`, { waitUntil: 'networkidle2' });
-      const panels = await page.$$eval('.set-open[aria-controls]', bs => bs.map(b => b.getAttribute('aria-controls')));
-      for (const open of [null, ...panels]) {
-        if (open) await page.click(`.set-open[aria-controls="${open}"]`);
-        // The card's own findings (the rest of the page is the full stage's).
-        const found = (await audit(page)).filter(f => /set-|settings|pem|#db-|#cache-|#mon-|#https-/.test(`${f.at} ${f.detail}`));
+      const label = `${lang}${width}`;
+      for (const f of await mine(page, false)) findings.push(`${label}: ${f.kind} ${f.at} ${f.detail}`.slice(0, 170));
+      views++;
+      const page_lime = await lime(page);
+      if (page_lime.length !== 1 || page_lime[0] !== 'repair') mains.push(`${label}: ${page_lime.join(', ') || 'none'}`);
+      // Each tile's details, one at a time under its row.
+      for (const more of await page.$$eval('.tile-more', bs => bs.map(b => b.getAttribute('aria-controls')))) {
+        await page.click(`.tile-more[aria-controls="${more}"]`);
+        await pause(120);
+        for (const f of await mine(page, false)) findings.push(`${label} ${more}: ${f.kind} ${f.at} ${f.detail}`.slice(0, 170));
         views++;
-        for (const f of found) findings.push(`${lang}${width}${open ? ' ' + open : ''}: ${f.kind} ${f.at} ${f.detail}`.slice(0, 170));
-        // The main buttons shown, by the panel or the card they are in: the open panel's alone, else the repair's alone.
-        const lime = await page.evaluate(() => [...document.querySelectorAll('.btn-primary')].filter(b => {
-          const s = getComputedStyle(b), r = b.getBoundingClientRect();
-          return !b.disabled && s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0;
-        }).map(b => (b.closest('.set-panel') || b.closest('.card') || {}).id || ''));
-        if (lime.length !== 1 || lime[0] !== (open || 'repair')) mains.push(`${lang}${width}${open ? ' ' + open : ''}: ${lime.join(', ') || 'none'}`);
-        if (open && (width === 1280 || width === 360)) {
-          await page.$eval(`#${open}`, el => el.scrollIntoView({ block: 'center' }));
-          await page.screenshot({ path: path.join(OUT, 'shots', `flows-settings-${open}-${lang}-${width}.jpg`), type: 'jpeg', quality: 72 }).catch(() => {});
+      }
+      // Each change's sheet: its first page.
+      for (const id of await page.$$eval('[data-sheet]', as => as.map(a => a.dataset.sheet))) {
+        await page.$eval(`[data-sheet="${id}"]`, a => a.scrollIntoView({ block: 'center' }));
+        await page.click(`[data-sheet="${id}"]`);
+        await pause(300);
+        if (!await onTop(page)) tops.push(`${label} ${id}`);
+        for (const f of await mine(page, true)) findings.push(`${label} ${id}: ${f.kind} ${f.at} ${f.detail}`.slice(0, 170));
+        views++;
+        const sheet_lime = await lime(page);
+        if (sheet_lime.length !== 1 || sheet_lime[0] !== id) mains.push(`${label} ${id}: ${sheet_lime.join(', ') || 'none'}`);
+        if (width === 1280 || width === 360) {
+          await page.screenshot({ path: path.join(OUT, 'shots', `flows-settings-${id}-${lang}-${width}.jpg`), type: 'jpeg', quality: 72 }).catch(() => {});
         }
-        if (open) await page.click(`.set-open[aria-controls="${open}"]`);
+        await page.click('dialog.sheet[open] [data-close]');
+        await pause(150);
       }
       await page.close();
     }
   }
-  check('the Settings card and its panels are whole at every size', findings.length === 0 && views >= 18,
+  check('the Settings card, its details and its sheets are whole at every size', findings.length === 0 && views >= 36,
     `${views} views; ${findings.slice(0, 6).join(' ; ')}`);
-  check("one main button on the Server page: an open panel's own action, the repair's while every panel is closed",
-    mains.length === 0 && views >= 18, mains.slice(0, 6).join(' ; '));
+  check("one main button on the screen: the open sheet's own, the repair's while every sheet is closed",
+    mains.length === 0 && views >= 36, mains.slice(0, 6).join(' ; '));
+  check('an open sheet stands on top of the page, at its middle the sheet itself', tops.length === 0, tops.join(' ; '));
   const page = await contexts.signed.newPage();
   await page.setViewport({ width: 1280, height: 900 });
   await page.setCookie({ name: 'opendmtq_lang', value: 'en', url: A });
   await page.goto(`${A}/server`, { waitUntil: 'networkidle2' });
-  // Opened by its button, closed by Esc, the keyboard's place back on the button that opened it.
-  await page.click('.set-open[aria-controls="set-mon-change"]');
-  const opened = await page.$eval('#set-mon-change', el => getComputedStyle(el).display !== 'none');
-  await page.focus('#mon-metrics_from');
+  // The database's steps, pressed: Next without a kind says so under the cards; MySQL or MariaDB takes its port; the
+  // certificates' step comes when asked for; a file on this PC goes through its check to its last page, whose button
+  // says Move.
+  await page.click('[data-sheet="sheet-db"]');
+  await pause(300);
+  await page.click('dialog.sheet[open] [data-next]');
+  await pause(150);
+  const said = await page.$eval('dialog.sheet[open] .step.on', s => (s.querySelector('.field-error') || {}).textContent || '');
+  await page.click('dialog.sheet[open] .pick input[value=pgsql] + .tile-ico');
+  await page.click('dialog.sheet[open] [data-next]');
+  await pause(150);
+  const port = await page.$eval('#db-m-port', i => i.value);
+  await page.click('dialog.sheet[open] .step.on [data-add=certs]');
+  await pause(150);
+  const certs = await page.$eval('dialog.sheet[open] .step.on', s => s.dataset.page);
+  for (let i = 0; i < 2; i++) { await page.click('dialog.sheet[open] [data-back]'); await pause(120); }
+  await page.click('dialog.sheet[open] .pick input[value=sqlite] + .tile-ico');
+  await page.click('dialog.sheet[open] [data-next]');
+  await pause(150);
+  await page.click('dialog.sheet[open] [data-next]');
+  await page.waitForFunction(() => { const w = document.querySelector('dialog.sheet[open] .step.on .check-wrap'); return w && w.dataset.ok !== ''; }, { timeout: 20000 }).catch(() => {});
+  await pause(200);
+  const ok = await page.$eval('dialog.sheet[open] .step.on .check-wrap', w => w.dataset.ok);
+  await page.click('dialog.sheet[open] [data-next]');
+  await pause(150);
+  const last = await page.$eval('dialog.sheet[open]', s => ({ page: s.querySelector('.on').dataset.page, main: s.querySelector('[data-next]').textContent.trim() }));
+  check("the database's steps answer real presses: a kind asked for, its port, the certificates' step, the check, Move",
+    said === 'No kind is chosen.' && port === '5432' && certs === 'certs' && ok === '1' && last.page === 'go' && last.main === 'Move',
+    JSON.stringify({ said, port, certs, ok, last }));
+  // Esc closes the sheet, the keyboard's place back on the button that opened it.
   await page.keyboard.press('Escape');
-  const closed = await page.evaluate(() => ({
-    shown: getComputedStyle(document.getElementById('set-mon-change')).display !== 'none',
-    expanded: document.querySelector('.set-open[aria-controls="set-mon-change"]').getAttribute('aria-expanded'),
-    focus: document.activeElement && document.activeElement.getAttribute('aria-controls'),
-  }));
-  check("the Settings card's panel opens with its button and closes with Esc, the keyboard's place back on the button",
-    opened && !closed.shown && closed.expanded === 'false' && closed.focus === 'set-mon-change', JSON.stringify(closed));
-  // Saved in place: the page is not opened anew, the row says the new value, the band the server's words; then back.
+  await pause(150);
+  const closed = await page.evaluate(() => ({ open: !!document.querySelector('dialog.sheet[open]'), focus: document.activeElement && document.activeElement.dataset.sheet }));
+  check("a sheet closes with Esc, the keyboard's place back on the button that opened it", !closed.open && closed.focus === 'sheet-db', JSON.stringify(closed));
+  // Saved in place: the sheet closes, the tile and its details say the new value, the band the server's words; then back.
   const save = async value => {
-    // Opened where it is not open already (a Save made in place leaves its panel open, with what was chosen).
-    if (await page.$eval('.set-open[aria-controls="set-mon-change"]', b => b.getAttribute('aria-expanded')) !== 'true') {
-      await page.click('.set-open[aria-controls="set-mon-change"]');
-    }
-    await page.select('#mon-metrics_from', value);
+    await page.click('[data-sheet="sheet-mon"]');
+    await pause(300);
+    await page.click(`dialog.sheet[open] input[name=metrics_from][value=${value}] + span`);
     const before = await page.evaluate(() => window.odqChanges || 0);
-    await page.click('#set-mon-change button');
+    await page.click('dialog.sheet[open] [data-next]');
     await page.waitForFunction(n => (window.odqChanges || 0) > n, { timeout: 15000 }, before).catch(() => {});
-    return page.evaluate(() => ({ rows: document.getElementById('set-mon-rows').textContent.replace(/\s+/g, ' '),
+    await pause(300);
+    return page.evaluate(() => ({ open: !!document.querySelector('dialog.sheet[open]'),
+                                  rows: document.getElementById('set-mon-more').textContent.replace(/\s+/g, ' '),
                                   band: [...document.querySelectorAll('.said-stack .flash')].map(m => m.textContent.trim()).join(' | ') }));
   };
   const local = await save('local');
-  check("the Monitoring group's Save answers in place with the server's words",
-    /This PC only/.test(local.rows) && /This page/.test(local.rows) && /Who may read the figures now: This PC only\./.test(local.band),
+  check("the Monitoring sheet's Save answers in place with the server's words and closes the sheet",
+    !local.open && /This PC only/.test(local.rows) && /This page/.test(local.rows) && /Who may read the figures now: This PC only\./.test(local.band),
     JSON.stringify(local));
   const back = await save('lan');
   check('and back to this PC and the local network', /This PC and the local network/.test(back.rows), JSON.stringify(back));

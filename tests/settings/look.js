@@ -1,43 +1,43 @@
 // The Settings card as the flows leave it at one moment (tests/settings/run.sh runs this when flows.py asks for a look):
-// the Server page at a laptop's width, a phone's and 200 % (a 1280 px window zoomed in: 640 CSS px at twice the pixels), in
-// both languages, the card closed and with each panel its buttons open; measured by the pages' own measurers (tests/ui
-// layout.js and spacing.js), and held to the card's own rules:
-//   - the names' column as wide as the widest name of either language with the cell's room, each name on one line, the
-//     same width in both languages (the values start on one line in every group);
-//   - one main (lime) button on the page: the open panel's own action while a panel is open, the page's own otherwise;
+// the Server page at a laptop's width, a phone's and 200 % (a 1280 px window zoomed in: 640 CSS px at twice the pixels),
+// in both languages; the overview, the details and every step of the changes the moment allows, walked with real values
+// against the real servers (each step's check runs by itself against them), not sent. Measured by the pages' own
+// measurers (tests/ui layout.js and spacing.js) and held to the card's own rules:
+//   - the details' names' column as wide as the widest name of either language with the cell's room, each name on one
+//     line, the same width in both languages;
+//   - a sheet stands on top of the page (elementFromPoint at its middle) and its buttons answer real presses; one main
+//     button on the screen: the open sheet's own, else the page's own (the repair's);
 //   - the move's port field as wide as a port beside its address, and the whole address's example the chosen kind's.
 // The site's stylesheet and faces come from this tree (server/portal) as the site serves them: the admin service runs
 // here without the site, and the card is measured in the faces it is drawn with.
-//   node look.js NAME [widest]   reads ADMIN, PASSWORD, OUT (pictures), UI (tests/ui), PORTAL (server/portal); widest: the
-//                                page shows the card's widest names of both languages, so its column is held to them
-// Prints PASS and FAIL lines (flows.py counts them as its own); exit status 1 when one failed.
+//   node look.js NAME [widest] [database|cache]   reads ADMIN, PASSWORD, OUT (pictures), UI (tests/ui), PORTAL
+//                                                (server/portal), MARIADB and DB_PASSWORD (the move's target)
+// widest: the page shows the card's widest names of both languages, so its column is held to them. database: walk the
+// database's move and change; cache: walk the cache's change. Prints PASS and FAIL lines (flows.py counts them as its own);
+// exit status 1 when one failed.
 const puppeteer = require('puppeteer');
 const fs = require('fs');
 const path = require('path');
 
 const NAME = process.argv[2] || 'look';
-// Whether the page shows the widest names of both languages (flows.py asks so where the rows have them all).
 const WIDEST = process.argv.includes('widest');
+const WALK = process.argv.includes('database') ? 'database' : process.argv.includes('cache') ? 'cache' : '';
 const A = `${process.env.ADMIN}/opendmtq/admin`;
 const OUT = process.env.OUT || '/out';
 const UI = process.env.UI || '/ui';
 const PORTAL = process.env.PORTAL || '/portal';
-// The pages' measurers, as the pages' suite runs them.
 const measurers = `${fs.readFileSync(path.join(UI, 'layout.js'), 'utf8')}\n${fs.readFileSync(path.join(UI, 'spacing.js'), 'utf8')}`;
-// A laptop, a phone, and a laptop's window at 200 %.
 const VIEWS = [
   { tag: '1280', width: 1280, height: 900, scale: 1, table: true },
-  { tag: '360', width: 360, height: 740, scale: 2, mobile: true, table: false },
+  { tag: '360', width: 360, height: 780, scale: 2, mobile: true, table: false },
   { tag: '200pct', width: 640, height: 450, scale: 2, table: true },
 ];
-// The cell's room on each side of a name (style.css: td's padding, --cell).
+// The cell's room on each side of a name (style.css: td's padding, --cell), and what an em width may add to it.
 const CELL_ROOM = 20;
-// What a name's column may have beyond the widest name and the cell's room: the rounding of an em width.
 const SLACK = 4;
 
 let failed = 0;
 const check = (name, ok, detail = '') => {
-  // One line each, as flows.py reads them.
   console.log(`${ok ? 'PASS' : 'FAIL'} ${NAME}: ${name}${ok ? '' : ` (${String(detail).slice(0, 300)})`}`);
   if (!ok) failed++;
 };
@@ -47,37 +47,112 @@ const pause = ms => new Promise(done => setTimeout(done, ms));
   const browser = await puppeteer.launch({ args: ['--no-sandbox', '--disable-dev-shm-usage'] });
   try {
     const page = await browser.newPage();
+    page.on('pageerror', e => check('the page runs without an error of its own', false, e));
     // The site's own stylesheet and faces from this tree, where the page asks the admin service for them.
     await page.setRequestInterception(true);
     page.on('request', r => {
       const at = new URL(r.url()).pathname;
-      if (at === '/opendmtq/style.css') {
-        return r.respond({ status: 200, contentType: 'text/css', body: fs.readFileSync(path.join(PORTAL, 'style.css')) });
-      }
+      if (at === '/opendmtq/style.css') return r.respond({ status: 200, contentType: 'text/css', body: fs.readFileSync(path.join(PORTAL, 'style.css')) });
       const face = at.match(/^\/opendmtq\/fonts\/(dmtq-[a-z0-9-]+\.woff2)$/);
       if (face && fs.existsSync(path.join(PORTAL, 'fonts', face[1]))) {
         return r.respond({ status: 200, contentType: 'font/woff2', body: fs.readFileSync(path.join(PORTAL, 'fonts', face[1])) });
       }
       return r.continue();
     });
-    // Signed in as the owner, as the flows are.
     await page.goto(`${A}/login`, { waitUntil: 'domcontentloaded' });
     await page.type('input[name=name]', 'admin');
     await page.type('input[name=password]', process.env.PASSWORD);
     await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded' }), page.click('form button[type=submit], form .btn-primary')]);
-    // Each language's names' column at a table's widths: its width, and the widest name's own width in it.
+    const measure = async (label, scope) => {
+      await page.addScriptTag({ content: measurers });
+      const found = await page.evaluate(() => [...window.layoutAudit(), ...window.spacingAudit()]);
+      const rule = scope === 'sheet' ? /sheet|step|seg|pick|drop|pem|check|happens|copy|cert|field|btn|moving|linkish|recap|more-settings/ : /set-|settings|tile|cert/;
+      const mine = found.filter(f => rule.test(`${f.at} ${f.detail}`));
+      check(`${label}: the measurers find nothing`, mine.length === 0, mine.slice(0, 4).map(f => `${f.kind} ${f.at} ${f.detail}`).join(' ; '));
+    };
+    // One main button on the screen: the open sheet's own (the page behind it is darkened and does not take a press),
+    // else the page's own.
+    const mains = async (label, where) => {
+      const found = await page.evaluate(() => {
+        const sheet = document.querySelector('dialog.sheet[open]');
+        return [...document.querySelectorAll('.btn-primary')].filter(b => {
+          const s = getComputedStyle(b), r = b.getBoundingClientRect();
+          return !b.disabled && s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0 && (!sheet || sheet.contains(b));
+        }).map(b => (b.closest('dialog.sheet') || b.closest('.card') || {}).id || '');
+      });
+      check(`${label}: one main button, ${where}'s`, found.length === 1 && found[0] === where, JSON.stringify(found));
+    };
+    const onTop = async label => {
+      const hit = await page.evaluate(() => {
+        const sheet = document.querySelector('dialog.sheet[open]');
+        if (!sheet) return 'no sheet open';
+        const r = sheet.getBoundingClientRect();
+        const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return sheet.contains(at) ? 'sheet' : (at ? at.outerHTML.slice(0, 80) : 'nothing');
+      });
+      check(`${label}: the sheet is on top`, hit === 'sheet', hit);
+    };
+    const shot = async (file, sel) => {
+      await page.addStyleTag({ content: '.bar { position: static !important; }' });
+      const el = sel && await page.$(sel);
+      if (el) await el.screenshot({ path: path.join(OUT, `${file}.png`) }).catch(() => {});
+      else await page.screenshot({ path: path.join(OUT, `${file}.png`) }).catch(() => {});
+    };
+    const step = async (label, file, sheet) => {
+      await pause(260);
+      await onTop(label);
+      await measure(label, 'sheet');
+      await mains(label, sheet);
+      await shot(file);
+    };
+    const next = async () => { await page.click('dialog.sheet[open] [data-next]'); await pause(220); };
+    const checked = async () => {
+      await page.waitForFunction(() => {
+        const w = document.querySelector('dialog.sheet[open] .step.on .check-wrap');
+        return w && w.dataset.ok !== '' && w.dataset.state !== 'running';
+      }, { timeout: 60000 }).catch(() => {});
+      await pause(200);
+    };
+    const open = async id => {
+      await page.$eval(`[data-sheet="${id}"]`, a => a.scrollIntoView({ block: 'center' }));
+      await page.click(`[data-sheet="${id}"]`);
+      await pause(320);
+    };
+    const close = async label => {
+      await page.click('dialog.sheet[open] [data-close]');
+      await pause(200);
+      check(`${label}: Close closes the sheet`, !(await page.$('dialog.sheet[open]')));
+    };
+    const fresh = async () => {
+      // Twice: the faces are font-display: optional, so a first visit may draw with the fallback until they are kept.
+      await page.goto(`${A}/server`, { waitUntil: 'networkidle0' });
+      await page.goto(`${A}/server`, { waitUntil: 'networkidle0' });
+      await page.evaluate(() => document.fonts.ready);
+    };
     const columns = {};
     for (const lang of ['en', 'ko']) {
       for (const v of VIEWS) {
         await page.setViewport({ width: v.width, height: v.height, deviceScaleFactor: v.scale, isMobile: !!v.mobile, hasTouch: !!v.mobile });
         await page.setCookie({ name: 'opendmtq_lang', value: lang, url: A });
-        // Twice: the faces are font-display: optional, so a first visit may draw with the fallback until they are kept.
-        await page.goto(`${A}/server`, { waitUntil: 'networkidle0' });
-        await page.goto(`${A}/server`, { waitUntil: 'networkidle0' });
-        await page.evaluate(() => document.fonts.ready);
-        const label = `${lang} ${v.tag}`;
+        const tag = `${lang} ${v.tag}`;
+        const file = `${NAME}-${lang}-${v.tag}`;
+        await fresh();
+        await measure(`${tag} overview`, 'card');
+        await mains(`${tag} overview`, 'repair');
+        await shot(`${file}-overview`, '#settings');
+        // The details, one at a time, under their tile's row.
+        for (const more of await page.$$eval('.tile-more', bs => bs.map(b => b.getAttribute('aria-controls')))) {
+          await page.click(`.tile-more[aria-controls="${more}"]`);
+          await pause(150);
+          await measure(`${tag} ${more}`, 'card');
+          if (more === 'set-db-more-wrap' || more === 'set-cache-more-wrap') await shot(`${file}-${more.replace('-wrap', '')}`, '#settings');
+        }
         if (v.table) {
-          // Every name on one line in its cell, and how wide the widest is on its own (a span in the cell takes its face).
+          // Every name of the details' rows on one line, one column in all, and how wide the widest is on its own.
+          for (const b of await page.$$('.tile-more')) {
+            if ((await b.evaluate(x => x.getAttribute('aria-expanded'))) !== 'true') await b.click();
+          }
+          await page.evaluate(() => { for (const w of document.querySelectorAll('.set-more')) w.hidden = false; });
           const names = await page.evaluate(() => {
             const cells = [...document.querySelectorAll('#settings .set-rows td:first-child')];
             const own = cell => {
@@ -90,7 +165,6 @@ const pause = ms => new Promise(done => setTimeout(done, ms));
               return w;
             };
             const lineHeight = cell => parseFloat(getComputedStyle(cell).lineHeight) || parseFloat(getComputedStyle(cell).fontSize) * 1.6;
-            // A name on two lines has a text box taller than one line's.
             const wrapped = cells.filter(c => {
               const r = document.createRange();
               r.selectNodeContents(c);
@@ -100,51 +174,88 @@ const pause = ms => new Promise(done => setTimeout(done, ms));
             const widths = [...new Set(cells.map(c => Math.round(c.getBoundingClientRect().width * 10) / 10))];
             return { wrapped, widest, widths, count: cells.length };
           });
-          check(`${label}: every name of the card's rows on one line`, names.count > 0 && names.wrapped.length === 0, JSON.stringify(names));
-          check(`${label}: one names' column in all four groups`, names.widths.length === 1, JSON.stringify(names.widths));
+          check(`${tag}: every name of the details' rows on one line`, names.count > 0 && names.wrapped.length === 0, JSON.stringify(names));
+          check(`${tag}: one names' column in all the details`, names.widths.length === 1, JSON.stringify(names.widths));
           if (v.tag === '1280') columns[lang] = { width: names.widths[0], widest: names.widest };
         }
-        // The pages' measurers: nothing of the card's, closed and with each panel open.
-        const openers = await page.$$eval('.set-open[aria-controls]', bs => bs.map(b => b.getAttribute('aria-controls')));
-        for (const open of [null, ...openers]) {
-          if (open) {
-            await page.goto(`${A}/server`, { waitUntil: 'networkidle0' });
-            await page.click(`.set-open[aria-controls="${open}"]`);
-            await pause(150);
+        if (WALK === 'database') {
+          await fresh();
+          await open('sheet-db');
+          // The change chosen first: the move, then the same database reached another way.
+          await step(`${tag} db what`, `${file}-db-1-what`, 'sheet-db');
+          await next();
+          await step(`${tag} db kind`, `${file}-db-2-kind`, 'sheet-db');
+          await page.click('dialog.sheet[open] .pick input[value=mysql] + .tile-ico');
+          await next();
+          // The address and its port side by side, the port's field as wide as a port, the kind's example address.
+          const form = await page.evaluate(() => {
+            const port = document.getElementById('db-m-port').getBoundingClientRect();
+            const host = document.getElementById('db-m-host').getBoundingClientRect();
+            return { port: Math.round(port.width), beside: port.left > host.right && Math.abs(port.top - host.top) < 2,
+                     example: document.getElementById('db-m-url').placeholder, value: document.getElementById('db-m-port').value };
+          });
+          if (v.tag === '1280') {
+            check(`${tag}: the move's port field as wide as a port, beside its address`, form.port <= 240 && form.beside, JSON.stringify(form));
+            check(`${tag}: the whole address's example the chosen kind's`, form.example.startsWith('mariadb://') && form.value === '3306', JSON.stringify(form));
           }
-          await page.addScriptTag({ content: measurers });
-          const found = await page.evaluate(() => [...window.layoutAudit(), ...window.spacingAudit()]);
-          const mine = found.filter(f => /set-|settings|pem|#set|#db-|#cache|#mon-|#https-/.test(`${f.at} ${f.detail}`));
-          check(`${label}${open ? ` ${open}` : ''}: the measurers find nothing in the card`, mine.length === 0,
-            mine.slice(0, 4).map(f => `${f.kind} ${f.at} ${f.detail}`).join(' ; '));
-          // One main button on the page, and whose: the open panel's own action, else the page's own (the repair's).
-          const mains = await page.evaluate(() => [...document.querySelectorAll('.btn-primary')].filter(b => {
-            const s = getComputedStyle(b), r = b.getBoundingClientRect();
-            return !b.disabled && s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0;
-          }).map(b => (b.closest('.set-panel') || {}).id || b.closest('.card')?.id || ''));
-          check(`${label}${open ? ` ${open}` : ''}: one main button, ${open ? "the open panel's own action" : "the page's own"}`,
-            mains.length === 1 && mains[0] === (open || 'repair'), JSON.stringify(mains));
-          // The picture of the card as it is (the bar, which stays at the window's top, out of it).
-          if (v.tag !== '200pct') {
-            await page.addStyleTag({ content: '.bar { position: static !important; }' });
-            const card = await page.$('#settings');
-            await card.screenshot({ path: path.join(OUT, `${NAME}-${lang}-${v.tag}${open ? `-${open}` : ''}.png`) }).catch(() => {});
+          await page.type('dialog.sheet[open] input[name=host]', process.env.MARIADB || '');
+          await page.type('dialog.sheet[open] input[name=password]', process.env.DB_PASSWORD || '');
+          await step(`${tag} db where`, `${file}-db-3-where`, 'sheet-db');
+          await page.click('dialog.sheet[open] .step.on [data-add=certs]');
+          await step(`${tag} db certs`, `${file}-db-4-certs`, 'sheet-db');
+          await next();
+          await checked();
+          await step(`${tag} db check`, `${file}-db-5-check`, 'sheet-db');
+          const passed = await page.$eval('dialog.sheet[open] .step.on .check-wrap', w => w.dataset.ok);
+          check(`${tag}: the move's check passes against MariaDB`, passed === '1', passed);
+          if (passed === '1') {
+            await next();
+            await step(`${tag} db go`, `${file}-db-6-go`, 'sheet-db');
           }
-          if (open === 'set-db-move' && v.tag === '1280') {
-            // The port's field as wide as a port, beside its address; the whole address's example the chosen kind's.
-            const form = await page.evaluate(() => {
-              const port = document.getElementById('db-m-port').getBoundingClientRect();
-              const host = document.getElementById('db-m-host').getBoundingClientRect();
-              return { port: Math.round(port.width), beside: port.left > host.right && Math.abs(port.top - host.top) < 2,
-                       example: document.getElementById('db-m-url').placeholder };
-            });
-            await page.select('#db-m-kind', 'pgsql');
-            const pg = await page.$eval('#db-m-url', i => [i.placeholder, document.getElementById('db-m-port').placeholder]);
-            await page.select('#db-m-kind', 'mysql');
-            check(`${label}: the move's port field as wide as a port, beside its address`, form.port <= 240 && form.beside, JSON.stringify(form));
-            check(`${label}: the whole address's example the chosen kind's`, form.example.startsWith('mariadb://')
-              && pg[0].startsWith('postgres://') && pg[1] === '5432', JSON.stringify([form.example, pg]));
+          await close(`${tag} db move`);
+          await fresh();
+          await open('sheet-db');
+          await page.click('dialog.sheet[open] .pick input[value=change] + .tile-ico');
+          await next();
+          await step(`${tag} db sign-in`, `${file}-db-7-sign-in`, 'sheet-db');
+          await next();
+          await step(`${tag} db limits`, `${file}-db-8-limits`, 'sheet-db');
+          await next();
+          await checked();
+          await step(`${tag} db change check`, `${file}-db-9-change-check`, 'sheet-db');
+          const same = await page.$eval('dialog.sheet[open] .step.on .check-wrap', w => w.dataset.ok);
+          check(`${tag}: the change's check passes against PostgreSQL with its client certificate`, same === '1', same);
+          if (same === '1') {
+            await next();
+            await step(`${tag} db apply`, `${file}-db-10-apply`, 'sheet-db');
           }
+          await close(`${tag} db change`);
+        }
+        if (WALK === 'cache') {
+          await fresh();
+          await open('sheet-cache');
+          await step(`${tag} cache use`, `${file}-cache-1-use`, 'sheet-cache');
+          await next();
+          await step(`${tag} cache where`, `${file}-cache-2-where`, 'sheet-cache');
+          await next();
+          await step(`${tag} cache encryption`, `${file}-cache-3-tls`, 'sheet-cache');
+          await next();
+          await checked();
+          await step(`${tag} cache check`, `${file}-cache-4-check`, 'sheet-cache');
+          const passed = await page.$eval('dialog.sheet[open] .step.on .check-wrap', w => w.dataset.ok);
+          check(`${tag}: the cache's check passes against Valkey over TLS`, passed === '1', passed);
+          if (passed === '1') {
+            await next();
+            await step(`${tag} cache go`, `${file}-cache-5-go`, 'sheet-cache');
+          }
+          await close(`${tag} cache`);
+          // Its other way: no cache, said on its own last page.
+          await fresh();
+          await open('sheet-cache');
+          await page.click('dialog.sheet[open] .pick input[value=off] + .tile-ico');
+          await next();
+          await step(`${tag} cache off`, `${file}-cache-6-off`, 'sheet-cache');
+          await close(`${tag} cache off`);
         }
       }
     }

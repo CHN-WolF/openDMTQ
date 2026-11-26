@@ -203,7 +203,7 @@ def csrf_of(page):
 def sign_in(b):
     b.post("/login", {"name": "admin", "password": OWNER_PASSWORD})
     status, page, _ = b.get("/server")
-    return status == 200 and "set-group" in page
+    return status == 200 and 'class="set-tile"' in page
 
 
 def make_token(b):
@@ -302,9 +302,9 @@ def run():
     token = make_token(b)
     check("an API token made on the Accounts page", token.startswith("odq_"))
     page = server_page(b)
-    rows = text_of(page, "set-db-rows")
+    rows = text_of(page, "set-db-more")
     check("the database: SQLite, connected, its size with the plays and players",
-          "Connected" in text_of(page, "set-db-head") and "SQLite, a file on this PC" in rows and "2 plays, 3 players" in rows,
+          "Connected" in text_of(page, "set-db") and "SQLite, a file on this PC" in rows and "2 plays, 3 players" in rows,
           rows)
     _, page, _ = b.post("/server/settings/db/test", {"csrf": csrf_of(page)})
     check("the Test of the server's own", any(w.startswith("The database answered in") for w in said(page)), said(page))
@@ -353,7 +353,7 @@ def run():
     target = f"mariadb://opendmtq@{MARIADB}:3306/opendmtq"
     check("the page after the restart says where the data is now",
           any(w == f"The server now keeps its data in {target}. The data in {SQLITE_FILE} stays as it was." for w in words), words)
-    rows = text_of(page, "set-db-rows")
+    rows = text_of(page, "set-db-more")
     check("the database's rows: MariaDB, checked encryption, the authority's subject and fingerprint, from .env",
           "MariaDB 12.3" in rows and "On, its certificate checked" in rows and "valid until" in rows and "SHA-256" in rows
           and re.search(r"\.env\b", rows) is not None and "Set in" not in rows, rows)
@@ -365,7 +365,7 @@ def run():
     page, words = apply_and_restart(b, "/server/settings/db/change", {
         "tls": "on", "ca_path": "", "cert_path": "", "key_path": "", "connect_timeout": "7", "lock_timeout": "5",
         "statement_timeout": "30", "persistent": "no"})
-    rows = text_of(page or "", "set-db-rows")
+    rows = text_of(page or "", "set-db-more")
     check("Change: restarted with the new settings", page is not None and "On, its certificate not checked" in rows
           and "connecting 7 s" in rows and any("reaches" in w for w in words), (rows, words))
 
@@ -373,11 +373,11 @@ def run():
     job, page, words = move(b, dict(postgres, ca_path=f"{CERTS}/ca.pem", cert_path=f"{CERTS}/client.pem",
                                     key_path=f"{CERTS}/client-encrypted.key", key_password=key_password))
     check("the move to PostgreSQL with a client certificate", job["state"] == "done", job)
-    rows = text_of(page, "set-db-rows")
+    rows = text_of(page, "set-db-more")
     check("PostgreSQL's rows: its version and the client certificate's subject",
           "PostgreSQL 19" in rows and "CN=odq_x509" in rows, rows)
     # Every certificate's row and the game server's connections: the card's widest names of both languages on the page.
-    look("database", "widest")
+    look("database", "widest", "database")
     check("the data on PostgreSQL is the data that was on SQLite", job["state"] == "done" and game_dump(token) == before)
 
     # Back to MariaDB, which holds this server's older copy: asked first, then replaced.
@@ -388,7 +388,7 @@ def run():
     # PostgreSQL back to this install's own SQLite file: the file there kept aside.
     job, page, words = move(b, {"kind": "sqlite", "file": ""})
     check("the move back to SQLite", job["state"] == "done", job)
-    check("back on SQLite, the data the same", job["state"] == "done" and "SQLite, a file on this PC" in text_of(page, "set-db-rows")
+    check("back on SQLite, the data the same", job["state"] == "done" and "SQLite, a file on this PC" in text_of(page, "set-db-more")
           and game_dump(token) == before)
     check(".env names no database again (the install's own file)", "DATABASE_URL=\n" in open("/install/.env").read()
           if os.path.exists("/install/.env") else True)
@@ -406,10 +406,10 @@ def run():
     use = {"which": "use", "host": VALKEY, "port": "6380", "db": "0", "prefix": "opendmtq:", "tls": "verify", "user": "odq",
            "password": CACHE_PASSWORD, "ca_path": f"{CERTS}/ca.pem", "cert_path": "", "key_path": ""}
     page, words = apply_and_restart(b, "/server/settings/cache/use", use)
-    rows = text_of(page or "", "set-cache-rows")
+    rows = text_of(page or "", "set-cache-more")
     check("Use: Valkey over TLS, its rows", page is not None and "Valkey 8.1" in rows and f"rediss://odq@{VALKEY}:6380/0" in rows
           and "Memory" in rows, (rows, words))
-    look("cache")
+    look("cache", "cache")
     _, page, _ = b.post("/server/settings/cache/test", {"csrf": csrf_of(page or server_page(b))})
     check("the cache's Test", any(w.startswith("The cache answered in") for w in said(page)), said(page))
     _, page, _ = b.post("/server/settings/cache/empty", {"csrf": csrf_of(page)})
@@ -417,7 +417,7 @@ def run():
     status, got = api("GET", "/server/cache", token)
     check("GET /server/cache", status == 200 and got.get("state") == "ok" and got.get("server") == "valkey", got)
     page, words = apply_and_restart(b, "/server/settings/cache/off", {})
-    check("Stop: no cache again", page is not None and "Not used" in text_of(page, "set-cache-head"), words)
+    check("Stop: no cache again", page is not None and "Not used" in text_of(page, "set-cache"), words)
 
     # The figures' and logs' settings, kept in the database as the command line keeps them.
     page = server_page(b)
