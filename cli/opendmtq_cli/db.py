@@ -358,7 +358,7 @@ def step_look(env):
 def step_test(env):
     """Whether the database env names answers and could take this server's data (DESIGN.md 5.3 step 1, the Database
     group's Test): data.move.check_target's answer, with its settings (described()) and its size when it answers."""
-    _, data_move, _, _ = _layer()
+    data_db, data_move, _, _ = _layer()
     s, refused = parsed(env)
     # An address that names nothing: the parser's refusal is the test's answer.
     if refused:
@@ -368,8 +368,8 @@ def step_test(env):
     out.update(data_move.check_target(s.for_tool()))
     out["size"] = None
     if out.get("ok") and s.dialect == "sqlite":
-        # The file's own size, where there is one already.
-        out["size"] = os.path.getsize(s.path) if os.path.isfile(s.path) else None
+        # The file's size with its log and the log's shared memory, where there is one already (as the server's is told).
+        out["size"] = data_db.file_size(s.path) if os.path.isfile(s.path) else None
     elif out.get("ok"):
         # The size the test's line names (db.tested): one more look, the answer being there already.
         d, refused = connected(s)

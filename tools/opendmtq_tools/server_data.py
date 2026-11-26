@@ -97,7 +97,7 @@ class Layout:
         """The folders (and files) a part is made of, as paths; some may not be there."""
         return {
             # A network database has no file here: its size is the server's (sizes()).
-            "database": [] if self.network else [self.db, self.db + "-wal", self.db + "-shm"],
+            "database": [] if self.network else [self.db + suffix for suffix in dbm.SQLITE_FILES],
             "recordings": [os.path.join(self.state, "live-rec")],
             "songs": [os.path.join(self.custom, "songs")],
             "apps": [os.path.join(self.apk, "out")],

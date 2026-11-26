@@ -542,7 +542,8 @@ def test(target=None):
     look_ = dict(described(target), **out)
     size = None
     if out.get("ok") and target.dialect == "sqlite":
-        size = os.path.getsize(target.path) if os.path.isfile(target.path) else None
+        # The file with its log and the log's shared memory, as the server's own size is told.
+        size = dbm.file_size(target.path) if os.path.isfile(target.path) else None
     elif out.get("ok"):
         try:
             db = dbm.Database.connect(target.for_tool(), "move", timed=False)

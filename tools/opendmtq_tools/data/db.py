@@ -83,6 +83,22 @@ MYSQL_SQL_MODE = ("STRICT_ALL_TABLES,ONLY_FULL_GROUP_BY,NO_ZERO_IN_DATE,NO_ZERO_
 # The oldest servers OpenDMTQ works with.
 OLDEST = {"mysql": (8, 4), "mariadb": (10, 11), "pgsql": (14,)}
 
+# A SQLite database's files: the database, its write-ahead log and the log's shared memory, all of them its size wherever
+# a page, the API or the command line tells it (the Server page's data table deletes the same three).
+SQLITE_FILES = ("", "-wal", "-shm")
+
+
+def file_size(path):
+    """A SQLite database's size in bytes: its file with the log and the shared memory beside it (SQLITE_FILES), those
+    that are there."""
+    total = 0
+    for suffix in SQLITE_FILES:
+        try:
+            total += os.path.getsize(path + suffix)
+        except OSError:
+            pass
+    return total
+
 # A pooled connection unused for this long is asked whether it still answers before it is handed out (a server's restart
 # or its idle limit may have ended it).
 IDLE_CHECK = 30.0
@@ -1347,16 +1363,11 @@ class Database:
                            (name,)).fetchone() is not None
 
     def size(self):
-        """The database's size in bytes, as the Database group and the metrics show it: SQLite's
-        file with its write-ahead log; MySQL's and MariaDB's tables' data and indexes; PostgreSQL's database."""
+        """The database's size in bytes, as the Database tile, the API, the command line and the metrics tell it: SQLite's
+        file with its write-ahead log and the log's shared memory (file_size: what the Server page's data table counts);
+        MySQL's and MariaDB's tables' data and indexes; PostgreSQL's database."""
         if self.dialect == "sqlite":
-            total = 0
-            for suffix in ("", "-wal"):
-                try:
-                    total += os.path.getsize(self.settings.path + suffix)
-                except OSError:
-                    pass
-            return total
+            return file_size(self.settings.path)
         if self.dialect == "pgsql":
             return int(self.native("SELECT pg_database_size(current_database())").fetchone()[0] or 0)
         return int(self.native("SELECT SUM(data_length + index_length) FROM information_schema.tables "

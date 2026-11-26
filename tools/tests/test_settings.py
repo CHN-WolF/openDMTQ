@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import threading
@@ -956,6 +957,42 @@ class Routes(unittest.TestCase):
                      "server_cache_empty", "server_https_get"):
             self.assertIn(name, api.HANDLERS)
             self.assertIn(name, admin.api_routes.by_name())
+
+
+@unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
+class OneSize(unittest.TestCase):
+    """ADM-475: SQLite with its write-ahead log and the log's shared memory beside it (a connection holds them open): the
+    Database tile, its details, the API and the Server page's data table tell one size, the three files'. Before: the tile,
+    the details and the API counted the file and its log, the table the shared memory too (560.1 KB beside 592.1 KB)."""
+
+    def test_the_database_tile_and_the_data_table_tell_one_size(self):
+        place = Place()
+        # The data table finds the database where the server's environment says it is.
+        place.env["OPENDMTQ_DB"] = place.db
+        with place:
+            held = sqlite3.connect(place.db)
+            try:
+                held.execute("PRAGMA journal_mode=WAL")
+                held.execute("CREATE TABLE IF NOT EXISTS SizeCheck (n INTEGER)")
+                held.execute("INSERT INTO SizeCheck VALUES (1)")
+                held.commit()
+                files = [place.db + suffix for suffix in ("", "-wal", "-shm")]
+                self.assertTrue(all(os.path.exists(f) for f in files), files)
+                token = place.token()
+                place.sign_in()
+                page = place.page()
+                # The tile with its details, and the data table's database row: one size, drawn alike.
+                tile = page[page.index('id="set-db"'):page.index('id="set-cache"')]
+                row = page[page.index('id="part-database"'):]
+                row = row[:row.index("</tr>")]
+                told = re.search(r'<td class="r size"[^>]*>([^<]+)</td>', row).group(1)
+                self.assertIn(told, tile)
+                # The API's, in bytes: the three files' at that moment.
+                size = place.ask("GET", "/server/database", token).get_json()["size"]
+                self.assertEqual(size, sum(os.path.getsize(f) for f in files))
+                self.assertEqual(size, dbm.file_size(place.db))
+            finally:
+                held.close()
 
 
 class RouteWords(unittest.TestCase):
