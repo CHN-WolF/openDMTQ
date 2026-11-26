@@ -9,6 +9,7 @@ Compose, so the guides apply to both.
   ./opendmtq start | stop | restart | status | run
   ./opendmtq import FOLDER [--songs] [--no-game-data] [--check]
   ./opendmtq apk | host [ADDRESS] | check | service [--remove]
+  ./opendmtq db [test | move URL | set URL | migrate | dump FILE] | cache [...] | settings [...] | metrics
 
 On Windows the commands are OpenDMTQ.exe <command>. Started without one (OpenDMTQ.exe double-clicked), it sets up what
 is missing and runs the server until its window is closed.

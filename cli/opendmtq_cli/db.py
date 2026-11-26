@@ -13,6 +13,7 @@ does, from a terminal, on every install kind.
     cache, cache test [URL], cache use URL, cache off, cache empty
     settings, settings set NAME VALUE, settings unset NAME
     metrics                              the server's figures, as Prometheus reads them, and a scrape for it
+    db use mariadb|postgres|sqlite       Docker Compose's own (app.py): a database beside the server in a container
 
 The work is the data layer's (tools/opendmtq_tools/data). A host install and the Windows bundle run it in this process
 (their Python finds tools/ and the drivers); Docker Compose's command line, whose Python on this PC has no driver, runs
