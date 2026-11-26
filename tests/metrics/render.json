@@ -1,0 +1,63 @@
+{
+  "about": "One set of figures and the sample lines both languages must write for it (server/game/src/data/metrics.php render(), tools/opendmtq_tools/metrics.py render()), in Prometheus' text format: counters as they are, a histogram's buckets made cumulative with +Inf, its sum in seconds and its count, gauges, the series of a family in the order of their label values, numbers in one form (an integer as it is, a real in its shortest exact form with a point). histograms: [name, label values, count per bucket (the last is +Inf), sum in microseconds].",
+  "counters": [
+    ["opendmtq_http_requests_total", ["game", "rpc", "POST", "200"], 7],
+    ["opendmtq_http_requests_total", ["assets", "songs_file", "GET", "200"], 120],
+    ["opendmtq_http_requests_total", ["game", "rpc", "POST", "500"], 1],
+    ["opendmtq_game_calls_total", ["save", "ok"], 3],
+    ["opendmtq_saves_total", ["record"], 2],
+    ["opendmtq_live_upload_bytes_total", [], 4194304]
+  ],
+  "histograms": [
+    ["opendmtq_http_request_duration_seconds", ["game", "rpc"], [3, 1, 0, 0, 2, 0, 0, 0, 0, 0, 0, 1], 12345678],
+    ["opendmtq_db_query_duration_seconds", ["site", "read"], [5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 2500]
+  ],
+  "gauges": [
+    ["opendmtq_build_info", ["0.12.0", "site", "sqlite", "8.3.37", ""], 1],
+    ["opendmtq_build_info", ["0.12.0", "game", "sqlite", "8.3.37", ""], 1],
+    ["opendmtq_uptime_seconds", ["game"], 12.5],
+    ["opendmtq_db_size_bytes", [], 1048576]
+  ],
+  "expect": [
+    "opendmtq_build_info{version=\"0.12.0\",part=\"game\",database=\"sqlite\",php=\"8.3.37\",python=\"\"} 1",
+    "opendmtq_build_info{version=\"0.12.0\",part=\"site\",database=\"sqlite\",php=\"8.3.37\",python=\"\"} 1",
+    "opendmtq_uptime_seconds{part=\"game\"} 12.5",
+    "opendmtq_http_requests_total{part=\"assets\",route=\"songs_file\",method=\"GET\",code=\"200\"} 120",
+    "opendmtq_http_requests_total{part=\"game\",route=\"rpc\",method=\"POST\",code=\"200\"} 7",
+    "opendmtq_http_requests_total{part=\"game\",route=\"rpc\",method=\"POST\",code=\"500\"} 1",
+    "opendmtq_http_request_duration_seconds_bucket{part=\"game\",route=\"rpc\",le=\"0.005\"} 3",
+    "opendmtq_http_request_duration_seconds_bucket{part=\"game\",route=\"rpc\",le=\"0.01\"} 4",
+    "opendmtq_http_request_duration_seconds_bucket{part=\"game\",route=\"rpc\",le=\"0.025\"} 4",
+    "opendmtq_http_request_duration_seconds_bucket{part=\"game\",route=\"rpc\",le=\"0.05\"} 4",
+    "opendmtq_http_request_duration_seconds_bucket{part=\"game\",route=\"rpc\",le=\"0.1\"} 6",
+    "opendmtq_http_request_duration_seconds_bucket{part=\"game\",route=\"rpc\",le=\"0.25\"} 6",
+    "opendmtq_http_request_duration_seconds_bucket{part=\"game\",route=\"rpc\",le=\"0.5\"} 6",
+    "opendmtq_http_request_duration_seconds_bucket{part=\"game\",route=\"rpc\",le=\"1.0\"} 6",
+    "opendmtq_http_request_duration_seconds_bucket{part=\"game\",route=\"rpc\",le=\"2.5\"} 6",
+    "opendmtq_http_request_duration_seconds_bucket{part=\"game\",route=\"rpc\",le=\"5.0\"} 6",
+    "opendmtq_http_request_duration_seconds_bucket{part=\"game\",route=\"rpc\",le=\"10.0\"} 6",
+    "opendmtq_http_request_duration_seconds_bucket{part=\"game\",route=\"rpc\",le=\"+Inf\"} 7",
+    "opendmtq_http_request_duration_seconds_sum{part=\"game\",route=\"rpc\"} 12.345678",
+    "opendmtq_http_request_duration_seconds_count{part=\"game\",route=\"rpc\"} 7",
+    "opendmtq_game_calls_total{kind=\"save\",outcome=\"ok\"} 3",
+    "opendmtq_saves_total{outcome=\"record\"} 2",
+    "opendmtq_db_query_duration_seconds_bucket{part=\"site\",kind=\"read\",le=\"0.001\"} 5",
+    "opendmtq_db_query_duration_seconds_bucket{part=\"site\",kind=\"read\",le=\"0.0025\"} 5",
+    "opendmtq_db_query_duration_seconds_bucket{part=\"site\",kind=\"read\",le=\"0.005\"} 5",
+    "opendmtq_db_query_duration_seconds_bucket{part=\"site\",kind=\"read\",le=\"0.01\"} 5",
+    "opendmtq_db_query_duration_seconds_bucket{part=\"site\",kind=\"read\",le=\"0.025\"} 5",
+    "opendmtq_db_query_duration_seconds_bucket{part=\"site\",kind=\"read\",le=\"0.05\"} 5",
+    "opendmtq_db_query_duration_seconds_bucket{part=\"site\",kind=\"read\",le=\"0.1\"} 5",
+    "opendmtq_db_query_duration_seconds_bucket{part=\"site\",kind=\"read\",le=\"0.25\"} 5",
+    "opendmtq_db_query_duration_seconds_bucket{part=\"site\",kind=\"read\",le=\"0.5\"} 5",
+    "opendmtq_db_query_duration_seconds_bucket{part=\"site\",kind=\"read\",le=\"1.0\"} 5",
+    "opendmtq_db_query_duration_seconds_bucket{part=\"site\",kind=\"read\",le=\"2.5\"} 5",
+    "opendmtq_db_query_duration_seconds_bucket{part=\"site\",kind=\"read\",le=\"5.0\"} 5",
+    "opendmtq_db_query_duration_seconds_bucket{part=\"site\",kind=\"read\",le=\"+Inf\"} 5",
+    "opendmtq_db_query_duration_seconds_sum{part=\"site\",kind=\"read\"} 0.0025",
+    "opendmtq_db_query_duration_seconds_count{part=\"site\",kind=\"read\"} 5",
+    "opendmtq_db_size_bytes 1048576",
+    "opendmtq_live_upload_bytes_total 4194304"
+  ],
+  "numbers": [[0, "0"], [7, "7"], [12.5, "12.5"], [1.0, "1.0"], [0.0025, "0.0025"], [12.345678, "12.345678"], [1e-06, "0.000001"], [1.234e-05, "0.00001234"], [0.1, "0.1"], [123456789.25, "123456789.25"], [1e+20, "100000000000000000000.0"], [-2.5, "-2.5"], [-5e-06, "-0.000005"]]
+}

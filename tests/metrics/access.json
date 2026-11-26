@@ -1,0 +1,33 @@
+{
+  "about": "Who may read the figures (DESIGN.md 8.1), as both languages decide it (server/game/src/data/metrics.php allowed(), tools/opendmtq_tools/metrics.py allowed()): each case its METRICS_FROM, the visitor's address, the headers it sent, its bearer token (good: one that works, bad: one that does not), and the answer [allowed, status]. Made-up addresses only (192.168.1.10 a home network's, 203.0.113.7 the documentation range's).",
+  "cases": [
+    {"about": "loopback", "from": "lan", "addr": "127.0.0.1", "expect": [true, 200]},
+    {"about": "loopback, IPv6", "from": "lan", "addr": "::1", "expect": [true, 200]},
+    {"about": "a home network's address", "from": "lan", "addr": "192.168.1.10", "expect": [true, 200]},
+    {"about": "10/8", "from": "lan", "addr": "10.1.2.3", "expect": [true, 200]},
+    {"about": "172.16/12", "from": "lan", "addr": "172.16.0.5", "expect": [true, 200]},
+    {"about": "past 172.16/12", "from": "lan", "addr": "172.32.0.1", "expect": [false, 403]},
+    {"about": "link-local", "from": "lan", "addr": "169.254.10.1", "expect": [true, 200]},
+    {"about": "IPv6 unique local", "from": "lan", "addr": "fd00::5", "expect": [true, 200]},
+    {"about": "IPv6 link-local", "from": "lan", "addr": "fe80::1", "expect": [true, 200]},
+    {"about": "an IPv4 address written as IPv6", "from": "lan", "addr": "::ffff:192.168.1.10", "expect": [true, 200]},
+    {"about": "the internet", "from": "lan", "addr": "203.0.113.7", "expect": [false, 403]},
+    {"about": "a carrier's shared range is not the local network", "from": "lan", "addr": "100.64.0.1", "expect": [false, 403]},
+    {"about": "a public IPv6 address", "from": "lan", "addr": "2001:db8::7", "expect": [false, 403]},
+    {"about": "no address at all", "from": "lan", "addr": "", "expect": [false, 403]},
+    {"about": "a proxy passed it on (X-Forwarded-For)", "from": "lan", "addr": "192.168.1.10", "headers": {"X-Forwarded-For": "203.0.113.7"}, "expect": [false, 403]},
+    {"about": "a proxy passed it on (Forwarded)", "from": "lan", "addr": "192.168.1.10", "headers": {"Forwarded": "for=203.0.113.7"}, "expect": [false, 403]},
+    {"about": "a proxy passed it on (X-Real-IP)", "from": "lan", "addr": "192.168.1.10", "headers": {"X-Real-IP": "203.0.113.7"}, "expect": [false, 403]},
+    {"about": "a proxy passed it on (X-Forwarded-Host)", "from": "lan", "addr": "192.168.1.10", "headers": {"X-Forwarded-Host": "game.example.com"}, "expect": [false, 403]},
+    {"about": "a proxy passed it on (Via), even on loopback", "from": "lan", "addr": "127.0.0.1", "headers": {"Via": "1.1 proxy"}, "expect": [false, 403]},
+    {"about": "X-Forwarded-Proto alone: the server's own doors set it", "from": "lan", "addr": "192.168.1.10", "headers": {"X-Forwarded-Proto": "https"}, "expect": [true, 200]},
+    {"about": "local: loopback", "from": "local", "addr": "127.0.0.1", "expect": [true, 200]},
+    {"about": "local: not the local network", "from": "local", "addr": "192.168.1.10", "expect": [false, 403]},
+    {"about": "token: none sent, even on loopback", "from": "token", "addr": "127.0.0.1", "expect": [false, 401]},
+    {"about": "token: a working token from the internet", "from": "token", "addr": "203.0.113.7", "token": "good", "expect": [true, 200]},
+    {"about": "token: a token that does not work", "from": "token", "addr": "203.0.113.7", "token": "bad", "expect": [false, 401]},
+    {"about": "a working token always works (lan, from the internet)", "from": "lan", "addr": "203.0.113.7", "token": "good", "expect": [true, 200]},
+    {"about": "a working token always works (local, through a proxy)", "from": "local", "addr": "203.0.113.7", "headers": {"X-Forwarded-For": "203.0.113.8"}, "token": "good", "expect": [true, 200]},
+    {"about": "a token sent and wrong is refused where the address alone would do", "from": "lan", "addr": "127.0.0.1", "token": "bad", "expect": [false, 401]}
+  ]
+}
