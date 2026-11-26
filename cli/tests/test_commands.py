@@ -784,6 +784,26 @@ class UpTest(unittest.TestCase):
                 self.assertEqual(sb.call(app.cmd_up), 1)
             self.assertIn("chown -R", sb.output())
 
+    def test_a_docker_compose_too_old_for_compose_yaml_is_said_first(self):
+        # CLI-236: Docker Compose 2.19 refuses compose.yaml's depends_on with required: false in words of its own. up says
+        # which version it needs before it changes anything (the address in .env, the images, the containers).
+        with Sandbox("PUBLIC_HOST=192.168.0.10\n") as sb:
+            game_data(sb)
+            sb.programs[("docker", "compose", "version")] = subprocess.CompletedProcess([], 0, "2.19.1\n", "")
+            self.assertEqual(sb.call(app.cmd_up), 1)
+            self.assertIn("Docker Compose 2.19.1 cannot read this server's compose.yaml: it needs Docker Compose 2.20 or newer",
+                          sb.output())
+            self.assertEqual((sb.compose_calls, sb.env()), ([], {"PUBLIC_HOST": "192.168.0.10"}))
+
+    def test_docker_without_compose_is_said_first(self):
+        # CLI-236: Docker with no Compose plugin: the same words, before anything else.
+        with Sandbox() as sb:
+            game_data(sb)
+            sb.programs[("docker", "compose", "version")] = subprocess.CompletedProcess([], 1, "", "'compose' is not a docker command")
+            self.assertEqual(sb.call(app.cmd_up), 1)
+            self.assertIn("Docker Compose is not here", sb.output())
+            self.assertIn("Docker Compose 2.20 or newer", sb.output())
+
 
 class ApkTest(unittest.TestCase):
     def test_a_chosen_base_is_kept_for_later_builds(self):

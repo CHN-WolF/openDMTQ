@@ -2,6 +2,7 @@
 
 import base64
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -262,6 +263,51 @@ def require_docker():
             "To run without it: host/install.sh, then ./opendmtq setup")
 
 
+# The oldest Docker Compose that reads this server's compose.yaml: 2.20 takes depends_on's required: false (the optional
+# services under their profiles: a database or a cache on this PC), which 2.19 refuses.
+COMPOSE_OLDEST = (2, 20)
+_compose_checked = []
+
+
+def compose_version():
+    """Docker Compose's version as (major, minor, patch, its text), or None when `docker compose` is none (Docker without
+    its Compose plugin, or the old docker-compose alone)."""
+    try:
+        r = subprocess.run(["docker", "compose", "version", "--short"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    text = r.stdout.strip()
+    # "2.19.1", "v2.20.2", or Docker Desktop's "2.20.2-desktop.1": its numbers first.
+    m = re.match(r"v?(\d+)\.(\d+)(?:\.(\d+))?", text)
+    if r.returncode != 0 or not m:
+        return None
+    return int(m.group(1)), int(m.group(2)), int(m.group(3) or 0), text.lstrip("v")
+
+
+def compose_problem(version=None):
+    """Why this Docker Compose cannot run this server ("" when it can): none at all, or one older than COMPOSE_OLDEST."""
+    version = compose_version() if version is None else version
+    oldest = ".".join(str(n) for n in COMPOSE_OLDEST)
+    if not version:
+        return (f"Docker Compose is not here (docker compose answers no version): this server needs Docker Compose "
+                f"{oldest} or newer: https://docs.docker.com/compose/install/")
+    if version[:2] < COMPOSE_OLDEST:
+        return (f"Docker Compose {version[3]} cannot read this server's compose.yaml: it needs Docker Compose {oldest} "
+                f"or newer: https://docs.docker.com/compose/install/")
+    return ""
+
+
+def require_compose():
+    """Stop with words when this Docker Compose cannot run this server; asked once a run."""
+    if _compose_checked:
+        return
+    require_docker()
+    problem = compose_problem()
+    if problem:
+        die(problem)
+    _compose_checked.append(True)
+
+
 def image_names():
     """This copy's two images: those .env names (a release's, brought here, docs/closed-network.md), or those built here."""
     values = load_env(ENV_FILE)
@@ -346,6 +392,8 @@ def ensure_own_project():
 def compose(*args, extra_env=None, check=True, capture=False):
     """Run `docker compose <args>` in the repository."""
     require_docker()
+    # A Compose too old for compose.yaml refuses it in its own words, which say nothing of the version needed.
+    require_compose()
     ensure_own_project()
     # Compose reads .env itself: in the one form it reads as this program does, whatever an editor left (Notepad's byte
     # order mark, Windows line ends, spaces around "=").

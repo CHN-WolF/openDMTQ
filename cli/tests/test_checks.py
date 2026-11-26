@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import subprocess
 import time
 import unittest
 from unittest import mock
@@ -32,6 +33,25 @@ class DoctorTest(unittest.TestCase):
         with Sandbox() as sb:
             install(sb)
             self.assertEqual(checks.doctor(), 0, sb.output())
+            # CLI-237: the Docker Compose it found, new enough for compose.yaml.
+            self.assertIn("Docker Compose 2.29.7", sb.output())
+
+    def test_a_docker_compose_too_old_for_compose_yaml_fails(self):
+        # CLI-237: 2.19 cannot read compose.yaml (depends_on with required: false): doctor says which version it needs.
+        with Sandbox() as sb:
+            install(sb)
+            sb.programs[("docker", "compose", "version")] = subprocess.CompletedProcess([], 0, "v2.19.1\n", "")
+            self.assertEqual(checks.doctor(), 1, sb.output())
+            self.assertIn("Docker Compose 2.19.1 cannot read this server's compose.yaml: it needs Docker Compose 2.20 or newer",
+                          sb.output())
+
+    def test_a_desktop_compose_reads_as_its_numbers(self):
+        # CLI-237: Docker Desktop's own spelling of a new enough one (2.20.2-desktop.1) passes.
+        with Sandbox() as sb:
+            install(sb)
+            sb.programs[("docker", "compose", "version")] = subprocess.CompletedProcess([], 0, "2.20.2-desktop.1\n", "")
+            self.assertEqual(checks.doctor(), 0, sb.output())
+            self.assertIn("Docker Compose 2.20.2-desktop.1", sb.output())
 
     def test_an_app_signed_with_another_key_fails(self):
         # restore --with-key put the old key back, but /apk still offers the app signed with the new one.

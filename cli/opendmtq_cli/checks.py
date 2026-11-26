@@ -270,6 +270,14 @@ def doctor():
         fail("Docker is not running or not reachable (docker info failed)")
         return failures + 1
     ok(f"Docker {r.stdout.strip()}")
+    # Docker Compose new enough for this server's compose.yaml (2.20: depends_on's required: false).
+    version = system.compose_version()
+    problem = system.compose_problem(version or ())
+    if problem:
+        fail(problem)
+        failures += 1
+    else:
+        ok(f"Docker Compose {version[3]}")
 
     # Content: the client data the game cannot start without, and the song data, which a server may well not have yet.
     import glob

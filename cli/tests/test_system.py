@@ -26,6 +26,56 @@ def fake_program(folder, body):
     return path
 
 
+class ComposeVersionTest(unittest.TestCase):
+    """CLI-236: every docker compose command asks Compose's version first (once a run) and stops in words where it is older
+    than compose.yaml takes (2.20: depends_on's required: false), or where Docker has no Compose."""
+
+    def run_with(self, answer, *args):
+        # docker compose version --short answers `answer` (a CompletedProcess); anything else run is recorded.
+        ran = []
+
+        def run(cmd, *a, **k):
+            ran.append(cmd)
+            if cmd[:3] == ["docker", "compose", "version"]:
+                return answer
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        err = io.StringIO()
+        with mock.patch("subprocess.run", run), mock.patch.object(system, "_compose_checked", []), \
+                mock.patch.object(system, "require_docker", lambda: None), \
+                mock.patch.object(system, "ensure_own_project", lambda: None), \
+                mock.patch.object(system, "tidy_env", lambda path: None), contextlib.redirect_stderr(err):
+            try:
+                system.compose(*args)
+                stopped = None
+            except SystemExit as e:
+                stopped = e.code
+        return stopped, err.getvalue(), ran
+
+    def test_an_old_compose_stops_before_compose_runs(self):
+        stopped, said, ran = self.run_with(subprocess.CompletedProcess([], 0, "2.19.1\n", ""), "ps")
+        self.assertEqual(stopped, 1)
+        self.assertIn("Docker Compose 2.19.1 cannot read this server's compose.yaml: it needs Docker Compose 2.20 or newer", said)
+        self.assertEqual(ran, [["docker", "compose", "version", "--short"]])
+
+    def test_none_at_all(self):
+        stopped, said, _ = self.run_with(subprocess.CompletedProcess([], 1, "", "'compose' is not a docker command"), "ps")
+        self.assertEqual(stopped, 1)
+        self.assertIn("Docker Compose is not here", said)
+
+    def test_a_new_enough_one_is_asked_once(self):
+        stopped, said, ran = self.run_with(subprocess.CompletedProcess([], 0, "v2.20.0\n", ""), "ps")
+        self.assertEqual((stopped, said), (None, ""))
+        # Its version first, once; then the command itself (the environment it gets asks git and docker info between).
+        self.assertEqual(ran[0], ["docker", "compose", "version", "--short"])
+        self.assertEqual(ran.count(["docker", "compose", "version", "--short"]), 1)
+        self.assertEqual(ran[-1], ["docker", "compose", "ps"])
+        # Its numbers, whatever the spelling around them.
+        for text, numbers in (("2.20.2-desktop.1", (2, 20, 2)), ("5.5.1", (5, 5, 1)), ("v2.19", (2, 19, 0))):
+            with mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, text + "\n", "")):
+                self.assertEqual(system.compose_version()[:3], numbers)
+
+
 class PowerShellTest(unittest.TestCase):
     def test_found_when_windows_is_not_on_path(self):
         # sudo resets PATH (secure_path), and appendWindowsPath=false leaves Windows out of it.

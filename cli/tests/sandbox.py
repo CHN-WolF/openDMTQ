@@ -122,6 +122,8 @@ class Sandbox:
         self.edge_log = ""
         # Program name prefix -> result, for the programs a command may run.
         self.programs = {("docker", "info"): done(0, "29.0.0\n"), ("docker", "exec"): done(0),
+                         # A Docker Compose new enough for compose.yaml (system.COMPOSE_OLDEST), unless a test says another.
+                         ("docker", "compose", "version"): done(0, "2.29.7\n"),
                          # WSL in NAT mode, as the tests that pass wsl=True picture it.
                          ("wslinfo", "--networking-mode"): done(0, "nat\n")}
         # Windows side: False while PowerShell cannot be reached (see windows_reachable).
@@ -456,6 +458,8 @@ class Sandbox:
             docker_desktop=lambda: self.docker_desktop,
             cannot_tell=lambda: "Docker Desktop" if self.docker_desktop else "rootless Docker" if self.rootless else None))
         s.enter_context(mock.patch.multiple(app, **paths, wait_builder=lambda since=None: self.built))
+        # Compose's version asked again in each test (the command line asks it once a run).
+        s.enter_context(mock.patch.object(system, "_compose_checked", []))
         s.enter_context(mock.patch.multiple(
             backup, DATA=self.data, ENV_FILE=self.env_file, BACKUPS=os.path.join(self.data, "backups"),
             DB=os.path.join(self.data, "state", "dmtq.db3"), KEYSTORE=os.path.join(self.data, "apk", "keystore"),

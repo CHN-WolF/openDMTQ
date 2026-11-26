@@ -354,6 +354,8 @@ def leave_port_80():
 
 
 def cmd_up(args):
+    # A Docker Compose this server's compose.yaml needs, before anything changes (2.20 or newer: system.COMPOSE_OLDEST).
+    system.require_compose()
     # Off port 80 first, while .env still names the admin pages' old port (the one it moves to).
     moved = leave_port_80()
     host = require_host()
