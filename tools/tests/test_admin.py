@@ -3498,14 +3498,23 @@ class FormChecksTest(unittest.TestCase):
 
     def test_every_field_with_a_rule_is_checked_by_the_page_in_its_words(self):
         templates = os.path.join(os.path.dirname(admin.__file__), "templates")
-        checked = 0
+        texts = {}
         for name in sorted(os.listdir(templates)):
             with open(os.path.join(templates, name), encoding="utf-8") as f:
-                text = f.read()
+                texts[name] = f.read()
+        fields_in = lambda markup: [f for f in re.findall(r"<(?:input|select|textarea)\b[^>]*>", markup)
+                                    if 'type="hidden"' not in f and self.RULE.search(f)]
+        # The steps a form takes from a macro of their own (settings_macros.html's database move: the Settings card's and
+        # the first setup's other database's): their fields count in each form that calls it.
+        steps = {m.group(1): fields_in(m.group(2)) for text in texts.values()
+                 for m in re.finditer(r"{% macro (\w+)\(.*?%}(.*?){% endmacro %}", text, re.S) if "<form" not in m.group(2)}
+        steps = {name: fields for name, fields in steps.items() if fields}
+        self.assertIn("move_steps", steps)
+        checked = 0
+        for name, text in texts.items():
             for form in re.finditer(r"<form\b([^>]*)>(.*?)</form>", text, re.S):
-                for field in re.findall(r"<(?:input|select|textarea)\b[^>]*>", form.group(2)):
-                    if 'type="hidden"' in field or not self.RULE.search(field):
-                        continue
+                called = [f for macro, fields in steps.items() if re.search(r"\b%s\(" % macro, form.group(2)) for f in fields]
+                for field in fields_in(form.group(2)) + called:
                     checked += 1
                     # The form leaves the check to the page, and the field has the words for it, as plain text.
                     self.assertIn("novalidate", form.group(1), f"{name}: {field}")
@@ -3514,9 +3523,9 @@ class FormChecksTest(unittest.TestCase):
         # files, the recordings' limits, the plays' days, the Server page's new port and the app's new name, the owner's new
         # password twice, the site's notice with its end, and a new webhook's address; a player's currency, level,
         # experience and ban reason, and what a new player starts with; the Settings card's time limits, its database's and
-        # cache's ports, the cache's database number and the move's kind; the setup's other database's port: none of them
-        # left out.
-        self.assertEqual(checked, 36)
+        # cache's ports, the cache's database number and the move's kind; the setup's other database's kind and port (the
+        # move's steps, as the card has them): none of them left out.
+        self.assertEqual(checked, 37)
 
     def test_the_sign_in_and_the_password_fields_are_labelled_with_show_and_the_kept_id(self):
         with Install() as inst:

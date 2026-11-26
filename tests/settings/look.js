@@ -11,18 +11,19 @@
 //   - a SHA-256 fingerprint breaks only after a colon (or the space after its name), never inside a byte.
 // The site's stylesheet and faces come from this tree (server/portal) as the site serves them: the admin service runs
 // here without the site, and the card is measured in the faces it is drawn with.
-//   node look.js NAME [widest] [database|cache]   reads ADMIN, PASSWORD, OUT (pictures), UI (tests/ui), PORTAL
-//                                                (server/portal), MARIADB and DB_PASSWORD (the move's target)
+//   node look.js NAME [widest] [database|cache|setup]   reads ADMIN, PASSWORD, OUT (pictures), UI (tests/ui), PORTAL
+//                                                      (server/portal), MARIADB and DB_PASSWORD (the move's target)
 // widest: the page shows the card's widest names of both languages, so its column is held to them. database: walk the
-// database's move and change; cache: walk the cache's change. Prints PASS and FAIL lines (flows.py counts them as its own);
-// exit status 1 when one failed.
+// database's move and change; cache: walk the cache's change; setup: the first setup's address step instead of the card,
+// its other database's sheet walked to MariaDB. Prints PASS and FAIL lines (flows.py counts them as its own); exit status
+// 1 when one failed.
 const puppeteer = require('puppeteer');
 const fs = require('fs');
 const path = require('path');
 
 const NAME = process.argv[2] || 'look';
 const WIDEST = process.argv.includes('widest');
-const WALK = process.argv.includes('database') ? 'database' : process.argv.includes('cache') ? 'cache' : '';
+const WALK = ['database', 'cache', 'setup'].find(w => process.argv.includes(w)) || '';
 const A = `${process.env.ADMIN}/opendmtq/admin`;
 const OUT = process.env.OUT || '/out';
 const UI = process.env.UI || '/ui';
@@ -67,7 +68,8 @@ const pause = ms => new Promise(done => setTimeout(done, ms));
     const measure = async (label, scope) => {
       await page.addScriptTag({ content: measurers });
       const found = await page.evaluate(() => [...window.layoutAudit(), ...window.spacingAudit()]);
-      const rule = scope === 'sheet' ? /sheet|step|seg|pick|drop|pem|check|happens|copy|cert|field|btn|moving|linkish|recap|more-settings/ : /set-|settings|tile|cert/;
+      const rule = scope === 'sheet' ? /sheet|step|seg|pick|drop|pem|check|happens|copy|cert|field|btn|moving|linkish|recap|more-settings/
+        : scope === 'setup' ? /setup|meta|card/ : /set-|settings|tile|cert/;
       const mine = found.filter(f => rule.test(`${f.at} ${f.detail}`));
       check(`${label}: the measurers find nothing`, mine.length === 0, mine.slice(0, 4).map(f => `${f.kind} ${f.at} ${f.detail}`).join(' ; '));
     };
@@ -121,7 +123,7 @@ const pause = ms => new Promise(done => setTimeout(done, ms));
           return !b.disabled && s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0 && (!sheet || sheet.contains(b));
         }).map(b => (b.closest('dialog.sheet') || b.closest('.card') || {}).id || '');
       });
-      check(`${label}: one main button, ${where}'s`, found.length === 1 && found[0] === where, JSON.stringify(found));
+      check(`${label}: one main button, ${where || 'the page'}'s`, found.length === 1 && found[0] === where, JSON.stringify(found));
     };
     const onTop = async label => {
       const hit = await page.evaluate(() => {
@@ -177,6 +179,39 @@ const pause = ms => new Promise(done => setTimeout(done, ms));
         await page.setCookie({ name: 'opendmtq_lang', value: lang, url: A });
         const tag = `${lang} ${v.tag}`;
         const file = `${NAME}-${lang}-${v.tag}`;
+        if (WALK === 'setup') {
+          // The first setup's address step, twice for the faces as the card's page is; its line's quiet words open the
+          // Settings card's move in a sheet, walked to MariaDB with each step's check running by itself against it.
+          await page.goto(`${A}/setup?step=address`, { waitUntil: 'networkidle0' });
+          await page.goto(`${A}/setup?step=address`, { waitUntil: 'networkidle0' });
+          await page.evaluate(() => document.fonts.ready);
+          await measure(`${tag} setup address`, 'setup');
+          await mains(`${tag} setup address`, '');
+          await shot(`${file}-setup-0-address`);
+          await open('setup-db-sheet');
+          await step(`${tag} setup kind`, `${file}-setup-1-kind`, 'setup-db-sheet');
+          await page.click('dialog.sheet[open] .pick-card input[value=mysql] + .tile-ico');
+          await next();
+          await page.type('dialog.sheet[open] input[name=host]', process.env.MARIADB || '');
+          await page.type('dialog.sheet[open] input[name=password]', process.env.DB_PASSWORD || '');
+          await step(`${tag} setup where`, `${file}-setup-2-where`, 'setup-db-sheet');
+          await page.click('dialog.sheet[open] .step.on [data-add=certs]');
+          await step(`${tag} setup certs`, `${file}-setup-3-certs`, 'setup-db-sheet');
+          await next();
+          await checked();
+          await step(`${tag} setup check`, `${file}-setup-4-check`, 'setup-db-sheet');
+          const passed = await page.$eval('dialog.sheet[open] .step.on .check-wrap', w => w.dataset.ok);
+          check(`${tag}: the first setup's check passes against MariaDB`, passed === '1', passed);
+          if (passed === '1') {
+            await next();
+            await step(`${tag} setup go`, `${file}-setup-5-go`, 'setup-db-sheet');
+            // Its last page's one button says what it does, the setup's own words.
+            const go = await page.$eval('dialog.sheet[open] [data-next]', b => b.textContent.trim());
+            check(`${tag}: the first setup's last step says Use this database`, go === (lang === 'ko' ? '이 데이터베이스 쓰기' : 'Use this database'), go);
+          }
+          await close(`${tag} setup`);
+          continue;
+        }
         await fresh();
         await measure(`${tag} overview`, 'card');
         await mains(`${tag} overview`, 'repair');
@@ -301,16 +336,19 @@ const pause = ms => new Promise(done => setTimeout(done, ms));
         }
       }
     }
-    // Every fingerprint in the details (the database's: its authority's and its client certificate's) breaks only after a
-    // colon; on PostgreSQL with every certificate's row there are some, and on a phone they wrap.
-    check("every fingerprint breaks only after a colon, never inside a byte",
-      prints.bad.length === 0 && (WALK !== 'database' || (prints.seen > 0 && prints.wrapped > 0)), JSON.stringify({ ...prints, bad: prints.bad.slice(0, 4) }));
-    // The names' column: the same in both languages, as wide as the widest name of either with the cell's room.
-    const widest = Math.max(columns.en.widest[1], columns.ko.widest[1]);
-    check("the names' column the same width in both languages", columns.en.width === columns.ko.width, JSON.stringify(columns));
-    // Room for the widest name shown, always; and no more than it where the widest of all are shown.
-    check("the names' column as wide as the widest name of either language with the cell's room",
-      columns.en.width - CELL_ROOM >= widest && (!WIDEST || columns.en.width - CELL_ROOM <= widest + SLACK), JSON.stringify(columns));
+    // The card's own rules, where the card was looked at (the setup's walk looks at the setup's step instead).
+    if (WALK !== 'setup') {
+      // Every fingerprint in the details (the database's: its authority's and its client certificate's) breaks only after
+      // a colon; on PostgreSQL with every certificate's row there are some, and on a phone they wrap.
+      check("every fingerprint breaks only after a colon, never inside a byte",
+        prints.bad.length === 0 && (WALK !== 'database' || (prints.seen > 0 && prints.wrapped > 0)), JSON.stringify({ ...prints, bad: prints.bad.slice(0, 4) }));
+      // The names' column: the same in both languages, as wide as the widest name of either with the cell's room.
+      const widest = Math.max(columns.en.widest[1], columns.ko.widest[1]);
+      check("the names' column the same width in both languages", columns.en.width === columns.ko.width, JSON.stringify(columns));
+      // Room for the widest name shown, always; and no more than it where the widest of all are shown.
+      check("the names' column as wide as the widest name of either language with the cell's room",
+        columns.en.width - CELL_ROOM >= widest && (!WIDEST || columns.en.width - CELL_ROOM <= widest + SLACK), JSON.stringify(columns));
+    }
   } finally {
     await browser.close();
   }

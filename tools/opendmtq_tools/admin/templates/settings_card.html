@@ -5,7 +5,7 @@
    wait behind Details, under the tile's row across the card. A tile and its details are parts the page changes in place
    (data-region: a Test, an Empty, a Save answer there, with the server's words at the foot of the screen); the details'
    open or closed is the page's own, kept on their wrapper, which stays. #}
-{% macro icon(name, cls='ico') %}<svg class="{{ cls }}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#set-ico-{{ name }}"></use></svg>{% endmacro %}
+{% from "settings_macros.html" import icon, sprite with context %}
 {% macro rows(list) %}<table class="kv set-rows">
   {% for r in list %}<tr{% if r.bad %} class="bad"{% endif %}><td>{{ r.label }}</td><td>{% if r.code %}<code>{{ r.value }}</code>{% else %}{{ r.value }}{% endif %}{% if r.note %}<span class="set-note">{{ r.note }}</span>{% endif %}</td><td class="set-from">{{ r.source or '' }}</td></tr>
   {% endfor %}</table>{% endmacro %}
@@ -20,21 +20,7 @@
   <h2>{{ t('set.title') }}</h2>
   <p class="lead">{{ t('set.lead') }}</p>
   {# The marks, drawn once: angular strokes with cut corners, in the text's colour (the lamps carry the states'). #}
-  <svg class="set-sprite" aria-hidden="true" focusable="false">
-    <symbol id="set-ico-db" viewBox="0 0 24 24"><path d="M4 6.5 8 4h8l4 2.5L16 9H8z"/><path d="M4 6.5v11L8 20h8l4-2.5v-11"/><path d="M4 12l4 2.5h8l4-2.5"/></symbol>
-    <symbol id="set-ico-cache" viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5z"/><path d="M13 6.5 9 13h3.2l-1 4.5L15 11h-3.2z"/></symbol>
-    <symbol id="set-ico-mon" viewBox="0 0 24 24"><path d="M3 5h14l4 4v10H3z"/><path d="M6 14h3l2-4.5 3 7 2-2.5h3"/></symbol>
-    <symbol id="set-ico-https" viewBox="0 0 24 24"><path d="M5 11h14v10H5z"/><path d="M8 11V8l2-3h4l2 3v3"/><path d="M12 14.5v3"/></symbol>
-    <symbol id="set-ico-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12.5h6M9 16h6"/></symbol>
-    <symbol id="set-ico-server" viewBox="0 0 24 24"><path d="M4 4h14l2 2v5H4z"/><path d="M4 13h16v7H4z"/><path d="M7 7.5h3M7 16.5h3M15 16.5h1"/></symbol>
-    <symbol id="set-ico-off" viewBox="0 0 24 24"><path d="M5 5h14v14H5z"/><path d="M5 19 19 5"/></symbol>
-    <symbol id="set-ico-swap" viewBox="0 0 24 24"><path d="M4 8h13M13 4l4 4-4 4"/><path d="M20 16H7M11 12l-4 4 4 4"/></symbol>
-    <symbol id="set-ico-key" viewBox="0 0 24 24"><path d="M4 14l3-3h4l3 3-3 3H7z"/><path d="M14 14h7M18 14v3"/></symbol>
-    <symbol id="set-ico-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
-    <symbol id="set-ico-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
-    <symbol id="set-ico-copy" viewBox="0 0 24 24"><path d="M9 9h11v11H9z"/><path d="M5 15H4V4h11v1"/></symbol>
-    <symbol id="set-ico-upload" viewBox="0 0 24 24"><path d="M5 15v5h14v-5"/><path d="M12 15V4M8 8l4-4 4 4"/></symbol>
-  </svg>
+  {{ sprite() }}
   <div class="set-tiles">
     {# The database: where the server keeps its data. #}
     {% set g = card.db %}

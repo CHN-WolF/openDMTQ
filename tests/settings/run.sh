@@ -8,10 +8,11 @@
 # pages ask for (run/restart.request) is made as the host program makes it: the admin service started again with .env's
 # settings in its environment.
 #
-# At the moments flows.py asks for (on PostgreSQL with every certificate's row; with Valkey in use), tests/settings/look.js
-# looks at the card in a browser: the pages' measurers at three sizes in both languages on the overview, the details and
-# every step of the changes walked with real values against these servers (not sent), the names' column, one main button,
-# the move's form; its lines count as the flows'.
+# At the moments flows.py asks for (the first setup's other database while the server is on its file; on PostgreSQL with
+# every certificate's row; with Valkey in use), tests/settings/look.js looks in a browser: the pages' measurers at three
+# sizes in both languages on the setup's step and its sheet, or on the card's overview, the details and every step of the
+# changes, walked with real values against these servers (not sent), the names' column, one main button, the move's form,
+# the fingerprints' breaks; its lines count as the flows'.
 #
 # Usage: tests/settings/run.sh   (NAME_PREFIX, SUBNET (a /24), TAG; KEEP=1 leaves everything up; NO_BUILD=1 uses the images
 #                                 already tagged; SHOTS=folder keeps the looks' pictures; NO_LOOK=1 looks at nothing;

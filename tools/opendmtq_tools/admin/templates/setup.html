@@ -1,5 +1,7 @@
 {% extends "base.html" %}{% block title %}{{ t('setup.title') }}{% endblock %}
 {% from "this_pc.html" import play_here with context %}
+{# The Settings card's parts for the address step's other database, named apart from the setup's own steps. #}
+{% from "settings_macros.html" import sprite, head as sheet_head, foot as sheet_foot, steps as sheet_steps, move_steps, moving_page with context %}
 {% block body %}
 {# The setup's four steps: where the owner is, which are done. Each can be opened again later (more songs, another
    address, another player). #}
@@ -147,49 +149,40 @@
     <p class="meta">{{ t('setup.address_docker') }}</p>
     <pre class="log">./opendmtq host &lt;address&gt;</pre>
   {% endif %}
-  {# Where the server keeps its data (DESIGN 10.2, the first setup's choice): one line, and a quiet link that opens another
-     database's fields here (the Database group's Move form's), so that whoever keeps the file takes no step more; where
-     these pages do not keep the database's settings, the commands that change it. A move it started is followed here, then
-     the restart's wait (the move restarts the server on the new database). #}
+  {# Where the server keeps its data (DESIGN 10.2, the first setup's choice): one line, and quiet words that open another
+     database's steps in a sheet at the window's right edge (the Settings card's move, settings_macros.html), so that
+     whoever keeps the file takes no step more; where these pages do not keep the database's settings, the commands that
+     change it. A move it started is followed in that sheet, stage by stage, then the restart's wait (the move restarts
+     the server on the new database). #}
   <div id="setup-db">
-    <p class="meta">{{ db.words }}{% if db.here and not job %} <a href="#setup-db-move">{{ t('setup.db_other') }}</a>{% endif %}</p>
-    {% if job %}
-    <p class="meta">{{ t('setup.db_running') }}</p>
-    <pre class="log" id="log" data-job="{{ url_for('job_status', job_id=job) }}" data-done="{{ url_for('setup_database_restarting', instance=instance) }}" data-gone="{{ url_for('setup_page', step='address') }}">{{ t('app.starting') }}</pre>
-    <p class="flash bad" id="job-failed" role="status" hidden>{{ t('setup.db_failed') }}</p>
-    {% elif db.here %}
-    <div class="set-panel" id="setup-db-move">
-      <form method="post" action="{{ url_for('setup_database_move') }}" enctype="multipart/form-data" novalidate>
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <p class="meta set-panel-lead">{{ t('setup.db_lead') }}</p>
-        <div class="set-fields">
-          <div class="field"><label for="setup-db-kind">{{ t('db.field_kind') }}</label><select class="input" id="setup-db-kind" name="kind" data-kinds><option value="mysql">{{ t('db.field_kind_mysql') }}</option><option value="pgsql">{{ t('db.field_kind_pg') }}</option></select></div>
-          {# The address and its port side by side, the port's field as wide as a port, as the Move form has them. #}
-          <div class="set-pair" data-for="mysql pgsql"><div class="field grow"><label for="setup-db-host">{{ t('db.field_host') }}</label><input class="input" id="setup-db-host" name="host" autocomplete="off" spellcheck="false" placeholder="192.168.1.20"></div><div class="field set-port"><label for="setup-db-port">{{ t('db.field_port') }}</label><input class="input" id="setup-db-port" name="port" type="number" min="1" max="65535" inputmode="numeric" placeholder="3306" data-ports="3306 5432" data-bad="{{ tp('port.bad') }}"></div></div>
-          <div class="field" data-for="mysql pgsql"><label for="setup-db-name">{{ t('db.field_name') }}</label><input class="input" id="setup-db-name" name="name" autocomplete="off" spellcheck="false" placeholder="opendmtq"></div>
-          <div class="field" data-for="mysql pgsql"><label for="setup-db-user">{{ t('db.field_user') }}</label><input class="input" id="setup-db-user" name="user" autocomplete="off" spellcheck="false" placeholder="opendmtq"></div>
-          <div class="field" data-for="mysql pgsql"><label for="setup-db-password">{{ t('db.field_password') }}</label><input class="input" id="setup-db-password" name="password" type="password" autocomplete="new-password"></div>
-          <div data-for="mysql pgsql" class="set-fields-in">
-            {# The encryption's modes in the Move form's order, the default marked and chosen. #}
-            <fieldset class="choices set-tls"><legend>{{ t('db.field_tls') }}</legend>{% for v, w in db.tls_choices %}<label class="choice"><input type="radio" name="tls" value="{{ v }}"{% if v == db.tls_default %} checked{% endif %}><b>{{ w }}</b>{% if v == db.tls_default %}<span>{{ t('set.src_default') }}</span>{% endif %}</label>{% endfor %}</fieldset>
-            {% for id, name, label in (('setup-db-ca', 'ca', 'db.field_ca'), ('setup-db-cert', 'cert', 'db.field_cert'), ('setup-db-key', 'key', 'db.field_key')) %}
-            <div class="field pem"><label for="{{ id }}">{{ t(label) }}</label><span class="pem-row"><input class="input" id="{{ id }}" name="{{ name }}_path" placeholder="{{ t('set.pem_path') }}" autocomplete="off" spellcheck="false"><label class="btn btn-sm pem-pick" data-change="{{ tp('drop.change') }}">{{ t('drop.choose') }}<input type="file" name="{{ name }}_file" accept=".pem,.crt,.cer,.key,application/x-pem-file,application/x-x509-ca-cert"></label></span></div>
-            {% endfor %}
-            <div class="field"><label for="setup-db-kpw">{{ t('db.field_key_password') }}</label><input class="input" id="setup-db-kpw" name="key_password" type="password" autocomplete="new-password"></div>
-          </div>
-          <div class="field set-wide" data-for="mysql pgsql"><label for="setup-db-url">{{ t('db.field_url') }}</label><input class="input" id="setup-db-url" name="url" autocomplete="off" spellcheck="false" placeholder="mariadb://user@host/name" data-examples="mariadb://user@host/name postgres://user@host/name"></div>
-        </div>
-        <label class="check set-replace"><input type="checkbox" name="replace" value="yes"><span>{{ t('db.field_replace') }}</span></label>
-        <div class="btn-line"><button class="btn" formaction="{{ url_for('setup_database_test') }}" data-inplace>{{ t('set.test') }}</button><button class="btn">{{ t('setup.db_use') }}</button></div>
-      </form>
-    </div>
-    {% elif db.commands %}
+    <p class="meta">{{ db.words }}{% if db.here %} <a href="#setup-db-sheet" role="button" data-sheet="setup-db-sheet" aria-haspopup="dialog">{{ t('db.see_moving') if job else t('setup.db_other') }}</a>{% endif %}</p>
+    {% if db.commands and not db.here %}
     <p class="meta">{{ db.by_words }}</p>
     <pre class="log">{{ db.commands|join('\n') }}</pre>
     {% endif %}
   </div>
   <div class="btn-line"><a class="btn btn-primary" href="{{ url_for('setup_page', step='players') }}">{{ t('setup.next') }}</a></div>
 </section>
+{# The other database's sheet, after the step's card as the Settings card's are after theirs: a layer of its own over
+   the page. #}
+{% if db.here %}
+{{ sprite() }}
+{% set g = db.group %}
+<dialog class="sheet" id="setup-db-sheet" aria-labelledby="setup-db-sheet-title"{% if job %} data-open-at="moving"{% endif %}>
+  {{ sheet_head('setup-db-sheet', t('setup.db_other')) }}
+  {{ sheet_steps([('kind', t('db.step_kind')), ('where', t('db.step_where')), ('certs', t('db.step_certs')), ('check', t('db.page_check')), ('go', t('setup.db_use'))]) }}
+  <div class="sheet-body">
+    {# A move it started, as the Settings card follows one: its stages, then the restart's wait; why, if it failed. #}
+    {% if job %}{{ moving_page(job, t('db.moving'), url_for('setup_database_restarting', instance=instance), url_for('setup_page', step='address'), '', t('setup.db_failed')) }}{% endif %}
+    {# The network kinds only: a new server keeps its file already. #}
+    <form class="flow" id="setup-db-form" method="post" action="{{ url_for('setup_database_move') }}" enctype="multipart/form-data" novalidate data-flow-form="move">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      {{ move_steps(g, 'setup-db', url_for('setup_database_test'), 'setup-db-check', t('setup.db_use'), [t('setup.db_lead')], kinds=('mysql', 'pgsql')) }}
+    </form>
+  </div>
+  {{ sheet_foot() }}
+</dialog>
+{% endif %}
 
 {% elif step == 'players' %}
 {# The account just made, with what to send, once: in view with the focus whatever the form's place (data-once, admin.js). #}

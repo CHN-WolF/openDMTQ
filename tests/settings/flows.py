@@ -5,8 +5,9 @@ signed-in cookie, a file upload among them) and the API's routes (with an API to
     python3 flows.py seed DATABASE   a few players, plays and an account in a new server's SQLite database
     python3 flows.py run             the flows; prints PASS and FAIL lines, exit status 1 when anything failed
 
-At two moments the flows ask run.sh for a look at the card in a browser (tests/settings/look.js, through the folder /look):
-on PostgreSQL with every certificate's row, and with Valkey in use. Its lines count as the flows' own.
+At three moments the flows ask run.sh for a look in a browser (tests/settings/look.js, through the folder /look): the first
+setup's other database while the server is on its file, the card on PostgreSQL with every certificate's row, and with
+Valkey in use. Its lines count as the flows' own.
 
 Reads ADMIN (the admin service's address), OWNER_PASSWORD, PASSWORD (the database accounts'), CACHE_PASSWORD, and the
 servers' addresses MARIADB, POSTGRES, VALKEY. The test authority's files are under /certs (tests/data/php/tls-make.php).
@@ -341,6 +342,9 @@ def run():
     words = test_typed(b, {"kind": "pgsql", "host": POSTGRES, "port": "5432", "name": "opendmtq", "user": "opendmtq",
                            "password": PASSWORD, "tls": "verify", "ca_path": ""}, files={"ca_file": ("ca.pem", ca)})
     check("PostgreSQL with the authority uploaded", "The database answered in" in words and "PostgreSQL 19" in words, words)
+
+    # The first setup's other database while the server is still on its file: its sheet walked to MariaDB in a browser.
+    look("setup", "setup")
 
     # SQLite to MariaDB, its certificate checked: every row there, the move said once on the page it lands on.
     before = game_dump(token)

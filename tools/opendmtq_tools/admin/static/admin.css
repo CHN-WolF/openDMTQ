@@ -1287,6 +1287,10 @@ dialog.sheet:target:not([open]) { display: flex; flex-direction: column; z-index
 .sheet-steps li.is-now .n { color: var(--accent-ink); background: var(--accent); box-shadow: none; }
 .sheet-steps li.is-done .n { color: transparent; background: #0f1317 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffb13d' stroke-width='3' stroke-linecap='square'%3E%3Cpath d='M6 12.5l4 4 8-9'/%3E%3C/svg%3E") no-repeat center / 13px 13px; }
 @media (max-width: 520px) { .sheet-steps li:not(.is-now) .name { display: none; } .sheet-steps { padding-inline: 18px; } }
+/* Where the names do not fit on the line (admin.js: tight), the step now's alone; its name wraps rather than leave the
+   sheet ("Use this database" on a phone). */
+.sheet-steps.tight li:not(.is-now) .name { display: none; }
+.sheet-steps li.is-now { flex: 0 1 auto; white-space: normal; }
 /* The step: its title, then its parts one under the other, in a body that scrolls between the head and the foot. */
 .sheet-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 22px 24px 26px; }
 .flow { display: contents; }
@@ -1456,6 +1460,8 @@ details.more-settings > .fields { margin-top: 14px; }
 .recap span { font-size: var(--t-sm); color: var(--ash); }
 /* What will happen: a short numbered list, each line one fact. */
 .happens { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 0; padding: 0; list-style: none; counter-reset: happen; }
+/* Under the move's recap, the step's own spacing between its parts (its margin above would otherwise be none). */
+.recap + .happens { margin-top: 18px; }
 /* A command in a step's line scrolls in its own box, the line as wide as the sheet. */
 .happens li .copy-box { margin-top: 8px; }
 .happens li { position: relative; padding-left: 34px; font-size: var(--t-md); line-height: 1.5; overflow-wrap: anywhere; counter-increment: happen; }
@@ -1520,28 +1526,3 @@ dialog.sheet[open] .go-inline { display: none; }
   .set-rows td.set-from:empty { display: none; }
   .tile-foot .btn { flex: 1 1 auto; }
 }
-
-/* The first setup's other database (setup.html, the Move form's fields as they were laid out before the sheets): a panel
-   its link opens (:target), its fields in a grid, an address and its port side by side, the certificates' paths with a
-   button that takes a file instead. Kept for that page, which keeps its layout. */
-.set-panel { display: none; margin-top: 16px; padding-top: 16px; border-top: 1px solid rgba(255, 255, 255, 0.075); }
-.set-panel:target, .set-panel.open { display: block; }
-.set-panel-lead { margin: 0 0 12px; }
-.set-panel .btn-line { margin-top: 14px; }
-.set-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 12px 16px; }
-.set-fields-in:not([hidden]) { display: contents; }
-.set-fields .set-wide { grid-column: 1 / -1; }
-.set-fields .set-pair { grid-column: span 2; display: flex; gap: 12px 16px; min-width: 0; }
-.set-pair > .grow { flex: 1 1 0; min-width: 0; }
-.set-pair > .set-port { flex: 0 0 11em; }
-.set-fields .pem { grid-column: span 2; }
-.set-fields .set-tls { grid-column: 1 / -1; margin: 0; }
-.pem-row { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
-.pem-row .input { flex: 1 1 180px; min-width: 0; }
-.pem-row .input.picked { color: #fff; }
-.pem-pick { position: relative; flex: none; height: var(--ctl); overflow: hidden; }
-.pem-pick input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.pem-pick:has(input:focus-visible) { outline: 2px solid var(--cyan); outline-offset: -3px; }
-.set-panel .set-replace { margin-top: 14px; }
-@media (max-width: 760px) { .set-fields .pem, .set-fields .set-pair { grid-column: 1 / -1; } }
-@media (max-width: 520px) { .set-pair { flex-wrap: wrap; } .set-pair > .grow { flex-basis: 100%; } }

@@ -5,28 +5,7 @@
    stop, monitoring's save, HTTPS's check. A step's check runs by itself as it is reached and draws a checklist the server
    returns in place (data-region, kept by lifecycle.keep_check). Without scripts a sheet's link shows it with every step at
    once, and each form's own button sends it. #}
-{% macro seg(name, legend, choices, chosen, default=None, facts=None, disabled=False) %}<fieldset class="seg-field"><legend>{{ legend }}</legend>
-  <div class="seg">{% for v, w in choices %}<label><input type="radio" name="{{ name }}" value="{{ v }}"{% if v == chosen %} checked{% endif %}{% if disabled %} disabled{% endif %}{% if facts %} data-fact="{{ facts[v] }}"{% endif %}><span>{{ w }}{% if v == default %} <small>{{ t('set.src_default') }}</small>{% endif %}</span></label>{% endfor %}</div>
-  {% if facts %}<p class="seg-fact" aria-live="polite">{{ facts[chosen] if chosen in facts else '' }}</p>{% endif %}
-</fieldset>{% endmacro %}
-{# A certificate's or a key's file: dropped or chosen in its box, or, said so, a path on the server PC. #}
-{% macro drop(id, name, label, current='') %}<div class="pem-drop{% if current %} picked{% endif %}" data-drop>
-  <b id="{{ id }}-label">{{ label }}</b>
-  <label class="pem-box"><input type="file" id="{{ id }}" name="{{ name }}_file" aria-labelledby="{{ id }}-label" accept=".pem,.crt,.cer,.key,application/x-pem-file,application/x-x509-ca-cert">{{ icon('upload') }}<span class="what"><b data-name data-none="{{ t('set.drop_none') }}">{{ t('set.now_file', name=current.split('/')|last) if current else t('set.drop_none') }}</b>{% if current %}<span>{{ current }}</span>{% endif %}</span><span class="act" data-pick="{{ t('drop.choose') }}" data-change="{{ tp('drop.change') }}">{{ t('drop.change') if current else t('drop.choose') }}</span></label>
-  <input class="input path" id="{{ id }}-path" name="{{ name }}_path" value="{{ current }}" placeholder="{{ t('set.pem_path') }}" aria-labelledby="{{ id }}-label" autocomplete="off" spellcheck="false" hidden>
-  <button type="button" class="linkish switch-way" data-way data-to-path="{{ t('set.drop_path') }}" data-to-file="{{ t('set.drop_file') }}">{{ t('set.drop_path') }}</button>
-</div>{% endmacro %}
-{# A check's list: the server's answer for this region when it has one, else its items waiting. #}
-{% macro checklist(region, labels) %}{% set mine = check if check and check.region == region else None %}<div class="check-wrap" id="{{ region }}" data-region data-ok="{{ ('1' if mine.ok else '0') if mine else '' }}" data-has-data="{{ '1' if mine and mine.has_data else '' }}">
-  <ul class="checks">{% if mine %}{% for it in mine['items'] %}<li class="c-{{ it.state }}"><span class="mark" aria-hidden="true"></span><span class="what">{{ it.label }}</span>{% if it.note %}<span class="note">{{ it.note }}</span>{% endif %}</li>{% endfor %}{% else %}{% for label in labels %}<li class="c-wait"><span class="mark" aria-hidden="true"></span><span class="what">{{ label }}</span></li>{% endfor %}{% endif %}</ul>
-</div>{% endmacro %}
-{% macro copy(text, block=False) %}<div class="copy-box">{% if block %}<pre>{{ text }}</pre>{% else %}<code class="line">{{ text }}</code>{% endif %}<button type="button" class="btn btn-sm" data-copy data-done="{{ t('copy.done') }}" data-fail="{{ t('copy.failed') }}">{{ t('set.copy') }}</button></div>{% endmacro %}
-{% macro head(id, title) %}<div class="sheet-head"><h2 id="{{ id }}-title">{{ title }}</h2><button type="button" class="sheet-close" data-close aria-label="{{ t('set.close') }}">{{ icon('close') }}</button></div>{% endmacro %}
-{% macro foot() %}<div class="sheet-foot"><button type="button" class="btn" data-back>{{ t('set.back') }}</button><span class="grow"></span><button type="button" class="btn btn-primary" data-next>{{ t('set.next') }}</button></div>{% endmacro %}
-{% macro steps(pages) %}<ol class="sheet-steps">{% for key, name in pages %}<li data-for="{{ key }}"><span class="n">{{ loop.index }}</span><span class="name">{{ name }}</span></li>{% endfor %}</ol>{% endmacro %}
-{% set tls_facts = {'off': t('db.tls_off'), 'prefer': t('db.tls_prefer'), 'on': t('db.tls_on'), 'verify': t('db.tls_verify')} %}
-{% set db_tls = [('off', t('db.tls_pill_off')), ('prefer', t('db.tls_pill_prefer')), ('on', t('db.tls_pill_on')), ('verify', t('db.tls_pill_verify'))] %}
-{% set db_checks = [t('db.check_reach'), t('db.check_tls'), t('db.check_login'), t('db.check_version'), t('db.check_data')] %}
+{% from "settings_macros.html" import icon, seg, drop, checklist, copy, head, foot, steps, move_steps, moving_page, tls_facts, db_tls, db_checks with context %}
 
 {# ------------------------------------------------------------------ the database #}
 {% set g = card.db %}
@@ -38,11 +17,7 @@
   <div class="sheet-body">
   {% if job_kind == 'db-move' %}
     {# A move under way: its stages as the job's log names them, each done, under way or to come; then the restart's wait. #}
-    <div class="page" data-page="moving" data-path="job" aria-live="polite">
-      <h3 class="step-title">{{ t('db.moving') }}</h3>
-      <ol class="moving" data-stages>{% for key in ['db.step_test', 'db.step_check', 'db.step_quiet', 'db.step_prepare', 'db.step_copy', 'db.step_compare', 'db.step_switch'] %}<li data-line="{{ tp(key, n='{n}') }}"><span class="mark" aria-hidden="true"></span><span>{{ t(key, n='…') }}</span></li>{% endfor %}</ol>
-      <pre class="log" id="log" data-job="{{ url_for('job_status', job_id=job) }}" data-done="{{ url_for('server_restarting', instance=instance) }}" data-failed="{{ url_for('server_page', job=job) }}" data-gone="{{ url_for('server_page') }}">{{ t('app.starting') }}</pre>
-    </div>
+    {{ moving_page(job, t('db.moving'), url_for('server_restarting', instance=instance), url_for('server_page'), url_for('server_page', job=job)) }}
   {% endif %}
   {% if not g.here %}
     {# Where these pages do not change the database: what does, on the server PC or the cluster. #}
@@ -71,61 +46,9 @@
     {# The move: the new database's kind, where it is, its certificates where it needs them, the check, what happens. #}
     <form class="flow" id="db-move-form" method="post" action="{{ url_for('settings_db_move') }}" enctype="multipart/form-data" novalidate data-flow-form="move">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="which" value="move">
-      <fieldset class="step" data-page="kind" data-path="move">
-        <legend class="step-title">{{ t('db.kind_title') }}</legend>
-        {# A field of the form's own: what is wrong with it (no kind chosen) is said under the cards. #}
-        <div class="picks field">
-          <label class="pick-card"><input type="radio" name="kind" value="mysql" required data-bad="{{ tp('db.bad_kind') }}"><span class="tile-ico">{{ icon('server') }}</span><b>{{ t('db.field_kind_mysql') }}</b><span>{{ t('db.kind_net_fact') }}</span><span>{{ t('db.kind_net_needs') }}</span>{% if g.current.kind == 'mysql' %}<em class="tag">{{ t('set.in_use') }}</em>{% endif %}</label>
-          <label class="pick-card"><input type="radio" name="kind" value="pgsql"><span class="tile-ico">{{ icon('server') }}</span><b>{{ t('db.field_kind_pg') }}</b><span>{{ t('db.kind_net_fact') }}</span><span>{{ t('db.kind_net_needs') }}</span>{% if g.current.kind == 'pgsql' %}<em class="tag">{{ t('set.in_use') }}</em>{% endif %}</label>
-          <label class="pick-card"><input type="radio" name="kind" value="sqlite"><span class="tile-ico">{{ icon('file') }}</span><b>{{ t('db.kind_sqlite_title') }}</b><span>{{ t('db.kind_sqlite_fact') }}</span><span>{{ t('db.kind_sqlite_needs') }}</span>{% if g.current.kind == 'sqlite' %}<em class="tag">{{ t('set.in_use') }}</em>{% endif %}</label>
-        </div>
-      </fieldset>
-      <fieldset class="step" data-page="where" data-path="move" data-when="kind=mysql,pgsql" data-when-unset>
-        <legend class="step-title">{{ t('db.where_title') }}</legend>
-        <div class="seg" role="radiogroup" aria-label="{{ t('db.where_title') }}"><label><input type="radio" name="by" value="fields" checked><span>{{ t('set.by_field') }}</span></label><label><input type="radio" name="by" value="url"><span>{{ t('set.whole') }}</span></label></div>
-        <div class="fields" data-by="fields">
-          {# The address and its port side by side, the port's field as wide as a port, the kind's own port in it. #}
-          <div class="field-pair"><div class="field grow"><label for="db-m-host">{{ t('db.field_host') }}</label><input class="input" id="db-m-host" name="host" autocomplete="off" spellcheck="false" placeholder="192.168.1.20" data-need="fields" data-bad="{{ tp('db.bad_host') }}"></div><div class="field port"><label for="db-m-port">{{ t('db.field_port') }}</label><input class="input" id="db-m-port" name="port" type="number" min="1" max="65535" inputmode="numeric" value="3306" data-ports="3306 5432" data-bad="{{ tp('port.bad') }}"></div></div>
-          <div class="field"><label for="db-m-name">{{ t('db.field_name') }}</label><input class="input" id="db-m-name" name="name" autocomplete="off" spellcheck="false" value="opendmtq"></div>
-          <div class="field"><label for="db-m-user">{{ t('db.field_user') }}</label><input class="input" id="db-m-user" name="user" autocomplete="off" spellcheck="false" value="opendmtq"></div>
-        </div>
-        <div class="fields" data-by="url" hidden>
-          <div class="field"><label for="db-m-url">{{ t('set.whole') }}</label><input class="input" id="db-m-url" name="url" autocomplete="off" spellcheck="false" placeholder="mariadb://user@host/name" data-examples="mariadb://user@host/name postgres://user@host/name" data-need="url" data-bad="{{ tp('db.bad_url') }}"></div>
-        </div>
-        <div class="field"><label for="db-m-password">{{ t('db.field_password') }}</label><input class="input" id="db-m-password" name="password" type="password" autocomplete="new-password"></div>
-        <button type="button" class="linkish" data-add="certs">{{ t('set.give_certs') }}</button>
-      </fieldset>
-      <fieldset class="step" data-page="file" data-path="move" data-when="kind=sqlite">
-        <legend class="step-title">{{ t('db.where_file_title') }}</legend>
-        <div class="field"><label for="db-m-file">{{ t('db.field_file') }}</label><input class="input" id="db-m-file" name="file" autocomplete="off" spellcheck="false" placeholder="{{ g.current.file if g.current.kind != 'sqlite' else '' }}"></div>
-      </fieldset>
-      <fieldset class="step" data-page="certs" data-path="move" data-when="kind=mysql,pgsql" data-optional>
-        <legend class="step-title">{{ t('db.certs_title') }}</legend>
-        {{ seg('tls', t('db.field_tls'), db_tls, 'prefer', 'prefer', tls_facts) }}
-        <div data-tls="verify" hidden>{{ drop('db-m-ca', 'ca', t('db.field_ca')) }}</div>
-        <details class="more-settings" data-client><summary>{{ t('db.field_cert') }}{{ icon('down') }}</summary><div class="fields">
-          {{ drop('db-m-cert', 'cert', t('set.file_cert')) }}
-          {{ drop('db-m-key', 'key', t('set.file_key')) }}
-          <div class="field short"><label for="db-m-kpw">{{ t('db.field_key_password') }}</label><input class="input" id="db-m-kpw" name="key_password" type="password" autocomplete="new-password"></div>
-        </div></details>
-      </fieldset>
-      <fieldset class="step" data-page="check" data-path="move" data-check>
-        <legend class="step-title">{{ t('db.check_title') }}</legend>
-        {{ checklist('db-move-check', db_checks) }}
-        <div class="check-acts"><button class="btn btn-sm" formaction="{{ url_for('settings_db_test') }}" formnovalidate data-inplace data-run name="step" value="check">{{ t('set.check_again') }}</button><button type="button" class="linkish" data-add="certs">{{ t('set.give_certs') }}</button></div>
-      </fieldset>
-      <fieldset class="step" data-page="go" data-path="move" data-go="{{ t('db.move_go') }}">
-        <legend class="step-title">{{ t('db.go_title') }}</legend>
-        <p class="recap"><span>{{ t('db.recap') }}</span><b data-recap></b><button type="button" class="linkish" data-goto="kind">{{ t('set.change') }}</button></p>
-        <ol class="happens">
-          <li>{{ t('db.go_copy', size=g.current.size or '0 B') }}</li>
-          <li>{{ t('db.go_quiet', time=g.move_time) }}</li>
-          <li>{{ t('db.go_switch') }}</li>
-          <li>{{ t('db.go_keep', source=g.look.shown or '') }}</li>
-        </ol>
-        <label class="check set-replace" data-replace hidden><input type="checkbox" name="replace" value="yes"><span>{{ t('db.field_replace') }}</span></label>
-        <div class="go-inline"><button class="btn btn-primary">{{ t('db.move_go') }}</button></div>
-      </fieldset>
+      {{ move_steps(g, 'db-m', url_for('settings_db_test'), 'db-move-check', t('db.move_go'),
+                    [t('db.go_copy', size=g.current.size or '0 B'), t('db.go_quiet', time=g.move_time), t('db.go_switch'),
+                     t('db.go_keep', source=g.look.shown or '')]) }}
     </form>
     {% if g.can_change %}
     {# The change: the same database reached another way: its sign-in and encryption, its time limits, the check, Apply. #}

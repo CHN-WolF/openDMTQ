@@ -847,7 +847,9 @@ def database_choice():
         except core.DB_ERRORS:
             pass
     return {"words": words, "here": bool(group["here"]), "by_words": group["by_words"], "commands": group["commands"],
-            "tls_choices": group["tls_choices"], "tls_default": group.get("tls_default", "prefer")}
+            "tls_choices": group["tls_choices"], "tls_default": group.get("tls_default", "prefer"),
+            # The whole group, for the move's steps the step's sheet takes from the Settings card (settings_macros.html).
+            "group": group}
 
 
 def back_after_restart(step):
@@ -862,16 +864,26 @@ def back_after_restart(step):
 def setup_database_test():
     """The address step's Test of another database (the move's fields, as the Database group's Move form has them): what
     came of it, said on the step, the fields as they were typed (the button answers in place)."""
-    from . import database_card
+    from . import database_card, lifecycle
     try:
-        out = database_card.test(database_card.target_from_form(request.form, request.files, prefix="target")[0])
+        target = database_card.target_from_form(request.form, request.files, prefix="target")[0]
+        out = database_card.test(target)
+        if lifecycle.checking():
+            # The sheet's check step: its list, drawn on the step's next look (as the Settings card's is).
+            lifecycle.keep_check("setup-db-check", out.get("ok"), database_card.checklist(out, database_card.described(target)),
+                                 has_data=bool(out.get("has_data")) and out.get("dialect") != "sqlite")
+            return redirect(url_for("setup_page", step="address") + "#setup-db-sheet")
         flash(out["words"], "ok" if out.get("ok") else "bad")
         # Another server's data there: the box under the fields says what the move then does with it.
         if out.get("ok") and out.get("has_data") and out.get("dialect") != "sqlite":
             flash(t("db.move_replace"), "bad")
     except Refused as e:
+        if lifecycle.checking():
+            lifecycle.keep_check("setup-db-check", False, [{"key": "reach", "label": str(t("db.check_reach")), "state": "bad",
+                                                            "note": str(e.words or e.sentence())}])
+            return redirect(url_for("setup_page", step="address") + "#setup-db-sheet")
         flash(e.words, e.tone)
-    return redirect(url_for("setup_page", step="address") + "#setup-db-move")
+    return redirect(url_for("setup_page", step="address") + "#setup-db-sheet")
 
 
 @app.route(BASE + "/setup/database/move", methods=["POST"])
@@ -884,7 +896,7 @@ def setup_database_move():
         job_id = database_card.start_move(request.form, request.files)
     except Refused as e:
         flash(e.words, e.tone)
-        return redirect(url_for("setup_page", step="address") + "#setup-db-move")
+        return redirect(url_for("setup_page", step="address") + "#setup-db-sheet")
     return redirect(url_for("setup_page", step="address", job=job_id))
 
 
@@ -961,6 +973,8 @@ def setup_page():
         view["own_port"] = core.own_port() or view["port"]
         # Where the server keeps its data, one line under the address (DESIGN 10.2: the first setup's choice).
         view["db"] = database_choice()
+        # The sheet's check, once, in its step's list (lifecycle.keep_check).
+        view["check"] = session.pop("settings_check", None)
     elif step == "players":
         count, _ = auth.accounts_count()
         view["accounts"] = count or 0

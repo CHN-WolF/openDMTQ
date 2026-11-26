@@ -1036,7 +1036,7 @@ class DatabaseChoiceTest(unittest.TestCase):
     it (DESIGN 10.2's first setup's choice)."""
 
     # The Database group as these pages may change it here (a host install's own .env), and as they may not.
-    HERE = {"here": True, "network": False, "by_words": "", "commands": [],
+    HERE = {"here": True, "network": False, "by_words": "", "commands": [], "current": {"kind": "sqlite"},
             "tls_choices": [("prefer", "When the server offers it"), ("on", "Always")]}
     THERE = {"here": False, "network": False, "by_words": "This server's database is set in .env. To move it, run on the server PC:",
              "commands": ["./opendmtq db move <address>", "./opendmtq db set <address>"], "tls_choices": []}
@@ -1049,20 +1049,31 @@ class DatabaseChoiceTest(unittest.TestCase):
         with HostInstall() as inst, self.group(self.HERE):
             inst.sign_in()
             page = inst.page(BASE + "/setup?step=address")
-            self.assertIn('<p class="meta">The server keeps its data in a file on this PC. <a href="#setup-db-move">Use another database</a></p>', page)
-            # The move's fields in a panel the link opens, sent to the Database group's Test and Move.
-            panel = page[page.index('id="setup-db-move"'):]
+            self.assertIn('<p class="meta">The server keeps its data in a file on this PC. <a href="#setup-db-sheet" role="button" '
+                          'data-sheet="setup-db-sheet" aria-haspopup="dialog">Use another database</a></p>', page)
+            # The move's steps in a sheet the words open (the Settings card's, settings_macros.html), sent to the Database
+            # group's Test and Move; the old panel's classes are gone (before: the fields all at once in a panel).
+            self.assertIn('<dialog class="sheet" id="setup-db-sheet"', page)
+            panel = page[page.index('id="setup-db-form"'):]
             panel = panel[:panel.index("</form>")]
+            for old in ("set-panel", "set-fields", "set-pair", "pem-row", "pem-pick", "data-kinds"):
+                self.assertNotIn(old, page)
+            self.assertEqual(re.findall(r'<li data-for="(\w+)">', page[page.index('id="setup-db-sheet"'):]),
+                             ["kind", "where", "certs", "check", "go"])
+            # The kinds a new server moves to: the network ones (it keeps its file already).
+            self.assertEqual(re.findall(r'name="kind" value="(\w+)"', panel), ["mysql", "pgsql"])
             for field in ('name="kind"', 'name="host"', 'name="port"', 'name="name"', 'name="user"', 'name="password"', 'name="tls"',
                           'name="ca_path"', 'name="cert_file"', 'name="key_password"', 'name="url"', 'name="replace"'):
                 self.assertIn(field, panel)
             self.assertIn(f'action="{BASE}/setup/database/move"', panel)
-            self.assertIn(f'formaction="{BASE}/setup/database/test" data-inplace', panel)
-            # Laid out as the Database group's Move form: the address and its port side by side, the encryption's default
+            self.assertIn(f'formaction="{BASE}/setup/database/test" formnovalidate data-inplace data-run name="step" value="check"', panel)
+            # Laid out as the Database group's move: the address and its port side by side, the encryption's default
             # marked and chosen.
-            self.assertIn('<div class="set-pair" data-for="mysql pgsql">', panel)
-            self.assertIn(f'value="prefer" checked><b>When the server offers it</b><span>{admin.strings.STRINGS["en"]["set.src_default"]}</span>',
+            self.assertIn('<div class="field-pair"><div class="field grow"><label for="setup-db-host">', panel)
+            self.assertIn(f'value="prefer" checked data-fact="{admin.strings.STRINGS["en"]["db.tls_prefer"]}"><span>'
+                          f'{admin.strings.STRINGS["en"]["db.tls_pill_prefer"]} <small>{admin.strings.STRINGS["en"]["set.src_default"]}</small>',
                           panel)
+            self.assertIn('<div class="go-inline"><button class="btn btn-primary">Use this database</button></div>', panel)
             # No step more: the same four, and the step's Next goes on to the players.
             self.assertEqual(setup.STEPS, ("files", "address", "players", "app"))
             self.assertIn(f'href="{BASE}/setup?step=players">Next', page)
@@ -1083,7 +1094,7 @@ class DatabaseChoiceTest(unittest.TestCase):
             r = inst.client.post(BASE + "/setup/database/test", data={"csrf": inst.csrf(), "kind": "mysql", "host": "192.168.1.20",
                                                                      "port": "3306", "name": "opendmtq", "user": "opendmtq",
                                                                      "password": "made-up"})
-            self.assertEqual(r.headers["Location"], f"{BASE}/setup?step=address#setup-db-move")
+            self.assertEqual(r.headers["Location"], f"{BASE}/setup?step=address#setup-db-sheet")
             self.assertEqual(tested, [("mysql", "192.168.1.20", 3306, "opendmtq", "opendmtq")])
             page = inst.page(r.headers["Location"])
             self.assertIn("MariaDB 11.8 answered in 3 ms.", page)
@@ -1105,10 +1116,13 @@ class DatabaseChoiceTest(unittest.TestCase):
             self.assertEqual(started, ["postgres://opendmtq@192.168.1.20/opendmtq"])
             with mock.patch.dict(admin.jobs._jobs, job):
                 page = inst.page(r.headers["Location"])
-            self.assertIn("Preparing the database. The server starts again on it at the end.", page)
+            # Its stages under the Settings card's words for a move.
+            self.assertIn('<h3 class="step-title">Moving the data to another database</h3>', page)
             self.assertIn(f'data-done="{BASE}/setup/database/restarting?instance={setup.STARTED}"', page)
-            # The link and the fields wait for the move's end.
-            self.assertNotIn('id="setup-db-move"', page)
+            # Followed in the sheet, which opens at the move's stages (its words say so: See the move).
+            self.assertIn('<dialog class="sheet" id="setup-db-sheet" aria-labelledby="setup-db-sheet-title" data-open-at="moving">', page)
+            self.assertIn('data-sheet="setup-db-sheet" aria-haspopup="dialog">See the move</a>', page)
+            self.assertIn('<ol class="moving" data-stages>', page)
             # The restart's wait: this process seen replaced, then the step again, signed in by a one-time key.
             body = inst.page(f"{BASE}/setup/database/restarting?instance={setup.STARTED}")
             with open(inst.path("run/signin.token"), encoding="ascii") as f:
@@ -1122,8 +1136,26 @@ class DatabaseChoiceTest(unittest.TestCase):
         with HostInstall() as inst, self.group(self.HERE), mock.patch.object(admin.database_card, "start_move", start_move):
             inst.sign_in()
             r = inst.client.post(BASE + "/setup/database/move", data={"csrf": inst.csrf(), "kind": "mysql", "host": "192.168.1.20"})
-            self.assertEqual(r.headers["Location"], f"{BASE}/setup?step=address#setup-db-move")
+            self.assertEqual(r.headers["Location"], f"{BASE}/setup?step=address#setup-db-sheet")
             self.assertIn("nothing answers at 192.168.1.20", inst.page(r.headers["Location"]))
+
+    def test_a_check_asked_by_the_sheets_step_comes_back_as_its_list(self):
+        # The sheet's check step (step=check): nothing said at the foot of the screen, the step's list drawn once on the
+        # next look, item by item (before: a sentence at the foot of the screen, the fields all at once).
+        def test(target):
+            return {"ok": False, "why": "refused", "detail": "", "dialect": "mysql"}
+
+        with HostInstall() as inst, self.group(self.HERE), mock.patch.object(admin.database_card, "test", test):
+            inst.sign_in()
+            page = inst.client.post(BASE + "/setup/database/test", follow_redirects=True, data={
+                "csrf": inst.csrf(), "kind": "mysql", "host": "192.0.2.20", "port": "3306", "name": "opendmtq",
+                "user": "opendmtq", "step": "check"}).get_data(as_text=True)
+            # Nothing flashed (the setup's own lines may wear the flash's look: an address step with no address found).
+            self.assertNotIn("data-said", page)
+            region = re.search(r'<div class="check-wrap" id="setup-db-check".*?</div>', page, re.S).group(0)
+            self.assertIn('data-ok="0"', region)
+            self.assertEqual(re.findall(r'<li class="c-(\w+)">', region), ["bad", "skip", "skip", "skip", "skip"])
+            self.assertIn("nothing answers at 192.0.2.20:3306", region)
 
     def test_where_the_pages_do_not_keep_it_the_commands_do(self):
         with HostInstall(host_install=False) as inst, self.group(self.THERE):
@@ -1131,7 +1163,7 @@ class DatabaseChoiceTest(unittest.TestCase):
             page = inst.page(BASE + "/setup?step=address")
             self.assertIn("The server keeps its data in a file on this PC.</p>", page)
             self.assertNotIn("Use another database", page)
-            self.assertNotIn('id="setup-db-move"', page)
+            self.assertNotIn('id="setup-db-sheet"', page)
             self.assertIn("This server&#39;s database is set in .env.", page)
             self.assertIn("./opendmtq db move &lt;address&gt;\n./opendmtq db set &lt;address&gt;", page)
 

@@ -1320,6 +1320,22 @@ function bandOnTop(stack = document.querySelector('.bar > .said-stack')) {
       const replace = sheet.querySelector('[data-replace]');
       if (replace && wrap) replace.hidden = wrap.dataset.hasData !== '1';
     };
+    // The steps' names where they fit on the sheet's one line; else the step now's alone, the others by their numbers
+    // (a long last step, "Use this database", in a sheet as narrow as a laptop's gives it).
+    const fit = () => {
+      if (!list || list.hidden) return;
+      list.classList.remove('tight');
+      const shown = [...list.children].filter(li => !li.hidden);
+      // A name past its step's own box (the steps squeezed together), or the last step past the line's room.
+      const room = list.getBoundingClientRect().right - parseFloat(getComputedStyle(list).paddingRight);
+      const past = el => el && el.getBoundingClientRect().right > room + 1;
+      const squeezed = shown.some(li => {
+        const name = li.querySelector('.name');
+        return name && name.getBoundingClientRect().right > li.getBoundingClientRect().right + 1;
+      });
+      if (squeezed || past(shown[shown.length - 1])) list.classList.add('tight');
+    };
+    addEventListener('resize', () => { if (sheet.open) fit(); });
     const show = page => {
       at = page;
       const steps = route();
@@ -1345,6 +1361,7 @@ function bandOnTop(stack = document.querySelector('.bar > .said-stack')) {
           if (k === now) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
         }
         list.hidden = steps.length < 2;
+        fit();
       }
       foot();
       body.scrollTop = 0;
@@ -1594,34 +1611,3 @@ function bandOnTop(stack = document.querySelector('.bar > .said-stack')) {
     };
   }
 })();
-
-// The first setup's other database (setup.html): its kind's list hides the fields the others have (a SQLite file has no
-// address) and gives the port's and the whole address's examples the kind's own (3306 and mariadb://, 5432 and
-// postgres://); a certificate's or a key's file chosen from this browser stands in its path's place, named there.
-for (const kinds of document.querySelectorAll('select[data-kinds]')) {
-  const form = kinds.form;
-  const port = form.querySelector('input[data-ports]');
-  const url = form.querySelector('input[data-examples]');
-  const apply = () => {
-    for (const f of form.querySelectorAll('[data-for]')) f.hidden = !f.dataset.for.split(' ').includes(kinds.value);
-    const which = kinds.value === 'pgsql' ? 1 : 0;
-    if (port) port.placeholder = port.dataset.ports.split(' ')[which];
-    if (url) url.placeholder = url.dataset.examples.split(' ')[which];
-  };
-  kinds.addEventListener('change', apply);
-  apply();
-}
-for (const pick of document.querySelectorAll('.pem-pick input[type=file]')) {
-  const row = pick.closest('.pem-row');
-  const path = row.querySelector('input:not([type=file])');
-  const label = pick.closest('.pem-pick');
-  const words = label.firstChild.textContent;
-  const kept = { value: path.value };
-  pick.addEventListener('change', () => {
-    const f = pick.files[0];
-    path.readOnly = !!f;
-    path.value = f ? f.name : kept.value;
-    path.classList.toggle('picked', !!f);
-    label.firstChild.textContent = f ? (label.dataset.change || words) : words;
-  });
-}

@@ -13,7 +13,6 @@ STRINGS = {
         "setup.db_other": "Use another database",
         "setup.db_lead": "The server's data goes into that database, and the server starts again on it.",
         "setup.db_use": "Use this database",
-        "setup.db_running": "Preparing the database. The server starts again on it at the end.",
         "setup.db_failed": "The server stays on the database it has.",
     },
     "ko": {
@@ -24,7 +23,6 @@ STRINGS = {
         "setup.db_other": "다른 데이터베이스 쓰기",
         "setup.db_lead": "서버의 데이터를 그 데이터베이스로 옮긴 뒤 서버를 다시 시작합니다.",
         "setup.db_use": "이 데이터베이스 쓰기",
-        "setup.db_running": "데이터베이스를 준비하고 있습니다. 끝나면 서버가 그 데이터베이스로 다시 시작합니다.",
         "setup.db_failed": "서버는 지금의 데이터베이스를 그대로 씁니다.",
     },
 }

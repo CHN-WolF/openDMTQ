@@ -999,6 +999,109 @@ async function settingsCard(contexts) {
   await page.close();
 }
 
+// The first setup's other database (setup.html): the address step's quiet words open the Settings card's move in a sheet
+// at the window's right edge, step by step (the kinds as cards, where, the certificates' step when asked for, the check),
+// at a laptop's width, a phone's and 200 %, in both languages: every page of it measured, the sheet on top of the page,
+// one main button on the screen (the step's own Next while the sheet is closed, the open sheet's own while it is open);
+// and real presses: Next without a kind says so under the cards, PostgreSQL takes its port, the certificates' step comes
+// when asked for, the check runs by itself as it is reached and says why on its first item where nothing answers. Before:
+// the move's fields all at once in a panel under the line, in classes of their own.
+async function setupDatabase(contexts) {
+  const findings = [];
+  const mains = [];
+  const tops = [];
+  let views = 0;
+  // What the measurers find in the open sheet, or around the step's line while it is closed.
+  const mine = async (page, sheet) => (await audit(page)).filter(f => (sheet
+    ? /sheet|step|seg|pick|pem|check|happens|field|btn|linkish|recap|more-settings/
+    : /setup-db|setup|meta/).test(`${f.at} ${f.detail}`));
+  // The main buttons the screen shows: within the open sheet when one is open, else on the page.
+  const lime = page => page.evaluate(() => {
+    const sheet = document.querySelector('dialog.sheet[open]');
+    return [...document.querySelectorAll('.btn-primary')].filter(b => {
+      const s = getComputedStyle(b), r = b.getBoundingClientRect();
+      return !b.disabled && s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0 && (!sheet || sheet.contains(b));
+    }).map(b => (b.closest('dialog.sheet') || {}).id || 'page');
+  });
+  const onTop = page => page.evaluate(() => {
+    const sheet = document.querySelector('dialog.sheet[open]');
+    if (!sheet) return false;
+    const r = sheet.getBoundingClientRect();
+    return sheet.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+  });
+  // One page of the open sheet: on top, measured, its one main button, and its picture at a laptop's and a phone's width.
+  // A check that did not pass keeps its step's Next waiting (disabled, drawn plain): no main button then, and no other.
+  const look = async (page, label, name, width, lang, waits = false) => {
+    await pause(220);
+    if (!await onTop(page)) tops.push(`${label} ${name}`);
+    for (const f of await mine(page, true)) findings.push(`${label} ${name}: ${f.kind} ${f.at} ${f.detail}`.slice(0, 170));
+    views++;
+    const sheet_lime = await lime(page);
+    const waiting = waits && await page.$eval('dialog.sheet[open] [data-next]', b => b.disabled);
+    if (waits ? !(waiting && sheet_lime.length === 0) : (sheet_lime.length !== 1 || sheet_lime[0] !== 'setup-db-sheet')) {
+      mains.push(`${label} ${name}: ${sheet_lime.join(', ') || 'none'}${waits ? ` (Next waiting: ${waiting})` : ''}`);
+    }
+    if (width === 1280 || width === 360) {
+      await page.screenshot({ path: path.join(OUT, 'shots', `flows-setup-db-${name}-${lang}-${width}.jpg`), type: 'jpeg', quality: 72 }).catch(() => {});
+    }
+  };
+  const next = async page => { await page.click('dialog.sheet[open] [data-next]'); await pause(160); };
+  let presses = null;
+  for (const lang of ['en', 'ko']) {
+    for (const [width, height, scale, mobile] of [[1280, 900, 1, false], [360, 740, 2, true], [640, 450, 2, false]]) {
+      const page = await contexts.signed.newPage();
+      await page.setViewport({ width, height, deviceScaleFactor: scale, isMobile: mobile, hasTouch: mobile });
+      await page.setCookie({ name: 'opendmtq_lang', value: lang, url: A });
+      await page.goto(`${A}/setup?step=address`, { waitUntil: 'networkidle2' });
+      const label = `${lang}${width}`;
+      // The step with the sheet closed: its line and the step's own Next, the one main button.
+      for (const f of await mine(page, false)) findings.push(`${label}: ${f.kind} ${f.at} ${f.detail}`.slice(0, 170));
+      views++;
+      const page_lime = await lime(page);
+      if (page_lime.length !== 1 || page_lime[0] !== 'page') mains.push(`${label}: ${page_lime.join(', ') || 'none'}`);
+      await page.$eval('[data-sheet="setup-db-sheet"]', a => a.scrollIntoView({ block: 'center' }));
+      await page.click('[data-sheet="setup-db-sheet"]');
+      await look(page, label, '1-kind', width, lang);
+      // Next without a kind: said under the cards, in the page's language.
+      await next(page);
+      const said = await page.$eval('dialog.sheet[open] .step.on', s => (s.querySelector('.field-error') || {}).textContent || '');
+      await page.click('dialog.sheet[open] .pick-card input[value=mysql] + .tile-ico');
+      const mysql = await page.$eval('#setup-db-port', i => i.value);
+      await page.click('dialog.sheet[open] .pick-card input[value=pgsql] + .tile-ico');
+      const pgsql = await page.$eval('#setup-db-port', i => i.value);
+      await next(page);
+      // Where nothing answers (this PC's port 9): the check says so at once.
+      await page.type('#setup-db-host', '127.0.0.1');
+      await page.$eval('#setup-db-port', i => { i.value = '9'; i.dispatchEvent(new Event('input', { bubbles: true })); });
+      await look(page, label, '2-where', width, lang);
+      await page.click('dialog.sheet[open] .step.on [data-add=certs]');
+      await pause(160);
+      const certs = await page.$eval('dialog.sheet[open] .step.on', s => s.dataset.page);
+      await look(page, label, '3-certs', width, lang);
+      await next(page);
+      await page.waitForFunction(() => { const w = document.querySelector('dialog.sheet[open] .step.on .check-wrap'); return w && w.dataset.ok !== ''; }, { timeout: 20000 }).catch(() => {});
+      await pause(200);
+      const checked = await page.$eval('dialog.sheet[open] .step.on', s => ({ page: s.dataset.page, ok: s.querySelector('.check-wrap').dataset.ok,
+        first: (s.querySelector('.checks li') || {}).className || '', note: (s.querySelector('.checks .note') || {}).textContent || '',
+        next: document.querySelector('dialog.sheet[open] [data-next]').disabled }));
+      await look(page, label, '4-check', width, lang, true);
+      if (lang === 'en' && width === 1280) presses = { said, mysql, pgsql, certs, ...checked };
+      await page.click('dialog.sheet[open] [data-close]');
+      await pause(150);
+      await page.close();
+    }
+  }
+  check("the first setup's other database, its line and every step of its sheet, is whole at every size", findings.length === 0 && views >= 30,
+    `${views} views; ${findings.slice(0, 6).join(' ; ')}`);
+  check("the first setup's other database: one main button on the screen, the step's own Next or the open sheet's (none while a check that did not pass keeps Next waiting)",
+    mains.length === 0 && views >= 30, mains.slice(0, 6).join(' ; '));
+  check("the first setup's sheet stands on top of the page, at its middle the sheet itself", tops.length === 0, tops.join(' ; '));
+  const p = presses || {};
+  check("the first setup's sheet answers real presses: a kind asked for, its port, the certificates' step, the check by itself",
+    p.said === 'No kind is chosen.' && p.mysql === '3306' && p.pgsql === '5432' && p.certs === 'certs' && p.page === 'check'
+    && p.ok === '0' && p.first === 'c-bad' && /127\.0\.0\.1:9/.test(p.note) && p.next === true, JSON.stringify(p));
+}
+
 // The Accounts page's lists of players to link an account to (seed.php notes each player's kind of device as the platform's
 // login does), on a laptop and a phone: while the form's list is opened, each player named with their device and their
 // last play, a player with neither said so; at rest each list shows the name alone, as its box has room for. Before: names
@@ -3741,6 +3844,7 @@ async function myPage(contexts) {
     await dataParts(contexts);
     await copyBoxes(contexts);
     await settingsCard(contexts);
+    await setupDatabase(contexts);
     await setupFound(contexts);
     await webhookFlows(contexts);
     await repairSaid(contexts);

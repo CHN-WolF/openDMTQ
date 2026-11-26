@@ -1066,8 +1066,8 @@ class Parts(unittest.TestCase):
     choices."""
 
     # The admin pages' common parts, the same thing on every page that has them.
-    SHARED = {"btn", "btn-primary", "card", "check", "field", "input", "kv", "lamp", "lead", "log"}
-    CARD = ("settings_card.html", "settings_sheets.html", "settings_cert.html")
+    SHARED = {"btn", "btn-primary", "card", "check", "field", "flash", "input", "kv", "lamp", "lead", "log"}
+    CARD = ("settings_card.html", "settings_sheets.html", "settings_cert.html", "settings_macros.html")
 
     @staticmethod
     def classes(text):
@@ -1112,7 +1112,11 @@ class Parts(unittest.TestCase):
         card, others = set(), {}
         for name in sorted(os.listdir(templates)):
             with open(os.path.join(templates, name), encoding="utf-8") as f:
-                names = self.classes(f.read())
+                text = f.read()
+            # A sheet another page holds (the first setup's other database) is the card's own part there.
+            if name not in self.CARD:
+                text = re.sub(r'<dialog class="sheet"[\s\S]*?</dialog>', "", text)
+            names = self.classes(text)
             if name in self.CARD:
                 card |= names
             else:
