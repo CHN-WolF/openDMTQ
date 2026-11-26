@@ -146,17 +146,23 @@ jobs:
           # Schema-check every rendered object against Kubernetes 1.30.
           curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
           ./kubeconform -strict -summary -kubernetes-version 1.30.0 "$RUNNER_TEMP/kind.yaml" "$RUNNER_TEMP/prod.yaml" "$RUNNER_TEMP/tls.yaml"
+          # Every kind of values (SQLite as before; MySQL, MariaDB and PostgreSQL with their parts, Secrets, Job and
+          # policies; the figures for Prometheus and Grafana; the values it refuses), the objects against Kubernetes'
+          # schemas and the ServiceMonitor's, and the dashboard's copies as deploy/grafana/make.py makes them.
+          python3 tests/chart/run.py --kubeconform ./kubeconform
 
   # Before the pages, on the same images: who reaches the admin pages and the API on an exposed server's one port
   # (tests/access/run.sh), the game server's contract with the game on stand-in game files (tests/game/protocol.sh), and
   # an upgrade: the last release's published images used as people use them, then these images on the same data
-  # (tests/upgrade/run.sh).
+  # (tests/upgrade/run.sh). Then the server's figures counted exactly across Apache's processes and read by Prometheus'
+  # own checker (tests/metrics/run.sh), the server's parts by role with their health and readiness (tests/site/roles.sh),
+  # and the owner's own certificate on the edge (tests/site/https.sh).
   contract:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    # A stalled download fails after 20 minutes, not GitHub's six hours: several times what this job takes.
-    timeout-minutes: 20
+    # A stalled download fails after 30 minutes, not GitHub's six hours: several times what this job takes.
+    timeout-minutes: 30
     # The images built below, which every step takes as they are (NO_BUILD).
     env:
       TAG: uitest
@@ -194,6 +200,244 @@ jobs:
 
       - name: An upgrade from the last release
         run: tests/upgrade/run.sh
+
+      - name: The server's figures
+        run: tests/metrics/run.sh
+
+      - name: The server's parts by role
+        run: tests/site/roles.sh
+
+      - name: The owner's own HTTPS certificate
+        run: tests/site/https.sh
+
+  # The data layers on real database servers, the oldest and the newest of each OpenDMTQ works with: each backend a job of
+  # its own, side by side, on the same images. The PHP layer's tests with the game server's own code against SQLite's
+  # (tests/data/run.sh, its servers with an owner's least rights and their TLS twins kept up for the steps after it; the
+  # owner's authority and client certificates among them), the Python layer's tests in the tools image, the site's lists
+  # against SQLite's (tests/site/run.sh), and the game server's contract with the game on that database
+  # (tests/game/protocol.sh).
+  db:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    # A stalled download fails after 35 minutes, not GitHub's six hours: about three times what a backend takes.
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [mariadb1011, mariadb123, mysql84, mysql97, pg14, pg19]
+    env:
+      TAG: uitest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v4
+
+      # From the same cache as the images job below.
+      - name: Build server image
+        uses: docker/build-push-action@v7
+        with:
+          context: server
+          load: true
+          tags: opendmtq-server:${{ env.TAG }}
+          cache-from: type=gha,scope=server
+
+      - name: Build tools image
+        uses: docker/build-push-action@v7
+        with:
+          # From the repository's root: the image takes the server's migrations' runner and schema too.
+          context: .
+          file: tools/Dockerfile
+          load: true
+          tags: opendmtq-tools:${{ env.TAG }}
+          cache-from: type=gha,scope=tools
+
+      - name: The PHP data layer and the game server's code on ${{ matrix.backend }}
+        env:
+          BACKEND: ${{ matrix.backend }}
+        run: KEEP=1 tests/data/run.sh --backend "$BACKEND"
+
+      - name: The Python data layer on ${{ matrix.backend }}
+        env:
+          BACKEND: ${{ matrix.backend }}
+        run: |
+          # The kept servers (the run above made them): the one with the test account and its rights, and its TLS twin,
+          # whose account signs in by a client certificate of the test authority (its folder beside them).
+          up=$(KEEP=1 tests/data/run.sh --up --backend "$BACKEND")
+          url=$(echo "$up" | awk -v b="$BACKEND" '$1 == b { print $2 }')
+          tls_url=$(echo "$up" | awk -v b="$BACKEND-tls" '$1 == b { print $2 }')
+          test -n "$url" && test -n "$tls_url"
+          tools=(docker run --rm --network "$NAME_PREFIX-data-net" -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD/tools:/t:ro"
+            -v "$PWD/server:/server:ro" -v "${TMPDIR:-/tmp}/$NAME_PREFIX-data-tls:/tls:ro" -w /t --entrypoint python3)
+          # Every data test on the server; the TLS ones leave themselves out without the authority's folder.
+          "${tools[@]}" -e OPENDMTQ_TEST_DATABASE_URL="$url" "opendmtq-tools:$TAG" \
+            -m unittest discover -s tests -p 'test_data_*.py' -t .
+          # The TLS tests sign in to the twin with the test account (the certificate's account beside it, by its
+          # certificate): made there by the twin's administrator, with the same password and rights on its database.
+          user=$(echo "$url" | sed -E 's#^[a-z]+://([^:]+):.*#\1#')
+          password=$(echo "$url" | sed -E 's#^[a-z]+://[^:]+:([^@]+)@.*#\1#')
+          c=$NAME_PREFIX-data-$BACKEND-tls
+          case "$BACKEND" in
+            mariadb*|mysql*)
+              # MariaDB's client from 11.4 checks a server's certificate by default: the test authority is no system's.
+              client=mysql
+              [ "${BACKEND#mariadb}" = "$BACKEND" ] || client="mariadb --skip-ssl-verify-server-cert"
+              docker exec "$c" sh -c '$0 -h127.0.0.1 -uroot -p"${MARIADB_ROOT_PASSWORD:-$MYSQL_ROOT_PASSWORD}" -e "$1"' \
+                "$client" "CREATE USER IF NOT EXISTS '$user'@'%' IDENTIFIED BY '$password'; GRANT SELECT, INSERT, UPDATE,
+                DELETE, CREATE, ALTER, INDEX, DROP, CREATE TEMPORARY TABLES ON opendmtq.* TO '$user'@'%'"
+              ;;
+            pg*)
+              docker exec "$c" psql -q -h 127.0.0.1 -U postgres -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles
+                WHERE rolname = '$user') THEN CREATE ROLE $user LOGIN PASSWORD '$password'; END IF; END \$\$"
+              ;;
+          esac
+          # The owner's authority and client certificates there, with a name of the twin that its certificate does not
+          # hold (the container's own: the certificate names its address only).
+          twin=$(echo "$tls_url" | sed -E "s#^([a-z]+)://[^@]+@#\\1://$user:$password@#")
+          "${tools[@]}" -e OPENDMTQ_TEST_DATABASE_URL="$twin" -e OPENDMTQ_TEST_TLS=/tls -e OPENDMTQ_TEST_TLS_HOST="$c" \
+            "opendmtq-tools:$TAG" -m unittest -v tests.test_data_tls
+
+      - name: The site's lists on ${{ matrix.backend }}
+        env:
+          BACKEND: ${{ matrix.backend }}
+        run: KEEP=1 tests/site/run.sh --backend "$BACKEND"
+
+      - name: The game server's contract on ${{ matrix.backend }}
+        env:
+          BACKEND: ${{ matrix.backend }}
+          NO_BUILD: "1"
+          # DESIGN.md A.4's crowd: 50 phones signing in and saving at once, the server's figures counting each.
+          CROWD: "50"
+        run: |
+          url=$(KEEP=1 tests/data/run.sh --up --backend "$BACKEND" | awk -v b="$BACKEND" '$1 == b { print $2 }')
+          test -n "$url"
+          # An empty database of its own, as a server's first start finds one: made by the server's administrator, with
+          # the test account's least rights on it as tests/data/run.sh gives them on its two.
+          c=$NAME_PREFIX-data-$BACKEND
+          case "$BACKEND" in
+            mariadb*|mysql*)
+              client=mysql
+              [ "${BACKEND#mariadb}" = "$BACKEND" ] || client=mariadb
+              docker exec "$c" sh -c '"$0" -h127.0.0.1 -uroot -p"${MARIADB_ROOT_PASSWORD:-$MYSQL_ROOT_PASSWORD}" -e "$1"' \
+                "$client" "DROP DATABASE IF EXISTS opendmtq_game; CREATE DATABASE opendmtq_game CHARACTER SET utf8mb4;
+                GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, CREATE TEMPORARY TABLES
+                ON opendmtq_game.* TO 'opendmtq'@'%'"
+              ;;
+            pg*)
+              docker exec "$c" psql -q -h 127.0.0.1 -U postgres -c "DROP DATABASE IF EXISTS opendmtq_game" \
+                -c "CREATE DATABASE opendmtq_game OWNER opendmtq"
+              ;;
+          esac
+          DATABASE_URL=${url%/opendmtq}/opendmtq_game DATABASE_NETWORK=$NAME_PREFIX-data-net tests/game/protocol.sh
+
+  # The cache in PHP and Python against Valkey 7.2 and 8.1 and Redis 7.2 and 8: its keys, the leases' expiry, TLS with
+  # the owner's authority and client certificates, the store going away mid-request, emptied (tests/cache/run.sh).
+  cache:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    # A stalled download fails after 15 minutes, not GitHub's six hours: several times what this job takes.
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: The cache's clients against each store
+        run: tests/cache/run.sh
+
+  # Docker Compose's stack on this commit's images with each of its database and cache choices: nothing set (SQLite, the
+  # same three services as before), MariaDB, PostgreSQL and Valkey on the same PC under their profiles, and the command
+  # line's moves between them (tests/compose/run.sh); then the Helm chart's pods on the same images (tests/chart/pods.py).
+  compose:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    # A stalled download fails after 40 minutes, not GitHub's six hours: about twice what this job takes.
+    timeout-minutes: 40
+    env:
+      TAG: uitest
+      NO_BUILD: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v4
+
+      # From the same cache as the images job below.
+      - name: Build server image
+        uses: docker/build-push-action@v7
+        with:
+          context: server
+          load: true
+          tags: opendmtq-server:${{ env.TAG }}
+          cache-from: type=gha,scope=server
+
+      - name: Build tools image
+        uses: docker/build-push-action@v7
+        with:
+          # From the repository's root: the image takes the server's migrations' runner and schema too.
+          context: .
+          file: tools/Dockerfile
+          load: true
+          tags: opendmtq-tools:${{ env.TAG }}
+          cache-from: type=gha,scope=tools
+
+      # Docker Compose's plugin where the runner has none (CI's own runner image on a computer, .github/ci_local.py;
+      # GitHub's runner has one): the release this was tested with, checked against its published hash, in the user's
+      # own plugins' folder.
+      - name: Docker Compose
+        run: |
+          if ! docker compose version >/dev/null 2>&1; then
+            mkdir -p "$HOME/.docker/cli-plugins"
+            curl -fsSL -o "$HOME/.docker/cli-plugins/docker-compose" \
+              https://github.com/docker/compose/releases/download/v5.5.1/docker-compose-linux-x86_64
+            echo "db1889184726840f75c4f9c001048430d4f25b3be3cb084d3ddd762bc0aed576  $HOME/.docker/cli-plugins/docker-compose" | sha256sum -c -
+            chmod +x "$HOME/.docker/cli-plugins/docker-compose"
+          fi
+          docker compose version
+
+      - name: The stack on each database and cache
+        run: tests/compose/run.sh
+
+      - uses: azure/setup-helm@v5
+        with:
+          version: v3.16.4
+
+      # The Helm chart's pods on the same images with MariaDB, started on Docker as a cluster starts them (no cluster
+      # here): the migration Job, each pod's probes, the router's paths to each part (tests/chart/pods.py).
+      - name: The chart's pods with a database server
+        run: python3 tests/chart/pods.py
+
+  # The Server page's Settings card against real servers (tests/settings/run.sh): the admin service as a host install has
+  # it, a MariaDB 12.3, a PostgreSQL 19 and a Valkey 8.1 of the run's own with TLS from a test authority, the moves from
+  # SQLite to MariaDB to PostgreSQL and back with every row, the cache, the figures' and the logs' settings, through the
+  # pages and the API.
+  settings:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    # A stalled download fails after 20 minutes, not GitHub's six hours: several times what this job takes.
+    timeout-minutes: 20
+    env:
+      TAG: uitest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v4
+
+      # From the same cache as the images job below.
+      - name: Build tools image
+        uses: docker/build-push-action@v7
+        with:
+          # From the repository's root: the image takes the server's migrations' runner and schema too.
+          context: .
+          file: tools/Dockerfile
+          load: true
+          tags: opendmtq-tools:${{ env.TAG }}
+          cache-from: type=gha,scope=tools
+
+      - name: The Settings card against MariaDB, PostgreSQL and Valkey
+        run: |
+          # The test's own layer on this commit's tools image (which has the drivers and PHP already), then the test on
+          # the images as they are.
+          docker build -q -t "${NAME_PREFIX:-odq-settings}-tools:$TAG" --build-arg "BASE=opendmtq-tools:$TAG" \
+            -f tests/settings/tools.Dockerfile tests/settings
+          NO_BUILD=1 tests/settings/run.sh
 
   # The pages in a real browser: every page at five widths in both languages, a server empty and full, players on air, under
   # maintenance, and what people do on them. On stand-in game files, by the real start script (tests/ui/run.sh). The
@@ -572,6 +816,16 @@ jobs:
           docker rm -f "$NAME_PREFIX-bare" >/dev/null
           # Runs unprivileged.
           test "$(docker run --rm --entrypoint id "opendmtq-server:$TAG" -u)" = 33
+          # PDO's drivers for SQLite, MySQL and MariaDB, and PostgreSQL, in the server image and in the tools image's PHP.
+          for image in "opendmtq-server:$TAG" "opendmtq-tools:$TAG"; do
+            for driver in pdo_sqlite pdo_mysql pdo_pgsql; do
+              docker run --rm --entrypoint php "$image" -m | grep -qx "$driver"
+            done
+          done
+          # The tools image's Python drivers, and its migrations' runner making a new SQLite database at the schema's version.
+          docker run --rm --entrypoint python3 "opendmtq-tools:$TAG" -I -c "import pymysql, pg8000, redis"
+          docker run --rm -u 33:33 --tmpfs /data:mode=1777 --entrypoint sh "opendmtq-tools:$TAG" -c \
+            'php /opt/opendmtq/game/bin/setup-db.php /data/dmtq.db3 --migrate-only && php /opt/opendmtq/game/bin/setup-db.php /data/dmtq.db3 --check'
           # The patcher's metadata editor runs inside the image.
           docker run --rm --entrypoint python3 "opendmtq-tools:$TAG" -I -c \
             "from opendmtq_tools import il2cpp; m = il2cpp.Metadata(il2cpp.build(['http://platform.example.com'])); m.replace('http://platform.example.com', 'http://192.168.219.100'); print(il2cpp.Metadata(m.tobytes()).literal(0))"
