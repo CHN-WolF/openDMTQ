@@ -2,16 +2,33 @@
 # Prepares the database and the server's settings, then hands over to Apache.
 set -eu
 
-# The database on the data volume (the image names it).
-DB=${OPENDMTQ_DB:-/data/dmtq.db3}
-# api (default): the whole server. assets: a replica that only serves the static files (the Helm chart).
-ROLE=${ROLE:-api}
+# The server's part (DESIGN.md 6.1): all, the default, every part in one Apache as one PC runs it (api, its name in the Helm
+# chart before the parts, is the same); or one alone, as the Helm chart runs them with a network database: game (the
+# phones' and the PC client's requests), site (the players' pages and downloads), live (the broadcasts' uploads and video)
+# or assets (a replica that only serves the game's files). ROLE itself stays as it was given: PHP reads it too.
+case "${ROLE:-all}" in
+    all|api) PART=all ;;
+    game|site|live|assets) PART=$ROLE ;;
+    *) echo "opendmtq: ROLE=$ROLE names no part of the server: all, game, site, live or assets" >&2; exit 2 ;;
+esac
 
 # The address the game will be sent to; compose passes it from .env.
 : "${PUBLIC_HOST:?PUBLIC_HOST is not set (run ./opendmtq setup)}"
 
 # The writable folder for the settings made below and Apache's own files.
 mkdir -p /var/opendmtq/run
+
+# The parts this Apache serves, for site.conf (opendmtq.conf includes this file before the doors): every one for all.
+ROLES=/var/opendmtq/run/roles.conf
+{
+    echo "# ROLE=${ROLE:-all}: the parts of the server this Apache serves (site.conf)."
+    echo "Define OPENDMTQ_ROLES"
+    for part in game site live assets; do
+        if [ "$PART" = all ] || [ "$PART" = "$part" ]; then
+            echo "Define OPENDMTQ_ROLE_$(echo "$part" | tr '[:lower:]' '[:upper:]')"
+        fi
+    done
+} > "$ROLES"
 
 # Without the client data the game cannot start (it downloads the images of its screens from here): say what to do. A
 # server without songs works: the game starts with an empty song list.
@@ -269,16 +286,18 @@ fi
 # Log copy for the admin page (the folder may not exist on a fresh volume).
 mkdir -p /data/logs 2>/dev/null || true
 
-# The database: created on a first start, its journal mode picked for this disk, the tables and indexes later
-# versions added, and repairs of what older versions or forged results left (game/bin/setup-db.php). Asset
-# replicas never touch it.
-if [ "$ROLE" = api ]; then
-    php /opt/opendmtq/game/bin/setup-db.php "$DB"
+# The database, wherever the server keeps it (DATABASE_URL: SQLite as now, else MySQL, MariaDB or PostgreSQL), brought to
+# this code's version: on SQLite created on a first start, its journal mode picked for this disk, the tables and indexes
+# later versions added, and repairs of what older versions or forged results left; on every database the schema's
+# migrations, under a lock the whole database shares, so that the parts starting at once migrate once
+# (game/bin/setup-db.php). Every part that uses the database; asset replicas never touch it.
+if [ "$PART" != assets ]; then
+    php /opt/opendmtq/game/bin/setup-db.php
 fi
 
 # The live view's window: nothing in it outlives a restart (a stream would have stopped anyway). The
-# recordings stay, as links to the same files; ones a restart left open are closed by the sweep.
-if [ "$ROLE" = api ]; then
+# recordings stay, as links to the same files; ones a restart left open are closed by the sweep. The live view's own.
+if [ "$PART" = all ] || [ "$PART" = live ]; then
     mkdir -p /data/live /data/live-rec 2>/dev/null && find /data/live -mindepth 1 -delete 2>/dev/null \
         || echo "opendmtq: could not prepare data/state/live; the live view cannot store video" >&2
 fi
@@ -286,18 +305,23 @@ fi
 # The key that signs the download sign-in cookie (with the ID and the password), on the data volume
 # so sign-ins survive restarts. A cookie seen on the network then no longer lets anyone test
 # password guesses offline: they would need this key as well (portal/lib.php, dl_key()).
-if [ "$ROLE" = api ] && [ ! -s /data/download.key ]; then
+if [ "$PART" = all ] && [ ! -s /data/download.key ]; then
     (umask 077 && head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n' > /data/download.key.new \
         && mv /data/download.key.new /data/download.key) \
         || echo "opendmtq: could not write /data/download.key; nobody can sign in to the site until it can be written" >&2
 fi
 
-# One handle kept open for as long as the server runs. Every PHP request opens and closes its own, and
-# in write-ahead mode the last handle to close folds the log into the database and removes it, waiting
-# for the disk: a lone player's save then took as long as without the mode. With this one open that
-# never happens on a close; SQLite folds the log in now and then during a commit instead. Should it
-# die, requests still work, as slowly as before. Holds no read open, so it blocks nothing.
-if [ "$ROLE" = api ]; then
+# One handle kept open for as long as the server runs, on SQLite alone (a network database has no file to fold). Every PHP
+# request opens and closes its own, and in write-ahead mode the last handle to close folds the log into the database and
+# removes it, waiting for the disk: a lone player's save then took as long as without the mode. With this one open that
+# never happens on a close; SQLite folds the log in now and then during a commit instead. Should it die, requests still
+# work, as slowly as before. Holds no read open, so it blocks nothing. The file the data layer opens (DATABASE_URL's
+# sqlite: path, else OPENDMTQ_DB), or nothing for a network database.
+# shellcheck disable=SC2016  # PHP code: its $variables are PHP's, not the shell's.
+SQLITE_FILE=$(php -r 'require "/opt/opendmtq/game/src/data/settings.php";
+    try { $s = OdqDbSettings::current(); echo $s->driver === "sqlite" ? $s->path : ""; } catch (Throwable $e) { }')
+if [ "$PART" != assets ] && [ -n "$SQLITE_FILE" ]; then
+    # odq:sqlite (the keeper runs on SQLite alone)
     # shellcheck disable=SC2016  # PHP code: its $variables are PHP's, not the shell's.
     php -r '
         $db = new SQLite3($argv[1]);
@@ -306,10 +330,10 @@ if [ "$ROLE" = api ]; then
         while (true) {
             sleep(86400);
         }
-    ' "$DB" &
+    ' "$SQLITE_FILE" &
 fi
 
-echo "opendmtq: $ROLE serving http://$PUBLIC_HOST/ as uid $(id -u)"
+echo "opendmtq: $PART serving http://$PUBLIC_HOST/ as uid $(id -u)"
 
 # Apache (or the command compose passed) becomes PID 1.
 exec docker-php-entrypoint "$@"

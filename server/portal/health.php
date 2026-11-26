@@ -5,8 +5,11 @@ require __DIR__ . '/lib.php';
 header('Content-Type: application/json');
 header('Cache-Control: no-store');
 
-// This page is asked every 30 seconds whoever else is around: the live view's cleanup can count on it.
-live_sweep();
+// This page is asked every 30 seconds whoever else is around: the live view's cleanup can count on it, where the live
+// view's window is (the whole server, or the live view alone).
+if (in_array(strtolower(trim((string)getenv('ROLE'))), ['', 'all', 'api', 'live'], true)) {
+    live_sweep();
+}
 
 $db = db();
 $apk = apk_manifest();
@@ -26,11 +29,20 @@ $status = [
 ];
 // Whether visitors are sent to HTTPS, as plain_pages in entrypoint.sh decides it (the admin pages write the site's address so).
 $status['https'] = (is_file(odq_https_dir() . '/ca.crt') && !is_file(odq_https_dir() . '/edge-plain')) || getenv('ROUTER_TLS') === 'yes';
-// Asset replicas serve files only and have no database of their own.
-$status['role'] = getenv('ROLE') ?: 'api';
-// The game writes players and scores: a database this server cannot write (data/state owned by
-// another user) answers every read and silently loses every save.
-$status['writable'] = $status['role'] === 'assets' ? null : (is_writable(DB) && is_writable(dirname(DB)));
+// The part this server is (ROLE, entrypoint.sh): api for the whole server, as it always said (ROLE all or api, or none),
+// else game, site, live or assets, each alone as the Helm chart runs them. Asset replicas serve files only and have no
+// database of their own.
+$part = strtolower(trim((string)getenv('ROLE')));
+$status['role'] = in_array($part, ['game', 'site', 'live', 'assets'], true) ? $part : 'api';
+// The game writes players and scores: a database this server cannot write (data/state owned by another user, a server that
+// is a read-only replica) answers every read and silently loses every save. The data layer says which (DESIGN.md 6.3).
+$reach = site_db();
+try {
+    $status['writable'] = $status['role'] === 'assets' ? null : ($reach !== null && !$reach->readOnly());
+} catch (OdqDbError $e) {
+    // A server that stopped answering takes no write either.
+    $status['writable'] = false;
+}
 $status['ok'] = ($status['role'] === 'assets' || ($status['database'] && $status['writable'])) && $status['game_data'] && $host !== '';
 // Unhealthy answers with 503 so the healthcheck fails on it.
 http_response_code($status['ok'] ? 200 : 503);
