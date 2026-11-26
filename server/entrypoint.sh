@@ -300,6 +300,8 @@ fi
 if [ "$PART" = all ] || [ "$PART" = live ]; then
     mkdir -p /data/live /data/live-rec 2>/dev/null && find /data/live -mindepth 1 -delete 2>/dev/null \
         || echo "opendmtq: could not prepare data/state/live; the live view cannot store video" >&2
+    # And in the database, which the site and the admin pages read who is on air from: every stream of before ended.
+    php -r 'require "/opt/opendmtq/portal/live_lib.php"; live_window_cleared();'
 fi
 
 # One handle kept open for as long as the server runs, on SQLite alone (a network database has no file to fold). Every PHP

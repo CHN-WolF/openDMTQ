@@ -10,6 +10,9 @@
  *   PAGE-311  the launcher's link of an account to its player: two accounts claiming one player at once, one gets it
  *   PAGE-312  MY PAGE's changes of an account: a new ID taken by two at once goes to one; a password changed only while
  *             it is the one checked; Sign out everywhere else
+ *   LIVE-200  who is on air, as the live view notes it in the database with each upload and end: on air at once on a copy
+ *             of the site that has none of the live view's files, off air at the end or 15 seconds after the last upload,
+ *             every stream ended at the live view's start, and how long a broadcast has been on air from its recording
  *   PAGE-315  the cookie's key, made once in the database: two copies of the site asking for it at once take the one that
  *             stayed, and a cookie one of them made signs the browser in on the other; a key the migrations took in from
  *             download.key signs as that file did
@@ -132,6 +135,43 @@ $bob = (string)$db->value("SELECT pass FROM SiteUser WHERE name = 'bob'");
 check('PAGE-312 a new password, the one checked still there', me_write_password('bob', $bob, 'pbkdf2_sha256$1000$aa$' . str_repeat('1', 64)));
 check('PAGE-312 and not after another changed it', !me_write_password('bob', $bob, 'pbkdf2_sha256$1000$aa$' . str_repeat('2', 64)));
 check_same('PAGE-312 the first new one stands', 'pbkdf2_sha256$1000$aa$' . str_repeat('1', 64), (string)$db->value("SELECT pass FROM SiteUser WHERE name = 'bob'"));
+
+// ---------------------------------------------------------------------------------------------- LIVE-200 on air
+// The seed's switches: players 1 and 2 on, 5 on but banned. Nobody has uploaded in this run's database yet.
+$db->run('UPDATE LiveSwitch SET stream_at = NULL, stream_ended = NULL');
+$elsewhere = fn() => at_once(1, fn($i) => ['onair'], fn($i) => ['OPENDMTQ_STATE' => odq_test_dir() . '/state-elsewhere'])[0];
+@mkdir(odq_test_dir() . '/state-elsewhere', 0777, true);
+check_same('LIVE-200 nobody uploading: nobody on air', '[]', $elsewhere());
+// Player 1's phone sends a segment (as /live/upload stores one): on air on a copy of the site with none of its files.
+check('LIVE-200 a segment stored', live_add_segment(1, 0, 2000, str_repeat("\0", 1880)));
+check_same('LIVE-200 on air at once on another copy of the site, from the database', '[1]', $elsewhere());
+check('LIVE-200 its time noted', abs((int)$db->value('SELECT stream_at FROM LiveSwitch WHERE guid = 1') - time()) <= 1);
+// The phone ends the broadcast: off air at once.
+live_end_stream(1);
+check_same('LIVE-200 ended: off air at once', '[]', $elsewhere());
+check('LIVE-200 its end noted', (int)$db->value('SELECT stream_ended FROM LiveSwitch WHERE guid = 1') > 0);
+// Uploading again starts a new stream; a phone that goes silent is off air 15 seconds after its last segment.
+check('LIVE-200 a new segment after the end', live_add_segment(1, 1, 2000, str_repeat("\0", 1880)));
+check_same('LIVE-200 on air again', '[1]', $elsewhere());
+// (12 seconds: the other copy asks a second or so later, its process started apart.)
+$db->run('UPDATE LiveSwitch SET stream_at = :t WHERE guid = 1', [':t' => time() - 12]);
+check_same('LIVE-200 12 seconds after its last segment: still on air', '[1]', $elsewhere());
+$db->run('UPDATE LiveSwitch SET stream_at = :t WHERE guid = 1', [':t' => time() - 15]);
+check_same('LIVE-200 15 seconds after: off air', '[]', $elsewhere());
+// The banned player's phone uploading: never on air.
+$db->run('UPDATE LiveSwitch SET stream_at = :t, stream_ended = NULL WHERE guid IN (1, 5)', [':t' => time()]);
+check_same('LIVE-200 a banned player uploading is not on air', '[1]', $elsewhere());
+// The live view's start empties its window: every stream the database has going ended.
+live_window_cleared();
+check_same('LIVE-200 the live view started again: nobody on air', '[]', $elsewhere());
+check_same('LIVE-200 every stream of before ended', 0, (int)$db->value('SELECT COUNT(*) FROM LiveSwitch WHERE stream_at IS NOT NULL AND stream_ended IS NULL'));
+// How long a broadcast has been on air: from the recording it goes into, the newest of the player's still open.
+@mkdir(LIVE_REC_DIR . '/2/1700000000', 0777, true);
+@mkdir(LIVE_REC_DIR . '/2/1700000100', 0777, true);
+touch(LIVE_REC_DIR . '/2/1700000100/.open');
+@mkdir(LIVE_REC_DIR . '/2/1700000200', 0777, true);
+check_same('LIVE-200 the recording a broadcast goes into: the open one', 1700000100, live_rec_current(2));
+check_same('LIVE-200 none for a player recording nothing', 0, live_rec_current(3));
 
 // ---------------------------------------------------------------------------------------------- PAGE-315 the key
 // Two copies of the site, each with a state folder of its own (as two replicas have), make Ann's cookie at the same

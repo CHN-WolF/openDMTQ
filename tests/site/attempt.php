@@ -11,6 +11,7 @@
  *   take TOKEN               a one-time link taken (once_take()): its account, or "none"
  *   cookie NAME              the site's sign-in cookie for the account (dl_cookie()), as a browser would keep it
  *   who COOKIE               the account a browser with that cookie is signed in as (site_user()), or "nobody"
+ *   onair                    who is on air as the site says it (live_on_air()), as JSON
  */
 
 // The site's library, as a page has it, MY PAGE's (the rename) and the PC client's (the claim).
@@ -45,5 +46,8 @@ switch ($what) {
     case 'who':
         $_COOKIE[DL_COOKIE] = $argv[3];
         echo site_user() ?? 'nobody', "\n";
+        break;
+    case 'onair':
+        echo json_encode(array_keys(live_on_air(site_db()))), "\n";
         break;
 }

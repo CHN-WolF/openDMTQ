@@ -824,9 +824,9 @@ function live_cards(?OdqDb $db): array
             $chart = chart_label($line, $diff, $sig);
             $doing = "$song · $chart";
         }
-        // The recording this broadcast goes into is named after the moment it began. How long ago, not when: the
-        // viewer's clock need not agree with this one.
-        $began = (int)(live_stream((int)$r['guid'])['rec'] ?? 0);
+        // The recording this broadcast goes into is named after the moment it began (the player's newest one still open).
+        // How long ago, not when: the viewer's clock need not agree with this one.
+        $began = live_rec_current((int)$r['guid']);
         $out[] = ['id' => (int)$r['guid'], 'name' => player_name(['nickname' => $r['nickname'], 'id' => $r['guid']]), 'doing' => $doing,
                   'song' => $song, 'chart' => $chart, 'age' => $began ? max(1, time() - $began) : 0];
     }

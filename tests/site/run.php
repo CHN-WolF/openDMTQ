@@ -90,9 +90,11 @@ $before = getenv('OPENDMTQ_SITE_BEFORE');
 if ($before && !odq_test_network()) {
     // The very rows the lists above were read from (no second seed).
     $then = site_lists(['DATABASE_URL' => "sqlite:$file", 'OPENDMTQ_DB' => $file, 'OPENDMTQ_SITE_TREE' => $before], 'before', false) ?? [];
+    check('PAGE-301 the release before lists the rows', ($then['database'] ?? false) === true);
     foreach ($sqlite as $key => $want) {
-        if ($key !== 'warnings') {
-            check_same("PAGE-301 $key as the release before", $then[$key] ?? null, $want);
+        // What that release lists at all (a list this one added, the PC client's from its own library, it has not).
+        if ($key !== 'warnings' && array_key_exists($key, $then)) {
+            check_same("PAGE-301 $key as the release before", $then[$key], $want);
         }
     }
 }

@@ -24,15 +24,19 @@ set_error_handler(function (int $level, string $message, string $file = '', int 
     return true;
 });
 
-// The live view's window as the seed's players on air have it now (an earlier release's site reads who is on air from
-// these files; this one from the database, which the seed wrote): players 1, 2 and 5 uploading, none ended.
+$db = db();
+// The live view's window as the seed's players on air have it now: players 1, 2 and 5 uploading, none ended. An earlier
+// release's site reads who is on air from these files; this one from the database (LiveSwitch.stream_at), noted now as
+// an upload notes it.
 foreach ([1, 2, 5] as $guid) {
     @mkdir(LIVE_DIR . "/$guid", 0777, true);
     file_put_contents(LIVE_DIR . "/$guid/stream.json", json_encode(['next' => 2, 'last_seq' => 1, 'target' => 2, 'disc_seq' => 0,
         'ended' => false, 'updated' => time(), 'segs' => [], 'rec' => 0]));
+    if (function_exists('live_stream_note')) {
+        live_stream_note($guid, time());
+    }
 }
 
-$db = db();
 $out = ['database' => $db !== null];
 // The players and their figures, the boards of the rankings, the months.
 $guids = [1, 2, 3, 4, 5, 6, 7, 9, 11, 12];

@@ -10,6 +10,10 @@
  *   stream.json  what the next upload needs to carry the playlist on
  *   .lock        taken while any of these change
  *
+ * Who is on air is also in the database (LiveSwitch.stream_at, the last segment's time, and stream_ended, when the phone
+ * ended it), written with each upload and end: the site and the admin pages read it there, so that they need none of these
+ * files, which are the live view's own (one replica of it, DESIGN.md 6.4).
+ *
  * Each broadcast is also kept as a recording, /data/live-rec/<guid>/<id>/ (id: its start, epoch seconds):
  *   <n>.ts       hard links to the segments above, so a recording costs an upload no second write
  *   segs.log     one line per segment: n, milliseconds, 1 after a break, bytes
@@ -317,6 +321,33 @@ function live_write(string $path, string $data): bool
     return true;
 }
 
+/* Notes in the database what the site and the admin pages need of a player's stream (LiveSwitch): $ended null, a segment
+   stored at $at (stream_at, and the stream going on); else the moment the phone ended it (stream_ended). A database that
+   cannot take it now costs the broadcast nothing: the next upload notes it again. */
+function live_stream_note(int $guid, int $at, ?int $ended = null): void
+{
+    try {
+        if ($ended === null) {
+            live_db(true)?->run('UPDATE LiveSwitch SET stream_at = :at, stream_ended = NULL WHERE guid = :g', [':at' => $at, ':g' => $guid]);
+        } else {
+            live_db(true)?->run('UPDATE LiveSwitch SET stream_ended = :at WHERE guid = :g', [':at' => $ended, ':g' => $guid]);
+        }
+    } catch (OdqDbError $e) {
+        error_log('opendmtq: the live view cannot note a stream in the database: ' . $e->getMessage());
+    }
+}
+
+/* At the live view's start (entrypoint.sh): its window is empty (nothing in it outlives a restart), so every stream the
+   database still has going ended now; the phones' next uploads start new ones. */
+function live_window_cleared(): void
+{
+    try {
+        live_db(true)?->run('UPDATE LiveSwitch SET stream_ended = :t WHERE stream_ended IS NULL AND stream_at IS NOT NULL', [':t' => time()]);
+    } catch (OdqDbError $e) {
+        error_log('opendmtq: the live view cannot end the streams of before its start: ' . $e->getMessage());
+    }
+}
+
 /* Saves stream.json and the playlist made from it. */
 function live_save(string $dir, array $s): bool
 {
@@ -393,7 +424,12 @@ function live_add_segment(int $guid, int $seq, int $dur_ms, string $body, ?array
             $s['disc_seq'] += $old['disc'] ? 1 : 0;
             @unlink("$dir/" . ($old['n'] - LIVE_KEEP_PAST_WINDOW) . '.ts');
         }
-        return live_save($dir, $s);
+        // Stored: who is on air says so in the database too, under the same lock (an end cannot come between).
+        $saved = live_save($dir, $s);
+        if ($saved) {
+            live_stream_note($guid, $now);
+        }
+        return $saved;
     }) === true;
     if ($closed) {
         live_rec_enforce();
@@ -435,6 +471,8 @@ function live_end_stream(int $guid): void
             $s['rec'] = 0;
             $s['ended'] = true;
             live_save($dir, $s);
+            // Ended in the database too: off air at once on every page, as the playlist's end says to the viewers.
+            live_stream_note($guid, $s['updated'], time());
         }
     });
     if ($closed) {
@@ -634,6 +672,20 @@ function live_rec_remove(string $rec): void
     @rmdir(dirname($rec));
 }
 
+/* The recording a player's broadcast goes into now, by its id (the moment it began; the newest of theirs still open), or 0
+   for none: from the recordings' folders, which the site reads for its lists too, and none of the live view's window. */
+function live_rec_current(int $guid): int
+{
+    $ids = [];
+    foreach (glob(LIVE_REC_DIR . "/$guid/*", GLOB_ONLYDIR) ?: [] as $rec) {
+        // Only the folders this code makes, and only one still being recorded.
+        if (preg_match('#/(\d+)$#', $rec, $m) && is_file("$rec/.open")) {
+            $ids[] = (int)$m[1];
+        }
+    }
+    return $ids ? max($ids) : 0;
+}
+
 /*
  * The recordings' folders as [folder, player, id], newest first by their names alone (a recording's id is
  * the moment it started), with nothing in them read: what a list of the newest few looks through before
@@ -817,8 +869,8 @@ function live_sweep(): void
 
 /*
  * The players on air now, as [guid => true]: the owner's switch on, last upload under LIVE_LISTED
- * seconds ago, stream not ended. The menu asks on every page and the rankings once per name, so this
- * is the one query for all of them: asked once per request, then remembered.
+ * seconds ago, stream not ended, as the live view notes them in the database (live_stream_note()). The menu asks on every
+ * page and the rankings once per name, so this is the one query for all of them: asked once per request, then remembered.
  */
 function live_on_air(OdqDb $db): array
 {
@@ -832,16 +884,17 @@ function live_on_air(OdqDb $db): array
     if (!live_enabled()) {
         return $on;
     }
-    // No such table in a database from before the live view: nobody is on air.
+    // A last upload under LIVE_LISTED seconds ago: at this second or one of the LIVE_LISTED - 1 before it.
     try {
-        $switched = $db->rows("SELECT guid FROM LiveSwitch WHERE live = 1");
+        $live = $db->rows('SELECT guid FROM LiveSwitch WHERE live = 1 AND stream_ended IS NULL AND stream_at >= :since',
+            [':since' => time() - LIVE_LISTED + 1]);
     } catch (OdqDbError $e) {
-        $switched = [];
+        // A database that cannot be read now: nobody is on air.
+        $live = [];
     }
-    foreach ($switched as $row) {
-        $s = live_stream((int)$row['guid']);
+    foreach ($live as $row) {
         // A banned player is not listed, even in the moments before their last upload ages out.
-        if ($s && !$s['ended'] && time() - (int)$s['updated'] < LIVE_LISTED && odq_ban_of((int)$row['guid'], $db) === null) {
+        if (odq_ban_of((int)$row['guid'], $db) === null) {
             $on[(int)$row['guid']] = true;
         }
     }
