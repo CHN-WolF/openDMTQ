@@ -1457,9 +1457,18 @@ class ComposePlace(db.Place):
                 e[name] = SERVER_STATE + e[name][len(TOOLS_STATE):]
         e.setdefault("OPENDMTQ_STATE", SERVER_STATE)
         e.pop("OPENDMTQ_ROOT", None)
+        # The server's service hands its container the database .env names now (compose.yaml): each of the database's
+        # settings environ leaves out (or empty) goes in empty, written out, which the data layer takes as not set, so
+        # that the runner prepares the database environ names alone (a move back to SQLite's file would else prepare the
+        # one it leaves).
+        blank = [key for key in db.DATABASE_KEYS if not e.get(key)]
+        for key in blank:
+            e.pop(key, None)
         passed = []
         for key in e:
             passed += ["-e", key]
+        for key in blank:
+            passed += ["-e", f"{key}="]
         r = system.compose("run", "--rm", "--no-deps", *passed, "--entrypoint", "php", "server",
                            "/opt/opendmtq/game/bin/setup-db.php", *args, extra_env=e, check=False, capture=True)
         return r.returncode, (r.stdout or "") + (r.stderr or "")

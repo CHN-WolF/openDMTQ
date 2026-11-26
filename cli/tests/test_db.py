@@ -908,6 +908,42 @@ class ComposeTest(unittest.TestCase):
                                                              "/opt/opendmtq/game/bin/setup-db.php", "--migrate-only"))
         self.assertEqual(extra, {"OPENDMTQ_DB": "/data/dmtq.db3", "OPENDMTQ_STATE": "/data"})
 
+    @staticmethod
+    def container_env(service, args, extra):
+        """The environment `docker compose run` gives a container: the service's own from compose.yaml (here what .env
+        hands the server's service), then each -e: NAME=VALUE as written, NAME from compose's own environment (extra)."""
+        out = dict(service)
+        for i, a in enumerate(args):
+            if a == "-e":
+                name, eq, value = args[i + 1].partition("=")
+                out[name] = value if eq else extra.get(name, "")
+        return out
+
+    def test_a_move_back_to_sqlite_prepares_the_file_not_the_database_env_names(self):
+        # CLI-232: the server's service hands its container the database .env names (compose.yaml: DATABASE_URL and the
+        # rest from .env): the migrations' runner for a move gets each database setting the move leaves out written out
+        # empty, so a move back to SQLite prepares the file (main prepared the database .env still named, and the copy
+        # stopped at "there is no database named ."); a move to another server gets its own and nothing of the old one's.
+        service = {"DATABASE_URL": "postgres://opendmtq@postgres:5432/opendmtq",
+                   "DATABASE_PASSWORD_FILE": "/run/secrets/database-password", "DATABASE_PERSISTENT": "yes"}
+        place = app.ComposePlace()
+        target, _, _ = db.Commands(place, db.Container(app.system.db_step)).target("sqlite:")
+        place.migrate(target, ["--migrate-only"])
+        args, extra = self.calls[-1]
+        seen = self.container_env(service, args, extra)
+        self.assertEqual({k: seen.get(k) for k in db.DATABASE_KEYS}, {k: "" for k in db.DATABASE_KEYS})
+        self.assertEqual(seen["OPENDMTQ_DB"], "/data/dmtq.db3")
+        # Written out, no password among them; the one a network database's move has goes by its name alone.
+        place.migrate({"DATABASE_URL": "mariadb://opendmtq@mariadb:3306/opendmtq", "DATABASE_PASSWORD": "pw-of-the-new"},
+                      ["--migrate-only"])
+        args, extra = self.calls[-1]
+        seen = self.container_env(service, args, extra)
+        self.assertEqual(seen["DATABASE_URL"], "mariadb://opendmtq@mariadb:3306/opendmtq")
+        self.assertEqual(seen["DATABASE_PASSWORD"], "pw-of-the-new")
+        self.assertEqual((seen["DATABASE_PASSWORD_FILE"], seen["DATABASE_PERSISTENT"]), ("", ""))
+        self.assertFalse(any("pw-of-the-new" in a for a in args))
+        self.assertIn("DATABASE_PASSWORD_FILE=", args)
+
 
 if __name__ == "__main__":
     unittest.main()
