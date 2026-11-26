@@ -6,7 +6,7 @@ import os
 import sys
 import time
 
-from . import backup, checks, discover, env, look, system
+from . import backup, checks, db, discover, env, look, system
 from .system import DATA, ENV_FILE, ROOT, count, die, ok, step, warn
 
 
@@ -375,6 +375,12 @@ def cmd_up(args):
     if owner:
         die(owner)
     system.build("server", "builder", "admin")
+    # A network database (DATABASE_URL) that does not answer is said in the Database group's words before anything
+    # starts on it (DESIGN.md 11.2); SQLite's file the server's start makes or upgrades itself.
+    problem = database_problem()
+    if problem:
+        die(f"the database cannot be used: {problem}. The server keeps its data there (DATABASE_URL in .env); "
+            "./opendmtq db says more")
     # The song list the server reads (shipped plus songs added on the admin page), rebuilt every time
     # so re-imported game files are picked up. Quick: only missing thumbnails are made.
     if system.tool("songs").returncode != 0:
@@ -1278,6 +1284,186 @@ def setup_end_lines(host, where, https, values):
     return lines + [""]
 
 
+# ----------------------------------------------------------------------------- the database, the cache, the settings
+# cli/opendmtq_cli/db.py's commands, as the admin pages' Settings card has them. Each step runs in the tools container
+# (system.db_step), whose Python has the data layer and the drivers; .env, the server's stop and start and the words stay
+# here.
+
+# The server's state folder and SQLite file as the tools container sees them (compose.yaml, service "tools": data/ is
+# /data there), and as the server's own container does (data/state is /data there).
+TOOLS_STATE = "/data/state"
+SERVER_STATE = "/data"
+
+
+def compose_service(name):
+    """The lines of one service in compose.yaml (two spaces in, up to the next service), '' when there is none."""
+    try:
+        with open(os.path.join(ROOT, "compose.yaml"), encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return ""
+    if f"  {name}:" not in lines:
+        return ""
+    start = lines.index(f"  {name}:")
+
+    def sibling(line):
+        # The next service (two spaces in, then a name) or the next top-level key ends this one; comments and blank
+        # lines do not.
+        if not line.strip() or line.lstrip().startswith("#"):
+            return False
+        indent = len(line) - len(line.lstrip(" "))
+        return indent <= 2
+
+    end = next((i for i in range(start + 1, len(lines)) if sibling(lines[i])), len(lines))
+    return "\n".join(lines[start:end])
+
+
+class ComposePlace(db.Place):
+    """This copy's Docker Compose server: .env and data/ here, the server's containers, the steps in the tools
+    container (which sees data/ as /data)."""
+
+    cli = "./opendmtq"
+    kind = "compose"
+
+    def values(self):
+        return env.load(ENV_FILE)
+
+    def save(self, updates, drop=()):
+        # Out first what goes (but what is written anew), then the new lines.
+        gone = [k for k in drop if k not in updates]
+        if gone:
+            env.drop(ENV_FILE, gone)
+        if updates:
+            env.save(ENV_FILE, updates)
+
+    def environ(self):
+        values = self.values()
+        # The database's and the cache's settings: the process's own over .env's, as compose passes them on.
+        out = {k: os.environ.get(k) or values.get(k) for k in db.DATABASE_KEYS + db.CACHE_KEYS
+               if os.environ.get(k) or values.get(k)}
+        out = self.for_steps(out)
+        # The server's own SQLite file and folder, as the tools container sees them (TOOLS_PATHS too).
+        out.update({"OPENDMTQ_DB": f"{TOOLS_STATE}/dmtq.db3", "OPENDMTQ_STATE": TOOLS_STATE})
+        return out
+
+    def for_steps(self, environ):
+        out = dict(environ)
+        # A password's file is this PC's: the tools container sees none of it, so the step gets its first line instead.
+        for name, value in db.PASSWORD_FILES.items():
+            if out.get(name):
+                password = db.read_first_line(out.pop(name))
+                if password is None:
+                    die(f"cannot read the password's file {environ[name]} ({name} in .env)")
+                out[value] = password
+        for name in ("DATABASE_URL", "CACHE_URL"):
+            if out.get(name):
+                out[name] = self.url_for_steps(out[name])
+        return out
+
+    def url_for_steps(self, url):
+        # A certificate or key under data/ (data/secrets, say) is under /data in the tools container.
+        return url.replace(DATA.rstrip("/") + "/", "/data/")
+
+    def on_this_pc(self, path):
+        return os.path.join(DATA, path[len("/data/"):]) if path.startswith("/data/") else path
+
+    def default_sqlite(self):
+        return f"{TOOLS_STATE}/dmtq.db3"
+
+    def secrets(self):
+        return os.path.join(DATA, "secrets")
+
+    def work(self):
+        return "/data/backups"
+
+    def unheard(self, key):
+        # compose.yaml says what the server's containers get from .env: a setting it does not hand on would leave .env
+        # saying one database and the containers using another.
+        for service in ("server", "admin"):
+            if f"{key}:" not in compose_service(service):
+                return f"this copy's compose.yaml hands no {key} to its {service} service: update OpenDMTQ first"
+        return None
+
+    def running(self):
+        return system.container_state() == "running"
+
+    def stop(self):
+        # The parts that write the database; the edge answers meanwhile that the server is away.
+        system.compose("stop", "server", "admin")
+
+    def start(self):
+        system.compose("up", "-d", "server", "admin", "edge")
+        if not wait_healthy():
+            not_healthy()
+
+    def restart(self):
+        if self.running():
+            self.say("Starting the server again with it")
+            restart_server()
+
+    def migrate(self, environ, args):
+        """setup-db.php in the server's own image (its PHP and its drivers), on the database environ names; data/state
+        is /data there."""
+        system.build("server")
+        e = dict(environ)
+        # The tools container's paths as the server's container has them.
+        for name in ("OPENDMTQ_DB", "OPENDMTQ_STATE"):
+            if e.get(name, "").startswith(TOOLS_STATE):
+                e[name] = SERVER_STATE + e[name][len(TOOLS_STATE):]
+        e.setdefault("OPENDMTQ_STATE", SERVER_STATE)
+        e.pop("OPENDMTQ_ROOT", None)
+        passed = []
+        for key in e:
+            passed += ["-e", key]
+        r = system.compose("run", "--rm", "--no-deps", *passed, "--entrypoint", "php", "server",
+                           "/opt/opendmtq/game/bin/setup-db.php", *args, extra_env=e, check=False, capture=True)
+        return r.returncode, (r.stdout or "") + (r.stderr or "")
+
+    def fetch(self, path, token=None):
+        values = self.values()
+        status, body = checks.http(f"http://{checks.local_address(values)}:{env.listen_port(values)}{path}",
+                                   headers={"Authorization": f"Bearer {token}"} if token else None)
+        return status, body.decode("utf-8", "replace")
+
+    def ok(self, msg):
+        ok(msg)
+
+    def warn(self, msg):
+        warn(msg)
+
+    def say(self, msg=""):
+        print(msg)
+
+    def rows(self, pairs):
+        for line in look.rows(pairs):
+            print(line)
+
+    def die(self, msg):
+        die(msg)
+
+
+def run_db(name, args):
+    """One of the database's, the cache's or the settings' commands (db.add_commands' names), for this copy."""
+    return db.dispatch(db.Commands(ComposePlace(), db.Container(system.db_step)), name, args)
+
+
+def database_problem():
+    """Why the network database .env names cannot be used, in the Database group's words, or None (on SQLite always:
+    the server's start makes or upgrades its file). up asks it before it starts the rest (DESIGN.md 11.2)."""
+    place = ComposePlace()
+    if not place.values().get("DATABASE_URL") and not os.environ.get("DATABASE_URL"):
+        return None
+    look_at = db.Container(system.db_step).run("look", place.environ())
+    if look_at.get("dialect") == "sqlite" or look_at.get("state") in ("ok", "preparing", "none"):
+        return None
+    if look_at.get("state") == "newer":
+        return f"it was prepared by a newer OpenDMTQ (version {look_at.get('schema')}): start that release or a newer one"
+    if look_at.get("state") == "read_only":
+        return "it takes no writes (a replica)"
+    return (f"{db.where_shown(look_at) or 'DATABASE_URL'}: "
+            f"{db.why_words(look_at.get('why'), look_at.get('detail', ''), db.where_of(look_at))}")
+
+
 # ----------------------------------------------------------------------------- entry point
 
 def main(argv=None):
@@ -1388,6 +1574,9 @@ def main(argv=None):
     p = sub.add_parser("firewall", help="allow phones through the Windows firewall (WSL; asks for admin once)")
     p.add_argument("--remove", action="store_true")
     p.set_defaults(fn=cmd_firewall)
+    # The database, the cache and the settings, as the admin pages' Settings card has them (a host install's program has
+    # the same ones, in the same words).
+    db.add_commands(sub, run_db)
 
     args = ap.parse_args(argv)
     if not getattr(args, "fn", None):

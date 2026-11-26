@@ -32,6 +32,11 @@ LOGS = os.path.join(DATA, "state", "logs")
 # The command line's own helpers: the .env file, the address, the search for game files, the checks. Standard library
 # only, so they import here without the containers' tools.
 sys.path.insert(0, os.path.join(APP, "cli"))
+# The tools, whose data layer the database's commands, the start and the setup read the database through: the install's
+# Python finds them already (host/install.sh's opendmtq.pth, the bundle's python312._pth); last, for a Python started
+# without either (a test of this program from the clone).
+if os.path.join(APP, "tools") not in sys.path:
+    sys.path.append(os.path.join(APP, "tools"))
 
 
 # The operating system: the Windows bundle, macOS with Homebrew, or Linux.

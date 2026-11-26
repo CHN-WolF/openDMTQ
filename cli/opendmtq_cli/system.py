@@ -432,6 +432,44 @@ def tool(module, *args, extra_env=None, as_invoker=False, service="tools", captu
     return r
 
 
+# Where the tools container sees this command line's own modules and the database's schema (both mounted read-only from
+# this folder for the database's steps): the image's data layer does the work, and reads the schema this copy has.
+CLI_IN_TOOLS = "/opt/opendmtq-cli"
+SCHEMA_IN_TOOLS = "/opt/opendmtq-schema"
+
+# The tools container's Python, isolated (-I: nothing of the mounted folders' own is imported by accident), running one
+# step of cli/opendmtq_cli/db.py: the step's inputs in OPENDMTQ_DB_STEP, its answer one JSON line.
+DB_STEP_BOOT = (f"import sys; sys.path.insert(0, {CLI_IN_TOOLS!r}); from opendmtq_cli.db import main; "
+                "sys.exit(main())")
+
+
+def tools_mounts():
+    """compose run's options that give the tools container this command line's modules and the schema, and the
+    variable that tells the data layer where the schema is."""
+    return (["-v", f"{os.path.join(ROOT, 'cli')}:{CLI_IN_TOOLS}:ro",
+             "-v", f"{os.path.join(ROOT, 'server', 'schema')}:{SCHEMA_IN_TOOLS}:ro"],
+            {"OPENDMTQ_SCHEMA": f"{SCHEMA_IN_TOOLS}/schema.json"})
+
+
+def db_step(step):
+    """One step of the database's commands (cli/opendmtq_cli/db.py main()) in the tools container, whose Python has the
+    data layer and the drivers: step is its JSON, which goes in through compose's environment (a password in it never
+    stands on a command line). Its output captured: the step's answer is its last line."""
+    global _tools_built
+    # The image built (or confirmed up to date) once per command, as tool() does.
+    if not _tools_built:
+        make_data_dirs()
+        build("tools", profile="tools")
+        _tools_built = True
+    mounts, variables = tools_mounts()
+    env = dict(variables, OPENDMTQ_DB_STEP=step)
+    passed = []
+    for key in env:
+        passed += ["-e", key]
+    return compose("--profile", "tools", "run", "--rm", "--no-deps", *mounts, *passed, "--entrypoint", "python3", "tools",
+                   "-I", "-c", DB_STEP_BOOT, extra_env=env, check=False, capture=True)
+
+
 def run_bundle():
     """arm32/bundle.sh, with its output on the screen. Its exit status."""
     require_docker()
