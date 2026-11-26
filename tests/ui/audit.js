@@ -774,6 +774,75 @@ async function serverForms(contexts) {
   }
 }
 
+// The Server page's Settings card (settings_card.html): at a laptop's width, a phone's and 200 % (a 1280 px window zoomed in:
+// 640 CSS px at twice the pixels), in both languages, closed and with each panel its button opens, measured whole by the
+// layout and spacing checks; Esc closes the open panel and puts the keyboard's place back on its button; the Monitoring
+// group's Save answers in place with the server's words, and back again. Before: no such card.
+async function settingsCard(contexts) {
+  const findings = [];
+  let views = 0;
+  for (const lang of ['en', 'ko']) {
+    for (const [width, height, scale, mobile] of [[1280, 900, 1, false], [360, 740, 2, true], [640, 450, 2, false]]) {
+      const page = await contexts.signed.newPage();
+      await page.setViewport({ width, height, deviceScaleFactor: scale, isMobile: mobile, hasTouch: mobile });
+      await page.setCookie({ name: 'opendmtq_lang', value: lang, url: A });
+      await page.goto(`${A}/server`, { waitUntil: 'networkidle2' });
+      const panels = await page.$$eval('.set-open[aria-controls]', bs => bs.map(b => b.getAttribute('aria-controls')));
+      for (const open of [null, ...panels]) {
+        if (open) await page.click(`.set-open[aria-controls="${open}"]`);
+        // The card's own findings (the rest of the page is the full stage's).
+        const found = (await audit(page)).filter(f => /set-|settings|pem|#db-|#cache-|#mon-|#https-/.test(`${f.at} ${f.detail}`));
+        views++;
+        for (const f of found) findings.push(`${lang}${width}${open ? ' ' + open : ''}: ${f.kind} ${f.at} ${f.detail}`.slice(0, 170));
+        if (open && (width === 1280 || width === 360)) {
+          await page.$eval(`#${open}`, el => el.scrollIntoView({ block: 'center' }));
+          await page.screenshot({ path: path.join(OUT, 'shots', `flows-settings-${open}-${lang}-${width}.jpg`), type: 'jpeg', quality: 72 }).catch(() => {});
+        }
+        if (open) await page.click(`.set-open[aria-controls="${open}"]`);
+      }
+      await page.close();
+    }
+  }
+  check('the Settings card and its panels are whole at every size', findings.length === 0 && views >= 18,
+    `${views} views; ${findings.slice(0, 6).join(' ; ')}`);
+  const page = await contexts.signed.newPage();
+  await page.setViewport({ width: 1280, height: 900 });
+  await page.setCookie({ name: 'opendmtq_lang', value: 'en', url: A });
+  await page.goto(`${A}/server`, { waitUntil: 'networkidle2' });
+  // Opened by its button, closed by Esc, the keyboard's place back on the button that opened it.
+  await page.click('.set-open[aria-controls="set-mon-change"]');
+  const opened = await page.$eval('#set-mon-change', el => getComputedStyle(el).display !== 'none');
+  await page.focus('#mon-metrics_from');
+  await page.keyboard.press('Escape');
+  const closed = await page.evaluate(() => ({
+    shown: getComputedStyle(document.getElementById('set-mon-change')).display !== 'none',
+    expanded: document.querySelector('.set-open[aria-controls="set-mon-change"]').getAttribute('aria-expanded'),
+    focus: document.activeElement && document.activeElement.getAttribute('aria-controls'),
+  }));
+  check("the Settings card's panel opens with its button and closes with Esc, the keyboard's place back on the button",
+    opened && !closed.shown && closed.expanded === 'false' && closed.focus === 'set-mon-change', JSON.stringify(closed));
+  // Saved in place: the page is not opened anew, the row says the new value, the band the server's words; then back.
+  const save = async value => {
+    // Opened where it is not open already (a Save made in place leaves its panel open, with what was chosen).
+    if (await page.$eval('.set-open[aria-controls="set-mon-change"]', b => b.getAttribute('aria-expanded')) !== 'true') {
+      await page.click('.set-open[aria-controls="set-mon-change"]');
+    }
+    await page.select('#mon-metrics_from', value);
+    const before = await page.evaluate(() => window.odqChanges || 0);
+    await page.click('#set-mon-change button');
+    await page.waitForFunction(n => (window.odqChanges || 0) > n, { timeout: 15000 }, before).catch(() => {});
+    return page.evaluate(() => ({ rows: document.getElementById('set-mon-rows').textContent.replace(/\s+/g, ' '),
+                                  band: [...document.querySelectorAll('.said-stack .flash')].map(m => m.textContent.trim()).join(' | ') }));
+  };
+  const local = await save('local');
+  check("the Monitoring group's Save answers in place with the server's words",
+    /This PC only/.test(local.rows) && /Set in these pages/.test(local.rows) && /Who may read the figures now: This PC only\./.test(local.band),
+    JSON.stringify(local));
+  const back = await save('lan');
+  check('and back to this PC and the local network', /This PC and the local network/.test(back.rows), JSON.stringify(back));
+  await page.close();
+}
+
 // The Accounts page's lists of players to link an account to (seed.php notes each player's kind of device as the platform's
 // login does), on a laptop and a phone: while the form's list is opened, each player named with their device and their
 // last play, a player with neither said so; at rest each list shows the name alone, as its box has room for. Before: names
@@ -3510,6 +3579,7 @@ async function myPage(contexts) {
     await rowMore(contexts);
     await playerLists(contexts);
     await serverForms(contexts);
+    await settingsCard(contexts);
     await setupFound(contexts);
     await webhookFlows(contexts);
     await repairSaid(contexts);
