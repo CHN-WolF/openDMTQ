@@ -209,13 +209,13 @@ no `on` row, the first look, the server's or the admin pages', decides once and 
 on or `LIVE_DEFAULT=on` (a server from before the switch), off on a new server, so that a player switched on later never
 turns broadcasts on by itself. Without a `new_players` row, new players start as `LIVE_DEFAULT` says; without a
 `quality` row, the quality is Standard. In the database, the settings go wherever it goes: its copy in object storage on
-Kubernetes, and every backup.
+Kubernetes with SQLite, and every backup.
 
-The players' switches are the `LiveSwitch` table in the game database. Both tables are created by
-`server/game/bin/setup-db.php` at every start, and a backup carries them. Restoring a backup from the admin pages keeps the
-switches and the settings as they are now, so that a restore never turns broadcasts on or starts showing a player who has
-since been turned off; `opendmtq restore` on the command line brings back those in the backup. Video and recordings are
-not backed up.
+The players' switches are the `LiveSwitch` table in the game database. Both tables are made by
+`server/game/bin/setup-db.php` at the start where they are missing, and a backup carries them. Restoring a backup, from
+the admin pages or with `./opendmtq restore`, keeps the switches and the settings as they are now, so that a restore
+never turns broadcasts on or starts showing a player who has since been turned off. Video and recordings are not backed
+up.
 
 ## Recordings
 
