@@ -193,11 +193,13 @@ function site_url_for(bool $https, string $host): string
 }
 
 /* The server's own certificate authority as PEM text (windows_client.py's own_ca() reads the same): what signs the
-   certificate this site's HTTPS answers with, which the launcher trusts for this server alone. '' without one, or with a
-   file that is no whole certificate. */
+   certificate this site's HTTPS answers with, which the launcher trusts for this server alone. With the owner's own
+   certificate in use (the edge says so, edge-owner), the owner's authority when it is one of their own (owner-ca.crt), and
+   none for a public one, which the system trusts already. '' without one, or with a file that is no whole certificate. */
 function server_ca(): string
 {
-    $f = @fopen(odq_https_dir() . '/ca.crt', 'rb');
+    $dir = odq_https_dir();
+    $f = @fopen(is_file("$dir/edge-owner") ? "$dir/owner-ca.crt" : "$dir/ca.crt", 'rb');
     if (!$f) {
         return '';
     }

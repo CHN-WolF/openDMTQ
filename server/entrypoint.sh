@@ -165,7 +165,8 @@ fi
 #
 # Whether HTTPS works is decided per request, not now: the server follows the certificate and the
 # edge without a restart. It counts as working while the authority's certificate is there
-# (/srv/https/ca.crt, made by ./opendmtq up) and the edge has not said it runs without HTTPS
+# (/srv/https/ca.crt, made by ./opendmtq up), or the edge says it answers with the owner's own certificate
+# (/srv/https/edge-owner, DB-MSA decision 16), and the edge has not said it runs without HTTPS
 # (/srv/https/edge-plain, which an edge that fell back to plain HTTP leaves there).
 # The portal's pages on the plain door: a browser that asks for them goes to HTTPS while it works (the same
 # test per request as the admin pages below). Only pages a person reads, only GET and HEAD. The game's paths, /apk,
@@ -180,10 +181,11 @@ fi
 #
 # On the Helm chart with router.tls (ROUTER_TLS=yes) the router ends HTTPS and says how each visit came, in a header
 # only it sets (visitors reach this door through it). So there the test is that header, on the one door.
-https_works='RewriteCond /srv/https/ca.crt -f
+https_works='RewriteCond /srv/https/ca.crt -f [OR]
+RewriteCond /srv/https/edge-owner -f
 RewriteCond /srv/https/edge-plain !-f'
 # The same test as an expression, for an <If>: the API's refusals on a plain door say which way in works.
-https_expr="-f '/srv/https/ca.crt' && ! -f '/srv/https/edge-plain'"
+https_expr="(-f '/srv/https/ca.crt' || -f '/srv/https/edge-owner') && ! -f '/srv/https/edge-plain'"
 ROUTER_TLS_CONF=/var/opendmtq/run/router-tls.conf
 rm -f "$ROUTER_TLS_CONF"
 if [ "${ROUTER_TLS:-no}" = yes ]; then
@@ -278,7 +280,10 @@ CONF
 CONF
         fi
     } > "$PLAIN_ADMIN"
-    if [ -f /srv/https/ca.crt ]; then
+    # Which certificate the edge answers with as this start finds it (the owner's, when the edge last said so).
+    if [ -f /srv/https/edge-owner ]; then
+        echo "opendmtq: HTTPS on the public port too (the owner's certificate); /opendmtq/admin and /opendmtq/api over HTTPS only, but from localhost on the server PC"
+    elif [ -f /srv/https/ca.crt ]; then
         echo "opendmtq: HTTPS on the public port too (own certificate); /opendmtq/admin and /opendmtq/api over HTTPS only, but from localhost on the server PC"
     fi
 fi

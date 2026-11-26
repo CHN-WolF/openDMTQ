@@ -27,8 +27,10 @@ $status = [
     // The phone can only reach this server if the APK was built for the current address.
     'apk_matches_host' => $apk ? $apk['host'] === $host : null,
 ];
-// Whether visitors are sent to HTTPS, as plain_pages in entrypoint.sh decides it (the admin pages write the site's address so).
-$status['https'] = (is_file(odq_https_dir() . '/ca.crt') && !is_file(odq_https_dir() . '/edge-plain')) || getenv('ROUTER_TLS') === 'yes';
+// Whether visitors are sent to HTTPS, as plain_pages in entrypoint.sh decides it (the admin pages write the site's address so):
+// the edge answers HTTPS with the server's own certificate (its authority's there) or with the owner's (the edge says so).
+$https = odq_https_dir();
+$status['https'] = ((is_file("$https/ca.crt") || is_file("$https/edge-owner")) && !is_file("$https/edge-plain")) || getenv('ROUTER_TLS') === 'yes';
 // The part this server is (ROLE, entrypoint.sh): api for the whole server, as it always said (ROLE all or api, or none),
 // else game, site, live or assets, each alone as the Helm chart runs them. Asset replicas serve files only and have no
 // database of their own.
