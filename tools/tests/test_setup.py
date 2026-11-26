@@ -1028,6 +1028,121 @@ class AddressTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
+class DatabaseChoiceTest(unittest.TestCase):
+    """ADM-411: the address step says where the server keeps its data, one line under the address, with a quiet link that
+    opens another database's fields there (the Database group's Move form's): no step more for whoever keeps the file.
+    Tested and used as the Database group does it (its Test, its Move: a new server's database is prepared and the
+    server starts again on it), the move followed on the step, then the restart's wait; elsewhere the commands that do
+    it (DESIGN 10.2's first setup's choice)."""
+
+    # The Database group as these pages may change it here (a host install's own .env), and as they may not.
+    HERE = {"here": True, "network": False, "by_words": "", "commands": [],
+            "tls_choices": [("prefer", "When the server offers it"), ("on", "Always")]}
+    THERE = {"here": False, "network": False, "by_words": "This server's database is set in .env. To move it, run on the server PC:",
+             "commands": ["./opendmtq db move <address>", "./opendmtq db set <address>"], "tls_choices": []}
+
+    def group(self, view, landed=()):
+        """The Database group's look stood in for: its view, and the words of a move that ended."""
+        return mock.patch.multiple(admin.database_card, view=lambda: view, landing=lambda: list(landed))
+
+    def test_the_file_and_a_quiet_link_to_another_database_add_no_step(self):
+        with HostInstall() as inst, self.group(self.HERE):
+            inst.sign_in()
+            page = inst.page(BASE + "/setup?step=address")
+            self.assertIn('<p class="meta">The server keeps its data in a file on this PC. <a href="#setup-db-move">Use another database</a></p>', page)
+            # The move's fields in a panel the link opens, sent to the Database group's Test and Move.
+            panel = page[page.index('id="setup-db-move"'):]
+            panel = panel[:panel.index("</form>")]
+            for field in ('name="kind"', 'name="host"', 'name="port"', 'name="name"', 'name="user"', 'name="password"', 'name="tls"',
+                          'name="ca_path"', 'name="cert_file"', 'name="key_password"', 'name="url"', 'name="replace"'):
+                self.assertIn(field, panel)
+            self.assertIn(f'action="{BASE}/setup/database/move"', panel)
+            self.assertIn(f'formaction="{BASE}/setup/database/test" data-inplace', panel)
+            # No step more: the same four, and the step's Next goes on to the players.
+            self.assertEqual(setup.STEPS, ("files", "address", "players", "app"))
+            self.assertIn(f'href="{BASE}/setup?step=players">Next', page)
+            inst.client.get(BASE + "/lang?to=ko&next=" + BASE + "/")
+            page = inst.page(BASE + "/setup?step=address")
+            self.assertIn("서버는 이 PC의 파일에 데이터를 둡니다.", page)
+            self.assertIn("다른 데이터베이스 쓰기", page)
+
+    def test_a_test_says_what_came_of_it_on_the_step(self):
+        tested = []
+
+        def test(target):
+            tested.append((target.dialect, target.host, target.port, target.name, target.user))
+            return {"ok": True, "words": "MariaDB 11.8 answered in 3 ms.", "has_data": True, "dialect": "mariadb"}
+
+        with HostInstall() as inst, self.group(self.HERE), mock.patch.object(admin.database_card, "test", test):
+            inst.sign_in()
+            r = inst.client.post(BASE + "/setup/database/test", data={"csrf": inst.csrf(), "kind": "mysql", "host": "192.168.1.20",
+                                                                     "port": "3306", "name": "opendmtq", "user": "opendmtq",
+                                                                     "password": "made-up"})
+            self.assertEqual(r.headers["Location"], f"{BASE}/setup?step=address#setup-db-move")
+            self.assertEqual(tested, [("mysql", "192.168.1.20", 3306, "opendmtq", "opendmtq")])
+            page = inst.page(r.headers["Location"])
+            self.assertIn("MariaDB 11.8 answered in 3 ms.", page)
+            # Another server's data there: what the move would do with it.
+            self.assertIn(admin.strings.STRINGS["en"]["db.move_replace"], page)
+
+    def test_use_moves_followed_on_the_step_then_the_restarts_wait(self):
+        started = []
+
+        def start_move(form, files):
+            started.append(form.get("url"))
+            return "move1"
+
+        job = {"move1": {"id": "move1", "kind": "db-move", "state": "running", "log": ["Testing the new database"], "started": time.time()}}
+        with HostInstall() as inst, self.group(self.HERE), mock.patch.object(admin.database_card, "start_move", start_move):
+            inst.sign_in()
+            r = inst.client.post(BASE + "/setup/database/move", data={"csrf": inst.csrf(), "url": "postgres://opendmtq@192.168.1.20/opendmtq"})
+            self.assertEqual(r.headers["Location"], f"{BASE}/setup?step=address&job=move1")
+            self.assertEqual(started, ["postgres://opendmtq@192.168.1.20/opendmtq"])
+            with mock.patch.dict(admin.jobs._jobs, job):
+                page = inst.page(r.headers["Location"])
+            self.assertIn("Preparing the database. The server starts again on it at the end.", page)
+            self.assertIn(f'data-done="{BASE}/setup/database/restarting?instance={setup.STARTED}"', page)
+            # The link and the fields wait for the move's end.
+            self.assertNotIn('id="setup-db-move"', page)
+            # The restart's wait: this process seen replaced, then the step again, signed in by a one-time key.
+            body = inst.page(f"{BASE}/setup/database/restarting?instance={setup.STARTED}")
+            with open(inst.path("run/signin.token"), encoding="ascii") as f:
+                key = f.read()
+            self.assertIn(f'data-instance="{setup.STARTED}" data-back="{BASE}/setup/start?key={key}&amp;step=address"', body)
+
+    def test_a_move_refused_is_said_on_the_step(self):
+        def start_move(form, files):
+            raise admin.core.Refused(409, "db_unreachable", "The move did not start: nothing answers at 192.168.1.20.")
+
+        with HostInstall() as inst, self.group(self.HERE), mock.patch.object(admin.database_card, "start_move", start_move):
+            inst.sign_in()
+            r = inst.client.post(BASE + "/setup/database/move", data={"csrf": inst.csrf(), "kind": "mysql", "host": "192.168.1.20"})
+            self.assertEqual(r.headers["Location"], f"{BASE}/setup?step=address#setup-db-move")
+            self.assertIn("nothing answers at 192.168.1.20", inst.page(r.headers["Location"]))
+
+    def test_where_the_pages_do_not_keep_it_the_commands_do(self):
+        with HostInstall(host_install=False) as inst, self.group(self.THERE):
+            inst.sign_in()
+            page = inst.page(BASE + "/setup?step=address")
+            self.assertIn("The server keeps its data in a file on this PC.</p>", page)
+            self.assertNotIn("Use another database", page)
+            self.assertNotIn('id="setup-db-move"', page)
+            self.assertIn("This server&#39;s database is set in .env.", page)
+            self.assertIn("./opendmtq db move &lt;address&gt;\n./opendmtq db set &lt;address&gt;", page)
+
+    def test_after_a_move_the_step_says_where_the_data_is_now(self):
+        # The move's words once (the Database group's landing), and the database named as the group names it.
+        landed = ["The server now keeps its data in mariadb://opendmtq@192.168.1.20:3306/opendmtq."]
+        moved = dict(self.HERE, network=True)
+        with HostInstall() as inst, self.group(moved, landed), \
+                mock.patch.object(admin.database_card, "shown", lambda s: "mariadb://opendmtq@192.168.1.20:3306/opendmtq"):
+            inst.sign_in()
+            page = inst.page(BASE + "/setup?step=address")
+            self.assertIn(landed[0], page)
+            self.assertIn("The server keeps its data in mariadb://opendmtq@192.168.1.20:3306/opendmtq. <a", page)
+
+
+@unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
 class StopTest(unittest.TestCase):
     """Stopping the server from the admin pages (the Server page; until 0.11.0 the foot of Maintenance)."""
 

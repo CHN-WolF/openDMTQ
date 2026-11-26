@@ -2671,6 +2671,11 @@ PAGE_ACTIONS = {
     "setup_build": ["setup_build"],
     # Which process answers, during a restart the setup asked for: /status says it too (instance).
     "setup_ping": ["status"],
+    # The address step's other database (DESIGN 10.2's first setup's choice): the Database group's Test and Move, then the
+    # restart's wait.
+    "setup_database_test": ["server_database_test"],
+    "setup_database_move": ["server_database_move", "job_get"],
+    "setup_database_restarting": "the wait for the server's restart after the setup's move to another database, as the Server page's has it",
     "setup_start": "the one-time link that signs a browser in on the server PC: the API takes a token instead",
     "login": "a browser's sign-in: the API takes a token instead",
     "logout": "a browser's sign-out: a token is revoked instead",
@@ -2744,6 +2749,8 @@ GET_ARGS = {
     "server_page?job": ("path", "job_get", "job"),
     # The restart's wait after a move: which process it waits to see replaced (GET /status names the one that answers).
     "server_restarting?instance": ("view", "status"),
+    # The setup's wait after its move to another database: the process it waits to see replaced, as the status says it.
+    "setup_database_restarting?instance": ("view", "status"),
     "songs_page?job": ("path", "job_get", "job"),
     # The Players page's spreadsheet.
     "players_page?csv": ("view", "players_download"),

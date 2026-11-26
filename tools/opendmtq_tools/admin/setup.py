@@ -829,6 +829,74 @@ def setup_start():
     return redirect(url_for("setup_page", step=request.args.get("step") or None))
 
 
+def database_choice():
+    """The address step's line of where the server keeps its data (DESIGN 10.2, the first setup's choice): the file on this
+    PC, or the database it names; and what changes it from here: the Database group's move form's fields, opened by a
+    quiet link (a host install and the Windows zip, where these pages keep the database's settings: no step more for
+    whoever keeps the file), or the commands that do it (Docker Compose, Kubernetes). The words a move that ended said
+    first, once (the Database group's landing: the maintenance notice as it was before it)."""
+    from . import database_card
+    for words in database_card.landing():
+        flash(words, "ok")
+    group = database_card.view()
+    words = t("setup.db_file")
+    if group.get("network"):
+        # Another database already (a move made before): named as the Database group names it, its password never.
+        try:
+            words = t("setup.db_in", where=database_card.shown(core.database_settings()))
+        except core.DB_ERRORS:
+            pass
+    return {"words": words, "here": bool(group["here"]), "by_words": group["by_words"], "commands": group["commands"],
+            "tls_choices": group["tls_choices"]}
+
+
+def back_after_restart(step):
+    """Where the setup goes on after a restart it asked for: on the server PC signed in again by a one-time key (these
+    pages' sessions may end with it); from anywhere else the sign-in page, which leads back to the setup."""
+    if from_this_pc():
+        return url_for("setup_start", key=new_signin_key(), step=step)
+    return url_for("setup_page", step=step)
+
+
+@app.route(BASE + "/setup/database/test", methods=["POST"])
+def setup_database_test():
+    """The address step's Test of another database (the move's fields, as the Database group's Move form has them): what
+    came of it, said on the step, the fields as they were typed (the button answers in place)."""
+    from . import database_card
+    try:
+        out = database_card.test(database_card.target_from_form(request.form, request.files, prefix="target")[0])
+        flash(out["words"], "ok" if out.get("ok") else "bad")
+        # Another server's data there: the box under the fields says what the move then does with it.
+        if out.get("ok") and out.get("has_data") and out.get("dialect") != "sqlite":
+            flash(t("db.move_replace"), "bad")
+    except Refused as e:
+        flash(e.words, e.tone)
+    return redirect(url_for("setup_page", step="address") + "#setup-db-move")
+
+
+@app.route(BASE + "/setup/database/move", methods=["POST"])
+def setup_database_move():
+    """The address step's Use this database: the Database group's move (tested first; a new server has no data to copy:
+    the database is prepared and the server starts on it), followed on the step, then the restart's wait and the step
+    again on the new database."""
+    from . import database_card
+    try:
+        job_id = database_card.start_move(request.form, request.files)
+    except Refused as e:
+        flash(e.words, e.tone)
+        return redirect(url_for("setup_page", step="address") + "#setup-db-move")
+    return redirect(url_for("setup_page", step="address", job=job_id))
+
+
+@app.route(BASE + "/setup/database/restarting")
+def setup_database_restarting():
+    """The restart's wait after the move ended (the move restarts the server on the new database itself): the process
+    that ran it (?instance=, the step's page names it) is the one the page waits to see replaced, then the address step
+    again, signed in."""
+    return render_template("setup_restart.html", back=back_after_restart("address"),
+                           instance=request.args.get("instance") or STARTED)
+
+
 @app.route(BASE + "/setup/ping")
 def setup_ping():
     """Which process answers: a restart asked for on these pages is over when the answer changes."""
@@ -845,7 +913,9 @@ def setup_page():
     job_id = request.args.get("job", "")
     job = jobs._jobs.get(job_id)
     view = {"step": step, "done": done, "steps": STEPS, "words": step_words(), "host_install": HOST_INSTALL,
-            "kubernetes": IN_KUBERNETES, "job": job_id if job else None, "sep": os.sep}
+            "kubernetes": IN_KUBERNETES, "job": job_id if job else None, "sep": os.sep,
+            # This process, which the restart's wait after a job of the step sees replaced.
+            "instance": STARTED}
     if step == "files":
         view["has_data"] = songs.has_game_data()
         # What of it the files given did not have: the game stops at its start without it.
@@ -889,6 +959,8 @@ def setup_page():
         # changes the address keeps the Service on it. A router.service.port that --reuse-values keeps from a values
         # file of before 0.11.0 (80) would otherwise take the Service back there beside an address with a port.
         view["own_port"] = core.own_port() or view["port"]
+        # Where the server keeps its data, one line under the address (DESIGN 10.2: the first setup's choice).
+        view["db"] = database_choice()
     elif step == "players":
         count, _ = auth.accounts_count()
         view["accounts"] = count or 0
