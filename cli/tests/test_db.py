@@ -670,6 +670,17 @@ class WordsTest(unittest.TestCase):
             os.rmdir(tmp)
 
 
+class StatusTest(unittest.TestCase):
+    def test_status_names_the_database_without_its_password(self):
+        # CLI-224: Docker Compose's status says where the data is from the settings alone: SQLite's file, or the
+        # address without the password and the options.
+        self.assertEqual(app.database_line({}), "SQLite, a file on this PC (data/state/dmtq.db3)")
+        self.assertEqual(app.database_line({"DATABASE_URL": "mariadb://odq:s3cret@192.168.1.20:3306/opendmtq?tls=verify"}),
+                         "mariadb://odq@192.168.1.20:3306/opendmtq")
+        with mock.patch.dict(os.environ, {"DATABASE_URL": "postgres://odq@192.168.1.21/opendmtq"}):
+            self.assertEqual(app.database_line({}), "postgres://odq@192.168.1.21/opendmtq")
+
+
 class PlayersNowTest(unittest.TestCase):
     def test_who_is_playing_is_asked_through_the_servers_data_layer(self):
         # CLI-220: the server's own layer with its own settings (DATABASE_URL, else its SQLite file), the time bound from

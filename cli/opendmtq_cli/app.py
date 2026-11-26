@@ -510,6 +510,9 @@ def cmd_status(args):
         lines.append(("build", (f"FAILED: {failed} (./opendmtq logs builder)", "bad")))
     files = backup.listing()
     lines.append(("backups", f"{len(files)}{', newest ' + files[0] if files else ''}"))
+    # Where the data is, from the settings alone (./opendmtq db asks the database itself): SQLite's file, or the
+    # database's address without its password.
+    lines.append(("database", database_line(env.load(ENV_FILE))))
     # Where to sign in on this PC, as up and the setup's end say it: once there is a server to sign in to.
     if host != "?":
         lines.append(("admin", admin_sign_in(env.load(ENV_FILE))))
@@ -520,6 +523,16 @@ def cmd_status(args):
     if moved:
         first, *rest = env.move_off_80_words(moved)
         print("\n" + " ".join([first + "."] + rest))
+
+
+def database_line(values):
+    """The database the settings name, for status: SQLite's file, or DATABASE_URL without the password it may hold."""
+    import re
+    url = (os.environ.get("DATABASE_URL") or values.get("DATABASE_URL") or "").strip()
+    if not url or url.lower().startswith("sqlite"):
+        return "SQLite, a file on this PC (data/state/dmtq.db3)"
+    # user:password@ as user@, and the options after "?" left out (a file's path or a time limit says nothing here).
+    return re.sub(r"(://[^:@/]*):[^@]*@", r"\1@", url.split("?", 1)[0])
 
 
 def cmd_logs(args):
