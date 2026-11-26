@@ -1023,7 +1023,7 @@ class CardTest(unittest.TestCase):
             # Send a test: the chat gets it, and the card says when.
             r = self.form(inst, "/opendmtq/admin/webhooks/1", action="test")
             self.assertEqual(r.status_code, 302)
-            self.assertEqual(title_of(inst.chat.got[0]["body"]), "시험 메시지")
+            self.assertEqual(title_of(inst.chat.got[0]["body"]), "테스트 메시지")
             page = inst.client.get("/opendmtq/admin/maintenance").get_data(as_text=True)
             self.assertIn("Sent just now", page)
             # A chat gone: the test says so, and the card in red with why.
