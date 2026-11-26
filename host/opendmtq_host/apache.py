@@ -164,10 +164,14 @@ def admin_conf(values):
     target = f"http://127.0.0.1:{admin_port(values)}"
     port = listen_port(values)
     lines = [
-        # The visitor's real address for the sign-in throttle; whatever the visitor sent is replaced.
-        'RequestHeader set X-Real-IP "expr=%{REMOTE_ADDR}"',
+        # The visitor's real address for the sign-in throttle; whatever the visitor sent is replaced. On the paths passed
+        # to the admin service alone: the server's own pages take a visit with that header for one a proxy passed on, and
+        # the figures (/opendmtq/metrics) then refused every scrape, this PC's ./opendmtq metrics among them.
+        '<LocationMatch "^/(?:opendmtq/admin|admin|opendmtq/api)">',
+        '    RequestHeader set X-Real-IP "expr=%{REMOTE_ADDR}"',
         # Nothing behind the server takes a visit for the server PC's by a header: one a visitor sends with that name goes.
-        "RequestHeader unset X-Server-PC",
+        "    RequestHeader unset X-Server-PC",
+        "</LocationMatch>",
         # Sign-in forms are tiny; uploads (songs, backups) go to their own pages.
         '<LocationMatch "^/(opendmtq/)?admin/login">',
         "    LimitRequestBody 8192",
