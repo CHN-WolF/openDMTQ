@@ -73,6 +73,9 @@ OLDEST = {"mysql": "MySQL 8.4", "mariadb": "MariaDB 10.11", "pgsql": "PostgreSQL
 TLS_WORDS = {"verify": "On, its certificate checked", "on": "On, its certificate not checked", "off": "Off",
              "prefer": "When the server offers it, its certificate not checked"}
 
+# The cache client's time limit to connect (the data layer's cache.py CONNECT_TIMEOUT), for the words of a timeout.
+CACHE_CONNECT_SECONDS = 0.05
+
 # The connection settings' own commands, for `settings set` of one of them (DESIGN.md 10.5): by the key or its family.
 OWN_COMMANDS = {"DATABASE": "db move (another database) or db set (the same one)", "CACHE": "cache use",
                 "PUBLIC_HOST": "host", "LISTEN_PORT": "port", "SERVER_NAME": "name", "ADMIN_PASSWORD": "password"}
@@ -1179,6 +1182,17 @@ class Commands:
             updates["CACHE_PASSWORD_FILE"] = os.path.abspath(password_file)
         return env, updates
 
+    @staticmethod
+    def cache_why(answer):
+        """A cache's failure in the Cache group's words (the database's for the reasons both have: refused, name,
+        timeout, login, certificate and the client certificate's), else what the store or the client said."""
+        where = {"address": f"{answer.get('host', '')}:{answer.get('port', '')}", "host": answer.get("host", ""),
+                 "seconds": CACHE_CONNECT_SECONDS}
+        own = {"none": "no cache is set", "redis": "the program this PC needs to reach the cache is not installed",
+               "permission": "the account may not do that (its ACL)"}
+        why = answer.get("why")
+        return own.get(why) or why_words(why, answer.get("detail", ""), where)
+
     def no_cache_layer(self, answer):
         """Stops for tools that have no cache (an image older than this command line)."""
         if answer.get("why") == "no_cache_layer":
@@ -1215,8 +1229,8 @@ class Commands:
             if info.get("keys") is not None:
                 rows.append(("Keys", number(info["keys"])))
         else:
-            rows.append(("State", (f"Cannot connect: {test.get('detail') or test.get('why')}. The server works "
-                                   "without it.", "warn")))
+            rows.append(("State", (f"Cannot connect: {self.cache_why(dict(test, host=look.get('host'), port=look.get('port')))}. "
+                                   "The server works without it.", "warn")))
         rows.append(("Set in", self.source_of("CACHE_URL")))
         self.place.rows(rows)
         return 0
@@ -1226,7 +1240,7 @@ class Commands:
         t = self.runner.run("cache-test", self.cache_environ(url, password_file)[0])
         self.no_cache_layer(t)
         if not t.get("ok"):
-            self.place.die(f"The cache did not answer: {t.get('detail') or t.get('why')}")
+            self.place.die(f"The cache did not answer: {self.cache_why(t)}")
         self.place.ok(f"The cache answered in {t.get('ms')} ms: {str(t.get('server', '')).capitalize()} "
                       f"{t.get('version', '')}.")
         return 0
@@ -1242,7 +1256,7 @@ class Commands:
         t = self.runner.run("cache-test", env)
         self.no_cache_layer(t)
         if not t.get("ok"):
-            self.place.die(f"Nothing changed: the cache did not answer: {t.get('detail') or t.get('why')}")
+            self.place.die(f"Nothing changed: the cache did not answer: {self.cache_why(t)}")
         self.place.save(updates, drop=CACHE_PASSWORD_KEYS)
         self.place.ok(f"The server now uses the cache at {t.get('shown')}.")
         self.place.restart()
@@ -1266,7 +1280,7 @@ class Commands:
         out = self.runner.run("cache-empty", self.cache_environ()[0])
         self.no_cache_layer(out)
         if not out.get("ok"):
-            self.place.die(f"The cache was not emptied: {out.get('detail') or out.get('why')}")
+            self.place.die(f"The cache was not emptied: {self.cache_why(out)}")
         self.place.ok(f"The cache is empty. {number(out['keys'])} keys went.")
         return 0
 

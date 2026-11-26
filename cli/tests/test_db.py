@@ -540,7 +540,8 @@ class FakeCache:
 
     def test(self, s):
         if not self.answers:
-            return {"ok": False, "why": "refused", "detail": "nothing answers at cachebox:6379"}
+            # As the real module answers a store that refuses the connection (its reason, and redis-py's words).
+            return {"ok": False, "why": "refused", "detail": "Error 111 connecting to cachebox:6379. Connection refused."}
         return {"ok": True, "ms": 0.4, "server": "valkey", "version": "8.1.12", "memory": 1 << 20, "max_memory": 0}
 
     def Cache(self, s):  # noqa: N802 - the module's class
@@ -588,6 +589,7 @@ class CacheTest(Case):
         # CLI-211: the test's words, .env untouched.
         with mock.patch.object(db, "_cache_layer", return_value=FakeCache(answers=False)):
             self.assertEqual(self.run_command(self.commands.cache_use, "redis://cachebox:6379/0"), 1)
+            # The Cache group's words for the store's refusal, the address its settings name.
             self.assertIn("Nothing changed: the cache did not answer: nothing answers at cachebox:6379", self.place.said())
             self.assertFalse(os.path.exists(self.place.env_file))
             self.assertEqual(self.run_command(self.commands.cache_test, "memcached://x"), 1)
@@ -875,7 +877,8 @@ class ComposeTest(unittest.TestCase):
         prepared(os.path.join(self.data, "state", "dmtq.db3"), players=2)
         target = os.path.join(self.root, "support", "dump.jsonl")
         os.makedirs(os.path.dirname(target))
-        self.assertEqual(db.Commands(app.ComposePlace(), db.Container(app.system.db_step)).dump(target), 0)
+        with mock.patch("sys.stdout", io.StringIO()):
+            self.assertEqual(db.Commands(app.ComposePlace(), db.Container(app.system.db_step)).dump(target), 0)
         step = json.loads(self.calls[-1][1]["OPENDMTQ_DB_STEP"])
         self.assertEqual(step["step"], "dump")
         self.assertTrue(step["args"][1].startswith("/data/backups/.dump-"), step["args"][1])
