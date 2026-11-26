@@ -12,11 +12,14 @@ The hooks the admin pages and the worker call (each a dictionary update under a 
     watch_database()                                   the data layer's statements, transactions, retries, connections
     collect(database, cache, sizes)                    the gauges of the database, the cache, the disk, the backups
     answer(remote_addr, headers, ...)                  one scrape: (status, headers, body)
+    fetch(url, key), cache_looks(text), Looks          the Cache group's hits of the last hour, from the server's own
+                                                       figures (signed with the internal key) and this process's
 
 No label ever holds a player's name, id or address, an account's name, a device id or a token: every value comes from
 the registry's fixed lists, and a value outside them is not counted.
 """
 
+import collections
 import hashlib
 import hmac
 import ipaddress
@@ -27,6 +30,7 @@ import re
 import shutil
 import threading
 import time
+import urllib.request
 
 # The part this process is (admin, worker, builder): the worker's start says so (set_part).
 PART = "admin"
@@ -573,6 +577,88 @@ def token_works(sent):
     except Exception:  # noqa: BLE001 - a database that cannot say: no token works now
         return False
     return bool(row and row.get("works") and row.get("scope") in READING_SCOPES)
+
+
+def sign(key, now=None):
+    """The X-OpenDMTQ-Internal header's value a part of this server sends with the internal key."""
+    when = int(time.time() if now is None else now)
+    return f"{when}:" + hmac.new(key.encode("utf-8"), f"metrics:{when}".encode("ascii"), hashlib.sha256).hexdigest()
+
+
+def fetch(url, key, timeout=1.0):
+    """Another part's figures in Prometheus' text format, signed with the internal key (the worker's look at the server's
+    /opendmtq/metrics on one PC, which then gives that Apache's own figures): the text, or None when it does not answer
+    in time or refuses."""
+    if not key:
+        return None
+    request = urllib.request.Request(url, headers={"X-OpenDMTQ-Internal": sign(key), "Accept": "text/plain"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as r:
+            return r.read().decode("utf-8", "replace") if r.status == 200 else None
+    except (OSError, ValueError):
+        return None
+
+
+def figures(text):
+    """A text in Prometheus' format as {series (name{labels}): value}."""
+    out = {}
+    for line in (text or "").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        series, _, value = line.rpartition(" ")
+        try:
+            out[series] = float(value)
+        except ValueError:
+            continue
+    return out
+
+
+def cache_looks(text):
+    """The cache's looks in a text of figures: (hits, misses) of its gets, every part's together."""
+    hits = misses = 0.0
+    for series, value in figures(text).items():
+        if series.startswith("opendmtq_cache_requests_total{") and 'op="get"' in series:
+            if 'outcome="hit"' in series:
+                hits += value
+            elif 'outcome="miss"' in series:
+                misses += value
+    return hits, misses
+
+
+class Looks:
+    """The cache's looks of the last hour, for the Cache group ("{rate} % of {n} looks in the last hour"): the totals of
+    gets that hit and missed, noted every minute or so by whoever looks (the worker's loop, from the server's figures and
+    its own), and the hour's share of hits worked out from them. A total that went down is a counter that started again
+    (a restart): what it holds then is all new."""
+
+    def __init__(self, hour=3600):
+        self.hour = hour
+        self.samples = collections.deque()
+        self.lock = threading.Lock()
+
+    def note(self, hits, misses, now=None):
+        """The totals now."""
+        now = time.time() if now is None else now
+        with self.lock:
+            self.samples.append((now, float(hits), float(misses)))
+            # One sample from before the hour stays, as the hour's start.
+            while len(self.samples) > 2 and self.samples[1][0] <= now - self.hour:
+                self.samples.popleft()
+
+    def last_hour(self, now=None):
+        """(the share of hits in percent, the looks) over the last hour; (None, 0) before two notes or with no look."""
+        now = time.time() if now is None else now
+        with self.lock:
+            kept = [s for s in self.samples if s[0] >= now - self.hour - 1e-9]
+            older = [s for s in self.samples if s[0] < now - self.hour]
+            if older:
+                kept.insert(0, older[-1])
+        hits = misses = 0.0
+        for (_, h0, m0), (_, h1, m1) in zip(kept, kept[1:]):
+            hits += h1 - h0 if h1 >= h0 else h1
+            misses += m1 - m0 if m1 >= m0 else m1
+        looks = hits + misses
+        return (round(100.0 * hits / looks, 1) if looks else None), int(looks)
 
 
 def answer(remote_addr, headers, database=None, cache=None, sizes=None, check_token=None, key=None):

@@ -778,7 +778,11 @@ final class OdqMetrics
             return [404, [$plain, 'Cache-Control: no-store'], "Not Found\n"];
         }
         @unlink(self::dir() . '/off');
-        $ok = self::allowed(self::setting('METRICS_FROM', 'lan'), $server, fn(string $t) => self::tokenWorks($t));
+        // A part of this server asking (the admin service's worker, for the Cache group's last hour): signed with the
+        // internal key, it may always read them, and gets this Apache's own figures only.
+        $internal = (string)($server['HTTP_X_OPENDMTQ_INTERNAL'] ?? '');
+        $signed = $internal !== '' && self::signed($internal, self::internalKey());
+        $ok = $signed ? [true] : self::allowed(self::setting('METRICS_FROM', 'lan'), $server, fn(string $t) => self::tokenWorks($t));
         if (!$ok[0]) {
             self::refusal('not_local');
             $headers = [$plain, 'Cache-Control: no-store'];
@@ -793,7 +797,7 @@ final class OdqMetrics
         }
         $totals = self::fold() ?? [];
         $open = stripos((string)($server['HTTP_ACCEPT'] ?? ''), 'application/openmetrics-text') !== false;
-        $body = self::render($totals, self::ownGauges(), self::adminFigures(), $open);
+        $body = self::render($totals, self::ownGauges(), $signed ? [] : self::adminFigures(), $open);
         $type = $open ? 'Content-Type: application/openmetrics-text; version=1.0.0; charset=utf-8'
             : 'Content-Type: text/plain; version=0.0.4; charset=utf-8';
         return [200, [$type, 'Cache-Control: no-store'], $body];
@@ -849,6 +853,21 @@ final class OdqMetrics
         // Only a 200's text (http_response_header is what the http wrapper says of the answer).
         $status = isset($http_response_header[0]) && preg_match('#^HTTP/\S+\s+200\b#', $http_response_header[0]);
         return is_string($text) && $status ? self::parseFamilies($text) : [];
+    }
+
+    /*
+     * True when $header (X-OpenDMTQ-Internal: <Unix time>:<hex HMAC-SHA256 of "metrics:<time>" by the internal key>) was
+     * made by a part of this server within SIGNED_SECONDS (both languages make and check it alike).
+     */
+    public static function signed(string $header, string $key, ?int $now = null): bool
+    {
+        if ($key === '' || !preg_match('/^([0-9]{1,12}):([0-9a-f]{64})$/', trim($header), $m)) {
+            return false;
+        }
+        if (abs(($now ?? time()) - (int)$m[1]) > self::SIGNED_SECONDS) {
+            return false;
+        }
+        return hash_equals(hash_hmac('sha256', 'metrics:' . $m[1], $key), $m[2]);
     }
 
     /*

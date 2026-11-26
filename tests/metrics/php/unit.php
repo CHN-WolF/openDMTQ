@@ -306,6 +306,18 @@ $k2 = OdqMetrics::internalKey($db);
 check('MON-013 the internal key is made once and read back', preg_match('/^[0-9a-f]{64}$/', $k1) === 1 && $k1 === $k2);
 check_same('MON-013 the signature both languages make of one key and time', '587c0efd41d477c74e4760beabadee0a56d3a3674ed90d1143f5b378266a3713',
     hash_hmac('sha256', 'metrics:1700000000', 'made-up-internal-key'));
+$header = '1700000000:587c0efd41d477c74e4760beabadee0a56d3a3674ed90d1143f5b378266a3713';
+check_same('MON-013 a signed header within a minute, an old one, another key\'s, a malformed one', [true, false, false, false],
+    [OdqMetrics::signed($header, 'made-up-internal-key', 1700000030), OdqMetrics::signed($header, 'made-up-internal-key', 1700000100),
+        OdqMetrics::signed($header, 'another-key', 1700000000), OdqMetrics::signed('1700000000:zz', 'made-up-internal-key', 1700000000)]);
+// The server's own parts, signed, read the figures from anywhere, whatever METRICS_FROM says.
+$t = time();
+putenv('METRICS_FROM=token');
+[$status] = OdqMetrics::scrape(server_of('203.0.113.7', ['X-OpenDMTQ-Internal' => "$t:" . hash_hmac('sha256', "metrics:$t", $k1)]));
+check_same('MON-013 a part of this server, signed with the internal key, reads them from anywhere', 200, $status);
+[$status] = OdqMetrics::scrape(server_of('203.0.113.7', ['X-OpenDMTQ-Internal' => "$t:" . hash_hmac('sha256', "metrics:$t", 'not-the-key')]));
+check_same('MON-013 one signed with another key does not', 401, $status);
+putenv('METRICS_FROM');
 
 // MON-014: another part's figures merged: only the registry's families, each TYPE line once, its samples kept.
 $python = "# HELP opendmtq_signins_total x\n# TYPE opendmtq_signins_total counter\nopendmtq_signins_total{door=\"admin\",outcome=\"ok\"} 4\n"

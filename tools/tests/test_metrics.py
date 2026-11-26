@@ -9,6 +9,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -342,6 +343,59 @@ class AccessTest(Base):
             self.assertTrue(open_body.endswith("# EOF\n"))
         with mock.patch.dict(os.environ, {"METRICS": "off"}):
             self.assertEqual(metrics.answer("127.0.0.1", {}, database=lambda: db)[0], 404)
+
+
+class LooksTest(Base):
+    """MON-053: the Cache group's hits of the last hour, from another part's figures fetched signed and this process's."""
+
+    def test_the_hour(self):
+        looks = metrics.Looks()
+        self.assertEqual(looks.last_hour(now=1000), (None, 0))
+        # Every minute: 30 looks, 24 of them hits; then a restart of the server (the totals start again), then two hours.
+        t, hits, misses = 0, 0, 0
+        for minute in range(30):
+            hits, misses = hits + 24, misses + 6
+            t = 60 * minute
+            looks.note(hits, misses, now=t)
+        self.assertEqual(looks.last_hour(now=t), (80.0, 29 * 30))
+        looks.note(10, 0, now=t + 60)
+        self.assertEqual(looks.last_hour(now=t + 60), (round(100 * (29 * 24 + 10) / (29 * 30 + 10), 1), 29 * 30 + 10))
+        looks.note(10, 0, now=t + 60 + 2 * 3600)
+        self.assertEqual(looks.last_hour(now=t + 60 + 2 * 3600), (None, 0))
+
+    def test_the_looks_in_a_text_and_a_signed_fetch(self):
+        text = ('# TYPE opendmtq_cache_requests_total counter\n'
+                'opendmtq_cache_requests_total{part="game",op="get",outcome="hit"} 40\n'
+                'opendmtq_cache_requests_total{part="site",op="get",outcome="hit"} 2\n'
+                'opendmtq_cache_requests_total{part="game",op="get",outcome="miss"} 8\n'
+                'opendmtq_cache_requests_total{part="game",op="set",outcome="ok"} 8\n')
+        self.assertEqual(metrics.cache_looks(text), (42.0, 8.0))
+        import http.server
+        seen = {}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                ok = metrics.signed(self.headers.get("X-OpenDMTQ-Internal", ""), "made-up-internal-key")
+                seen["signed"] = ok
+                body = text.encode() if ok else b"no"
+                self.send_response(200 if ok else 401)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_address[1]}/opendmtq/metrics"
+        self.assertEqual(metrics.fetch(url, "made-up-internal-key"), text)
+        self.assertTrue(seen["signed"])
+        self.assertIsNone(metrics.fetch(url, "another-key"))
+        self.assertIsNone(metrics.fetch("http://127.0.0.1:1/opendmtq/metrics", "made-up-internal-key", timeout=0.5))
 
 
 if __name__ == "__main__":
