@@ -57,9 +57,13 @@ def server_env(values, found):
     # rest; what the process's own environment sets counts over .env (DESIGN.md 4.2).
     e.update(part_settings(values))
     if WINDOWS and BUNDLE:
-        # Apache loads PHP, and PHP its extensions, whose own DLLs (SQLite's, Apache's) Windows looks for on the PATH.
+        # Apache loads PHP, and PHP its extensions, whose own DLLs (SQLite's, PostgreSQL's libpq, OpenSSL's, Apache's)
+        # Windows looks for on the PATH.
         rt = os.path.join(BUNDLE, "runtime")
         e["PATH"] = os.pathsep.join([os.path.join(rt, "php"), os.path.join(rt, "apache", "bin"), e.get("PATH", "")])
+        # The bundle's php.ini (written into the run folder at every start, apache.php_ini) for every PHP the server's
+        # programs start without naming it: the figures' log reader and its child, which read the database through PDO.
+        e["PHPRC"] = slashes(RUN)
     return e
 
 

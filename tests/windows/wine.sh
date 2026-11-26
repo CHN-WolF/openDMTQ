@@ -188,6 +188,18 @@ else
   exit 1
 fi
 expect "the admin pages answer on the server's one port" is 200 "http://127.0.0.1:$PORT/opendmtq/admin/login"
+# The figures' reader (metrics.php --log on the bundle's windowless php-win.exe, Apache's piped log of every request)
+# runs and counts what Apache served: it marks the counters' start in the run folder, and its lines come in its folder
+# (or, once folded, in the base it keeps).
+counted() { test -f .host/run/metrics/started && { ls .host/run/metrics/apache-*.log || ls .host/run/metrics/base.ser; } >/dev/null 2>&1; }
+for _ in $(seq 1 20); do
+  counted && break
+  sleep 1
+done
+expect "Apache's log of every request reaches the figures' reader (php-win.exe metrics.php --log)" counted
+# The database the server keeps its data in, through the bundle's own PDO drivers: SQLite's file (DEP-307).
+expect "OpenDMTQ.exe db names SQLite's file, connected" sh -c "wine OpenDMTQ.exe db 2>&1 | tr -d '\r' | grep -q 'SQLite, a file on this PC' \
+  && wine OpenDMTQ.exe db 2>&1 | grep -q 'Connected'"
 # The settings above are a server set up before 0.11.0 (ADMIN_PORT beside the rest, Windows line ends): that line leaves
 # .env at the start, and nothing answers on the admin pages' old port (DEP-47).
 expect "an ADMIN_PORT from before 0.11.0 leaves .env at the start" sh -c "! grep -q '^ADMIN_PORT=' .env && grep -q '^ADMIN_PASSWORD=winetest' .env"

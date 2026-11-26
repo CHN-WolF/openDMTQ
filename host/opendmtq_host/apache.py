@@ -51,6 +51,24 @@ def log_pipe(found, name):
     return quoted(f'|"{program}" -n {LOG_FILES} "{target}" {LOG_BYTES // (1024 * 1024)}M')
 
 
+# Apache's own view of every request for the server's figures (server/game/src/data/metrics.php --log reads it): the
+# status, the bytes, the time, the method, the handler, the type, PHP's note that it counted the request itself, the
+# path. The same format as the image's (server/apache/opendmtq.conf).
+METRICS_FORMAT = 'LogFormat "%>s\\t%B\\t%D\\t%m\\t%R\\t%{Content-Type}o\\t%{odq_metrics}n\\t%U" opendmtq-metrics'
+
+
+def metrics_pipe(found):
+    """The piped log that hands Apache's view of every request to the figures' reader: this install's PHP (on Windows the
+    bundle's windowless php-win.exe, as a console program would open an empty window of its own when Apache's worker
+    starts it, with the bundle's php.ini), running metrics.php --log."""
+    script = slashes(os.path.join(APP, "server", "game", "src", "data", "metrics.php"))
+    if WINDOWS and found.get("phpini"):
+        php = found.get("phpwin") or found["php"]
+        # Each path in quotes inside the quoted directive: any of them may hold spaces.
+        return quoted(f'|"{slashes(php)}" -c "{slashes(os.path.join(found["phpini"], "php.ini"))}" "{script}" --log')
+    return quoted(f'|"{slashes(found["php"])}" "{script}" --log')
+
+
 def httpd_conf(values, found):
     """The whole of Apache's configuration for this server: the modules, the logs, one door on the public port with
     the site (server/apache/site.conf), and the admin pages behind it."""
@@ -115,6 +133,9 @@ def httpd_conf(values, found):
         "SetEnvIfExpr \"%{REQUEST_URI} == '/opendmtq/live.php' && %{QUERY_STRING} =~ /^list=/\" nolog",
         "SetEnvIfExpr \"%{QUERY_STRING} == 'live=1' && %{REQUEST_URI} =~ m#^/opendmtq/(index\\.php)?$#\" nolog",
         f"CustomLog {log_pipe(found, 'access.log')} combined env=!nolog",
+        # Every request to the figures' reader, the health checks and the live view's polls too (each a route there).
+        METRICS_FORMAT,
+        f"CustomLog {metrics_pipe(found)} opendmtq-metrics",
         f"<VirtualHost *:{port}>",
         f"    ServerName http://{values['PUBLIC_HOST']}",
         f"    Include {quoted(slashes(os.path.join(APP, 'server', 'apache', 'site.conf')))}",
@@ -187,9 +208,15 @@ def php_ini(values, found):
     return "\n".join([
         "; Written by host/opendmtq_host at every start; changes here are lost.",
         f'extension_dir = "{slashes(found["phpext"])}"',
-        # The database and the multibyte text functions (Korean names).
+        # The database (SQLite's own for its first steps, and PDO's for every database the data layer opens: SQLite,
+        # MySQL and MariaDB, PostgreSQL) and the multibyte text functions (Korean names). PDO itself is in php8ts.dll.
         "extension = sqlite3",
+        "extension = pdo_sqlite",
+        "extension = pdo_mysql",
+        "extension = pdo_pgsql",
         "extension = mbstring",
+        # TLS for a database or a cache that encrypts (and MySQL's sign-in over it), through the zip's OpenSSL.
+        "extension = openssl",
     ] + ([] if values.get("PHP_OPCACHE", "off") != "on" else [
         # Compiled scripts kept between requests, with PHP_OPCACHE=on in .env. Off by default: its memory shared between
         # Apache's processes is known to fail on some Windows setups, and a home server does not miss it.

@@ -47,6 +47,10 @@ Later
 - The admin password is in the file .env in this folder; open it with Notepad.
 - Your data (players, scores, recordings, the app's signing key) is in the data folder. The admin pages' backups hold all
   of it but the recordings.
+- The players and scores can be kept in a database server of your own instead (MySQL, MariaDB or PostgreSQL): with the
+  window closed, OpenDMTQ.exe db move mariadb://user@host:3306/name (or mysql://, postgres://) copies them there, checks
+  that both hold the same, and makes the server use it from its next start. OpenDMTQ.exe db says which one the server
+  uses; OpenDMTQ.exe db move sqlite: brings them back to the data folder.
 - To update: close the window, download the newest opendmtq-server-<version>-windows-x64.zip from the releases
   (https://github.com/kanggu12/openDMTQ/releases/latest) and unpack it over this folder. The data folder and .env stay.
 

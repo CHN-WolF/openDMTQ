@@ -142,9 +142,14 @@ rm -f "$RT/apache/bin/"{ab,abs,htdbm,htdigest,htpasswd,httxt2dbm,logresolve,htca
 step "PHP $PHP_VERSION"
 7zz x -y -bso0 -bsp0 -o"$OUT/unpack/php" "$DL/php.zip"
 mkdir -p "$RT/php/ext"
-# The command line, the engine, Apache's module, SQLite; the three extensions the server uses; the license.
-cp "$OUT/unpack/php/"{php.exe,php8ts.dll,php8apache2_4.dll,libsqlite3.dll,license.txt} "$RT/php/"
-cp "$OUT/unpack/php/ext/"{php_sqlite3.dll,php_mbstring.dll,php_opcache.dll} "$RT/php/ext/"
+# The command line (with its windowless twin, which runs what Apache starts: the figures' log reader), the engine, Apache's
+# module, SQLite; PostgreSQL's client library (libpq) and the OpenSSL it and PHP's TLS need, with the licences of the
+# libraries the zip brings (readme-redist-bins.txt); the extensions the server uses: SQLite's own, PDO's drivers for
+# SQLite, MySQL and MariaDB, PostgreSQL (PDO itself and mysqlnd are in php8ts.dll), OpenSSL, mbstring, opcache; the license.
+cp "$OUT/unpack/php/"{php.exe,php-win.exe,php8ts.dll,php8apache2_4.dll,libsqlite3.dll,libpq.dll,libssl-3-x64.dll} "$RT/php/"
+cp "$OUT/unpack/php/"{libcrypto-3-x64.dll,license.txt,readme-redist-bins.txt} "$RT/php/"
+cp "$OUT/unpack/php/ext/"{php_sqlite3.dll,php_pdo_sqlite.dll,php_pdo_mysql.dll,php_pdo_pgsql.dll,php_openssl.dll} "$RT/php/ext/"
+cp "$OUT/unpack/php/ext/"{php_mbstring.dll,php_opcache.dll} "$RT/php/ext/"
 
 step "Python $PYTHON_VERSION"
 7zz x -y -bso0 -bsp0 -o"$RT/python" "$DL/python.zip"
@@ -221,14 +226,16 @@ libs = sorted(p.name.rsplit("-", 1)[0].replace("_", "-") + " " + p.name.rsplit("
               for p in (stage / "runtime/python/Lib/site-packages").glob("*.dist-info"))
 rows = [
     ("Apache HTTP Server $APACHE_VERSION (Apache Lounge build)", "Apache License 2.0", "runtime/apache/LICENSE.txt, NOTICE.txt"),
-    ("PHP $PHP_VERSION", "PHP License 3.01", "runtime/php/license.txt"),
+    ("PHP $PHP_VERSION, with the libpq (PostgreSQL's client library) and OpenSSL of its zip", "PHP License 3.01; "
+     "PostgreSQL License; Apache License 2.0", "runtime/php/license.txt, runtime/php/readme-redist-bins.txt"),
     ("Python $PYTHON_VERSION, with the Microsoft C runtime it ships", "PSF License Agreement", "runtime/python/LICENSE.txt"),
     ("Eclipse Temurin $JRE_VERSION (Java)", "GPL v2 with the Classpath Exception; source: https://github.com/adoptium/jdk21u",
      "runtime/java/legal/"),
     ("7-Zip $SEVENZIP_VERSION", "GNU LGPL, BSD 3-clause, unRAR restriction", "runtime/7zip/License.txt"),
     ("Apktool 2.12.1", "Apache License 2.0", "runtime/apache/LICENSE.txt (the same text); https://github.com/iBotPeaches/Apktool"),
     ("uber-apk-signer 1.3.0", "Apache License 2.0", "runtime/apache/LICENSE.txt (the same text); https://github.com/patrickfav/uber-apk-signer"),
-    ("Python libraries: " + ", ".join(libs), "BSD, MIT, PSF, HPND and ZPL licenses", "runtime/python/Lib/site-packages/*.dist-info/"),
+    ("Python libraries: " + ", ".join(libs), "BSD, MIT, MIT-0, PSF, HPND, ZPL and Apache License 2.0",
+     "runtime/python/Lib/site-packages/*.dist-info/"),
     ("Saira and Pretendard fonts, cut down", "SIL Open Font License 1.1", "app/server/portal/fonts/"),
     ("hls.js", "Apache License 2.0", "app/server/portal/hls/LICENSE"),
     ("The arm32 runtime: Dynarmic with OpenDMTQ's changes and the libraries it brings, and Android's 32-bit linker and system libraries, unchanged",

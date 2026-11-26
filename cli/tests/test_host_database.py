@@ -212,5 +212,58 @@ class InstallTest(unittest.TestCase):
         self.assertIn("pip download --no-deps --require-hashes -r host/requirements-db.txt -d kit/wheels", guide)
 
 
+class WindowsBundleTest(HostCase):
+    def test_php_loads_every_driver_and_openssl(self):
+        # DEP-307: the bundle's php.ini loads PDO's drivers for SQLite (every database the data layer opens goes through
+        # PDO: without it 0.12.0 would not start on SQLite either), MySQL and MariaDB, PostgreSQL, and OpenSSL for TLS;
+        # build.sh brings their DLLs and what they need (libpq, OpenSSL's two), and the licences of what the zip brings.
+        ini = self.database_ini()
+        for extension in ("sqlite3", "pdo_sqlite", "pdo_mysql", "pdo_pgsql", "openssl", "mbstring"):
+            self.assertIn(f"extension = {extension}", ini)
+        build = read("host", "windows", "build.sh")
+        for name in ("php-win.exe", "libpq.dll", "libssl-3-x64.dll", "libcrypto-3-x64.dll", "readme-redist-bins.txt",
+                     "php_pdo_sqlite.dll", "php_pdo_mysql.dll", "php_pdo_pgsql.dll", "php_openssl.dll"):
+            self.assertIn(name, build)
+        self.assertIn("PostgreSQL License", build)
+
+    def database_ini(self):
+        """The php.ini the bundle writes at every start."""
+        from opendmtq_host import apache
+        return apache.php_ini({}, {"phpext": "C:/OpenDMTQ/runtime/php/ext"})
+
+    def test_the_drivers_wheels_are_pinned_alike(self):
+        # DEP-307: the embedded Python's drivers (PyMySQL, pg8000 and what it needs, redis), pure Python, by their hashes;
+        # the host install's Debian 12 list is the same files.
+        windows = read("host", "windows", "requirements.txt").splitlines()
+        names = [line.split("==")[0] for line in windows if line and not line.startswith("#")]
+        for name in ("pymysql", "pg8000", "scramp", "asn1crypto", "python-dateutil", "tzdata", "redis"):
+            self.assertIn(name, names)
+        self.assertEqual(names, sorted(names, key=str.lower))
+        for line in read("host", "requirements-db.txt").splitlines():
+            if line and not line.startswith("#"):
+                self.assertIn(line, windows)
+        # The cache's tests pin the same redis.
+        self.assertIn(read("tests", "cache", "py", "requirements.txt").strip(), windows)
+
+    def test_the_figures_reader_runs_without_a_window_and_with_the_bundles_ini(self):
+        # DEP-308: Apache's log of every request piped to the figures' reader (metrics.php --log), in the image's format;
+        # on Windows the windowless php-win.exe with the bundle's php.ini, and PHPRC for the PHP it starts in turn.
+        from opendmtq_host import apache
+        found = {"php": "/usr/bin/php", "modules": "/m", "mime": "/etc/mime.types", "rotatelogs": "/usr/bin/rotatelogs",
+                 "phpmod": "/m/libphp.so"}
+        conf = apache.httpd_conf({"PUBLIC_HOST": "192.168.1.10:8791"}, found)
+        self.assertIn('LogFormat "%>s\\t%B\\t%D\\t%m\\t%R\\t%{Content-Type}o\\t%{odq_metrics}n\\t%U" opendmtq-metrics', conf)
+        self.assertRegex(conf, r'CustomLog "\|\\"/usr/bin/php\\" \\".*/server/game/src/data/metrics.php\\" --log" '
+                               r'opendmtq-metrics\n')
+        # The same format as the one the figures' tests run under Apache (the image's hook, tests/metrics/apache).
+        self.assertIn(apache.METRICS_FORMAT, read("tests", "metrics", "apache", "site.conf"))
+        with mock.patch.object(apache, "WINDOWS", True):
+            pipe = apache.metrics_pipe({"php": "C:/B/runtime/php/php.exe", "phpwin": "C:/B/runtime/php/php-win.exe",
+                                        "phpini": "C:/B/.host/run"})
+        self.assertTrue(pipe.startswith('"|\\"C:/B/runtime/php/php-win.exe\\" -c \\"C:/B/.host/run/php.ini\\" '), pipe)
+        with mock.patch.multiple(self.folders, WINDOWS=True, BUNDLE="C:/B", RUN="C:/B/.host/run"):
+            self.assertEqual(self.folders.server_env({"PUBLIC_HOST": "192.168.1.10:8791"}, {})["PHPRC"], "C:/B/.host/run")
+
+
 if __name__ == "__main__":
     unittest.main()

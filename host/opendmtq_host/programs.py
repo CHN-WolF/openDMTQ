@@ -35,6 +35,9 @@ def find_programs():
         found["mime"] = first(os.path.join(rt, "apache", "conf", "mime.types"))
         found["rotatelogs"] = first(os.path.join(rt, "apache", "bin", "rotatelogs.exe"))
         found["php"] = first(os.path.join(rt, "php", "php.exe"))
+        # The same PHP without a console window, for what Apache's worker starts (the figures' log reader): a console
+        # program opens an empty window of its own there. A bundle from before it has none: php.exe then.
+        found["phpwin"] = first(os.path.join(rt, "php", "php-win.exe"))
         found["phpmod"] = first(os.path.join(rt, "php", "php8apache2_4.dll"))
         # PHP's extensions; its php.ini is written into the run folder at every start (php_ini()).
         found["phpext"] = first(os.path.join(rt, "php", "ext"))
