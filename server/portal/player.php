@@ -19,7 +19,8 @@ $rank = $me['rank'] ?? null;
 // so that every database gives it.
 $best = $me ? rows($db, "SELECT " . play_columns() . " FROM Play WHERE user_id = :id ORDER BY score DESC, pattern_id ASC", [':id' => $id]) : [];
 $recent = ($me && has_playlog($db)) ? rows($db, "SELECT * FROM PlayLog WHERE user_id = :id ORDER BY played_at DESC, id DESC LIMIT 15", [':id' => $id]) : [];
-$grades = array_count_values(array_column($best, 'grade'));
+// A best without a grade (a row another program wrote) is counted under none, as before, without a warning in the log.
+$grades = array_count_values(array_filter(array_column($best, 'grade'), 'is_string'));
 // How many of their bests a keyboard play set: beside the counts of the grades and the game's two marks.
 $keys = count(array_filter($best, fn($r) => !empty($r['keys'])));
 $charts = charts();
