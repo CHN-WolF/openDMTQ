@@ -74,6 +74,21 @@ check('DB-051 after waiting for the first', ($r2['waited'] ?? 0) > 0.8, json_enc
 check_same('DB-051 one row in OdqSchema, the first start\'s', [['version' => 1, 'applied_by' => 'first']],
     $db->rows('SELECT version, applied_by FROM OdqSchema'));
 
+// The lock given back when a migration ends, the connection still open (a part that migrates and then serves keeps it):
+// another connection takes it at once.
+$keeper = odq_test_db();
+OdqMigrate::run($keeper, ['step0' => false, 'state' => odq_test_dir() . '/none', 'by' => 'keeper']);
+$t0 = microtime(true);
+$taken = 'taken';
+try {
+    $release = OdqMigrate::lock(OdqDb::open(odq_test_settings()->forTool(), 'opendmtq-test'), 0);
+    $release();
+} catch (OdqMigrateBusy $e) {
+    $taken = 'busy';
+}
+check_same('DB-051 a migration gives its lock back as it ends, its connection still open', 'taken', $taken);
+$keeper->close();
+
 // ---------------------------------------------------------------------------------------------- DB-052 killed
 
 $holder = odq_test_spawn($process, ['lock-forever']);

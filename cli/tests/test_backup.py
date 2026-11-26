@@ -331,12 +331,13 @@ class RealDatabaseTest(unittest.TestCase):
             self.assertIsNone(sb.accounts_kept)
 
     def test_the_accounts_table_is_the_one_the_server_makes(self):
-        # Three copies of one statement, as for the tokens: the server's start, the admin pages, and this restore.
+        # Three copies of one statement, as for the tokens: the server's start (its SQLite step 0), the admin pages,
+        # and this restore.
         def words(text):
             return " ".join(text.split())
         with open(os.path.join(REPO, "tools", "opendmtq_tools", "admin", "auth.py"), encoding="utf-8") as f:
             pages = f.read()
-        with open(os.path.join(REPO, "server", "game", "bin", "setup-db.php"), encoding="utf-8") as f:
+        with open(os.path.join(REPO, "server", "game", "src", "data", "sqlite_upgrade.php"), encoding="utf-8") as f:
             server = re.search(r'\$db->exec\("(CREATE TABLE IF NOT EXISTS SiteUser .*?)"\);', f.read(), re.S).group(1)
         self.assertEqual(words(keep_tokens.ACCOUNT_TABLE), words(server))
         # The pages' own has the game player's column in it, which an older table gets added (ACCOUNT_GUID).
@@ -345,7 +346,7 @@ class RealDatabaseTest(unittest.TestCase):
         self.assertIn(f'"{keep_tokens.ACCOUNT_GUID}"', pages)
         # The sign-out moment's column, which all three add to an older table in the same words.
         self.assertIn(f'"{keep_tokens.ACCOUNT_SIGNED_OUT}"', pages)
-        with open(os.path.join(REPO, "server", "game", "bin", "setup-db.php"), encoding="utf-8") as f:
+        with open(os.path.join(REPO, "server", "game", "src", "data", "sqlite_upgrade.php"), encoding="utf-8") as f:
             self.assertIn(f"'{keep_tokens.ACCOUNT_SIGNED_OUT}'", f.read())
         self.assertIn(f"ACCOUNT_COLUMNS = {keep_tokens.ACCOUNT_COLUMNS!r}".replace("'", '"'), pages)
 
@@ -436,12 +437,12 @@ class RealDatabaseTest(unittest.TestCase):
         self.assertIn(f"COLUMNS = {keep_tokens.WEBHOOK_COLUMNS!r}".replace("'", '"'), pages)
 
     def test_the_tokens_table_is_the_one_the_server_makes(self):
-        # Three copies of one statement: the server's start, the admin pages, and this restore.
+        # Three copies of one statement: the server's start (its SQLite step 0), the admin pages, and this restore.
         def words(text):
             return " ".join(text.split())
         with open(os.path.join(REPO, "tools", "opendmtq_tools", "admin", "tokens.py"), encoding="utf-8") as f:
             pages = re.search(r'TOKEN_TABLE = """(.*?)"""', f.read(), re.S).group(1)
-        with open(os.path.join(REPO, "server", "game", "bin", "setup-db.php"), encoding="utf-8") as f:
+        with open(os.path.join(REPO, "server", "game", "src", "data", "sqlite_upgrade.php"), encoding="utf-8") as f:
             server = re.search(r"\$db->exec\('(CREATE TABLE IF NOT EXISTS ApiToken .*?)'\);", f.read(), re.S).group(1)
         self.assertEqual(words(keep_tokens.TOKEN_TABLE), words(pages))
         self.assertEqual(words(keep_tokens.TOKEN_TABLE), words(server))

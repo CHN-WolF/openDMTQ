@@ -51,6 +51,8 @@ RUN a2ensite opendmtq
 # script. The game server's public folder is the site's document root: empty, every path has its own door.
 COPY portal /opt/opendmtq/portal
 COPY game /opt/opendmtq/game
+# The database's schema, which the data layer reads beside game/ (src/data/schema.php: game/src/data/../../../schema).
+COPY schema /opt/opendmtq/schema
 COPY entrypoint.sh /opt/opendmtq/
 RUN chmod 0755 /opt/opendmtq/entrypoint.sh && mkdir -p /opt/opendmtq/game/public
 

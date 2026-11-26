@@ -62,13 +62,47 @@ function sqlite_shape(string $path): array
 
 // ---------------------------------------------------------------------------------------------------------- SQLite
 
-// Today's database: setup-db.php on a new file (its folder its state folder, for the address it notes), then the
-// statements the admin pages and the platform's login make where they are first needed.
-mkdir("$dir/today");
-$cmd = 'OPENDMTQ_STATE=' . escapeshellarg("$dir/today") . ' ' . escapeshellarg(PHP_BINARY) . ' '
-    . escapeshellarg(ODQ_REPO . '/server/game/bin/setup-db.php') . ' ' . escapeshellarg("$dir/today/dmtq.db3") . ' 2>&1';
+// A start: setup-db.php on a new file (its folder its state folder, for the address it notes) makes the database at the
+// code's version, and notes the address.
+mkdir("$dir/start");
+$cmd = 'OPENDMTQ_STATE=' . escapeshellarg("$dir/start") . ' ' . escapeshellarg(PHP_BINARY) . ' '
+    . escapeshellarg(ODQ_REPO . '/server/game/bin/setup-db.php') . ' ' . escapeshellarg("$dir/start/dmtq.db3") . ' 2>&1';
 exec($cmd, $said, $code);
-check('DB-009 setup-db.php makes a new database', $code === 0, implode(' ', $said));
+$started = OdqDb::open(OdqDbSettings::parse(['DATABASE_URL' => "sqlite:$dir/start/dmtq.db3"])->forTool(), 'opendmtq-test');
+check('DB-009 setup-db.php makes a new database at the code\'s version', $code === 0 && $started->schemaVersion() === $schema->version(),
+    implode(' ', $said));
+check('DB-009 and notes the address it serves', is_file("$dir/start/address.json"));
+// A start on an older database (step 0's below) still deletes the plays and purchases older than a year, as it did.
+$started->run("INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at) VALUES (1, 1, 1, 'A', 1, 0, :t)",
+    [':t' => time() - 400 * 86400]);
+$started->run("INSERT INTO PlayerPurchase (guid, product_id, item_id, currency, price, paid, at) VALUES (1, 1, 1, 'm', 1, 1, :t)",
+    [':t' => time() - 400 * 86400]);
+$started->close();
+exec($cmd, $said, $code);
+$started = OdqDb::open(OdqDbSettings::parse(['DATABASE_URL' => "sqlite:$dir/start/dmtq.db3"])->forTool(), 'opendmtq-test');
+check_same('DB-009 the next start deletes the plays and purchases older than a year', [0, 0, 0],
+    [$code, (int)$started->value('SELECT COUNT(*) FROM PlayLog'), (int)$started->value('SELECT COUNT(*) FROM PlayerPurchase')]);
+$started->close();
+
+// Its options: --check says where a database stands (and makes none to look), --migrate-only migrates and notes no address.
+$setup = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(ODQ_REPO . '/server/game/bin/setup-db.php');
+mkdir("$dir/options");
+exec("$setup " . escapeshellarg("$dir/options/dmtq.db3") . ' --check 2>&1', $said, $code);
+check_same('DB-009 --check on a file that is not there: behind (3), and no file made', [3, false], [$code, is_file("$dir/options/dmtq.db3")]);
+exec('OPENDMTQ_STATE=' . escapeshellarg("$dir/options") . " $setup " . escapeshellarg("$dir/options/dmtq.db3") . ' --migrate-only 2>&1', $said, $code);
+check_same('DB-009 --migrate-only migrates and notes no address', [0, false], [$code, is_file("$dir/options/address.json")]);
+exec("$setup " . escapeshellarg("$dir/options/dmtq.db3") . ' --check 2>&1', $said, $code);
+check_same('DB-009 --check at the code\'s version: 0', 0, $code);
+exec("$setup --no-such-option 2>&1", $said, $code);
+check_same('DB-009 an option it does not know: 2', 2, $code);
+
+// Today's database: step 0 alone (src/data/sqlite_upgrade.php: what setup-db.php did before 0.12.0) on a new file, then
+// the statements the admin pages and the platform's login make where they are first needed.
+mkdir("$dir/today");
+$cmd = escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg('require $argv[1]; odq_sqlite_upgrade($argv[2]);') . ' '
+    . escapeshellarg(ODQ_REPO . '/server/game/src/data/sqlite_upgrade.php') . ' ' . escapeshellarg("$dir/today/dmtq.db3") . ' 2>&1';
+exec($cmd, $said, $code);
+check('DB-009 step 0 alone makes the database setup-db.php made before 0.12.0', $code === 0, implode(' ', $said));
 $today = new PDO("sqlite:$dir/today/dmtq.db3");
 $admin = [
     python_constant('tools/opendmtq_tools/admin/webhooks.py', 'HOOK_TABLE'),
@@ -113,7 +147,7 @@ foreach ($a as $what => $shape) {
 check_same("DB-010 BoardStamp's one row", $a['BoardStamp rows'], $b['BoardStamp rows']);
 
 // The newest rendering on SQLite is what an old database becomes when it is migrated: today's file brought to the code's
-// version (no step 0: setup-db.php ran above), against a file made new from the schema.
+// version (no step 0: it ran above), against a file made new from the schema.
 $old = OdqDb::open(OdqDbSettings::parse(['DATABASE_URL' => "sqlite:$dir/today/dmtq.db3"])->forTool(), 'opendmtq-test');
 $report = OdqMigrate::run($old, ['step0' => false, 'state' => "$dir/today"]);
 check_same('DB-011 an old SQLite database is migrated to the code\'s version', $schema->version(), $report['to']);

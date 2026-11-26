@@ -77,6 +77,10 @@ final class OdqMigrate
             $steps = [];
             // SQLite's step 0: today's setup-db.php from its folder check to its name repairs, as at every start now.
             if ($db->dialect() === 'sqlite' && ($options['step0'] ?? true) && function_exists('odq_sqlite_upgrade')) {
+                // Step 0 opens the file itself and may make it anew (a missing or empty one, through a scratch file put
+                // in its place): the layer's own connection, which would still read the file it replaced, is closed first
+                // and opened again on what step 0 left. The lock is its own file's: it stays held.
+                $db->close();
                 odq_sqlite_upgrade($db->settings()->path);
                 $steps[] = 'sqlite step 0';
             }
@@ -162,7 +166,8 @@ final class OdqMigrate
         }
         return function () use ($db, $give) {
             try {
-                $db->native($give)->fetchAll();
+                // Read whole, so that the lock is given back now (a connection kept open would hold it till its end).
+                $db->native($give)->all();
             } catch (Throwable $ignored) {
                 // The connection gone: the server gave the lock back with it.
             }
