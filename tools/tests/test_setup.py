@@ -1058,6 +1058,11 @@ class DatabaseChoiceTest(unittest.TestCase):
                 self.assertIn(field, panel)
             self.assertIn(f'action="{BASE}/setup/database/move"', panel)
             self.assertIn(f'formaction="{BASE}/setup/database/test" data-inplace', panel)
+            # Laid out as the Database group's Move form: the address and its port side by side, the encryption's default
+            # marked and chosen.
+            self.assertIn('<div class="set-pair" data-for="mysql pgsql">', panel)
+            self.assertIn(f'value="prefer" checked><b>When the server offers it</b><span>{admin.strings.STRINGS["en"]["set.src_default"]}</span>',
+                          panel)
             # No step more: the same four, and the step's Next goes on to the players.
             self.assertEqual(setup.STEPS, ("files", "address", "players", "app"))
             self.assertIn(f'href="{BASE}/setup?step=players">Next', page)

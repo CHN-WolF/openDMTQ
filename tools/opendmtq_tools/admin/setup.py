@@ -847,7 +847,7 @@ def database_choice():
         except core.DB_ERRORS:
             pass
     return {"words": words, "here": bool(group["here"]), "by_words": group["by_words"], "commands": group["commands"],
-            "tls_choices": group["tls_choices"]}
+            "tls_choices": group["tls_choices"], "tls_default": group.get("tls_default", "prefer")}
 
 
 def back_after_restart(step):

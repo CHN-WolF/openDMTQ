@@ -164,19 +164,20 @@
         <p class="meta set-panel-lead">{{ t('setup.db_lead') }}</p>
         <div class="set-fields">
           <div class="field"><label for="setup-db-kind">{{ t('db.field_kind') }}</label><select class="input" id="setup-db-kind" name="kind" data-kinds><option value="mysql">{{ t('db.field_kind_mysql') }}</option><option value="pgsql">{{ t('db.field_kind_pg') }}</option></select></div>
-          <div class="field" data-for="mysql pgsql"><label for="setup-db-host">{{ t('db.field_host') }}</label><input class="input" id="setup-db-host" name="host" autocomplete="off" spellcheck="false" placeholder="192.168.1.20"></div>
-          <div class="field" data-for="mysql pgsql"><label for="setup-db-port">{{ t('db.field_port') }}</label><input class="input" id="setup-db-port" name="port" type="number" min="1" max="65535" inputmode="numeric" placeholder="3306" data-ports="3306 5432" data-bad="{{ tp('port.bad') }}"></div>
+          {# The address and its port side by side, the port's field as wide as a port, as the Move form has them. #}
+          <div class="set-pair" data-for="mysql pgsql"><div class="field grow"><label for="setup-db-host">{{ t('db.field_host') }}</label><input class="input" id="setup-db-host" name="host" autocomplete="off" spellcheck="false" placeholder="192.168.1.20"></div><div class="field set-port"><label for="setup-db-port">{{ t('db.field_port') }}</label><input class="input" id="setup-db-port" name="port" type="number" min="1" max="65535" inputmode="numeric" placeholder="3306" data-ports="3306 5432" data-bad="{{ tp('port.bad') }}"></div></div>
           <div class="field" data-for="mysql pgsql"><label for="setup-db-name">{{ t('db.field_name') }}</label><input class="input" id="setup-db-name" name="name" autocomplete="off" spellcheck="false" placeholder="opendmtq"></div>
           <div class="field" data-for="mysql pgsql"><label for="setup-db-user">{{ t('db.field_user') }}</label><input class="input" id="setup-db-user" name="user" autocomplete="off" spellcheck="false" placeholder="opendmtq"></div>
           <div class="field" data-for="mysql pgsql"><label for="setup-db-password">{{ t('db.field_password') }}</label><input class="input" id="setup-db-password" name="password" type="password" autocomplete="new-password"></div>
           <div data-for="mysql pgsql" class="set-fields-in">
-            <fieldset class="choices set-tls"><legend>{{ t('db.field_tls') }}</legend>{% for v, w in db.tls_choices %}<label class="choice"><input type="radio" name="tls" value="{{ v }}"{% if v == 'prefer' %} checked{% endif %}><b>{{ w }}</b></label>{% endfor %}</fieldset>
+            {# The encryption's modes in the Move form's order, the default marked and chosen. #}
+            <fieldset class="choices set-tls"><legend>{{ t('db.field_tls') }}</legend>{% for v, w in db.tls_choices %}<label class="choice"><input type="radio" name="tls" value="{{ v }}"{% if v == db.tls_default %} checked{% endif %}><b>{{ w }}</b>{% if v == db.tls_default %}<span>{{ t('set.src_default') }}</span>{% endif %}</label>{% endfor %}</fieldset>
             {% for id, name, label in (('setup-db-ca', 'ca', 'db.field_ca'), ('setup-db-cert', 'cert', 'db.field_cert'), ('setup-db-key', 'key', 'db.field_key')) %}
             <div class="field pem"><label for="{{ id }}">{{ t(label) }}</label><span class="pem-row"><input class="input" id="{{ id }}" name="{{ name }}_path" placeholder="{{ t('set.pem_path') }}" autocomplete="off" spellcheck="false"><label class="btn btn-sm pem-pick" data-change="{{ tp('drop.change') }}">{{ t('drop.choose') }}<input type="file" name="{{ name }}_file" accept=".pem,.crt,.cer,.key,application/x-pem-file,application/x-x509-ca-cert"></label></span></div>
             {% endfor %}
             <div class="field"><label for="setup-db-kpw">{{ t('db.field_key_password') }}</label><input class="input" id="setup-db-kpw" name="key_password" type="password" autocomplete="new-password"></div>
           </div>
-          <div class="field set-wide" data-for="mysql pgsql"><label for="setup-db-url">{{ t('db.field_url') }}</label><input class="input" id="setup-db-url" name="url" autocomplete="off" spellcheck="false" placeholder="postgres://user@host/name"></div>
+          <div class="field set-wide" data-for="mysql pgsql"><label for="setup-db-url">{{ t('db.field_url') }}</label><input class="input" id="setup-db-url" name="url" autocomplete="off" spellcheck="false" placeholder="mariadb://user@host/name" data-examples="mariadb://user@host/name postgres://user@host/name"></div>
         </div>
         <label class="check set-replace"><input type="checkbox" name="replace" value="yes"><span>{{ t('db.field_replace') }}</span></label>
         <div class="btn-line"><button class="btn" formaction="{{ url_for('setup_database_test') }}" data-inplace>{{ t('set.test') }}</button><button class="btn">{{ t('setup.db_use') }}</button></div>
