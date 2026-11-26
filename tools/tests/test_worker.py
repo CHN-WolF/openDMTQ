@@ -6,8 +6,11 @@ throttle's tries; the guards the site's writes share (SVC-040 to SVC-049).
 Flask is installed in the tools image only; outside it these tests are skipped (CI runs them there).
 """
 
+import json
 import os
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
 import unittest
@@ -298,6 +301,62 @@ class ProbesTest(unittest.TestCase):
             admin.core._prepared.set()
             r = inst.client.get("/opendmtq/admin/ready")
             self.assertEqual((r.status_code, r.get_json()["why"]), (503, "database"))
+
+
+@unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
+class LogsFromTheStartTest(unittest.TestCase):
+    """MON-058, MON-059: the admin service's own lines and a worker's follow LOG_FORMAT and LOG_LEVEL from their start,
+    nothing asked through the pages: JSON lines with their part for a log collector, at the level asked for."""
+
+    def test_the_admin_service_from_its_start(self):
+        # MON-058: a start of the admin service as the image makes it (its own process, the settings from the
+        # environment), the database prepared, the start's work done: its first line of its own is already JSON.
+        with Install() as inst:
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("LOG_", "DATABASE_", "CACHE_", "METRICS"))}
+            env.update(OPENDMTQ_DB=inst.db, OPENDMTQ_STATE=inst.path("state"), OPENDMTQ_APK=inst.path("apk"),
+                       OPENDMTQ_BACKUPS=inst.path("backups"), PUBLIC_HOST="192.168.1.10:8791", ADMIN_PASSWORD="pw",
+                       LOG_FORMAT="json", LOG_LEVEL="info", OPENDMTQ_WEBHOOK_LOOP="off", PYTHONDONTWRITEBYTECODE="1")
+            script = "\n".join([
+                "import logging, time",
+                "from opendmtq_tools import admin, worker",
+                "admin.core._prepared.wait(120)",
+                # The start's work runs right after the database is prepared, in the prepare's own thread.
+                "for _ in range(600):",
+                "    if getattr(worker, 'follow_logging', None) not in admin.core._start_work:",
+                "        break",
+                "    time.sleep(0.1)",
+                "logging.getLogger('opendmtq').warning('the admin service started')",
+            ])
+            tools = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            done = subprocess.run([sys.executable, "-c", script], cwd=tools, env=env, capture_output=True, text=True,
+                                  timeout=180)
+            said = [line for line in (done.stdout + done.stderr).splitlines() if "the admin service started" in line]
+            self.assertTrue(said, done.stdout[-500:] + done.stderr[-500:])
+            line = json.loads(said[-1])
+            self.assertEqual((line["level"], line["part"], line["message"]), ("warning", "admin", "the admin service started"))
+
+    def test_a_worker_of_its_own_says_its_part(self):
+        # MON-059: a worker of its own (WORKER=apart) at its start: its lines as JSON with the worker's part.
+        import logging
+        from opendmtq_tools import metrics
+        from opendmtq_tools.admin import settings
+        handler = logging.StreamHandler()
+        logger = logging.getLogger("opendmtq")
+        logger.addHandler(handler)
+        try:
+            with Install(), mock.patch.dict(os.environ, {"LOG_FORMAT": "json", "LOG_LEVEL": "warning"}), \
+                    mock.patch.object(metrics, "PART", "worker"):
+                self.assertTrue(worker.follow_logging())
+                record = logging.LogRecord("opendmtq.worker", logging.WARNING, __file__, 1, "a %s line", ("worker's",), None)
+                line = json.loads(handler.formatter.format(record))
+                self.assertEqual((line["level"], line["part"], line["message"]), ("warning", "worker", "a worker's line"))
+                self.assertEqual(logger.level, logging.WARNING)
+                # A second look keeps one part, not a formatter in a formatter.
+                worker.follow_logging()
+                self.assertIsInstance(handler.formatter.inner, settings.JsonLines)
+        finally:
+            logger.removeHandler(handler)
+            settings.apply_logging("text", "info")
 
 
 @unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")

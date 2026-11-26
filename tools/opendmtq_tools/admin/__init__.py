@@ -34,6 +34,11 @@ metrics.watch_database()
 # in a thread of its own, one for the whole server by its lease (WORKER=apart: a worker of its own does it).
 core.start_prepare()
 worker.start_inside()
+# This service's own lines in the form and at the level LOG_FORMAT and LOG_LEVEL say (the environment, else what these
+# pages keep in the database) from its start, once the database is prepared, and again every minute, so that a change
+# made on another copy's pages holds here too.
+core.at_start(worker.follow_logging)
+worker.start_following_logging()
 
 __all__ = ["app", "songs", "strings", "charts", "insights", "setup", "core", "auth", "assets", "jobs", "apps", "players", "recordings", "song_pages",
            "status", "backups", "accounts", "logs", "tokens", "site", "api_routes", "api", "lifecycle", "this_pc",

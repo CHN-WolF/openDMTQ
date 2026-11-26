@@ -18,6 +18,7 @@ a worker.
 import argparse
 import http.server
 import json
+import logging
 import os
 import sys
 import threading
@@ -39,6 +40,10 @@ FIGURES_EVERY = 60
 
 # The port of a worker of its own (its probes and its figures).
 PORT = 8001
+
+# How often a process looks at LOG_FORMAT and LOG_LEVEL again (seconds): a change on the admin pages reaches every copy of
+# the admin service and a worker of its own within it.
+LOGGING_EVERY = 60
 
 # The cache's looks of the last hour, from the server's figures and this process's own (metrics.Looks): the admin pages'
 # Cache group reads them (LOOKS.last_hour()) where the worker runs inside the admin service.
@@ -163,6 +168,64 @@ def run(stop, sleep=time.sleep):
         metrics.lease_held(LEASE, False)
 
 
+class PartLines(logging.Formatter):
+    """The admin service's JSON lines (admin/settings.py JsonLines) with this process's own part in them (metrics.PART:
+    worker for a worker of its own), the rest as they are."""
+
+    def __init__(self, inner, part):
+        super().__init__()
+        self.inner, self.part = inner, part
+
+    def format(self, record):
+        line = json.loads(self.inner.format(record))
+        line["part"] = self.part
+        return json.dumps(line, ensure_ascii=False)
+
+
+def follow_logging():
+    """This process's own log lines in the form and at the level LOG_FORMAT and LOG_LEVEL say now (the environment, else
+    what the admin pages keep in the database): at the admin service's start, a worker's, and every LOGGING_EVERY
+    seconds after, so that they hold from the start and a change on any copy's pages holds in every one. True (the start's
+    work is done) whatever it found: a database that does not answer gives the defaults until the next look."""
+    from . import metrics
+    from .admin import core, settings
+    form, _ = settings.apply_logging()
+    if form == "json" and metrics.PART != "admin":
+        # The lines of a part that is not the admin service say which it is.
+        for logger in (logging.getLogger(), core.app.logger, logging.getLogger("opendmtq")):
+            for handler in logger.handlers:
+                inner = handler.formatter.inner if isinstance(handler.formatter, PartLines) else handler.formatter
+                if isinstance(inner, settings.JsonLines):
+                    handler.setFormatter(PartLines(inner, metrics.PART))
+    return True
+
+
+_logging = []
+
+
+def start_following_logging(every=None):
+    """follow_logging() in a thread of its own every LOGGING_EVERY seconds, once a process (its first look is the start's:
+    the admin service's start work, a worker's main()); not with OPENDMTQ_WEBHOOK_LOOP=off, where the tests turn the
+    process's work themselves (start_inside)."""
+    if _logging:
+        return _logging[0]
+    if os.environ.get("OPENDMTQ_WEBHOOK_LOOP", "on") == "off" and every is None:
+        return None
+
+    def loop():
+        while True:
+            time.sleep(every or LOGGING_EVERY)
+            try:
+                follow_logging()
+            except Exception:  # noqa: BLE001 - the next look tries again; the lines stay as they were meanwhile
+                pass
+
+    thread = threading.Thread(target=loop, name="logging", daemon=True)
+    thread.start()
+    _logging.append(thread)
+    return thread
+
+
 _inside = []
 
 
@@ -251,6 +314,12 @@ def main(argv=None):
     args = parser.parse_args(argv)
     metrics.set_part("worker")
     metrics.watch_database()
+    # Its lines as LOG_FORMAT and LOG_LEVEL say from its start, and again every minute (a change on the admin pages).
+    try:
+        follow_logging()
+    except Exception:  # noqa: BLE001 - the admin pages' modules or the database not there yet: the next look takes them
+        pass
+    start_following_logging()
     server = http.server.ThreadingHTTPServer(("0.0.0.0", args.port), Probes)
     threading.Thread(target=server.serve_forever, name="probes", daemon=True).start()
     stop = threading.Event()
