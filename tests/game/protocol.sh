@@ -189,6 +189,8 @@ fi
 once=$(docker exec "$NAME" php -r '
   require "/opt/opendmtq/game/src/rpc.php";
   // Every statement of the handle, by its text as the database got it, as it is made.
+  // A connection for this check alone, never a persistent one: PDO hands those no statement class.
+  putenv("DATABASE_PERSISTENT=no");
   final class Made extends PDOStatement {
       public static array $texts = [];
       protected function __construct() {
@@ -228,6 +230,8 @@ fi
 crowd=$(docker exec "$NAME" php -r '
   require "/opt/opendmtq/game/src/rpc.php";
   // The first write of the sign-ins made through the handle runs Made::$then as it is made, before it runs.
+  // A connection for this check alone, never a persistent one: PDO hands those no statement class.
+  putenv("DATABASE_PERSISTENT=no");
   final class Made extends PDOStatement {
       public static $then = null;
       protected function __construct() {
@@ -266,6 +270,8 @@ fi
 crossed=$(docker exec "$NAME" php -r '
   require "/opt/opendmtq/game/src/rpc.php";
   // The first write of the sign-ins made through the handle runs Made::$then as it is made, before it runs.
+  // A connection for this check alone, never a persistent one: PDO hands those no statement class.
+  putenv("DATABASE_PERSISTENT=no");
   final class Made extends PDOStatement {
       public static $then = null;
       protected function __construct() {
@@ -538,6 +544,22 @@ done <<'CASES'
 1|game.example.net|우리 서버|1
 1|game.example.net:8790|game.example.net:8790|0
 CASES
+# Phones signing in and saving at once (CROWD of them, 50 for DESIGN.md A.4's crowd; PLAYS songs each, 6 by default):
+# tests/game/crowd.py plays them against the server as the game does, then tests/game/crowd_check.php checks the database
+# (one account per device id, numbers without a gap, every play logged and paid once, sign-ins kept) and says the times.
+# Last: a new player starts at level 1 with 1,000 MAX POINT from here on (GameSetting, as the admin pages set it), so that
+# what each play earns shows in what they hold.
+if [ -n "${CROWD:-}" ]; then
+  # shellcheck disable=SC2016  # PHP code: its $variables are PHP's, not the shell's.
+  docker exec "$NAME" php -r '
+    require "/opt/opendmtq/game/src/db.php";
+    foreach (["start_level" => "1", "start_mpoint" => "1000"] as $name => $value) {
+        OdqDb::main()->run("INSERT INTO GameSetting (name, value) VALUES (:n, :v) ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+            [":n" => $name, ":v" => $value]);
+    }' || failed=1
+  python3 "$ROOT/tests/game/crowd.py" "http://127.0.0.1:$PORT" "$CROWD" "${PLAYS:-6}" > "$DATA/state/crowd.json" || failed=1
+  docker exec -i "$NAME" php -- 1000 0 /data/crowd.json < "$ROOT/tests/game/crowd_check.php" || failed=1
+fi
 # Whatever PHP said in the server's log during all of the above: a warning there is a bug, even when the reply was right.
 if docker logs "$NAME" 2>&1 | grep -E "PHP (Warning|Notice|Deprecated|Fatal error|Parse error)"; then
   echo "FAIL PHP complained in the server's log (above)"
