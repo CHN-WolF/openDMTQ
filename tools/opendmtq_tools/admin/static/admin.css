@@ -1385,9 +1385,9 @@ dialog.sheet[open] .step:not(.on), dialog.sheet[open] .page:not(.on) { display: 
 .switch input:focus-visible + .track { outline: 2px solid var(--chalk); outline-offset: 2px; }
 /* Fields in a step: as wide as what they hold; an address and its port side by side. */
 .fields { display: grid; gap: 16px; }
-.pair { display: flex; gap: 12px; min-width: 0; }
-.pair > .grow { flex: 1 1 0; min-width: 0; }
-.pair > .port { flex: 0 0 9em; }
+.field-pair { display: flex; gap: 12px; min-width: 0; }
+.field-pair > .grow { flex: 1 1 0; min-width: 0; }
+.field-pair > .port { flex: 0 0 9em; }
 .field.short { max-width: 14em; }
 .field .meta, .field-fact { margin: 0; color: var(--ash); font-size: var(--t-sm); font-weight: 400; line-height: 1.45; }
 .field.on-hold { display: none; }

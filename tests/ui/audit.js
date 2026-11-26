@@ -832,6 +832,39 @@ async function dataParts(contexts) {
   await page.close();
 }
 
+// A copy button pressed: true when no script fault came of it and the button says what came of the copy, in either
+// language (copied, or select it and copy it by hand: a browser that keeps the clipboard to itself).
+async function copyPress(page, selector) {
+  const faults = [];
+  const onFault = e => faults.push(String(e).slice(0, 160));
+  const onConsole = m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) faults.push(m.text().slice(0, 160)); };
+  page.on('pageerror', onFault);
+  page.on('console', onConsole);
+  await page.$eval(selector, b => b.scrollIntoView({ block: 'center' }));
+  await page.click(selector);
+  await pause(400);
+  page.off('pageerror', onFault);
+  page.off('console', onConsole);
+  const said = await page.$eval(selector, b => b.textContent.trim());
+  const words = ['Copied', 'Select it and copy it by hand', '복사했습니다', '직접 선택해서 복사하세요'];
+  if (faults.length === 0 && words.includes(said)) return true;
+  console.log(`  copy ${selector}: ${JSON.stringify({ faults, said })}`);
+  return false;
+}
+
+// The Settings card's code to copy (the Monitoring sheet's address), pressed: copied with no script fault (before: the
+// pages' older copy handler, bound to every data-copy button, looked for an element the button does not name).
+async function copyBoxes(contexts) {
+  const page = await contexts.signed.newPage();
+  await page.setViewport({ width: 1280, height: 900 });
+  await page.setCookie({ name: 'opendmtq_lang', value: 'en', url: A });
+  await page.goto(`${A}/server`, { waitUntil: 'networkidle2' });
+  await page.click('[data-sheet="sheet-mon"]');
+  await pause(300);
+  check("the Settings card's code is copied by its button with no script fault", await copyPress(page, 'dialog#sheet-mon .copy-box [data-copy]'));
+  await page.close();
+}
+
 // The Server page's Settings card (settings_card.html, settings_sheets.html): at a laptop's width, a phone's and 200 % (a
 // 1280 px window zoomed in: 640 CSS px at twice the pixels), in both languages: the overview, each tile's details, and each
 // change's sheet docked to the window's right edge, measured whole by the layout and spacing checks; the open sheet on top
@@ -2991,6 +3024,9 @@ async function adminFlows(contexts) {
   await press(page, '.account-form button.btn-primary');
   const made = await textOf(page, '.account-keys code');
   check('an account is made with a password shown once', /^[a-z2-9]{10}$/.test(made) && /friend1/.test(await page.$eval('#account-message', e => e.value)), made);
+  // Its message copied by its button, with no script fault on the way (before: the Settings card's own copy handler,
+  // bound to every data-copy button too, failed on this one).
+  check("the account's message is copied by its button with no script fault", await copyPress(page, '[data-copy="#account-message"]'));
   await noFindings(page, 'the accounts page with a new password');
   const theirs = await contexts.browser.createBrowserContext();
   const friend = await theirs.newPage();
@@ -3703,6 +3739,7 @@ async function myPage(contexts) {
     await playerLists(contexts);
     await serverForms(contexts);
     await dataParts(contexts);
+    await copyBoxes(contexts);
     await settingsCard(contexts);
     await setupFound(contexts);
     await webhookFlows(contexts);

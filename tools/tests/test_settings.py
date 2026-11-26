@@ -518,7 +518,7 @@ class TheCard(unittest.TestCase):
                 self.assertIn(f'data-go="{go}"', move)
                 self.assertIn(f'<div class="go-inline"><button class="btn btn-primary">{go}</button></div>', move)
                 self.assertNotIn(f">{opener}</button>", move)
-                self.assertRegex(move, r'<div class="pair"><div class="field grow"><label for="db-m-host">.*?</div>'
+                self.assertRegex(move, r'<div class="field-pair"><div class="field grow"><label for="db-m-host">.*?</div>'
                                        r'<div class="field port"><label for="db-m-port">')
                 self.assertIn('placeholder="mariadb://user@host/name" data-examples="mariadb://user@host/name '
                               'postgres://user@host/name"', move)
@@ -956,6 +956,72 @@ class Routes(unittest.TestCase):
                      "server_cache_empty", "server_https_get"):
             self.assertIn(name, api.HANDLERS)
             self.assertIn(name, admin.api_routes.by_name())
+
+
+class Parts(unittest.TestCase):
+    """ADM-472: the Settings card's parts take no other page's class. A rule of admin.css that starts at a single class (it
+    draws that class wherever it is) whose class the card's markup and another page's markup both use draws both: it must
+    be one of the admin pages' common parts, which mean the same on every page. Before: the card's choice cards (.pick)
+    drew the Server page's data table's checkbox column, and its address-and-port pair (.pair) the Broadcasts page's two
+    choices."""
+
+    # The admin pages' common parts, the same thing on every page that has them.
+    SHARED = {"btn", "btn-primary", "card", "check", "field", "input", "kv", "lamp", "lead", "log"}
+    CARD = ("settings_card.html", "settings_sheets.html", "settings_cert.html")
+
+    @staticmethod
+    def classes(text):
+        """Every whole class a template's markup names (a value a {{ }} or {% %} gives is not a whole name)."""
+        found = set()
+        for value in re.findall(r'class="([^"]*)"', text):
+            for name in re.sub(r"\{\{.*?\}\}|\{%.*?%\}", " \0 ", value).split():
+                if "\0" not in name and re.fullmatch(r"-?[_a-zA-Z][\w-]*", name):
+                    found.add(name)
+        return found
+
+    @staticmethod
+    def leading(css):
+        """The classes rules start at alone: a selector whose first part (before any space, >, + or ~) names one class."""
+        css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+        found = set()
+        for selectors in re.findall(r"([^{}]+)\{", css):
+            if selectors.strip().startswith("@"):
+                continue
+            # The list's selectors, split at the commas that are not in a :not() or :has().
+            depth, part, parts = 0, "", []
+            for ch in selectors:
+                depth += {"(": 1, ")": -1}.get(ch, 0)
+                if ch == "," and depth == 0:
+                    parts.append(part)
+                    part = ""
+                else:
+                    part += ch
+            parts.append(part)
+            for selector in parts:
+                flat = re.sub(r"\((?:[^()]|\([^()]*\))*\)", "", selector).strip()
+                first = re.split(r"\s*[\s>+~]\s*", flat)[0] if flat else ""
+                names = re.findall(r"\.(-?[_a-zA-Z][\w-]*)", first)
+                if len(names) == 1:
+                    found.add(names[0])
+        return found
+
+    def test_the_cards_parts_take_no_other_pages_class(self):
+        # The admin pages' own folder, beside these tests (no Flask needed to read it).
+        folder = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "opendmtq_tools", "admin")
+        templates = os.path.join(folder, "templates")
+        card, others = set(), {}
+        for name in sorted(os.listdir(templates)):
+            with open(os.path.join(templates, name), encoding="utf-8") as f:
+                names = self.classes(f.read())
+            if name in self.CARD:
+                card |= names
+            else:
+                for n in names:
+                    others.setdefault(n, set()).add(name)
+        with open(os.path.join(folder, "static", "admin.css"), encoding="utf-8") as f:
+            leading = self.leading(f.read())
+        taken = {n: sorted(others[n]) for n in card & leading if n in others and n not in self.SHARED}
+        self.assertEqual(taken, {})
 
 
 class Words(unittest.TestCase):

@@ -492,23 +492,34 @@ function longChoice(select) {
 fillChoices(document);
 for (const select of document.querySelectorAll('select[data-details]:not([data-choice])')) shortChoice(select);
 
-// A button with data-copy copies what the element it names holds. Over plain HTTP the browser only has the older way.
+// A button with data-copy copies what the element it names holds, or with none named the code in its own box (the
+// Settings card's commands and addresses, settings_sheets.html). Over plain HTTP the browser only has the older way.
 document.addEventListener('click', async e => {
   const b = e.target.closest && e.target.closest('[data-copy]');
   if (!b) return;
-  const from = document.querySelector(b.dataset.copy);
+  const from = b.dataset.copy ? document.querySelector(b.dataset.copy) : b.parentElement.querySelector('pre, code');
+  if (!from) return;
   const text = 'value' in from ? from.value : from.textContent;
   let copied = true;
   try {
     await navigator.clipboard.writeText(text);
   } catch (_) {
+    // A field selects its own text; other text is selected as a range.
     if (from.select) from.select();
+    else {
+      const range = document.createRange();
+      range.selectNodeContents(from);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    }
     // The older way says whether it worked; where it did not, the text stays selected to copy by hand.
     try { copied = document.execCommand('copy'); } catch (_) { copied = false; }
   }
-  const was = b.textContent;
+  // The button's own words, kept once: a second press while it says it copied gives them back all the same.
+  if (!b.dataset.words) b.dataset.words = b.textContent;
   b.textContent = copied ? b.dataset.done : (b.dataset.fail || b.dataset.done);
-  setTimeout(() => { b.textContent = was; }, 1600);
+  clearTimeout(b.copiedFor);
+  b.copiedFor = setTimeout(() => { b.textContent = b.dataset.words; }, 1600);
 });
 
 // A message in a box at its full height, while it is typed too: it wraps differently on every screen. Each box as the page
@@ -1219,30 +1230,7 @@ function bandOnTop(stack = document.querySelector('.bar > .said-stack')) {
     syncMore();
   });
   document.addEventListener('odq:swapped', syncMore);
-  // Code to copy: the clipboard where the page may write it (an address of this PC or HTTPS), else the text selected and
-  // copied the older way; the button says it was copied for a moment.
-  document.addEventListener('click', async e => {
-    const b = e.target.closest('[data-copy]');
-    if (!b) return;
-    const code = b.parentElement.querySelector('pre, code');
-    let copied = false;
-    try {
-      await navigator.clipboard.writeText(code.textContent);
-      copied = true;
-    } catch (_) {
-      const range = document.createRange();
-      range.selectNodeContents(code);
-      const sel = getSelection();
-      sel.removeAllRanges();
-      sel.addRange(range);
-      try { copied = document.execCommand('copy'); } catch (__) { copied = false; }
-    }
-    if (!copied) return;
-    if (!b.dataset.words) b.dataset.words = b.textContent;
-    b.textContent = b.dataset.done;
-    clearTimeout(b.copiedFor);
-    b.copiedFor = setTimeout(() => { b.textContent = b.dataset.words; }, 1600);
-  });
+  // Code to copy: the page's one copy button (data-copy with no element named copies the code in its own box).
   if (!sheets.length) return;
   let opener = null;
   for (const sheet of sheets) setUp(sheet);
