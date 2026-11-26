@@ -153,5 +153,22 @@ expect "started again, the site answers" answers "http://127.0.0.1:$PORT/opendmt
 expect "and the admin pages" answers "http://127.0.0.1:$PORT/opendmtq/admin/login"
 owner_signs_in "stopped and started again"
 
+# 4. The release's own backup (its `down` made one), restored by this tree's command line: the backup's database copied
+#    beside the live one, brought to this release's schema by the migrations' runner in this tree's server image, today's
+#    accounts and tokens kept by the data layer's rules in the tools image, swapped in; the server up again on it, and the
+#    database's commands on it (CLI-217, CLI-213).
+old_backup=$(find "$SRV/data/backups" -maxdepth 1 -name '*-stop.tar.gz' -printf '%f\n' 2>/dev/null | sort | head -n 1)
+expect "the release made a backup when it stopped (${old_backup:-none})" test -n "$old_backup"
+cli restore "$old_backup" > "$WORK/restore.log" 2>&1 || true
+sed 's/^/    /' "$WORK/restore.log"
+expect "this tree's command line restores the release's backup" grep -q "restored $old_backup" "$WORK/restore.log"
+expect "the server answers after the restore" answers "http://127.0.0.1:$PORT/opendmtq/health.php"
+cli db > "$WORK/db.log" 2>&1 || true
+expect "db names SQLite's file at this release's schema, connected" sh -c \
+  "grep -q 'SQLite, a file on this PC' '$WORK/db.log' && grep -q 'Connected' '$WORK/db.log' && grep -Eq 'Schema +version 1' '$WORK/db.log'"
+expect "db dump writes the canonical dump here" sh -c "cd '$SRV' && OPENDMTQ_NO_FIREWALL=1 ./opendmtq db dump '$WORK/dump.jsonl' >/dev/null \
+  && head -c 20 '$WORK/dump.jsonl' | grep -q 'opendmtq-dump'"
+owner_signs_in "after the restore"
+
 echo "$([ $failures = 0 ] && echo PASS || echo FAIL) the upgrade of a Docker Compose server from $FROM: $failures failure(s)"
 exit $((failures > 0))
