@@ -29,8 +29,11 @@ final class OdqDbError extends RuntimeException
     public int $driverCode;
     // busy, deadlock, lock_wait, serialization, connect, gone, timeout, constraint, read_only, refused, lost, other.
     public string $kind;
-    // For a connection that failed: refused, name, timeout, login, no_database, privileges, certificate, tls_needed (the
-    // server takes encrypted connections only), no_tls (TLS asked for, the server has none), other (the Database card's
+    // For a connection that failed: refused, name, timeout, login, no_database, privileges, certificate (the server's own
+    // failed the check: another authority, another name, ended), tls_needed (the server takes encrypted connections
+    // only), no_tls (TLS asked for, the server has none), no_schema, client_cert (the client certificate or its key
+    // cannot be used: said before the server is asked), client_cert_refused (the server refused it), client_cert_needed
+    // (the server asks for one and none was given; MySQL and MariaDB say only 1045: login), other (the Database card's
     // words, DESIGN.md 10.2: db.why_*).
     public string $reason = '';
     // True when the failure came before the busy timeout ran out (SQLite only: such a BUSY is worth another try).
@@ -124,19 +127,30 @@ final class OdqDbError extends RuntimeException
     private static function reasonOf(string $state, int $code, string $message): string
     {
         $m = strtolower($message);
+        // A TLS alert from the server about the client's certificate (libpq and mysqlnd give OpenSSL's words): one it
+        // asked for and did not get, or one it refused (another authority, ended, revoked).
+        $alert = preg_match('/alert (unknown ca|certificate expired|bad certificate|certificate unknown|certificate revoked|'
+            . 'unsupported certificate|certificate required|access denied)/', $m, $am) === 1;
         return match (true) {
+            // The server's words that it asks for a client certificate (PostgreSQL's cert authentication), or TLS's.
+            str_contains($m, 'requires a valid client certificate') || ($alert && $am[1] === 'certificate required') => 'client_cert_needed',
+            // The server refused the one given: its alert, or PostgreSQL's cert authentication (another CN).
+            $alert || str_contains($m, 'certificate authentication failed') => 'client_cert_refused',
             // Nothing listens at the address, or the name has no address.
             $code === 2002 && (str_contains($m, 'refused') || str_contains($m, 'no route')) || str_contains($m, 'connection refused') => 'refused',
             $code === 2002 && (str_contains($m, 'getaddrinfo') || str_contains($m, 'name or service')) || str_contains($m, 'could not translate host name') => 'name',
             str_contains($m, 'timed out') || str_contains($m, 'timeout expired') => 'timeout',
+            // A server that takes encrypted connections only (MySQL 3159, PostgreSQL's pg_hba "no encryption", which
+            // comes as 28000: before the account's own check).
+            $code === 3159 || str_contains($m, 'no encryption') || str_contains($m, 'secure transport') => 'tls_needed',
             // The account or its password (MySQL 1045, PostgreSQL 28P01 and 28000).
             $code === 1045 || $state === '28P01' || ($state === '28000' && !str_contains($m, 'ssl')) || str_contains($m, 'password authentication failed') => 'login',
             $code === 1049 || $state === '3D000' || (str_contains($m, 'database') && str_contains($m, 'does not exist')) => 'no_database',
             // MySQL's account without rights on that database (1044: it does not say whether the database is there).
             $code === 1044 => 'privileges',
+            // The server's own certificate failed the check: its authority, its date, or its name (libpq: "does not match
+            // host name"; PHP's streams: "did not match expected CN").
             str_contains($m, 'certificate') || str_contains($m, 'verify failed') => 'certificate',
-            // A server that takes encrypted connections only (MySQL 3159, PostgreSQL's pg_hba "no encryption").
-            $code === 3159 || str_contains($m, 'no encryption') || str_contains($m, 'secure transport') => 'tls_needed',
             default => 'other',
         };
     }
@@ -370,13 +384,27 @@ final class OdqDb
         $t0 = hrtime(true);
         $common = [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
                    PDO::ATTR_STRINGIFY_FETCHES => false];
+        // A client certificate: its files checked before the server is asked, and its key as the driver takes it.
+        $client = null;
+        if ($s->driver !== 'sqlite' && $s->cert !== '') {
+            try {
+                $client = self::clientFiles($s);
+            } catch (OdqDbError $err) {
+                self::observe('error', ['kind' => 'connect', 'reason' => $err->reason]);
+                throw $err;
+            }
+        }
+        // OpenSSL's queue emptied (of the files' reading too): what it holds after a failure is this connection's.
+        $openssl = function_exists('openssl_error_string');
+        while ($openssl && openssl_error_string() !== false) {
+        }
         try {
             if ($s->driver === 'sqlite') {
                 $this->connectSqlite($s, $common);
             } elseif ($s->driver === 'pgsql') {
-                $this->connectPgsql($s, $common);
+                $this->connectPgsql($s, $common, $client);
             } else {
-                $this->connectMysql($s, $common);
+                $this->connectMysql($s, $common, $client);
             }
         } catch (PDOException $e) {
             $this->pdo = null;
@@ -384,8 +412,16 @@ final class OdqDb
             // TLS asked for and not set up: mysqlnd says only that (a server without TLS ends the handshake, 2006; one
             // whose certificate failed the check, 2002 "using SSL"), libpq that the server does not support it.
             $m = $e->getMessage();
+            // What OpenSSL saw meanwhile: a server that has TLS and refused the client's certificate breaks the
+            // handshake off (mysqlnd says 2006 then too; OpenSSL "shutdown while in init"), one without TLS leaves none.
+            $ssl = '';
+            while ($openssl && ($line = openssl_error_string()) !== false) {
+                $ssl .= " $line";
+            }
             if ($s->tls !== 'off' && $err->reason === 'other') {
-                if (str_contains($m, '[2006]') || stripos($m, 'does not support SSL') !== false) {
+                if ($client !== null && str_contains($m, '[2006]') && $ssl !== '') {
+                    $err->reason = 'client_cert_refused';
+                } elseif (str_contains($m, '[2006]') || stripos($m, 'does not support SSL') !== false) {
                     $err->reason = 'no_tls';
                 } elseif (stripos($m, 'using SSL') !== false) {
                     $err->reason = 'certificate';
@@ -393,6 +429,11 @@ final class OdqDb
             }
             self::observe('error', ['kind' => 'connect', 'reason' => $err->reason]);
             throw $err;
+        } finally {
+            // The key's copy is needed only while the driver opens the connection: never left behind.
+            if ($client !== null && $client[2] !== '') {
+                @unlink($client[2]);
+            }
         }
         $this->connects++;
         self::observe('connect', ['ms' => (hrtime(true) - $t0) / 1e6, 'dialect' => $this->dialect]);
@@ -418,13 +459,16 @@ final class OdqDb
      * as the settings say: mysqlnd does not fall back to plain by itself when the server has none, so "prefer" tries TLS
      * and, refused, connects plain and remembers it a while (no second try per request).
      */
-    private function connectMysql(OdqDbSettings $s, array $common): void
+    private function connectMysql(OdqDbSettings $s, array $common, ?array $client = null): void
     {
         $dsn = "mysql:host={$s->host};port={$s->port};dbname={$s->name};charset=utf8mb4";
         $opts = $common + [PDO::ATTR_EMULATE_PREPARES => true, PDO::MYSQL_ATTR_FOUND_ROWS => true,
                            PDO::MYSQL_ATTR_MULTI_STATEMENTS => false, PDO::ATTR_TIMEOUT => max(1, $s->connectTimeout),
                            PDO::ATTR_PERSISTENT => $s->persistent];
-        $plain = $s->tls === 'off' || ($s->tls === 'prefer' && self::knownPlain($s));
+        // A client certificate needs TLS: never the plain try of prefer then (parse() makes prefer on with one).
+        $plain = $s->tls === 'off' || ($s->tls === 'prefer' && $client === null && self::knownPlain($s));
+        // The certificate and the key mysqlnd hands OpenSSL (the key a copy without its password when it has one).
+        $certOpts = $client === null ? [] : [PDO::MYSQL_ATTR_SSL_CERT => $client[0], PDO::MYSQL_ATTR_SSL_KEY => $client[1]];
         // A server that takes the connection and then says nothing (a hung one, another service on that port): mysqlnd's
         // connect timeout covers the TCP connect alone, and its read timeout (a day) every answer after it, the greeting
         // too. A request's connection waits for an answer at most as long as its longest statement may rightly take (its
@@ -440,12 +484,13 @@ final class OdqDb
                 $this->pdo = new PDO($dsn, $s->user, $s->password, $opts);
             } else {
                 try {
-                    $this->pdo = new PDO($dsn, $s->user, $s->password, $opts + self::mysqlTls($s));
+                    $this->pdo = new PDO($dsn, $s->user, $s->password, $opts + self::mysqlTls($s) + $certOpts);
                 } catch (PDOException $e) {
-                    // prefer: a server without TLS ends the encrypted handshake (2006, or SSL in the words): plain then.
+                    // prefer: a server without TLS ends the encrypted handshake (2006, or SSL in the words): plain then
+                    // (not with a client certificate, which a plain connection cannot show).
                     $noTls = (int)($e->errorInfo[1] ?? 0) === 2006 || str_contains($e->getMessage(), '[2006]')
                         || stripos($e->getMessage(), 'ssl') !== false;
-                    if ($s->tls !== 'prefer' || !$noTls) {
+                    if ($s->tls !== 'prefer' || !$noTls || $client !== null) {
                         throw $e;
                     }
                     $this->pdo = new PDO($dsn, $s->user, $s->password, $opts);
@@ -499,6 +544,97 @@ final class OdqDb
         return isset($known[$key]) && $known[$key] > time() - 600;
     }
 
+    /*
+     * The client certificate and its key as the driver takes them, checked before the server is asked (client_cert): the
+     * certificate a PEM certificate, the key a PEM key opened with its password (DATABASE_KEY_PASSWORD_FILE or
+     * DATABASE_KEY_PASSWORD) when it has one, and the certificate's own. The key goes to the driver as its file where the
+     * driver takes that; else (an encrypted key, which mysqlnd has no way to open; on PostgreSQL a file whose mode libpq
+     * refuses, as Kubernetes mounts a secret, 0644) as a copy without its password in a folder of this account's alone,
+     * which connect() removes as soon as the connection is made. [the certificate's file, the key's file, the copy or ''].
+     */
+    private static function clientFiles(OdqDbSettings $s): array
+    {
+        // One error for each way the files fail: the Database card says client_cert and these words.
+        $fail = function (string $why): OdqDbError {
+            $err = new OdqDbError("the client certificate cannot be used: $why", '08000', 0, 'connect');
+            $err->reason = 'client_cert';
+            return $err;
+        };
+        if (!function_exists('openssl_x509_read')) {
+            throw $fail('this PHP has no openssl to read it with');
+        }
+        // The certificate: its file, and a certificate in it (the first; a chain may follow).
+        $certText = @file_get_contents($s->cert);
+        if ($certText === false) {
+            throw $fail("cannot read {$s->cert}");
+        }
+        $cert = @openssl_x509_read($certText);
+        if ($cert === false) {
+            throw $fail("{$s->cert} holds no PEM certificate");
+        }
+        // The key: its file, encrypted or not (PKCS#8's ENCRYPTED PRIVATE KEY, the older Proc-Type: 4,ENCRYPTED).
+        $keyText = @file_get_contents($s->key);
+        if ($keyText === false) {
+            throw $fail("cannot read {$s->key}");
+        }
+        $encrypted = str_contains($keyText, 'ENCRYPTED');
+        // The password always as text, '' for none: given none at all, OpenSSL would ask for one on a terminal.
+        $key = @openssl_pkey_get_private($keyText, $s->keyPassword);
+        if ($key === false) {
+            throw $fail(!$encrypted ? "{$s->key} holds no PEM key"
+                : ($s->keyPassword === '' ? "{$s->key} is encrypted and no password is given (DATABASE_KEY_PASSWORD_FILE or DATABASE_KEY_PASSWORD)"
+                : "the password of {$s->key} is not right"));
+        }
+        if (!openssl_x509_check_private_key($cert, $key)) {
+            throw $fail("{$s->key} is not the key of {$s->cert}");
+        }
+        // The file itself where the driver takes it.
+        if (!$encrypted && ($s->driver !== 'pgsql' || self::libpqTakes($s->key))) {
+            return [$s->cert, $s->key, ''];
+        }
+        // Else the copy: a folder of this account's alone in the temporary folder (Windows: the account's own %TEMP%,
+        // whose files have no such modes, and whose libpq checks none).
+        $windows = PHP_OS_FAMILY === 'Windows';
+        $uid = function_exists('posix_geteuid') ? posix_geteuid() : getmyuid();
+        $dir = rtrim(sys_get_temp_dir(), '/\\') . '/opendmtq-keys-' . $uid;
+        @mkdir($dir, 0700);
+        clearstatcache(true, $dir);
+        if (!is_dir($dir) || (!$windows && ((fileperms($dir) & 0077) !== 0 || (function_exists('posix_geteuid') && fileowner($dir) !== $uid)))) {
+            throw $fail("cannot make a folder of this account's alone for the key's copy: $dir");
+        }
+        // Copies a process left when it died while connecting: gone after ten minutes (longer than a connect waits).
+        foreach (glob("$dir/key-*.pem") ?: [] as $old) {
+            if (@filemtime($old) < time() - 600) {
+                @unlink($old);
+            }
+        }
+        // One name for each process and key, so that a persistent connection's address stays the same.
+        $copy = "$dir/key-" . getmypid() . '-' . sha1($s->key) . '.pem';
+        if (!openssl_pkey_export($key, $pem) || @file_put_contents($copy, $pem) === false || !@chmod($copy, 0600)) {
+            @unlink($copy);
+            throw $fail("cannot write the key's copy in $dir");
+        }
+        return [$s->cert, $copy, $copy];
+    }
+
+    /*
+     * Whether libpq opens the key file as it is (fe-secure-openssl.c): no access for the group or others when the file is
+     * the process's own, at most the group's reading when root owns it. Windows' libpq checks nothing.
+     */
+    private static function libpqTakes(string $path): bool
+    {
+        if (PHP_OS_FAMILY === 'Windows') {
+            return true;
+        }
+        $st = @stat($path);
+        if ($st === false) {
+            return false;
+        }
+        $euid = function_exists('posix_geteuid') ? posix_geteuid() : -1;
+        $mode = $st['mode'] & 0777;
+        return !(($st['uid'] === $euid && ($mode & 0077) !== 0) || ($st['uid'] === 0 && ($mode & 0037) !== 0));
+    }
+
     /* The system's authorities' file, as OpenSSL knows it ('' where PHP has no openssl: verify then names no file). */
     private static function systemAuthorities(): string
     {
@@ -545,9 +681,11 @@ final class OdqDb
      * then the session: read committed, a lock waited for as long as SQLite's busy timeout, a request's statement time, the
      * process's zone, UTF-8, the schema when the settings name one.
      */
-    private function connectPgsql(OdqDbSettings $s, array $common): void
+    private function connectPgsql(OdqDbSettings $s, array $common, ?array $client = null): void
     {
-        $mode = ['prefer' => 'prefer', 'off' => 'disable', 'on' => 'require', 'verify' => 'verify-full'][$s->tls];
+        // libpq's own modes; with a client certificate prefer is require (parse() makes it on: this for a hand-made one).
+        $mode = ['prefer' => $client === null ? 'prefer' : 'require', 'off' => 'disable', 'on' => 'require',
+                 'verify' => 'verify-full'][$s->tls];
         // libpq's values in quotes, a backslash and a quote escaped (a Windows path, a name with a space).
         $v = fn(string $x) => "'" . str_replace(['\\', "'"], ['\\\\', "\\'"], $x) . "'";
         $dsn = 'pgsql:host=' . $v($s->host) . ";port={$s->port};dbname=" . $v($s->name) . ';application_name=' . $v($this->role)
@@ -556,6 +694,10 @@ final class OdqDb
             // The owner's authority, else the system's (libpq's own default is a file in the account's home).
             $ca = $s->ca !== '' ? $s->ca : self::systemAuthorities();
             $dsn .= ';sslrootcert=' . $v($ca);
+        }
+        if ($client !== null) {
+            // The client certificate and its key (a copy libpq takes when the file is not one: see clientFiles()).
+            $dsn .= ';sslcert=' . $v($client[0]) . ';sslkey=' . $v($client[1]);
         }
         // The connect timeout as PDO's own: pdo_pgsql adds its own connect_timeout (30) after the DSN's otherwise.
         $this->pdo = new PDO($dsn, $s->user, $s->password, $common + [PDO::ATTR_PERSISTENT => $s->persistent,

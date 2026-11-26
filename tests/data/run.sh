@@ -23,6 +23,11 @@
 #   PHP=local        the php on the PATH instead of the container (with pdo_mysql, pdo_pgsql and pdo_sqlite)
 # Needs Docker. Every other suite under tests/data/ (tests/data/*.sh) runs after the PHP tests on each backend with
 # OPENDMTQ_TEST_DATABASE_URL, OPENDMTQ_TEST_DIALECT and OPENDMTQ_TEST_PHP (the command that runs this PHP) set.
+# Each network backend runs a second time as <prefix>-data-<backend>-tls, with the certificates of a test authority
+# made for the run (tests/data/php/tls-make.php, in ${TMPDIR:-/tmp}/<prefix>-data-tls) at a fixed address of the
+# network (.240 to .245), an account odq_x509 that requires a client certificate, for tests/data/php/tls.php. With --url,
+# OPENDMTQ_TEST_TLS (such a folder), OPENDMTQ_TEST_TLS_URL, OPENDMTQ_TEST_TLS_ROOT_URL and OPENDMTQ_TEST_TLS_HOST_NAME
+# from the environment are handed on, for a CI job's own.
 set -euo pipefail
 
 # The repository: two folders up from this script.
@@ -37,6 +42,9 @@ JOBS=${JOBS:-3}
 PASSWORD=odq-data-test
 # The administrator's password of each server, for setting the test account up.
 ROOT_PASSWORD=odq-data-root
+# InnoDB's asynchronous I/O without the kernel's AIO contexts: a machine shared with other servers runs out of them
+# (fs.aio-max-nr; MySQL then fails to start with io_setup() EAGAIN). The same results, by threads.
+INNODB_AIO=--innodb-use-native-aio=0
 
 # Every backend: its image, what it is, and the server's own options. The oldest and the newest of each.
 declare -A IMAGES=(
@@ -44,6 +52,8 @@ declare -A IMAGES=(
   [mysql84]=mysql:8.4.13 [mysql97]=mysql:9.7.4
   [pg14]=postgres:14.25 [pg19]=postgres:19.0
 )
+# The last number of each backend's TLS server's address on the network (its certificate names these addresses only).
+declare -A TLS_HOSTS=([mariadb1011]=240 [mariadb123]=241 [mysql84]=242 [mysql97]=243 [pg14]=244 [pg19]=245)
 declare -A DIALECTS=(
   [sqlite]=sqlite [mariadb1011]=mariadb [mariadb123]=mariadb [mysql84]=mysql [mysql97]=mysql [pg14]=pgsql [pg19]=pgsql
 )
@@ -84,10 +94,14 @@ fi
 # What this run started, so that the end removes exactly that (and nothing that was up before it, with KEEP).
 started=()
 made_net=0
+# The TLS servers' files: kept as long as their servers (a kept run's servers read them again on a reload).
+TLS_DIR=${TMPDIR:-/tmp}/$NAME_PREFIX-data-tls
+made_tls=0
 cleanup() {
   [ "${KEEP:-0}" = 1 ] && return 0
   for c in "${started[@]}"; do docker rm -f "$c" >/dev/null 2>&1 || true; done
   [ "$made_net" = 1 ] && docker network rm "$NET" >/dev/null 2>&1 || true
+  [ "$made_tls" = 1 ] && rm -rf "$TLS_DIR" || true
   [ "${NO_BUILD:-0}" = 1 ] || [ "${PHP:-}" = local ] || docker image rm "$IMAGE" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -96,11 +110,15 @@ trap cleanup EXIT
 if [ "${NO_BUILD:-0}" != 1 ] && [ "${PHP:-}" != local ]; then
   docker build -q -t "$IMAGE" "$ROOT/tests/data/php" >/dev/null
 fi
-# The network, unless a kept run left it.
+# The network, unless a kept run left it: with DATA_SUBNET, the addresses Docker hands out on its own kept to the lower
+# half of the first 256, away from the TLS servers' fixed ones.
 if ! docker network inspect "$NET" >/dev/null 2>&1; then
-  docker network create ${DATA_SUBNET:+--subnet "$DATA_SUBNET"} "$NET" >/dev/null
+  docker network create ${DATA_SUBNET:+--subnet "$DATA_SUBNET" --ip-range "${DATA_SUBNET%.*/*}.0/25"} "$NET" >/dev/null
   made_net=1
 fi
+# The first three numbers of the network's addresses, for the TLS servers' (a network of 256 addresses or more).
+NET_BASE=$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "$NET" | cut -d. -f1-3)
+tls_ip_of() { echo "$NET_BASE.${TLS_HOSTS[$1]}"; }
 
 # Starts one server, unless it is running already (a kept run's): its container, with the test account's database.
 start_server() {
@@ -113,10 +131,10 @@ start_server() {
     mariadb*)
       # The binary log on, as MySQL has it by default: an account without SUPER may then make no trigger.
       docker run -d --name "$c" --network "$NET" -e MARIADB_ROOT_PASSWORD=$ROOT_PASSWORD -e MARIADB_DATABASE=opendmtq \
-        -e MARIADB_USER=opendmtq -e MARIADB_PASSWORD=$PASSWORD "${IMAGES[$b]}" --log-bin=odq-bin --server-id=1 >/dev/null ;;
+        -e MARIADB_USER=opendmtq -e MARIADB_PASSWORD=$PASSWORD "${IMAGES[$b]}" --log-bin=odq-bin --server-id=1 $INNODB_AIO >/dev/null ;;
     mysql*)
       docker run -d --name "$c" --network "$NET" -e MYSQL_ROOT_PASSWORD=$ROOT_PASSWORD -e MYSQL_DATABASE=opendmtq \
-        -e MYSQL_USER=opendmtq -e MYSQL_PASSWORD=$PASSWORD "${IMAGES[$b]}" >/dev/null ;;
+        -e MYSQL_USER=opendmtq -e MYSQL_PASSWORD=$PASSWORD "${IMAGES[$b]}" $INNODB_AIO >/dev/null ;;
     pg*)
       docker run -d --name "$c" --network "$NET" -e POSTGRES_PASSWORD=$ROOT_PASSWORD "${IMAGES[$b]}" >/dev/null ;;
   esac
@@ -186,17 +204,112 @@ root_url_of() {
   esac
 }
 
+# One backend's TLS server, unless it runs already: the test authority's certificate and key, the authority that
+# signs the clients' (MySQL and MariaDB check a client's certificate against it; PostgreSQL too, and its rules come
+# from the folder's pg_hba.conf), at the backend's fixed address.
+start_tls_server() {
+  local b=$1 c=$NAME_PREFIX-data-$1-tls
+  if [ "$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null || true)" = true ]; then
+    return 0
+  fi
+  docker rm -f "$c" >/dev/null 2>&1 || true
+  local run=(docker run -d --name "$c" --network "$NET" --ip "$(tls_ip_of "$b")" -v "$TLS_DIR:/tls:ro")
+  case "$b" in
+    mariadb*)
+      "${run[@]}" -e MARIADB_ROOT_PASSWORD=$ROOT_PASSWORD -e MARIADB_DATABASE=opendmtq "${IMAGES[$b]}" $INNODB_AIO \
+        --ssl-ca=/tls/ca.pem --ssl-cert=/tls/server.pem --ssl-key=/tls/server.key >/dev/null ;;
+    mysql*)
+      "${run[@]}" -e MYSQL_ROOT_PASSWORD=$ROOT_PASSWORD -e MYSQL_DATABASE=opendmtq "${IMAGES[$b]}" $INNODB_AIO \
+        --ssl-ca=/tls/ca.pem --ssl-cert=/tls/server.pem --ssl-key=/tls/server.key >/dev/null ;;
+    pg*)
+      "${run[@]}" -e POSTGRES_PASSWORD=$ROOT_PASSWORD "${IMAGES[$b]}" -c ssl=on -c ssl_cert_file=/tls/server.pem \
+        -c ssl_key_file=/tls/server.key -c ssl_ca_file=/tls/ca.pem -c hba_file=/tls/pg_hba.conf >/dev/null ;;
+  esac
+  started+=("$c")
+}
+
+# Waits for one TLS server, then makes its account odq_x509: MySQL's and MariaDB's with the test account's password and
+# REQUIRE X509 (a client certificate the server's authority signed), PostgreSQL's signed in by its certificate alone
+# (pg_hba.conf), the owner of its database.
+prepare_tls_server() {
+  local b=$1 c=$NAME_PREFIX-data-$1-tls i
+  # MariaDB's client from 11.4 checks a server's certificate by default: the test authority is no system's.
+  local client=(mysql -h127.0.0.1 -uroot -p$ROOT_PASSWORD)
+  [ "${b#mariadb}" != "$b" ] && client=(mariadb -h127.0.0.1 -uroot -p$ROOT_PASSWORD --skip-ssl-verify-server-cert)
+  for i in $(seq 1 180); do
+    case "$b" in
+      mariadb*|mysql*) docker exec "$c" "${client[@]}" -e 'SELECT 1' >/dev/null 2>&1 && break ;;
+      pg*) docker exec "$c" psql -h 127.0.0.1 -U postgres -c 'SELECT 1' >/dev/null 2>&1 && break ;;
+    esac
+    sleep 1
+  done
+  [ "$i" -lt 180 ] || { echo "run.sh: $b's TLS server did not start" >&2; docker logs --tail 30 "$c" >&2; return 1; }
+  case "$b" in
+    mariadb*|mysql*)
+      docker exec -i "$c" "${client[@]}" >/dev/null 2>&1 <<SQL
+CREATE USER IF NOT EXISTS 'odq_x509'@'%' IDENTIFIED BY '$PASSWORD' REQUIRE X509;
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, CREATE TEMPORARY TABLES ON opendmtq.* TO 'odq_x509'@'%';
+FLUSH PRIVILEGES;
+SQL
+      ;;
+    pg*)
+      docker exec -i "$c" psql -q -h 127.0.0.1 -U postgres >/dev/null 2>&1 <<SQL
+DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'odq_x509') THEN
+  CREATE ROLE odq_x509 LOGIN; END IF; END \$\$;
+SQL
+      docker exec "$c" psql -q -h 127.0.0.1 -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'opendmtq'" | grep -q 1 \
+        || docker exec "$c" psql -q -h 127.0.0.1 -U postgres -c "CREATE DATABASE opendmtq OWNER odq_x509" >/dev/null
+      ;;
+  esac
+}
+
+# The TLS servers' URLs: odq_x509 at the server's address (the only name its certificate holds), and its administrator.
+tls_url_of() {
+  local b=$1 ip
+  ip=$(tls_ip_of "$b")
+  case "$b" in
+    mariadb*) echo "mariadb://odq_x509:$PASSWORD@$ip:3306/opendmtq" ;;
+    mysql*) echo "mysql://odq_x509:$PASSWORD@$ip:3306/opendmtq" ;;
+    pg*) echo "postgres://odq_x509@$ip:5432/opendmtq" ;;
+  esac
+}
+tls_root_url_of() {
+  local b=$1 ip
+  ip=$(tls_ip_of "$b")
+  case "$b" in
+    mariadb*) echo "mariadb://root:$ROOT_PASSWORD@$ip:3306/opendmtq" ;;
+    mysql*) echo "mysql://root:$ROOT_PASSWORD@$ip:3306/opendmtq" ;;
+    pg*) echo "postgres://postgres:$ROOT_PASSWORD@$ip:5432/opendmtq" ;;
+  esac
+}
+
+# The network backends of this run (the TLS servers are theirs).
+network_backends=()
+for b in "${backends[@]}"; do [ "$b" = sqlite ] || network_backends+=("$b"); done
+# The test authority and its certificates, made once for the run (a kept run's servers keep reading them), by PHP's
+# openssl in the PHP image (as root there: the servers' key goes to their group, 999).
+if [ ${#network_backends[@]} -gt 0 ] && [ ! -f "$TLS_DIR/ca.pem" ]; then
+  mkdir -p "$TLS_DIR"
+  made_tls=1
+  ips=()
+  for b in "${!TLS_HOSTS[@]}"; do ips+=("$(tls_ip_of "$b")"); done
+  docker run --rm -v "$ROOT:/repo:ro" -v "$TLS_DIR:/tls" php:8.3-cli php /repo/tests/data/php/tls-make.php /tls "${ips[@]}" >/dev/null
+fi
+
 # The servers start together (each takes 10 to 60 s), then each is made ready.
-for b in "${backends[@]}"; do
-  [ "$b" = sqlite ] || start_server "$b"
+for b in "${network_backends[@]}"; do
+  start_server "$b"
+  start_tls_server "$b"
 done
-for b in "${backends[@]}"; do
-  [ "$b" = sqlite ] || prepare_server "$b"
+for b in "${network_backends[@]}"; do
+  prepare_server "$b"
+  prepare_tls_server "$b"
 done
 # Only the servers: their URLs, as the tests take them, and everything left up.
 if [ "$up" = 1 ]; then
   KEEP=1
   for b in "${backends[@]}"; do echo "$b $(url_of "$b")"; done | grep -v '^sqlite $' || true
+  for b in "${network_backends[@]}"; do echo "$b-tls $(tls_url_of "$b") (OPENDMTQ_TEST_TLS=$TLS_DIR)"; done
   exit 0
 fi
 
@@ -206,13 +319,33 @@ run_one() {
   local name=$1 url=$2 dialect=$3 log=$LOGS/$1.log
   local root
   root=$(root_url_of "$name")
-  local php=(docker run --rm --network "${DATA_NETWORK:-$NET}" -v "$ROOT:/repo:ro" -w /repo -e "OPENDMTQ_TEST_DATABASE_URL=$url"
-             -e "OPENDMTQ_TEST_DATABASE_PASSWORD=${OPENDMTQ_TEST_DATABASE_PASSWORD:-}" -e "OPENDMTQ_TEST_DIALECT=$dialect"
-             -e "OPENDMTQ_TEST_ROOT_URL=$root" -e "OPENDMTQ_TEST_ONLY=${only[*]:-}" "$IMAGE")
+  # The TLS server's files and URLs: the run's own backend's, a --url server's from the environment, SQLite's none.
+  local tls_dir="" tls_url="" tls_root="" tls_name=""
+  if [ -n "${TLS_HOSTS[$name]:-}" ]; then
+    tls_dir=$TLS_DIR
+    tls_url=$(tls_url_of "$name")
+    tls_root=$(tls_root_url_of "$name")
+    tls_name=$NAME_PREFIX-data-$name-tls
+  elif [ "$name" != sqlite ]; then
+    tls_dir=${OPENDMTQ_TEST_TLS:-}
+    tls_url=${OPENDMTQ_TEST_TLS_URL:-}
+    tls_root=${OPENDMTQ_TEST_TLS_ROOT_URL:-}
+    tls_name=${OPENDMTQ_TEST_TLS_HOST_NAME:-}
+  fi
+  # In the container the folder is /tls, written there too (the ended certificate's swap).
+  local mount=()
+  [ -n "$tls_dir" ] && mount=(-v "$tls_dir:/tls")
+  local php=(docker run --rm --network "${DATA_NETWORK:-$NET}" -v "$ROOT:/repo:ro" "${mount[@]}" -w /repo
+             -e "OPENDMTQ_TEST_DATABASE_URL=$url" -e "OPENDMTQ_TEST_DATABASE_PASSWORD=${OPENDMTQ_TEST_DATABASE_PASSWORD:-}"
+             -e "OPENDMTQ_TEST_DIALECT=$dialect" -e "OPENDMTQ_TEST_ROOT_URL=$root" -e "OPENDMTQ_TEST_TLS=${tls_dir:+/tls}"
+             -e "OPENDMTQ_TEST_TLS_URL=$tls_url" -e "OPENDMTQ_TEST_TLS_ROOT_URL=$tls_root" -e "OPENDMTQ_TEST_TLS_HOST_NAME=$tls_name"
+             -e "OPENDMTQ_TEST_ONLY=${only[*]:-}" "$IMAGE")
   # The PATH's php: the same variables in its environment, the repository as the working folder.
   if [ "${PHP:-}" = local ]; then
     php=(env "OPENDMTQ_TEST_DATABASE_URL=$url" "OPENDMTQ_TEST_DATABASE_PASSWORD=${OPENDMTQ_TEST_DATABASE_PASSWORD:-}"
-         "OPENDMTQ_TEST_DIALECT=$dialect" "OPENDMTQ_TEST_ROOT_URL=$root" "OPENDMTQ_TEST_ONLY=${only[*]:-}")
+         "OPENDMTQ_TEST_DIALECT=$dialect" "OPENDMTQ_TEST_ROOT_URL=$root" "OPENDMTQ_TEST_TLS=$tls_dir"
+         "OPENDMTQ_TEST_TLS_URL=$tls_url" "OPENDMTQ_TEST_TLS_ROOT_URL=$tls_root" "OPENDMTQ_TEST_TLS_HOST_NAME=$tls_name"
+         "OPENDMTQ_TEST_ONLY=${only[*]:-}")
   fi
   {
     echo "== $name ($dialect)"

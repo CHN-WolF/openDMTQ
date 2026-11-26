@@ -8,7 +8,7 @@
  */
 
 // The tests, in the order they build on each other: what needs no database first.
-$all = ['settings', 'rewriter', 'corpus', 'schema', 'explain', 'layer', 'guards', 'migrate', 'maintenance'];
+$all = ['settings', 'rewriter', 'corpus', 'schema', 'explain', 'layer', 'tls', 'guards', 'migrate', 'maintenance'];
 $only = array_filter(explode(' ', (string)getenv('OPENDMTQ_TEST_ONLY')));
 $failed = 0;
 foreach ($all as $name) {
