@@ -10,10 +10,9 @@ require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/content.php';
 require_once __DIR__ . '/util.php';
 require_once __DIR__ . '/player.php';
-// The cache's layer (DESIGN 7), where this server has it: the kept boards of every replica in one store (odq_kept()).
-if (is_file(__DIR__ . '/data/cache.php')) {
-    require_once __DIR__ . '/data/cache.php';
-}
+// The cache store (DESIGN 7), where the server has one: the kept boards of every copy of the server in one place
+// (odq_kept()).
+require_once __DIR__ . '/data/cache.php';
 
 /*
  * The pattern ids (charts) a ranking counts: those of one line ($line 3, 4 or 5), optionally of one
@@ -74,11 +73,8 @@ function odq_kept($db, string $name, callable $make)
     if ($stamp === null) {
         return $make();
     }
-    // The cache's layer where the server has it (it counts as none while CACHE_URL is unset: then the run folder's).
-    if (class_exists('OdqCache')) {
-        return OdqCache::main()->kept($name, $stamp, $make, 3600, fn() => odq_kept_here($db, $name, $make, $stamp));
-    }
-    return odq_kept_here($db, $name, $make, $stamp);
+    // Through the cache store; with none (CACHE_URL unset), or while it is away, the run folder's way, as before.
+    return OdqCache::main()->kept($name, $stamp, $make, 3600, fn() => odq_kept_here($db, $name, $make, $stamp));
 }
 
 /*
@@ -314,6 +310,7 @@ function odq_line_top_rank(array $params)
     } catch (Throwable $e) {
         // Never break the batch: the player sees an empty ranking instead.
         error_log('opendmtq: getLineTopRankWithLevel: ' . $e->getMessage());
+        odq_count_error($e);
     }
     return $reply;
 }
@@ -334,6 +331,7 @@ function odq_song_rank_range(array $params)
         $reply['scores'] = $count > 0 ? odq_rows($board, odq_page($board, $from, $from + $count - 1)) : [];
     } catch (Throwable $e) {
         error_log('opendmtq: getLineScoreRangeWithLevel: ' . $e->getMessage());
+        odq_count_error($e);
     }
     return $reply;
 }
@@ -352,6 +350,7 @@ function odq_song_my_rank(array $params)
         $reply['scores'] = $i === NULL ? [] : odq_rows($board, [$i]);
     } catch (Throwable $e) {
         error_log('opendmtq: getLineScoreMyRankWithLevel: ' . $e->getMessage());
+        odq_count_error($e);
     }
     return $reply;
 }
@@ -373,6 +372,7 @@ function odq_song_my_rank_with_next(array $params)
         $reply['scores'] = $i === NULL ? [] : odq_rows($board, $i > 0 ? [$i - 1, $i] : [$i]);
     } catch (Throwable $e) {
         error_log('opendmtq: getLineScoreMyRankWithNext: ' . $e->getMessage());
+        odq_count_error($e);
     }
     return $reply;
 }

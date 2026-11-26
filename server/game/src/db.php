@@ -9,6 +9,16 @@
 
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/data/db.php';
+// Monitoring's counters (DESIGN 8): what each request did, which the game's code tells it (OdqMetrics::game(), signin(),
+// save(), purchase(), refusal(), error(), liveUpload(), with server/schema/metrics.json's labels). Nothing is written
+// while METRICS is off, nor on the command line.
+require_once __DIR__ . '/data/metrics.php';
+
+/* A failure the server writes to its log, counted by monitoring as the database's or the code's (OdqMetrics::error()). */
+function odq_count_error(Throwable $e): void
+{
+    OdqMetrics::error($e instanceof OdqDbError ? 'database' : 'exception');
+}
 
 /*
  * The request's database handle (the data layer's own, OdqDb::main()), opened at its first statement and closed when the

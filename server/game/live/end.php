@@ -4,6 +4,9 @@
  * when live is off or the token is wrong. See docs/live.md.
  */
 require __DIR__ . '/../../portal/live_lib.php';
+require_once __DIR__ . '/../src/data/metrics.php';
+// Monitoring counts this request from here (DESIGN 8; nothing with METRICS off).
+OdqMetrics::begin();
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     http_response_code(405);

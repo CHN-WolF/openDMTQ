@@ -6,6 +6,8 @@
 
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/signin.php';
+// The cache store, where the server has one: who is in a song (odq_live_seen()).
+require_once __DIR__ . '/data/cache.php';
 
 /*
  * Whether a live player is in a song, for /live/state (a notice waits until the song is over) and the
@@ -89,6 +91,9 @@ function odq_live_seen($method, $params)
             } elseif ($db->changes() > 0) {
                 // The play open, as the second request of the pair then finds it.
                 $rows[$guid] = ['playing' => 1, 'pattern_id' => $pattern, 'play_at' => $now];
+                // The player present, in the cache store where the server has one (DESIGN 7.1, ending by itself in 15 s);
+                // LiveSwitch stays what decides.
+                OdqCache::main()->set("live:$guid", (string)$now, 15);
             }
             // Otherwise a number without an account: nothing written, the row as it was read.
             return;

@@ -17,7 +17,11 @@
 
 require_once __DIR__ . '/src/rpc.php';
 require_once __DIR__ . '/src/platform.php';
+require_once __DIR__ . '/src/data/metrics.php';
 
+// Monitoring counts this request from here: its route, method, status and time at its end, and its database's statements
+// (DESIGN 8; nothing with METRICS off).
+OdqMetrics::begin();
 // The path the client asked for, without the query; letter case matters, as it always did.
 $path = (string)parse_url((string)($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
 // The raw body: the RPC's signature is made over its exact bytes.

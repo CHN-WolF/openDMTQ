@@ -53,30 +53,33 @@ function odq_shop_buy_with_points(array $p)
 function odq_shop_buy(int $guid, int $product_id, $extra): bool
 {
     $product = odq_catalog()['products'][(string)$product_id] ?? null;
-    if (!is_array($product) || $guid <= 0 || odq_account_known($guid) !== true) {
-        return false;
-    }
     // The price in the currency it is in: MAX POINT when the product has a MAX POINT cost, else Q (the client's rule).
     $point = max(0, (int)($product['point'] ?? 0));
     $cash = max(0, (int)($product['cash'] ?? 0));
     $currency = $point > 0 ? 'max' : ($cash > 0 ? 'q' : 'free');
     $price = $point > 0 ? $point : $cash;
+    if (!is_array($product) || $guid <= 0 || odq_account_known($guid) !== true) {
+        // Monitoring counts every purchase asked, by its currency and what came of it.
+        OdqMetrics::purchase($currency, 'refused');
+        return false;
+    }
     try {
         // Behind the player's guard (their currency and items), the whole of it or nothing; run again whole on a deadlock.
-        // The work answers whether it bought: a "no" has written nothing, so its empty transaction commits as nothing.
-        return odq_db()->write("player:$guid", function (OdqDb $db) use ($guid, $product, $product_id, $extra, $currency, $price) {
+        // The work answers what came of it: refused (it has written nothing, so its empty transaction commits as nothing),
+        // bought, or taken for nothing while the player's currency is unlimited.
+        $outcome = odq_db()->write("player:$guid", function (OdqDb $db) use ($guid, $product, $product_id, $extra, $currency, $price) {
             $state = odq_player_state($guid, $db);
             // What is taken: the price, unless their currency is unlimited; more than they have is no purchase.
             $paid = $state['unlimited'] ? 0 : $price;
             $has = $currency === 'max' ? $state['mpoint'] : ($currency === 'q' ? $state['qpoint'] : 0);
             if ($paid > $has) {
-                return false;
+                return 'refused';
             }
             $kind = (string)($product['kind'] ?? '');
             // A partner, note skin or skin the player has already is no purchase (the shop says so itself, as it does
             // for a song they own); an add-on's uses may be bought again. Their items as this transaction reads them.
             if (in_array($kind, ['C', 'N', 'K'], true) && in_array((int)($product['item'] ?? 0), odq_owned_items($guid), true)) {
-                return false;
+                return 'refused';
             }
             // A pack of MAX POINT gives its amount when it has a price: the free ones in the tables were the publisher's
             // gifts, which the shop never sells. Nothing while the player's currency is unlimited: nothing is paid then,
@@ -98,12 +101,15 @@ function odq_shop_buy(int $guid, int $product_id, $extra): bool
             $db->run('INSERT INTO PlayerPurchase (guid, product_id, item_id, currency, price, paid, at)
                       VALUES (:g, :p, :i, :c, :price, :paid, :now)',
                 [':g' => $guid, ':p' => $product_id, ':i' => $item, ':c' => $currency, ':price' => $price, ':paid' => $paid, ':now' => time()]);
-            return true;
+            return $paid === 0 && $price > 0 ? 'unlimited' : 'bought';
         });
     } catch (Throwable $e) {
         error_log('opendmtq: shop: ' . $e->getMessage());
-        return false;
+        odq_count_error($e);
+        $outcome = 'failed';
     }
+    OdqMetrics::purchase($currency, $outcome);
+    return $outcome === 'bought' || $outcome === 'unlimited';
 }
 
 /*

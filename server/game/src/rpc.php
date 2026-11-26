@@ -130,9 +130,60 @@ function odq_banned_reply(): OdqReply
 // The error code of a banned player's calls: none the client knows (rpc.php's header says what it does with those).
 const OPENDMTQ_BANNED_CODE = 'SVC.05403';
 
+// What monitoring counts each call as (opendmtq_game_calls_total's kind, server/schema/metrics.json): the game's login, a
+// chart's start, a save, the rankings, the song list and its files, the achievements by their method; the rest of user.*
+// and the player's own assets "user", shop.* "shop", anything else "other".
+const OPENDMTQ_CALL_KINDS = [
+    'user.loginv2' => 'login', 'game.getpreviewplayinfo' => 'start',
+    'game.saveplayresult' => 'save', 'game.saveplayresultfaillog' => 'save',
+    'game.getlinetoprankwithlevel' => 'ranking', 'game.getlinescorerangewithlevel' => 'ranking',
+    'game.getlinescoremyrankwithlevel' => 'ranking', 'game.getlinescoremyrankwithnext' => 'ranking',
+    'game.getlinescoremyrank' => 'ranking', 'game.getlinescorerange' => 'ranking',
+    'game.getsonglist' => 'songs', 'game.getsongurl' => 'songs', 'game.getpatternurl' => 'songs', 'game.getownsonglist' => 'songs',
+    'game.getfirstresourcesonglist' => 'songs', 'game.getpatternusepointdata' => 'songs', 'game.getadsonglist' => 'songs',
+    'game.getownpatternscore' => 'songs',
+    'game.getachievementcount' => 'achievements', 'game.getownachievementlist' => 'achievements',
+    'game.getuserasset' => 'user', 'game.setslotitem' => 'user', 'game.getgameassetbypuid' => 'user', 'game.getownitemlist' => 'user',
+];
+
+/* What monitoring counts the call of $key (odq_method_key()) as: OPENDMTQ_CALL_KINDS, else by its prefix. */
+function odq_call_kind(string $key): string
+{
+    if (isset(OPENDMTQ_CALL_KINDS[$key])) {
+        return OPENDMTQ_CALL_KINDS[$key];
+    }
+    return str_starts_with($key, 'user.') ? 'user' : (str_starts_with($key, 'shop.') ? 'shop' : 'other');
+}
+
+/*
+ * What came of a call, as monitoring counts it (opendmtq_game_calls_total's outcome): answered (ok); the database too
+ * busy, which the client offers to retry (SVC.05099); refused for a ban or a sign-in the server has no note of; any other
+ * answer of the game's own error kind (handled: a method this server lacks, a save of no play, no such player); and a
+ * fault of the server's (error).
+ */
+function odq_call_outcome(?array $error, bool $fault): string
+{
+    if ($fault) {
+        return 'error';
+    }
+    if ($error === null) {
+        return 'ok';
+    }
+    return match ($error['code'] ?? '') {
+        'SVC.05099' => 'retry',
+        OPENDMTQ_BANNED_CODE => 'refused_ban',
+        'SVC.05401' => 'refused_sign_in',
+        default => 'handled',
+    };
+}
+
 /* One call: its handler's result as {result, error}, never an exception. */
 function odq_call($method, $params): array
 {
+    // The request's calls refused for a ban so far: the request counts as refused for it once (monitoring).
+    static $banned = false;
+    $t0 = hrtime(true);
+    $fault = false;
     $handler = odq_methods()[odq_method_key($method)] ?? null;
     // A parameter list that is not a list counts as an empty one: every value then reads as missing.
     $list = is_array($params) ? array_values($params) : [];
@@ -144,18 +195,33 @@ function odq_call($method, $params): array
         if ($player > 0 && odq_ban_of($player) !== null) {
             odq_ban_notice($player, odq_method_key($method) === 'user.loginv2');
             $reply = odq_banned_reply();
+            // Monitoring: a banned player's sign-in at the game's door, or their save refused; the request refused for the
+            // ban, once.
+            if (odq_method_key($method) === 'user.loginv2') {
+                OdqMetrics::signin('game', 'banned');
+            } elseif (odq_method_key($method) === 'game.saveplayresult') {
+                OdqMetrics::save('refused');
+            }
+            if (!$banned) {
+                $banned = true;
+                OdqMetrics::refusal('ban');
+            }
         } else {
             $reply = $handler ? $handler($list) : odq_unknown_method($method);
         }
     } catch (Throwable $e) {
         // A fault here must not cost the rest of the batch: logged, and answered like an unknown method.
         error_log("opendmtq: $method: " . $e->getMessage());
+        // Monitoring: the error written to the log, the database's or the code's.
+        odq_count_error($e);
         $reply = odq_unknown_method($method);
+        $fault = true;
     }
-    if ($reply instanceof OdqReply) {
-        return ['result' => $reply->result, 'error' => $reply->error];
-    }
-    return ['result' => $reply, 'error' => null];
+    $out = $reply instanceof OdqReply ? ['result' => $reply->result, 'error' => $reply->error] : ['result' => $reply, 'error' => null];
+    // Monitoring: the call's kind, what came of it and how long it took.
+    OdqMetrics::game(odq_call_kind(odq_method_key($method)), odq_call_outcome(is_array($out['error']) ? $out['error'] : null, $fault),
+        (hrtime(true) - $t0) / 1e9);
+    return $out;
 }
 
 /*
@@ -168,9 +234,20 @@ function odq_rpc(string $body): array
     // More calls than the game ever sends in one request (its start batch has 14) are no game's: refused whole before any
     // runs, so that one request cannot hold a worker for thousands of calls.
     if (is_array($data) && count($data) > ODQ_MAX_CALLS) {
+        OdqMetrics::refusal('too_large');
         return [413, '[]'];
     }
     if (!odq_signature_ok($body, $data)) {
+        // Monitoring: the request refused for its signature, and each of its calls with it, by kind (a save among them a
+        // save refused).
+        OdqMetrics::refusal('signature');
+        foreach (is_array($data) ? $data : [] as $call) {
+            $key = odq_method_key(is_array($call) ? ($call['method'] ?? null) : null);
+            OdqMetrics::game(odq_call_kind($key), 'refused_signature', 0.0);
+            if ($key === 'game.saveplayresult') {
+                OdqMetrics::save('refused');
+            }
+        }
         return [403, '[]'];
     }
     // Nothing to do: an empty body, a body that is not JSON, an empty list.

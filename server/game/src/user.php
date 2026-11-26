@@ -28,12 +28,15 @@ function odq_user_login(array $p)
     $token = $parts[4] ?? null;
     $time = $parts[5] ?? null;
     if ($puid === '' || !odq_sign_in_known($access, $puid)) {
+        // Monitoring counts each answer of the game's door: a token the platform's login never handed out is a wrong one.
+        OdqMetrics::signin('game', 'wrong');
         return odq_error('SVC.05401', 'OpenDMTQ: this server has no note of this sign-in');
     }
     $member = odq_member_by('puid', $puid);
     $guid = $member ? (string)$member['guid'] : '';
     // No player for the token's account: never one made here with the account's number, which was the deleted player's.
     if ($guid === '' || $guid === '0') {
+        OdqMetrics::signin('game', 'wrong');
         return odq_error('SVC.05401', 'OpenDMTQ: the account of this sign-in is gone; the next start makes a new one');
     }
     // The key this sign-in signs with, kept with it (signin.php): the signature then tells this player's game.
@@ -41,8 +44,11 @@ function odq_user_login(array $p)
     if ($key === null) {
         // The database did not take it: the code the client offers to retry, as for a save it did not take.
         error_log('opendmtq: loginV2: ' . odq_db_said());
+        OdqMetrics::error('database');
+        OdqMetrics::signin('game', 'down');
         return odq_error('SVC.05099', 'OpenDMTQ: the sign-in could not be kept; try again');
     }
+    OdqMetrics::signin('game', 'ok');
     return [
         // Made from the token, as the official server made it; the game sends it back in a header nothing reads (proxies
         // drop a header named with an underscore): the signature's key tells a sign-in.
@@ -82,6 +88,7 @@ function odq_user_transfer_code(array $p)
             [':new' => $new, ':guid' => (string)$member['guid'], ':old' => $code])) {
             // Not kept (the disk full): the code the game offers to retry, never the old one.
             error_log('opendmtq: getConnectUuid: ' . odq_db_said());
+            OdqMetrics::error('database');
             return odq_error('SVC.05099', 'OpenDMTQ: the transfer code could not be kept; try again');
         }
         // The code the account holds now: this one, or the one another request wrote first.

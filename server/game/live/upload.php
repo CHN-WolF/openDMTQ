@@ -5,6 +5,19 @@
  * 503 it could not be stored now (the next one may be). See docs/live.md.
  */
 require __DIR__ . '/../../portal/live_lib.php';
+require_once __DIR__ . '/../src/data/metrics.php';
+// The cache store, where the server has one: who is on air (below).
+require_once __DIR__ . '/../src/data/cache.php';
+
+// Monitoring counts this request from here (DESIGN 8; nothing with METRICS off), and at its end what came of the segment,
+// by the answer's status, however the script ended (live_authorize() ends it itself): stored with its bytes, too large, or
+// refused.
+OdqMetrics::begin();
+register_shutdown_function(function () {
+    $status = http_response_code();
+    $outcome = $status === 204 ? 'stored' : ($status === 413 ? 'too_large' : 'refused');
+    OdqMetrics::liveUpload($outcome, $status === 204 ? (int)($_SERVER['CONTENT_LENGTH'] ?? 0) : 0);
+});
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     http_response_code(405);
@@ -55,4 +68,7 @@ if (!live_add_segment($guid, $seq, $dur, $body, $song)) {
     http_response_code(503);
     exit;
 }
+// The player on air, in the cache store where the server has one (DESIGN 7.1: every copy of the site sees it without a
+// database write each segment; it ends by itself 15 s after the last one). Without a store: nothing, as before.
+OdqCache::main()->set("live:$guid", (string)time(), 15);
 http_response_code(204);

@@ -395,6 +395,7 @@ function odq_new_achievements($guid, array $had)
         return $new;
     } catch (Throwable $e) {
         error_log('opendmtq: new achievements: ' . $e->getMessage());
+        odq_count_error($e);
         return [];
     }
 }

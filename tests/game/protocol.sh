@@ -557,8 +557,14 @@ if [ -n "${CROWD:-}" ]; then
         OdqDb::main()->run("INSERT INTO GameSetting (name, value) VALUES (:n, :v) ON CONFLICT (name) DO UPDATE SET value = excluded.value",
             [":n" => $name, ":v" => $value]);
     }' || failed=1
+  # Monitoring's figures before the crowd and after it (its page, which answers this machine with no key): the crowd's own
+  # counts are what they grow by. A page that does not answer leaves a scrape empty, which crowd_counts.py fails.
+  scrape() { curl -sf -m 10 "http://127.0.0.1:$PORT/opendmtq/metrics.php" > "$1" 2>/dev/null || : > "$1"; }
+  scrape "$DATA/metrics-before.txt"
   python3 "$ROOT/tests/game/crowd.py" "http://127.0.0.1:$PORT" "$CROWD" "${PLAYS:-6}" > "$DATA/state/crowd.json" || failed=1
   docker exec -i "$NAME" php -- 1000 0 /data/crowd.json < "$ROOT/tests/game/crowd_check.php" || failed=1
+  scrape "$DATA/metrics-after.txt"
+  python3 "$ROOT/tests/game/crowd_counts.py" "$DATA/metrics-before.txt" "$DATA/metrics-after.txt" "$CROWD" "${PLAYS:-6}" || failed=1
 fi
 # Whatever PHP said in the server's log during all of the above: a warning there is a bug, even when the reply was right.
 if docker logs "$NAME" 2>&1 | grep -E "PHP (Warning|Notice|Deprecated|Fatal error|Parse error)"; then

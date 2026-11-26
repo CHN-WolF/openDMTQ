@@ -302,6 +302,7 @@ function odq_pay_for_chart(int $guid, int $pattern): void
     } catch (Throwable $e) {
         // Not taken (another writer past the wait, a full disk): the play is free, and its start goes on.
         error_log('opendmtq: getPreviewPlayInfo: ' . $e->getMessage());
+        odq_count_error($e);
     }
 }
 
@@ -403,6 +404,8 @@ function odq_save_by_keys(): bool
  */
 function odq_save_failed(): OdqReply
 {
+    // Monitoring: a play the database did not take.
+    OdqMetrics::save('failed');
     return odq_error('SVC.05099', 'OpenDMTQ: the result could not be saved; try again');
 }
 
@@ -420,7 +423,8 @@ function odq_game_save_play(array $p)
 {
     [$guid, $pattern, $s] = [$p[0] ?? null, $p[1] ?? null, $p[2] ?? null];
     if (!odq_save_valid($guid, $pattern, $s)) {
-        // Handled by the client without a popup: the result screen goes on, nothing is stored.
+        // Handled by the client without a popup: the result screen goes on, nothing is stored (monitoring: refused).
+        OdqMetrics::save('refused');
         return odq_error('SVC.05008', 'OpenDMTQ: game.savePlayResult is not available on this server');
     }
     $guid = (int)$guid;
@@ -429,16 +433,19 @@ function odq_game_save_play(array $p)
     // it. A hidden song's charts are the server's (the list keeps a hidden song, marked hidden), so that a play finished
     // while the owner hid its song is kept. The list's charts are read once a request: the achievements below read them too.
     if (!isset(odq_chart_kinds()[$pattern])) {
+        OdqMetrics::save('refused');
         return odq_error('SVC.05008', 'OpenDMTQ: no song of this server has this chart; the result is not stored');
     }
     $known = odq_account_known($guid);
     // A player the server has no account for (an id made up, or a player the owner deleted): handled the same way.
     if ($known === false) {
+        OdqMetrics::save('refused');
         return odq_error('SVC.05008', 'OpenDMTQ: no player has this id on this server; the result is not stored');
     }
     // The database could not say: the code the client retries, as when the database does not take the save (below).
     if ($known === null) {
         error_log('opendmtq: savePlayResult: ' . odq_db_said());
+        OdqMetrics::error('database');
         return odq_save_failed();
     }
     // Points per judgement, 1 % to 100 %: the notes' share of the score.
@@ -470,7 +477,7 @@ function odq_game_save_play(array $p)
     // currency), waiting out other writers (SQLite's busy timeout, a lock's wait elsewhere). The work runs again whole on a
     // deadlock, so what it found comes back as its result, never through a variable of the request.
     try {
-        [$first, $record, $earned] = odq_db()->write("player:$guid", function (OdqDb $db) use ($guid, $pattern, $total, $grade, $allCombo, $perfect, $ratio, $keys, $p) {
+        [$first, $record, $earned, $took] = odq_db()->write("player:$guid", function (OdqDb $db) use ($guid, $pattern, $total, $grade, $allCombo, $perfect, $ratio, $keys, $p) {
             // The player's best on this chart so far.
             $row = $db->row('SELECT score FROM Play WHERE pattern_id = :p AND user_id = :g', [':p' => $pattern, ':g' => $guid]);
             $last = $row ? $row['score'] : null;
@@ -511,14 +518,21 @@ function odq_game_save_play(array $p)
             // Earned once for the play this sign-in started (its token, the save's last parameter: signin.php); a save of no
             // play started, or of one paid for already, is kept as a play and earns nothing. The play is not kept without
             // what it earned: a failure here throws, and the client offers to retry, which sends the same result again.
-            $after = odq_play_take($db, $guid, $pattern, $p[7] ?? null)
-                ? odq_state_add($db, $guid, OPENDMTQ_PLAY_MPOINT, 0, OPENDMTQ_PLAY_EXP) : $before;
-            return [$first, $record, [$before, $after]];
+            $took = odq_play_take($db, $guid, $pattern, $p[7] ?? null);
+            $after = $took ? odq_state_add($db, $guid, OPENDMTQ_PLAY_MPOINT, 0, OPENDMTQ_PLAY_EXP) : $before;
+            return [$first, $record, [$before, $after], $took];
         });
     } catch (Throwable $e) {
         // Kept only when the best row was written and the commit worked; otherwise nothing of it.
         error_log('opendmtq: savePlayResult: ' . $e->getMessage());
+        odq_count_error($e);
         return odq_save_failed();
+    }
+    // Monitoring: one outcome a save, the first that applies: no reward (its play paid for already, or never started),
+    // a new best, else kept; and a reward given counted apart, once more.
+    OdqMetrics::save(!$took ? 'unpaid' : ($record ? 'record' : 'stored'));
+    if ($took) {
+        OdqMetrics::save('paid');
     }
     return [
         'is_success' => true,

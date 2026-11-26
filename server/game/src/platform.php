@@ -67,8 +67,10 @@ function odq_platform_login(string $body, bool $old): void
         $random .= '0123456789abcdef'[random_int(0, 15)];
     }
     $t = time() . '000';
-    // An account found by the phone's device id (its account is there whatever happens to the note).
+    // An account found by the phone's device id (its account is there whatever happens to the note), and whether the
+    // sign-in was noted.
     $found = false;
+    $noted = true;
     try {
         // One transaction behind the accounts' guard ('member'): two logins never number two accounts the same, nor give
         // one device id two accounts (SQLite: the whole file, as always; the others: a lock of the guard's own). The work
@@ -99,10 +101,14 @@ function odq_platform_login(string $body, bool $old): void
         // only in part.
         $busy = $e instanceof OdqDbError && in_array($e->kind, ['busy', 'deadlock', 'lock_wait', 'serialization', 'timeout', 'gone', 'connect'], true);
         error_log('opendmtq: platform login: ' . $e->getMessage());
+        odq_count_error($e);
+        $noted = false;
         // The account the phone has, when the database can say (read again now that the transaction is over: its own first
         // read found the same, as a failed transaction made no account): its token is handed out not noted.
         $row = (odq_try_rows($db, 'SELECT puid FROM Member WHERE udid = :u ORDER BY rowid LIMIT 1', [':u' => $udid]) ?? [])[0] ?? null;
         [$puid, $found] = $row ? [(string)$row['puid'], true] : [null, false];
+        // Monitoring: a sign-in the database did not take, whichever answer it gets.
+        OdqMetrics::signin('platform', 'down');
         if (!$found || $busy) {
             // The SDK tries again a moment later.
             odq_send(503, 'application/json', '{"result_code":"503","result_msg":"SERVER_BUSY"}', ['Retry-After: 1']);
@@ -110,6 +116,10 @@ function odq_platform_login(string $body, bool $old): void
         }
         // The existing account's token, not noted: the game's own login says the rest (above).
         $token = "$puid|576|IPHONE|KR|$random|$t";
+    }
+    // Monitoring: the platform's login of an account, its token noted (or, above, not).
+    if ($noted) {
+        OdqMetrics::signin('platform', 'ok');
     }
     if ($old) {
         // The old SDK's reply, on one line, as the official server sent it.
