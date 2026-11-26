@@ -26,7 +26,7 @@ from .apache import write_configs
 from .database import database_problem, keeper_file
 
 # The PHP program that keeps one database handle open while the server runs (server/entrypoint.sh says why: a save
-# then waits for the disk once instead of twice).
+# then waits for the disk once instead of twice). odq:sqlite: it runs only while the data is in a SQLite file.
 KEEPER = ('$db = new SQLite3($argv[1]); $db->busyTimeout(5000); '
           '@$db->querySingle("SELECT 1 FROM sqlite_master LIMIT 1"); while (true) { sleep(86400); }')
 

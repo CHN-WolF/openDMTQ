@@ -111,8 +111,10 @@ def _copy_stopped_db(dest):
     try:
         con = sqlite3.connect(dest)
         try:
-            # A first read applies a journal; the checkpoint moves the log into the file.
+            # A first read applies a journal; the checkpoint moves the log into the file. odq:sqlite: the copy of a
+            # SQLite file, before any database is asked.
             con.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
+            # odq:sqlite: SQLite's own log moved into the copy.
             con.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
         finally:
             con.close()
@@ -261,8 +263,10 @@ def database_problem(archive):
                     shutil.copyfileobj(src, out)
             con = sqlite3.connect(os.path.join(tmp, "dmtq.db3"))
             try:
+                # odq:sqlite: an archive's database is a SQLite file from every database (DESIGN.md 5.1): its own check.
                 if con.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                     return "its database is damaged"
+                # odq:sqlite: the archive's own tables, before the migrations bring it to this release's schema.
                 tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
             finally:
                 con.close()

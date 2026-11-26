@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import json
 import os
 import sys
 import time
@@ -1145,10 +1146,11 @@ def commit_gates(sha):
 # How many players are in a song or on air right now, asked of the server's own database by its own data layer (its
 # settings from its environment: DATABASE_URL, else the SQLite file the image names), the time a bound number of this
 # moment's (the program's clock, as every database takes it: DESIGN.md 2.4 rule 8).
+PLAYING_NOW = "SELECT COUNT(*) FROM LiveSwitch WHERE playing = 1 AND play_at > :since"
+# The statement in the server's PHP, as a string of its own (JSON's quoting is PHP's for this text).
 PLAYERS_NOW = ('require "/opt/opendmtq/game/src/data/db.php"; '
                '$d = OdqDb::open(OdqDbSettings::current()->forTool(), "opendmtq-cli"); '
-               'echo (int)$d->value("SELECT COUNT(*) FROM LiveSwitch WHERE playing = 1 AND play_at > :since", '
-               '[":since" => time() - 900]);')
+               f'echo (int)$d->value({json.dumps(PLAYING_NOW)}, [":since" => time() - 900]);')
 
 
 def players_now():
