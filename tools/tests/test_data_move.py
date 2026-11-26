@@ -3,6 +3,7 @@ SQLite and from a network database, a move there and back with identical dumps, 
 target, the identities after a load, and the restore's keep rules on SQLite and, in one transaction, on a network
 database while a phone writes."""
 
+import contextlib
 import io
 import os
 import shutil
@@ -90,11 +91,12 @@ class Snapshots(FreshDatabases):
         self.assertEqual(counts["Member"], 23)
         with open(path, "rb") as f:
             self.assertNotIn(secret.encode(), f.read())
-        with sqlite3.connect(path) as s:
+        # Closed, not only committed (sqlite3's with): Windows removes no file a connection holds open.
+        with contextlib.closing(sqlite3.connect(path)) as s:
             self.assertEqual(s.execute("SELECT COUNT(*) FROM ServerKey").fetchone()[0], 0)
             self.assertEqual(s.execute("SELECT COUNT(*) FROM PlayLog").fetchone()[0], 60)
         move.snapshot(self.lite, path, whole=True)
-        with sqlite3.connect(path) as s:
+        with contextlib.closing(sqlite3.connect(path)) as s:
             self.assertEqual(s.execute("SELECT secret FROM ServerKey").fetchone()[0], secret)
 
     def test_from_a_network_database(self):

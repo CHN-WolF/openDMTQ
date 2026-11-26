@@ -377,7 +377,7 @@ def why_of_socket(error, client_cert=False):
         return "certificate"
     if isinstance(error, ssl.SSLError):
         return why_of_tls(error, client_cert)
-    if client_cert and isinstance(error, (ConnectionResetError, BrokenPipeError)):
+    if client_cert and isinstance(error, (ConnectionResetError, BrokenPipeError, ConnectionAbortedError)):
         return "client_cert_refused"
     if isinstance(error, socket.gaierror):
         return "name"
@@ -690,6 +690,10 @@ class Database:
                 # The socket's error under the driver's own, or the socket's own (a read that timed out).
                 error.why = (why_of_socket(socket_error(e), bool(self.settings.cert))
                              or ("refused" if error.code in (2002, 2003) else None))
+            if error.why is None and error.kind == "gone" and self.settings.cert:
+                # The server ended the connection after TLS began and its alert never came (a clean end of the stream:
+                # Windows' sockets give no error for it): with a client certificate given, that certificate refused.
+                error.why = "client_cert_refused"
         # Whatever the driver called it (a greeting cut short is "gone" to it), no connection came of it.
         error.kind = "connect"
         error.why = error.why or "other"

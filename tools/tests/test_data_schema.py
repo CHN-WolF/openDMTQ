@@ -3,6 +3,7 @@ own start makes today (setup-db.php, run here when PHP's command line is at hand
 table, index by index, trigger by trigger; on the run's network database every table, its first rows and PostgreSQL's
 functions; the columns a copy and a dump carry; where the schema's folder is found."""
 
+import contextlib
 import os
 import shutil
 import sqlite3
@@ -60,7 +61,9 @@ class SqliteAsToday(unittest.TestCase):
             for statement in schema.create("sqlite"):
                 ours.raw.execute(statement)
             ours.close()
-            with sqlite3.connect(theirs) as a, sqlite3.connect(os.path.join(d, "ours.db3")) as b:
+            # Closed at the block's end (sqlite3's own with only commits): Windows deletes no folder with a file open.
+            with contextlib.closing(sqlite3.connect(theirs)) as a, \
+                    contextlib.closing(sqlite3.connect(os.path.join(d, "ours.db3"))) as b:
                 (tables_a, triggers_a), (tables_b, triggers_b) = structure(a), structure(b)
             self.assertGreater(len(tables_a), 10)
             for name, shape in tables_a.items():
@@ -76,7 +79,7 @@ class SqliteAsToday(unittest.TestCase):
             self.assertEqual({k: v for k, v in triggers_b.items() if k in triggers_a}, triggers_a)
             self.assertEqual(set(triggers_a) - set(triggers_b), set())
             # BoardStamp's one row, as the start makes it.
-            with sqlite3.connect(os.path.join(d, "ours.db3")) as b:
+            with contextlib.closing(sqlite3.connect(os.path.join(d, "ours.db3"))) as b:
                 self.assertEqual(b.execute("SELECT COUNT(*), SUM(n) FROM BoardStamp").fetchone(), (1, 0))
 
 
