@@ -236,8 +236,8 @@ start_tls_server() {
 prepare_tls_server() {
   local b=$1 c=$NAME_PREFIX-data-$1-tls i
   # MariaDB's client from 11.4 checks a server's certificate by default: the test authority is no system's.
-  local client=(mysql -h127.0.0.1 -uroot -p$ROOT_PASSWORD)
-  [ "${b#mariadb}" != "$b" ] && client=(mariadb -h127.0.0.1 -uroot -p$ROOT_PASSWORD --skip-ssl-verify-server-cert)
+  local client=(mysql -h127.0.0.1 -uroot "-p$ROOT_PASSWORD")
+  [ "${b#mariadb}" != "$b" ] && client=(mariadb -h127.0.0.1 -uroot "-p$ROOT_PASSWORD" --skip-ssl-verify-server-cert)
   for i in $(seq 1 180); do
     case "$b" in
       mariadb*|mysql*) docker exec "$c" "${client[@]}" -e 'SELECT 1' >/dev/null 2>&1 && break ;;
