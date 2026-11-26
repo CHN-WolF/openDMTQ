@@ -1,6 +1,7 @@
 """Apache's configuration, written at every start from the settings and the repository's own."""
 
 import os
+import subprocess
 import sys
 
 from opendmtq_cli import env
@@ -69,9 +70,76 @@ def metrics_pipe(found):
     return quoted(f'|"{slashes(found["php"])}" "{script}" --log')
 
 
-def httpd_conf(values, found):
-    """The whole of Apache's configuration for this server: the modules, the logs, one door on the public port with
-    the site (server/apache/site.conf), and the admin pages behind it."""
+# The logs' reader for JSON lines (DESIGN.md 8.3: LOG_FORMAT=json), the image's own: it writes them into files here.
+LOGS_SCRIPT = os.path.join(APP, "server", "game", "src", "data", "logs.php")
+# The JSON lines' own format of a request (server/game/src/data/logs.php reads it).
+JSON_FORMAT = ('LogFormat "%{msec}t\\t%a\\t%>s\\t%B\\t%D\\t%{Content-Type}o\\t%r\\t%{Referer}i\\t%{User-Agent}i" '
+               'opendmtq-json')
+# PHP's levels below a warning (notices, deprecations), out of the log at LOG_LEVEL=warning: E_ALL without E_NOTICE,
+# E_USER_NOTICE, E_DEPRECATED and E_USER_DEPRECATED, as the image's (logs.php QUIET_PHP).
+QUIET_PHP = 32767 & ~(8 | 1024 | 8192 | 16384)
+
+
+def log_settings(values, found, strict=False):
+    """LOG_FORMAT and LOG_LEVEL as the server's parts take them: the process's environment, then .env (both handed to
+    PHP as the server's programs get them), then what the admin pages keep in the database, then the defaults; read by
+    the image's own reader (logs.php --settings), so that both installs read them alike. (format, level); with strict,
+    None when the database was needed and did not answer (the watch keeps what it has then)."""
+    from .folders import php_command, server_env
+    try:
+        # CREATE_NO_WINDOW on Windows: the running server asks every ten seconds, and no console may flash up for it.
+        r = subprocess.run(php_command(found) + [LOGS_SCRIPT, "--settings"] + (["--strict"] if strict else []),
+                           env=server_env(values, found), capture_output=True, text=True, timeout=60,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if WINDOWS else 0)
+    except (OSError, subprocess.TimeoutExpired):
+        return None if strict else ("text", "info")
+    words = r.stdout.split()
+    if r.returncode != 0 or len(words) != 2:
+        return None if strict else ("text", "info")
+    return words[0], words[1]
+
+
+def logs_pipe(found, mode, name):
+    """The piped log of the JSON lines' reader (logs.php --access or --error) writing into data/state/logs/<name> itself,
+    in the same circle of LOG_FILES files of LOG_BYTES as the other logs: this install's PHP, on Windows the bundle's
+    windowless php-win.exe with its php.ini (a console program would open an empty window of its own)."""
+    script = slashes(LOGS_SCRIPT)
+    target = slashes(os.path.join(LOGS, name))
+    rest = f'"{script}" {mode} --to "{target}" --files {LOG_FILES} --bytes {LOG_BYTES}'
+    if WINDOWS and found.get("phpini"):
+        php = found.get("phpwin") or found["php"]
+        # Each path in quotes inside the quoted directive: any of them may hold spaces.
+        return quoted(f'|"{slashes(php)}" -c "{slashes(os.path.join(found["phpini"], "php.ini"))}" {rest}')
+    return quoted(f'|"{slashes(found["php"])}" {rest}')
+
+
+def log_lines(found, logs):
+    """The logs' part of the configuration for logs = (LOG_FORMAT, LOG_LEVEL). The request log the admin pages read
+    (access.log, Apache's combined lines) and server.log stay as always; json adds the requests as JSON lines in
+    access.jsonl and Apache's and PHP's lines in server.jsonl beside them, for a log collector, with the requests
+    LOG_LEVEL asks for (as the image's: every one for debug, those answered 500 and above for warning, else those the
+    request log has). LOG_LEVEL sets what Apache and PHP say."""
+    form, level = logs
+    lines = [
+        # What Apache says: as always (warn), with its informative lines too for debug.
+        f"LogLevel {'info' if level == 'debug' else 'warn'}",
+        'LogFormat "%h %l %u %t \\"%r\\" %>s %b \\"%{Referer}i\\" \\"%{User-Agent}i\\"" combined',
+        # Apache's and PHP's own messages: in server.log as always, and as JSON lines beside it with json.
+        f"ErrorLog {logs_pipe(found, '--error', 'server.log') if form == 'json' else log_pipe(found, 'server.log')}",
+    ]
+    if level == "warning":
+        # PHP's notices and deprecations out when only the problems are wanted.
+        lines.append(f"php_admin_value error_reporting {QUIET_PHP}")
+    if form == "json":
+        which = {"debug": "", "warning": ' "expr=%{REQUEST_STATUS} >= 500"'}.get(level, " env=!nolog")
+        lines += [JSON_FORMAT, f"CustomLog {logs_pipe(found, '--access', 'access.jsonl')} opendmtq-json{which}"]
+    return lines
+
+
+def httpd_conf(values, found, logs=("text", "info")):
+    """The whole of Apache's configuration for this server: the modules, the logs (logs: LOG_FORMAT and LOG_LEVEL as
+    log_settings() reads them), one door on the public port with the site (server/apache/site.conf), and the admin
+    pages behind it."""
     port = listen_port(values)
     bind = values.get("BIND_ADDRESS") or "0.0.0.0"
     host, _ = env.split(values["PUBLIC_HOST"])
@@ -124,9 +192,9 @@ def httpd_conf(values, found):
         "    AllowOverride None",
         "    Require all denied",
         "</Directory>",
-        # The logs: the request log the admin pages read, and Apache's and PHP's own messages.
-        'LogFormat "%h %l %u %t \\"%r\\" %>s %b \\"%{Referer}i\\" \\"%{User-Agent}i\\"" combined',
-        f"ErrorLog {log_pipe(found, 'server.log')}",
+        # The logs: the request log the admin pages read, and Apache's and PHP's own messages (with JSON lines beside
+        # them for a log collector when LOG_FORMAT asks: log_lines).
+        *log_lines(found, logs),
         # Health checks and the live view's constant polls stay out of the request log (opendmtq.conf says why).
         'SetEnvIf Request_URI "^/opendmtq/health\\.php$" nolog',
         'SetEnvIf Request_URI "^/(?:live/|opendmtq/live-media\\.php)" nolog',
@@ -242,8 +310,9 @@ def php_ini(values, found):
     ]) + "\n"
 
 
-def write_configs(values, found):
-    """Apache's configuration and the admin pages' part of it in the run folder, and on Windows PHP's php.ini."""
+def write_configs(values, found, logs=None):
+    """Apache's configuration and the admin pages' part of it in the run folder, and on Windows PHP's php.ini; logs: the
+    logs' settings when the caller read them already (the watch), else read now."""
     make_folders()
     if WINDOWS and found.get("phpext"):
         with open(os.path.join(RUN, "php.ini"), "w", encoding="utf-8") as f:
@@ -251,6 +320,15 @@ def write_configs(values, found):
     with open(os.path.join(RUN, "admin.conf"), "w", encoding="utf-8") as f:
         f.write(admin_conf(values))
     conf = os.path.join(RUN, "httpd.conf")
+    # The logs as LOG_FORMAT and LOG_LEVEL say now (after php.ini, which the reader's PHP takes on Windows), kept for the
+    # running server's watch (WRITTEN_LOGS).
+    logs = logs if logs is not None else log_settings(values, found)
+    WRITTEN_LOGS[0] = logs
+    text = httpd_conf(values, found, logs)
     with open(conf, "w", encoding="utf-8") as f:
-        f.write(httpd_conf(values, found))
+        f.write(text)
     return conf
+
+
+# The logs' settings Apache's configuration was last written with (LOG_FORMAT, LOG_LEVEL), for server.py's watch.
+WRITTEN_LOGS = [None]

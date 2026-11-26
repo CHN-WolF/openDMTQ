@@ -284,6 +284,94 @@ class WindowsBundleTest(HostCase):
         with mock.patch.multiple(self.folders, WINDOWS=True, BUNDLE="C:/B", RUN="C:/B/.host/run"):
             self.assertEqual(self.folders.server_env({"PUBLIC_HOST": "192.168.1.10:8791"}, {})["PHPRC"], "C:/B/.host/run")
 
+    def test_the_logs_for_a_collector_beside_the_ones_the_pages_read(self):
+        # MON-064: LOG_FORMAT=json on a host install and the Windows zip: the requests also as JSON lines in access.jsonl
+        # (the image's reader, logs.php --access, writing the file itself), access.log in Apache's combined lines as
+        # always (the admin pages' Logs page reads it); Apache's and PHP's lines through logs.php --error into server.log
+        # as always and server.jsonl beside it. LOG_LEVEL as in the image: debug Apache's informative lines and every
+        # request, warning the requests answered 500 and above and none of PHP's notices.
+        from opendmtq_host import apache
+        found = {"php": "/usr/bin/php", "modules": "/m", "mime": "/etc/mime.types", "rotatelogs": "/usr/bin/rotatelogs",
+                 "phpmod": "/m/libphp.so"}
+        values = {"PUBLIC_HOST": "192.168.1.10:8791"}
+        text = apache.httpd_conf(values, found, ("text", "info"))
+        self.assertNotIn("logs.php", text)
+        self.assertRegex(text, r'CustomLog "\|\\"/usr/bin/rotatelogs\\" -n 3 \\".*/access.log\\" 10M" combined env=!nolog\n')
+        self.assertRegex(text, r'ErrorLog "\|\\"/usr/bin/rotatelogs\\" -n 3 \\".*/server.log\\" 10M"\n')
+        self.assertIn("LogLevel warn\n", text)
+        json_info = apache.httpd_conf(values, found, ("json", "info"))
+        self.assertRegex(json_info, r'CustomLog "\|\\"/usr/bin/rotatelogs\\" -n 3 \\".*/access.log\\" 10M" combined env=!nolog\n')
+        self.assertRegex(json_info, r'CustomLog "\|\\"/usr/bin/php\\" \\".*/server/game/src/data/logs.php\\" --access --to '
+                                    r'\\".*/access.jsonl\\" --files 3 --bytes 10485760" opendmtq-json env=!nolog\n')
+        self.assertRegex(json_info, r'ErrorLog "\|\\"/usr/bin/php\\" \\".*/logs.php\\" --error --to \\".*/server.log\\" ')
+        self.assertIn(apache.JSON_FORMAT, json_info)
+        # The JSON lines' format is the image's own (logs.php's reader takes no other).
+        self.assertIn(apache.JSON_FORMAT.split('"')[1], read("server", "game", "src", "data", "logs.php").replace("\\\\t", "\\t"))
+        debug = apache.httpd_conf(values, found, ("json", "debug"))
+        self.assertIn("LogLevel info\n", debug)
+        self.assertRegex(debug, r'--access --to \\".*/access.jsonl\\" --files 3 --bytes 10485760" opendmtq-json\n')
+        warning = apache.httpd_conf(values, found, ("json", "warning"))
+        self.assertIn('opendmtq-json "expr=%{REQUEST_STATUS} >= 500"\n', warning)
+        self.assertIn(f"php_admin_value error_reporting {apache.QUIET_PHP}\n", warning)
+        # Windows: the bundle's windowless php-win.exe with its php.ini, as the figures' reader.
+        with mock.patch.object(apache, "WINDOWS", True):
+            pipe = apache.logs_pipe({"php": "C:/B/runtime/php/php.exe", "phpwin": "C:/B/runtime/php/php-win.exe",
+                                     "phpini": "C:/B/.host/run"}, "--access", "access.jsonl")
+        self.assertTrue(pipe.startswith('"|\\"C:/B/runtime/php/php-win.exe\\" -c \\"C:/B/.host/run/php.ini\\" '), pipe)
+
+    def test_the_log_settings_are_read_as_the_image_reads_them(self):
+        # MON-064: what logs.php --settings says (the environment, .env, else the admin pages' own); a database that did
+        # not answer changes nothing for the running server's watch, and the start takes the defaults then.
+        from opendmtq_host import apache
+        answers = {"json debug\n": ("json", "debug")}
+        for said, want in answers.items():
+            with mock.patch.object(apache.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, said, "")):
+                self.assertEqual(apache.log_settings({"PUBLIC_HOST": "192.168.1.10:8791"}, {"php": "/usr/bin/php"}), want)
+        with mock.patch.object(apache.subprocess, "run", return_value=subprocess.CompletedProcess([], 3, "", "")):
+            self.assertIsNone(apache.log_settings({"PUBLIC_HOST": "192.168.1.10:8791"}, {"php": "/usr/bin/php"}, strict=True))
+            self.assertEqual(apache.log_settings({"PUBLIC_HOST": "192.168.1.10:8791"}, {"php": "/usr/bin/php"}), ("text", "info"))
+
+    def test_a_change_of_the_log_settings_restarts_apache_gracefully(self):
+        # MON-064: the running server looks again every ten seconds: a change writes Apache's configuration again and
+        # restarts Apache gracefully (Linux and macOS: its signal; Windows: httpd -k restart); none, nothing.
+        server = self.server
+        s = server.Server.__new__(server.Server)
+        s.values, s.found, s.logs = {"PUBLIC_HOST": "192.168.1.10:8791"}, {"httpd": "/usr/sbin/apache2"}, ("text", "info")
+        s.procs = {"apache": mock.Mock(pid=4321, poll=lambda: None)}
+        written, killed, ran = [], [], []
+        with mock.patch.object(server, "log_settings", return_value=("json", "info")), \
+                mock.patch.object(server, "write_configs", lambda v, f, logs=None: written.append(logs) or "/run/httpd.conf"), \
+                mock.patch.object(server.os, "kill", lambda pid, sig: killed.append((pid, sig))), \
+                mock.patch.object(server, "WINDOWS", False):
+            s.follow_logs()
+            s.follow_logs()
+        self.assertEqual((written, killed, s.logs), ([("json", "info")], [(4321, server.signal.SIGUSR1)], ("json", "info")))
+        s.logs = ("json", "info")
+        with mock.patch.object(server, "log_settings", return_value=("text", "info")), \
+                mock.patch.object(server, "write_configs", lambda v, f, logs=None: "C:/B/.host/run/httpd.conf"), \
+                mock.patch.object(server, "windows_restart_event", lambda pid: ran.append(pid) or True), \
+                mock.patch.object(server, "WINDOWS", True):
+            s.follow_logs()
+        # Windows: Apache's own restart event, set for its parent (mpm_winnt's ap<pid>_restart).
+        self.assertEqual(ran, [4321])
+        # Where the event cannot be set: Apache stopped and started again on the new configuration.
+        s.logs, started = ("json", "info"), []
+        with mock.patch.object(server, "log_settings", return_value=("text", "info")), \
+                mock.patch.object(server, "write_configs", lambda v, f, logs=None: "C:/B/.host/run/httpd.conf"), \
+                mock.patch.object(server, "windows_restart_event", lambda pid: False), \
+                mock.patch.object(server, "stop_process", lambda p, name, **k: started.append(("stop", name))), \
+                mock.patch.object(server, "spawn", lambda cmd, e, log: started.append(("start", cmd[0])) or mock.Mock(pid=5)), \
+                mock.patch.object(s, "commands", lambda: {"apache": (["httpd.exe"], {})}, create=True), \
+                mock.patch.object(s, "note_children", lambda: None, create=True), \
+                mock.patch.object(server, "WINDOWS", True):
+            s.log = None
+            s.follow_logs()
+        self.assertEqual(started, [("stop", "apache"), ("start", "httpd.exe")])
+        # A database that did not answer: nothing changes.
+        with mock.patch.object(server, "log_settings", return_value=None), \
+                mock.patch.object(server, "write_configs", lambda *a, **k: self.fail("written")):
+            s.follow_logs()
+
 
 if __name__ == "__main__":
     unittest.main()

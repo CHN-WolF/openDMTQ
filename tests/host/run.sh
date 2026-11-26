@@ -372,6 +372,54 @@ else
   pass "PHP said nothing in the server's log"
 fi
 
+# 12b. The logs for a log collector (DESIGN.md 8.3; MON-060 to MON-062): LOG_FORMAT=json set on the command line (into
+#      the database, as the admin pages keep it). Within ten seconds the requests are JSON lines in access.jsonl beside
+#      access.log, which goes on in Apache's combined lines (the admin pages' Logs page reads it); Apache's and PHP's own
+#      lines JSON lines in server.jsonl, each line also in server.log as before; back to text, no JSON line more.
+logs=OpenDMTQ/data/state/logs
+# json_has <file> <text>: the JSON lines' file holds a line with that text.
+json_has() { inside "grep -qF '$2' $logs/$1 2>/dev/null"; }
+expect "opendmtq settings set LOG_FORMAT json" inside "opendmtq settings set LOG_FORMAT json >/dev/null"
+seen=no
+for _ in $(seq 1 30); do
+  curl -s -o /dev/null -m 10 "http://127.0.0.1:$PORT/opendmtq/login.php?from=logs" || true
+  if json_has access.jsonl '"path":"/opendmtq/login.php","query":"from=logs","status":200'; then seen=yes; break; fi
+  sleep 1
+done
+expect "MON-060 within ten seconds the requests are JSON lines in access.jsonl" test "$seen" = yes
+# shellcheck disable=SC2016  # Python's code: its quotes and names are its own.
+expect "MON-060 every one a JSON object with its time, level, part, logger and message" inside "python3 -c '
+import json, sys
+for line in open(sys.argv[1], encoding=\"utf-8\"):
+    r = json.loads(line)
+    assert all(k in r for k in (\"time\", \"level\", \"part\", \"logger\", \"message\", \"address\", \"status\")), line
+' $logs/access.jsonl"
+expect "MON-060 and access.log goes on in Apache's combined lines" \
+  inside "grep -q '\"GET /opendmtq/login.php?from=logs HTTP/1.1\" 200' $logs/access.log"
+# PHP's own line: the database's file unreadable for one look at a page.
+mode=$(inside "stat -c %a OpenDMTQ/data/state/dmtq.db3" | tr -d '\r')
+inside "chmod 000 OpenDMTQ/data/state/dmtq.db3"
+curl -s -o /dev/null -m 10 "http://127.0.0.1:$PORT/opendmtq/login.php" || true
+inside "chmod $mode OpenDMTQ/data/state/dmtq.db3"
+sleep 1
+php_line=$(inside "grep -F '\"logger\":\"php\"' $logs/server.jsonl" 2>/dev/null | grep 'cannot reach its database' || true)
+expect "MON-061 PHP's own line a JSON line of PHP's in server.jsonl" test -n "$php_line"
+expect "MON-061 Apache's own lines there too" json_has server.jsonl '"logger":"apache'
+expect "MON-061 and server.log has the line as before" inside "grep -q 'cannot reach its database' $logs/server.log"
+# Back to the lines as always: within ten seconds a request goes to access.log alone.
+expect "opendmtq settings unset LOG_FORMAT" inside "opendmtq settings unset LOG_FORMAT >/dev/null"
+back=no
+for n in $(seq 1 30); do
+  curl -s -o /dev/null -m 10 "http://127.0.0.1:$PORT/opendmtq/login.php?back=$n" || true
+  sleep 1
+  if inside "grep -q 'GET /opendmtq/login.php?back=$n ' $logs/access.log" && ! json_has access.jsonl "\"query\":\"back=$n\""; then
+    back=yes
+    break
+  fi
+done
+expect "MON-062 back to text: within ten seconds no request is a JSON line more" test "$back" = yes
+expect "MON-062 and the server answered through both changes" is 200 "http://127.0.0.1:$PORT/opendmtq/health.php"
+
 # 13. The Server page and its command lines: restart, repair, the data, uninstall. Last, as the uninstall takes the folder.
 admin=$(mktemp)
 # signed_in: the owner signs in again (a restart ends the pages' sessions).

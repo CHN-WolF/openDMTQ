@@ -22,8 +22,13 @@ from .programs import programs
 from .settings import (admin_port, admin_url, choose_admin_port, forget_old_admin_port, leave_port_80, listen_port,
                        require_settings, settings, site_url)
 from .folders import php_command, server_env, tool, tools_env
-from .apache import write_configs
+from . import apache
+from .apache import log_settings, write_configs
 from .database import database_problem, keeper_file
+
+# How often the running server looks at LOG_FORMAT and LOG_LEVEL again (seconds): a change on the admin pages holds
+# within it, as the image's watcher (server/game/src/data/logs.php --watch) has it.
+LOGS_EVERY = 10
 
 # The PHP program that keeps one database handle open while the server runs (server/entrypoint.sh says why: a save
 # then waits for the disk once instead of twice). odq:sqlite: it runs only while the data is in a SQLite file.
@@ -186,6 +191,21 @@ def command_of(pid):
         return ""
 
 
+def windows_restart_event(pid):
+    """Windows' Apache (its parent's pid): its restart event set, as its own -k restart sets a service's (mpm_winnt waits
+    on ap<pid>_restart). True when it was there and set."""
+    import ctypes
+    kernel32 = ctypes.windll.kernel32
+    # EVENT_MODIFY_STATE: the right to set the event, no more.
+    handle = kernel32.OpenEventW(0x0002, False, f"ap{pid}_restart")
+    if not handle:
+        return False
+    try:
+        return bool(kernel32.SetEvent(handle))
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def health(values, timeout=3):
     """The server's health page, as a dict, or None when nothing answers."""
     try:
@@ -282,6 +302,9 @@ class Server:
         # once every part has stopped (cmd_run).
         self.uninstall_asked = None
         self.stopping = threading.Event()
+        # The logs' settings Apache's configuration was last written with (LOG_FORMAT, LOG_LEVEL), and when to look again.
+        self.logs = None
+        self.logs_look = 0.0
         # Every program's output goes to one log beside the server's, kept to 3 files of 10 MB.
         os.makedirs(LOGS, exist_ok=True)
         self.log = open(os.path.join(LOGS, "programs.log"), "ab", buffering=0)
@@ -310,8 +333,11 @@ class Server:
         # The admin service's own port for this run, on loopback, before anything is written that names it.
         choose_admin_port(self.values)
         senv = server_env(self.values, self.found)
-        # Apache's configuration first: on Windows it brings the php.ini the database's setup needs.
+        # Apache's configuration first: on Windows it brings the php.ini the database's setup needs. Its logs as
+        # LOG_FORMAT and LOG_LEVEL say (the environment, .env, else the admin pages' own), kept to see a change.
         write_configs(self.values, self.found)
+        self.logs = apache.WRITTEN_LOGS[0]
+        self.logs_look = time.time() + LOGS_EVERY
         # The site's document root: empty, every path has its own door (site.conf). Git keeps no empty folder, so a
         # clone has none; the image makes its own.
         os.makedirs(os.path.join(APP, "server", "game", "public"), exist_ok=True)
@@ -400,6 +426,10 @@ class Server:
                 os.remove(asked)
                 self.restart()
                 continue
+            # The logs' form and detail, which the admin pages may have changed since.
+            if time.time() >= self.logs_look:
+                self.logs_look = time.time() + LOGS_EVERY
+                self.follow_logs()
             for name, (cmd, e) in self.commands().items():
                 p = self.procs.get(name)
                 if p is not None and p.poll() is None:
@@ -414,6 +444,32 @@ class Server:
                 logging.warning("%s stopped (status %s); starting it again", name, p.returncode if p else "?")
                 self.procs[name] = spawn(cmd, e, self.log)
                 self.note_children()
+
+    def follow_logs(self):
+        """LOG_FORMAT and LOG_LEVEL read again (a database that does not answer changes nothing): when they changed,
+        Apache's configuration written with them and Apache restarted gracefully (the requests under way finish)."""
+        now = log_settings(self.values, self.found, strict=True)
+        if now is None or now == self.logs:
+            return
+        logging.info("the logs are %s at %s now", *now)
+        self.logs = now
+        conf = write_configs(self.values, self.found, logs=now)
+        apache = self.procs.get("apache")
+        if apache is None or apache.poll() is not None:
+            # Not running: its next start reads the new configuration.
+            return
+        if WINDOWS:
+            # Windows' Apache has no signal: its parent waits on an event of its own (ap<pid>_restart), which its
+            # httpd -k restart sets for a service alone. Set here for this one, it starts a new child with the new
+            # configuration, the old one finishing what it serves; if it cannot be set, Apache is started again.
+            if not windows_restart_event(apache.pid):
+                stop_process(apache, "apache", asked=False)
+                cmd, e = self.commands()["apache"]
+                self.procs["apache"] = spawn(cmd, e, self.log)
+                self.note_children()
+        else:
+            # Apache's graceful restart: its configuration read again, the requests under way finished.
+            os.kill(apache.pid, signal.SIGUSR1)
 
     def restart(self):
         """Every program stopped and started again with the settings in .env as they are now (the setup pages changed

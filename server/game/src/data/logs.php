@@ -27,6 +27,12 @@
  *   php logs.php --lines LEVEL   the start's own lines on standard input, as JSON lines at LEVEL: entrypoint.sh's, when
  *                                the environment asks for JSON (the pages' setting is in the database, which the start
  *                                prepares first: it holds from Apache's start on)
+ *   php logs.php --settings      LOG_FORMAT and LOG_LEVEL now, as "json info" (--strict: exit 3 when the database did not
+ *                                answer): a host install's start and watch (host/opendmtq_host/apache.py)
+ *   --to FILE [--files N --bytes N]   a host install's files instead of standard output: --access writes its JSON lines
+ *                                into FILE (access.jsonl, beside the access.log the admin pages read); --error writes
+ *                                each line as it came into FILE (server.log, as before) and its JSON into server.jsonl;
+ *                                each a circle of N files of N bytes, as the host install's other logs
  */
 
 require_once __DIR__ . '/db.php';
@@ -68,12 +74,17 @@ final class OdqLogs
         if ($wanted && self::part() !== 'assets') {
             $db = null;
             try {
-                $db = OdqDb::open(OdqDbSettings::current()->forTool(), 'opendmtq-logs');
-                foreach ($db->rows("SELECT name, value FROM ServerState WHERE name IN ('LOG_FORMAT', 'LOG_LEVEL')") as $row) {
-                    $kept = json_decode((string)$row['value'], true);
-                    $key = (string)$row['name'];
-                    if (in_array($key, $wanted, true) && is_string($kept) && in_array(strtolower($kept), self::CHOICES[$key], true)) {
-                        $out[$key] = strtolower($kept);
+                $settings = OdqDbSettings::current();
+                // A SQLite file that is not there yet (a host install's first start reads this before the database is
+                // made) keeps nothing, and is not made here.
+                if ($settings->driver !== 'sqlite' || is_file($settings->path)) {
+                    $db = OdqDb::open($settings->forTool(), 'opendmtq-logs');
+                    foreach ($db->rows("SELECT name, value FROM ServerState WHERE name IN ('LOG_FORMAT', 'LOG_LEVEL')") as $row) {
+                        $kept = json_decode((string)$row['value'], true);
+                        $key = (string)$row['name'];
+                        if (in_array($key, $wanted, true) && is_string($kept) && in_array(strtolower($kept), self::CHOICES[$key], true)) {
+                            $out[$key] = strtolower($kept);
+                        }
                     }
                 }
             } catch (Throwable $e) {
@@ -279,8 +290,15 @@ final class OdqLogs
                 // The client's address without its port.
                 $address = preg_replace('/:[0-9]+$/', '', $c[2]);
             }
+            $message = self::unescape($rest);
             $record = ['time' => self::time($at), 'level' => self::apacheLevel($m[2]), 'part' => $part,
-                       'logger' => $m[1] === '' ? 'apache' : 'apache.' . $m[1], 'message' => self::unescape($rest)];
+                       'logger' => $m[1] === '' ? 'apache' : 'apache.' . $m[1], 'message' => $message];
+            // PHP's own lines where its messages go to Apache's error log (a host install, which sets no error_log):
+            // PHP's, with PHP's level, as the image's are.
+            if ($m[1] === 'php') {
+                $record['logger'] = 'php';
+                $record['level'] = $m[2] === 'error' ? 'error' : self::phpLevel($message);
+            }
             if ($address !== null) {
                 $record['address'] = $address;
             }
@@ -327,13 +345,23 @@ final class OdqLogs
         }
     }
 
+    /* Text to where a log goes: a stream (standard output in the image) or a circle of files (a host install's). */
+    private static function put($out, string $text): void
+    {
+        if ($out instanceof OdqLogCircle) {
+            $out->write($text);
+        } else {
+            fwrite($out, $text);
+        }
+    }
+
     /* The request log from $in to $out as JSON lines, until Apache closes it. */
     public static function readAccess($in, $out): void
     {
         while (($line = fgets($in)) !== false) {
             $record = self::request($line);
             if ($record !== null) {
-                fwrite($out, self::json($record));
+                self::put($out, self::json($record));
             }
         }
     }
@@ -341,9 +369,10 @@ final class OdqLogs
     /*
      * The error log from $in to $out as JSON lines, until Apache closes it. A PHP message's later lines (a stack trace:
      * lines that start with no "[") join it, which is written once the next line starts something else or none came
-     * within LINES_WAIT.
+     * within LINES_WAIT. $plain, when given, also takes each line as it came (a host install's server.log, which people
+     * read beside the JSON lines).
      */
-    public static function readErrors($in, $out, string $part): void
+    public static function readErrors($in, $out, string $part, $plain = null): void
     {
         $held = null;
         while (true) {
@@ -352,7 +381,7 @@ final class OdqLogs
                 $w = $e = null;
                 // Nothing more within the wait: the message is whole.
                 if (@stream_select($r, $w, $e, 0, (int)(self::LINES_WAIT * 1e6)) === 0) {
-                    fwrite($out, self::json($held));
+                    self::put($out, self::json($held));
                     $held = null;
                     continue;
                 }
@@ -361,23 +390,86 @@ final class OdqLogs
             if ($line === false) {
                 break;
             }
+            if ($plain !== null) {
+                self::put($plain, $line);
+            }
             if ($held !== null && $line !== '' && $line[0] !== '[') {
                 $held['message'] .= "\n" . rtrim($line, "\r\n");
                 continue;
             }
             if ($held !== null) {
-                fwrite($out, self::json($held));
+                self::put($out, self::json($held));
                 $held = null;
             }
             [$record, $php] = self::errorLine($line, microtime(true), $part);
             if ($php) {
                 $held = $record;
             } else {
-                fwrite($out, self::json($record));
+                self::put($out, self::json($record));
             }
         }
         if ($held !== null) {
-            fwrite($out, self::json($held));
+            self::put($out, self::json($held));
+        }
+    }
+}
+
+/*
+ * A log written into a circle of a few files of a set size, as rotatelogs -n and the host install's logpipe.py write
+ * theirs (FILE, then FILE.1, then FILE.2, then FILE again): a host install's logs beside its other ones, which no program
+ * but this one writes. Each line at once: the admin pages and a collector read the newest lines as they come.
+ */
+final class OdqLogCircle
+{
+    private array $names;
+    private int $at;
+    private int $limit;
+    private int $size = 0;
+    /** @var resource|null */
+    private $out = null;
+
+    public function __construct(string $path, int $count, int $limit)
+    {
+        $count = max(1, $count);
+        $this->limit = max(1024, $limit);
+        $this->names = [$path];
+        for ($i = 1; $i < $count; $i++) {
+            $this->names[] = "$path.$i";
+        }
+        @mkdir(dirname($path), 0777, true);
+        // Where to go on: the file of the circle written last, or the first when there is none yet.
+        $this->at = 0;
+        $newest = -1;
+        foreach ($this->names as $i => $name) {
+            $t = @filemtime($name);
+            if ($t !== false && $t > $newest) {
+                [$newest, $this->at] = [$t, $i];
+            }
+        }
+        $this->open('ab');
+    }
+
+    private function open(string $mode): void
+    {
+        $this->out = @fopen($this->names[$this->at], $mode) ?: null;
+        $this->size = $this->out === null ? 0 : (int)(@fstat($this->out)['size'] ?? 0);
+    }
+
+    /* One line (or a few): into the next file of the circle, emptied, once this one is full (a line longer than the limit
+       still fits). */
+    public function write(string $text): void
+    {
+        if ($this->size > 0 && $this->size + strlen($text) > $this->limit) {
+            if ($this->out !== null) {
+                fclose($this->out);
+            }
+            $this->at = ($this->at + 1) % count($this->names);
+            $this->open('wb');
+        }
+        if ($this->out !== null) {
+            fwrite($this->out, $text);
+            fflush($this->out);
+            $this->size += strlen($text);
         }
     }
 }
@@ -390,14 +482,33 @@ if (PHP_SAPI === 'cli' && realpath((string)($_SERVER['argv'][0] ?? '')) === __FI
         OdqLogs::write($file);
     } elseif (($file = $at('--watch')) !== null) {
         OdqLogs::watch($file);
-    } elseif (in_array('--access', $args, true)) {
-        OdqLogs::readAccess(STDIN, STDOUT);
-    } elseif (in_array('--error', $args, true)) {
-        OdqLogs::readErrors(STDIN, STDOUT, OdqLogs::part());
+    } elseif (in_array('--settings', $args, true)) {
+        // LOG_FORMAT and LOG_LEVEL as the server's parts take them, for a host install's start and its watch: "json info".
+        // --strict: exit 3 when the database was needed and did not answer (the watch then keeps what it has).
+        $now = OdqLogs::settings(in_array('--strict', $args, true));
+        if ($now === null) {
+            exit(3);
+        }
+        echo $now['format'], ' ', $now['level'], "\n";
+    } elseif (in_array('--access', $args, true) || in_array('--error', $args, true)) {
+        // --to FILE: a host install's circle of files (FILE and FILE.1, .2: --files of --bytes each); else standard output.
+        $to = $at('--to');
+        $files = (int)($at('--files') ?? 3);
+        $bytes = (int)($at('--bytes') ?? 10485760);
+        if (in_array('--access', $args, true)) {
+            OdqLogs::readAccess(STDIN, $to === null ? STDOUT : new OdqLogCircle($to, $files, $bytes));
+        } elseif ($to === null) {
+            OdqLogs::readErrors(STDIN, STDOUT, OdqLogs::part());
+        } else {
+            // The lines as they came into FILE, as before; their JSON beside it, in FILE with .jsonl for its extension.
+            $json = preg_replace('/\.[A-Za-z0-9]+$/', '', $to) . '.jsonl';
+            OdqLogs::readErrors(STDIN, new OdqLogCircle($json, $files, $bytes), OdqLogs::part(), new OdqLogCircle($to, $files, $bytes));
+        }
     } elseif (($level = $at('--lines')) !== null) {
         OdqLogs::readLines(STDIN, STDOUT, $level, OdqLogs::part());
     } else {
-        fwrite(STDERR, "usage: php logs.php --conf FILE | --watch FILE | --access | --error | --lines LEVEL\n");
+        fwrite(STDERR, "usage: php logs.php --conf FILE | --watch FILE | --settings [--strict] | --access [--to FILE] |"
+            . " --error [--to FILE] | --lines LEVEL\n");
         exit(2);
     }
 }

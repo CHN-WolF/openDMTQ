@@ -361,6 +361,44 @@ else
   pass "PHP said nothing in the server's log"
 fi
 
+# The logs for a log collector (DESIGN.md 8.3; MON-063): LOG_FORMAT=json set with OpenDMTQ.exe settings (the database,
+# as the admin pages keep it). Within ten seconds the requests are JSON lines in access.jsonl beside access.log, which
+# goes on in Apache's combined lines (the Logs page's), and Apache's own lines JSON lines in server.jsonl, written by the
+# bundle's windowless php-win.exe; back to text, the lines as always again.
+timeout 300 wine OpenDMTQ.exe settings set LOG_FORMAT json 2>&1 | cat > /tmp/logs-json.log || true
+seen=no
+for _ in $(seq 1 40); do
+  curl -s -o /dev/null -m 10 "http://127.0.0.1:$PORT/opendmtq/login.php?from=logs" || true
+  if grep -qF '"path":"/opendmtq/login.php","query":"from=logs","status":200' data/state/logs/access.jsonl 2>/dev/null; then
+    seen=yes
+    break
+  fi
+  sleep 1
+done
+expect "MON-063 LOG_FORMAT=json: within ten seconds the requests are JSON lines in access.jsonl" test "$seen" = yes
+if [ "$seen" != yes ]; then
+  # What the settings' reader says here, and Apache's own restart's words, for the failure's reason.
+  tail -n 12 /tmp/logs-json.log data/state/logs/*.log 2>/dev/null || true
+  grep -n 'jsonl\|LogLevel' .host/run/httpd.conf || true
+  echo "logs.php --settings: $(wine runtime/php/php.exe -c .host/run/php.ini app/server/game/src/data/logs.php --settings 2>&1 | tr -d '\r')" || true
+  wine runtime/apache/bin/httpd.exe -k restart -f "$(winepath -w .host/run/httpd.conf 2>/dev/null)" 2>&1 | tr -d '\r' | tail -n 4 || true
+fi
+expect "MON-063 written by the bundle's php-win.exe" grep -q 'php-win\.exe.*logs\.php.* --access --to' .host/run/httpd.conf
+expect "MON-063 and access.log goes on in Apache's combined lines" grep -q '"GET /opendmtq/login.php?from=logs HTTP/1.1" 200' data/state/logs/access.log
+expect "MON-063 Apache's own lines JSON lines in server.jsonl" grep -qF '"logger":"apache' data/state/logs/server.jsonl
+timeout 300 wine OpenDMTQ.exe settings unset LOG_FORMAT 2>&1 | cat >> /tmp/logs-json.log || true
+back=no
+for _ in $(seq 1 40); do
+  grep -q 'logpipe\.py.*server\.log' .host/run/httpd.conf && back=yes && break
+  sleep 1
+done
+expect "MON-063 back to text within ten seconds: Apache's logs through logpipe.py again" test "$back" = yes
+for _ in $(seq 1 30); do
+  is 200 "http://127.0.0.1:$PORT/opendmtq/health.php" && break
+  sleep 1
+done
+expect "MON-063 and the server answered through both changes" is 200 "http://127.0.0.1:$PORT/opendmtq/health.php"
+
 # Stopped from the admin pages (Maintenance): the window's program stops every part, says so, and ends.
 stopped=$(web -o /tmp/stopped.html -w '%{http_code}' --data-urlencode "csrf=$(web "$A/maintenance" | token)" "$A/server/stop")
 expect "the admin pages' Stop the server answers ($stopped)" test "$stopped" = 200
