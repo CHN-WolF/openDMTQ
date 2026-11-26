@@ -171,13 +171,13 @@ check('a Sign out everywhere else and a new password in one second leave this br
 // A sign-in made before the change stays ended when the ID comes back; the owner's tokens kept under an ID like this one's
 // (a former ADMIN_USER) never move with the account.
 // Each part of this check from a sign-in of its own, whatever the one before it left.
-$db->exec("UPDATE SiteUser SET pass = '" . me_hash('fourth-pass-4') . "' WHERE name = 'acct-moved'");
+$db->run("UPDATE SiteUser SET pass = :p WHERE name = 'acct-moved'", [':p' => me_hash('fourth-pass-4')]);
 $older = as_browser('acct-moved', time() - 30);
 $mine = as_browser('acct-moved', time() + 1);
-$db->exec("INSERT INTO ApiToken (id, name, scope, hash, admin, owner, admin_since, created_at) VALUES ('acctcheck002', 'owner check', 'read', 'h', 'acct-moved', 1, NULL, $now)");
+$db->run("INSERT INTO ApiToken (id, name, scope, hash, admin, owner, admin_since, created_at) VALUES ('acctcheck002', 'owner check', 'read', 'h', 'acct-moved', 1, NULL, :now)", [':now' => $now]);
 signs_in_as($mine);
 $away = me_change_id('acct-away', 'fourth-pass-4');
-check("the owner's token kept under that ID stays under it", $db->querySingle("SELECT admin FROM ApiToken WHERE id = 'acctcheck002'") === 'acct-moved');
+check("the owner's token kept under that ID stays under it", $db->value("SELECT admin FROM ApiToken WHERE id = 'acctcheck002'") === 'acct-moved');
 signs_in_as((string)$_COOKIE[DL_COOKIE]);
 $back = me_change_id('acct-moved', 'fourth-pass-4');
 $mine = (string)$_COOKIE[DL_COOKIE];
