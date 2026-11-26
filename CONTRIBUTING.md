@@ -28,7 +28,7 @@ OpenDMTQ is a server for the game (Apache with PHP), a players' site, admin page
 patcher, a runtime that runs the game's 32-bit code on 64-bit-only phones, and a PC client for Windows:
 
 <p align="center">
-  <img src="docs/images/diagram-architecture.svg" alt="How OpenDMTQ fits together: phones, PCs and browsers reach the server's one port, 8791 on a new install, where site.conf sends each path to the game server, the game's files, live broadcasts, the players' site or the admin pages and their API, which keep their data in data/. The setup imports the owner's game files, and the app builder patches the owner's APK for this server at every start, with the PC client's installer and updates beside it" width="100%">
+  <img src="docs/images/diagram-architecture.svg" alt="How OpenDMTQ fits together: phones, PCs and browsers reach the server's one port, 8791 on a new install, where site.conf sends each path to the game server, the game's files, live broadcasts, the players' site or the admin pages and their API, which keep their data in data/ and the database, a SQLite file there or a MySQL, MariaDB or PostgreSQL server of the owner's. The setup imports the owner's game files, and the app builder patches the owner's APK for this server at every start, with the PC client's installer and updates beside it" width="100%">
 </p>
 
 [The parts](docs/architecture.md#the-parts) in the architecture guide name each part's code, where to start reading
@@ -120,7 +120,7 @@ without ever meeting the real client, so say in the pull request that it needs t
 every case with the check that covers it.
 
 <p align="center">
-  <img src="docs/images/fig-testing-gates.svg" alt="Testing. A push or a pull request runs ci.yml on GitHub, without the game's files: the arm32 build, the unit tests and checks, who reaches the admin pages, the contract and an upgrade from the last release, the pages, the PC client's tests and screens, a host install on Ubuntu and Debian, the images, and three builds for Windows checked on a Windows runner: the player for Windows and the Windows bundle, each under Wine first, and the PC client's installer. tests/qa.sh runs on a machine with the game's files: shell, tools, cli, client, access, game, live, load, ui, upgrade and host, and the tour on an emulator with EMULATOR=1; it sets the commit status qa/local. With both passed, a tag v* runs release.yml, and ./opendmtq deploy updates a server" width="100%">
+  <img src="docs/images/fig-testing-gates.svg" alt="Testing. A push or a pull request runs ci.yml on GitHub, without the game's files: the arm32 build, the unit tests and checks, who reaches the admin pages, the contract and an upgrade from the last release with the figures, the server's parts and the owner's HTTPS check, the data layers on six database servers, the cache, Docker Compose's databases and the chart's pods, the Settings card, the pages, the PC client's tests and screens, a host install on Ubuntu and Debian, the images, and three builds for Windows checked on a Windows runner: the player for Windows and the Windows bundle, each under Wine first, and the PC client's installer. tests/qa.sh runs on a machine with the game's files: shell, tools, cli, client, access, game, live, load, ui, upgrade and host, and the tour on an emulator with EMULATOR=1; it sets the commit status qa/local. With both passed, a tag v* runs release.yml, and ./opendmtq deploy updates a server" width="100%">
 </p>
 
 ## Changing the game server

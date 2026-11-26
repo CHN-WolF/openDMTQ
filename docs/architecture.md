@@ -4,7 +4,7 @@ How the parts of OpenDMTQ fit together, for anyone who wants to change them. The
 server are in [README.md](README.md).
 
 <p align="center">
-  <img src="images/diagram-architecture.svg" alt="How OpenDMTQ fits together: phones, PCs and browsers reach the server's one port, 8791 on a new install, where site.conf sends each path to the game server, the game's files, live broadcasts, the players' site or the admin pages and their API, which keep their data in data/. The setup imports the owner's game files, and the app builder patches the owner's APK for this server at every start, with the PC client's installer and updates beside it" width="100%">
+  <img src="images/diagram-architecture.svg" alt="How OpenDMTQ fits together: phones, PCs and browsers reach the server's one port, 8791 on a new install, where site.conf sends each path to the game server, the game's files, live broadcasts, the players' site or the admin pages and their API, which keep their data in data/ and the database, a SQLite file there or a MySQL, MariaDB or PostgreSQL server of the owner's. The setup imports the owner's game files, and the app builder patches the owner's APK for this server at every start, with the PC client's installer and updates beside it" width="100%">
 </p>
 
 ## The parts
@@ -97,7 +97,7 @@ PC client](#the-pc-client).
 A game request on its way to the database and back:
 
 <p align="center">
-  <img src="images/fig-request-flow.svg" alt="A game request on its way: a signed batch of calls to /DMQ/rpc from a phone or a PC passes the edge (with Docker Compose) and Apache's site.conf to index.php and src/rpc.php, which checks its size and that a chart's start, a save or a shop call is signed by its player, and runs each call's handler against the SQLite database; the results go back in order as JSON, gzip-compressed when asked, and a method it does not know answers SVC.05008" width="100%">
+  <img src="images/fig-request-flow.svg" alt="A game request on its way: a signed batch of calls to /DMQ/rpc from a phone or a PC passes the edge (with Docker Compose) and Apache's site.conf to index.php and src/rpc.php, which checks its size and that a chart's start, a save or a shop call is signed by its player, and runs each call's handler against the database (SQLite, or MySQL, MariaDB or PostgreSQL); the results go back in order as JSON, gzip-compressed when asked, and a method it does not know answers SVC.05008" width="100%">
 </p>
 
 `server/apache/site.conf` is the whole site. Each of the server's doors includes it (`server/apache/opendmtq.conf`), and
@@ -1258,7 +1258,7 @@ A host install (`host/install.sh`, then `./opendmtq setup`) and the Windows bund
 `.env` and `data/`:
 
 <p align="center">
-  <img src="images/fig-host-parts.svg" alt="Without containers: ./opendmtq after host/install.sh, or OpenDMTQ.exe on Windows, passes the command to host/opendmtq_host, which prepares the start (the admin service's port, the database, the song list, the live window, the download key, Apache's configuration), starts Apache with PHP's module on the server's one port, 8791 by default, which passes /opendmtq/admin and /opendmtq/api on to the admin pages on waitress on a loopback port chosen at each start, the PHP keeper and, once, the app builder with the PC client's installer and updates; it starts again one that stops, and restarts, stops or removes the server when the Server page asks; on Windows a job object ends them all with the window" width="100%">
+  <img src="images/fig-host-parts.svg" alt="Without containers: ./opendmtq after host/install.sh, or OpenDMTQ.exe on Windows, passes the command to host/opendmtq_host, which prepares the start (the admin service's port, the database, the song list, the live window, the download key, Apache's configuration), starts Apache with PHP's module on the server's one port, 8791 by default, which passes /opendmtq/admin and /opendmtq/api on to the admin pages on waitress on a loopback port chosen at each start, with the worker inside them, the PHP keeper with SQLite and, once, the app builder with the PC client's installer and updates; it starts again one that stops, and restarts, stops or removes the server when the Server page asks; on Windows a job object ends them all with the window" width="100%">
 </p>
 
 - `host/install.sh` leaves a marker, `.host/installed`; from then on the repository's `./opendmtq` passes every command

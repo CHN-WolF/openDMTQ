@@ -6,7 +6,7 @@ and a cluster on this computer to try it on; how the chart is built, what it kee
 measured come after.
 
 <p align="center">
-  <img src="images/fig-kubernetes.svg" alt="The Helm chart. Phones, PCs and browsers reach the router Service on publicHost's port, 8791 when it names none; two routers send the game's files to the asset servers (two to N) and the rest to the api pod, exactly one: its init containers, the server, the admin sidecar with the admin pages and their API behind the server, and Litestream, which copies every commit to S3-compatible storage and restores the newest copy at start. A ReadWriteMany volume holds content, the apps, the added songs and backups; the builder Job writes the app after install and upgrade" width="100%">
+  <img src="images/fig-kubernetes.svg" alt="The Helm chart with SQLite, the default. Phones, PCs and browsers reach the router Service on publicHost's port, 8791 when it names none; two routers send the game's files to the asset servers (two to N) and the rest to the api pod, exactly one: its init containers, the server, the admin sidecar with the admin pages and their API behind the server, and Litestream, which copies every commit to S3-compatible storage and restores the newest copy at start. A ReadWriteMany volume holds content, the apps, the added songs and backups; the builder Job writes the app after install and upgrade" width="100%">
 </p>
 
 ## Install on a cluster
@@ -128,6 +128,10 @@ recovery after a node failure; the kind configuration uses 10 seconds.
 With `database.driver` `mysql`, `mariadb` or `postgres` the chart renders no api pod and no Litestream (the database
 server is yours to back up and replicate), and the server runs as parts of its own, each with its role
 ([the services](architecture.md#the-services)):
+
+<p align="center">
+  <img src="images/fig-kubernetes-parts.svg" alt="The Helm chart with a database server. Phones, PCs and browsers reach the router Service on publicHost's port; two routers send each path to its part: the game's pods (two or more), the site's (two or more, which pass the admin pages on to their own pods), the live view's one pod and the asset servers. The game, the site and the live view work on the owner's MySQL, MariaDB or PostgreSQL server, with an optional Valkey or Redis cache beside it, and so do the migration Job before every install and upgrade, the admin pages' pods, the worker's one pod, which works while it holds its lease, and the builder Job after an install or upgrade. The data volume holds content, the apps, the added songs and backups" width="100%">
+</p>
 
 | Part | Pods | Updates |
 | :--- | :--- | :--- |

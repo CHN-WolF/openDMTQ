@@ -146,7 +146,7 @@ Plain PHP and SQLite, with no database server to run. Two CPU cores answer hundr
 ## How it works
 
 <p align="center">
-  <img src="docs/images/diagram-architecture.svg" alt="How OpenDMTQ fits together: phones, PCs and browsers reach the server's one port, 8791 by default, which sends each path to the game server, the game's files, live broadcasts, the players' site or the admin pages and their API; the setup imports your game files, and the app builder patches your APK and keeps the PC client's installer and updates beside it" width="100%">
+  <img src="docs/images/diagram-architecture.svg" alt="How OpenDMTQ fits together: phones, PCs and browsers reach the server's one port, 8791 by default, which sends each path to the game server, the game's files, live broadcasts, the players' site or the admin pages and their API, which keep their data in data/ and a database, SQLite's file or a server of yours; the setup imports your game files, and the app builder patches your APK and keeps the PC client's installer and updates beside it" width="100%">
 </p>
 
 The patched app points the game's four official hosts at your server, which answers the game, its login, its downloads

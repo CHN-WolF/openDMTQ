@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-28 -28 956 644" width="956" height="644" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', Helvetica, Arial, sans-serif" role="img" aria-label="The Helm chart with a database server. Phones, PCs and browsers reach the router Service on publicHost's port; two routers send each path to its part: the game's pods (the phones' and the PC client's requests, two or more), the site's (the players' pages and downloads, two or more, which pass the admin pages on to their own pods), the live view's one pod (uploads and video) and the asset servers (the game's files, which ask no database). The game, the site and the live view work on the owner's MySQL, MariaDB or PostgreSQL server, with an optional Valkey or Redis cache beside it, and so do the migration Job, which prepares the database before every install and upgrade, the admin pages and their API, as many pods as replicas.admin says, the worker, one pod that works while it holds its lease in the database, and the builder Job, which writes the app after an install or upgrade. The data volume holds content, the apps, the added songs and backups">
+<rect x="-28" y="-28" width="956" height="644" rx="16" fill="#11151a"/>
+<path d="M0,30 H178 L190,42 V94 H0 Z" fill="#1a1f25" stroke="#3a434d" stroke-width="1" stroke-linejoin="round"/>
+<text x="14" y="57.25" font-size="15" font-weight="600" fill="#eef2f6" text-anchor="start" data-box="14,176">Phones, PCs,</text>
+<text x="14" y="76.25" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="14,176">browsers</text>
+<path d="M226,30 H414 L426,42 V94 H226 Z" fill="#1a1f25" stroke="#3a434d" stroke-width="1" stroke-linejoin="round"/>
+<text x="240" y="48.5" font-size="15" font-weight="600" fill="#eef2f6" text-anchor="start" data-box="240,412">router Service</text>
+<text x="240" y="67.5" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="240,412">on publicHost's port,</text>
+<text x="240" y="85" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="240,412">8791 if it names none</text>
+<path d="M190.5,62 L218,62" fill="none" stroke="#7b8794" stroke-width="1.6" stroke-linejoin="round"/>
+<path d="M225,62 L216.0,66.5 L216.0,57.5 Z" fill="#7b8794" data-tip="225,62"/>
+<path d="M462,30 H650 L662,42 V94 H462 Z" fill="#1a1f25" stroke="#3a434d" stroke-width="1" stroke-linejoin="round"/>
+<text x="476" y="48.5" font-size="15" font-weight="600" fill="#eef2f6" text-anchor="start" data-box="476,648">router x2</text>
+<text x="476" y="67.5" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="476,648">nginx: each path</text>
+<text x="476" y="85" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="476,648">to its part</text>
+<path d="M426.5,62 L454,62" fill="none" stroke="#7b8794" stroke-width="1.6" stroke-linejoin="round"/>
+<path d="M461,62 L452.0,66.5 L452.0,57.5 Z" fill="#7b8794" data-tip="461,62"/>
+<path d="M562,94.5 L562,124" fill="none" stroke="#7b8794" stroke-width="1.6"/>
+<path d="M100,124 L800,124" fill="none" stroke="#7b8794" stroke-width="1.6"/>
+<path d="M100,124 L100,152" fill="none" stroke="#7b8794" stroke-width="1.6" stroke-linejoin="round"/>
+<path d="M100,159 L95.5,150.0 L104.5,150.0 Z" fill="#7b8794" data-tip="100,159"/>
+<path d="M0,160 H188 L200,172 V236 H0 Z" fill="#1a1f25" stroke="#3a434d" stroke-width="1" stroke-linejoin="round"/>
+<text x="14" y="184.5" font-size="15" font-weight="600" fill="#eef2f6" text-anchor="start" data-box="14,186">game x2 or more</text>
+<text x="14" y="203.5" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="14,186">the phones' and the</text>
+<text x="14" y="221" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="14,186">PC client's requests</text>
+<path d="M333,124 L333,152" fill="none" stroke="#7b8794" stroke-width="1.6" stroke-linejoin="round"/>
+<path d="M333,159 L328.5,150.0 L337.5,150.0 Z" fill="#7b8794" data-tip="333,159"/>
+<path d="M233,160 H421 L433,172 V236 H233 Z" fill="#1a1f25" stroke="#3a434d" stroke-width="1" stroke-linejoin="round"/>
+<text x="247" y="184.5" font-size="15" font-weight="600" fill="#eef2f6" text-anchor="start" data-box="247,419">site x2 or more</text>
+<text x="247" y="203.5" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="247,419">the players' pages; passes</text>
+<text x="247" y="221" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="247,419">the admin pages on</text>
+<path d="M566,124 L566,152" fill="none" stroke="#7b8794" stroke-width="1.6" stroke-linejoin="round"/>
+<path d="M566,159 L561.5,150.0 L570.5,150.0 Z" fill="#7b8794" data-tip="566,159"/>
+<path d="M466,160 H654 L666,172 V236 H466 Z" fill="#1a1f25" stroke="#3a434d" stroke-width="1" stroke-linejoin="round"/>
+<text x="480" y="184.5" font-size="15" font-weight="600" fill="#eef2f6" text-anchor="start" data-box="480,652">live x1</text>
+<text x="480" y="203.5" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="480,652">the broadcasts' uploads</text>
+<text x="480" y="221" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="480,652">and video, replaced</text>
+<path d="M800,124 L800,152" fill="none" stroke="#7b8794" stroke-width="1.6" stroke-linejoin="round"/>
+<path d="M800,159 L795.5,150.0 L804.5,150.0 Z" fill="#7b8794" data-tip="800,159"/>
+<path d="M700,160 H888 L900,172 V236 H700 Z" fill="#1a1f25" stroke="#3a434d" stroke-width="1" stroke-linejoin="round"/>
+<text x="714" y="193.25" font-size="15" font-weight="600" fill="#eef2f6" text-anchor="start" data-box="714,886">assets x2 to N</text>
+<text x="714" y="212.25" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="714,886">the game's files only</text>
+<path d="M0,286 H688 L700,298 V350 H0 Z" fill="#1a1f25" stroke="#ffb13d" stroke-width="2" stroke-linejoin="round"/>
+<text x="14" y="313.25" font-size="15" font-weight="600" fill="#eef2f6" text-anchor="start" data-box="14,686">the owner's database server</text>
+<text x="14" y="332.25" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="14,686">MySQL 8.4, MariaDB 10.11 or PostgreSQL 14 or later: the server's data, the only copy</text>
+<path d="M730,286 H888 L900,298 V350 H730 Z" fill="#1a1f25" stroke="#ffb13d" stroke-width="2" stroke-linejoin="round"/>
+<text x="744" y="313.25" font-size="15" font-weight="600" fill="#eef2f6" text-anchor="start" data-box="744,886">a cache, if set</text>
+<text x="744" y="332.25" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="744,886">Valkey or Redis</text>
+<path d="M100,236.5 L100,285.5" fill="none" stroke="#7b8794" stroke-width="1.6"/>
+<path d="M333,236.5 L333,285.5" fill="none" stroke="#7b8794" stroke-width="1.6"/>
+<path d="M566,236.5 L566,285.5" fill="none" stroke="#7b8794" stroke-width="1.6"/>
+<path d="M0,400 H188 L200,412 V476 H0 Z" fill="#1a1f25" stroke="#3a434d" stroke-width="1" stroke-linejoin="round"/>
+<text x="14" y="424.5" font-size="15" font-weight="600" fill="#eef2f6" text-anchor="start" data-box="14,186">migrate Job</text>
+<text x="14" y="443.5" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="14,186">before install, upgrade:</text>
+<text x="14" y="461" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="14,186">the database's tables</text>
+<path d="M233,400 H421 L433,412 V476 H233 Z" fill="#1a1f25" stroke="#3a434d" stroke-width="1" stroke-linejoin="round"/>
+<text x="247" y="424.5" font-size="15" font-weight="600" fill="#eef2f6" text-anchor="start" data-box="247,419">admin x1 or more</text>
+<text x="247" y="443.5" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="247,419">the admin pages and</text>
+<text x="247" y="461" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="247,419">their API (replicas.admin)</text>
+<path d="M466,400 H654 L666,412 V476 H466 Z" fill="#1a1f25" stroke="#3a434d" stroke-width="1" stroke-linejoin="round"/>
+<text x="480" y="424.5" font-size="15" font-weight="600" fill="#eef2f6" text-anchor="start" data-box="480,652">worker x1</text>
+<text x="480" y="443.5" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="480,652">webhooks, daily backups,</text>
+<text x="480" y="461" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="480,652">clean-ups; holds its lease</text>
+<path d="M700,400 H888 L900,412 V476 H700 Z" fill="#1a1f25" stroke="#3a434d" stroke-width="1" stroke-linejoin="round"/>
+<text x="714" y="424.5" font-size="15" font-weight="600" fill="#eef2f6" text-anchor="start" data-box="714,886">builder Job</text>
+<text x="714" y="443.5" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="714,886">after install and</text>
+<text x="714" y="461" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="714,886">upgrade: apk/out</text>
+<path d="M100,399.5 L100,350.5" fill="none" stroke="#7b8794" stroke-width="1.6"/>
+<path d="M333,399.5 L333,350.5" fill="none" stroke="#7b8794" stroke-width="1.6"/>
+<path d="M566,399.5 L566,350.5" fill="none" stroke="#7b8794" stroke-width="1.6"/>
+<path d="M800,399.5 L800,380 L685,380 L685,350.5" fill="none" stroke="#7b8794" stroke-width="1.6"/>
+<path d="M0,516 H888 L900,528 V588 H0 Z" fill="#1a1f25" stroke="#3a434d" stroke-width="1" stroke-linejoin="round"/>
+<text x="14" y="538.5" font-size="15" font-weight="600" fill="#eef2f6" text-anchor="start" data-box="14,886">data volume, ReadWriteMany</text>
+<text x="14" y="557.5" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="14,886">content/, apk/, custom/, backups/: the assets and the site read it, the admin pages, the worker</text>
+<text x="14" y="575" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="14,886">and the builder write it; the live view's recordings in a claim beside it</text>
+</svg>

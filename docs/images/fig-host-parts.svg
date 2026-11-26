@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-28 -28 956 456" width="956" height="456" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', Helvetica, Arial, sans-serif" role="img" aria-label="Without containers: ./opendmtq after host/install.sh, or OpenDMTQ.exe on Windows, passes the command to host/opendmtq_host, which prepares the start (the admin service's port, the database, the song list, the live window, the download key, Apache's configuration), starts Apache with PHP's module on LISTEN_PORT, 8791 unless set otherwise, which passes /opendmtq/admin and /opendmtq/api on to the admin pages on waitress, on a loopback port of their own chosen at each start, the PHP keeper and, once, the app builder, which puts the app, the PC client's installer and its updates in place; it starts again one that stops, and restarts, stops or removes the server when the admin pages' Server page asks; on Windows a job object ends them all with the window">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-28 -28 956 456" width="956" height="456" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', Helvetica, Arial, sans-serif" role="img" aria-label="Without containers: ./opendmtq after host/install.sh, or OpenDMTQ.exe on Windows, passes the command to host/opendmtq_host, which prepares the start (the admin service's port, the database, the song list, the live window, the download key, Apache's configuration), starts Apache with PHP's module on LISTEN_PORT, 8791 unless set otherwise, which passes /opendmtq/admin and /opendmtq/api on to the admin pages on waitress, on a loopback port of their own chosen at each start, with the worker inside them, the PHP keeper with SQLite and, once, the app builder, which puts the app, the PC client's installer and its updates in place; it starts again one that stops, and restarts, stops or removes the server when the admin pages' Server page asks; on Windows a job object ends them all with the window">
 <rect x="-28" y="-28" width="956" height="456" rx="16" fill="#11151a"/>
 <path d="M0,0 H348 L360,12 V64 H0 Z" fill="#1a1f25" stroke="#3a434d" stroke-width="1" stroke-linejoin="round"/>
 <text x="14" y="27.25" font-size="15" font-weight="600" fill="#eef2f6" text-anchor="start" data-box="14,346">./opendmtq after host/install.sh</text>
@@ -28,14 +28,15 @@
 <text x="14" y="373" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="14,186">passes /opendmtq/admin</text>
 <text x="14" y="390.5" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="14,186">and /opendmtq/api on</text>
 <path d="M234,300 H422 L434,312 V400 H234 Z" fill="#1a1f25" stroke="#3a434d" stroke-width="1" stroke-linejoin="round"/>
-<text x="248" y="327.75" font-size="15" font-weight="600" fill="#eef2f6" text-anchor="start" data-box="248,420">Admin pages</text>
-<text x="248" y="346.75" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="248,420">Flask on waitress, on a</text>
-<text x="248" y="364.25" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="248,420">loopback port chosen at</text>
-<text x="248" y="381.75" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="248,420">each start; the setup</text>
+<text x="248" y="319" font-size="15" font-weight="600" fill="#eef2f6" text-anchor="start" data-box="248,420">Admin pages</text>
+<text x="248" y="338" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="248,420">Flask on waitress, on a</text>
+<text x="248" y="355.5" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="248,420">loopback port chosen at</text>
+<text x="248" y="373" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="248,420">each start; the setup,</text>
+<text x="248" y="390.5" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="248,420">the worker</text>
 <path d="M468,300 H656 L668,312 V400 H468 Z" fill="#1a1f25" stroke="#3a434d" stroke-width="1" stroke-linejoin="round"/>
 <text x="482" y="336.5" font-size="15" font-weight="600" fill="#eef2f6" text-anchor="start" data-box="482,654">PHP keeper</text>
-<text x="482" y="355.5" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="482,654">one database handle</text>
-<text x="482" y="373" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="482,654">open</text>
+<text x="482" y="355.5" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="482,654">with SQLite: one</text>
+<text x="482" y="373" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="482,654">database handle open</text>
 <path d="M702,300 H888 L900,312 V400 H702 Z" fill="#1a1f25" stroke="#3a434d" stroke-width="1" stroke-linejoin="round"/>
 <text x="716" y="327.75" font-size="15" font-weight="600" fill="#eef2f6" text-anchor="start" data-box="716,886">App builder</text>
 <text x="716" y="346.75" font-size="12.5" fill="#aeb8c3" text-anchor="start" data-box="716,886">once, beside them: the</text>
