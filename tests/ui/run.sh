@@ -271,18 +271,32 @@ python3 "$UI/feed.py" record
 
 stage full
 
+# The server's last move as its start notes it (the database's ServerState row address_moved, server/game/src/config.php):
+# set to the JSON given, or taken away with none. Through the data layer, as the server's own user.
+moved_row() {
+  docker exec -i -e "MOVED=${1:-}" "$SITE" php <<'PHP'
+<?php require '/opt/opendmtq/game/src/data/db.php';
+$db = OdqDb::main();
+$db->run("DELETE FROM ServerState WHERE name = 'address_moved'");
+if ((string)getenv('MOVED') !== '') {
+    $db->run("INSERT INTO ServerState (name, value, changed_at) VALUES ('address_moved', :v, :t)", [':v' => getenv('MOVED'), ':t' => time()]);
+}
+PHP
+}
+
 # The app's states the home page and the download page speak of, set as the server's start and the builder leave them and
 # then put back (audit.js moved): the server moved here an hour ago, the app on offer the old address's and the new one
-# being made (address-moved.json, build.json); then the app on offer for this address, made anew a day ago for phones
+# being made (the move's row, build.json); then the app on offer for this address, made anew a day ago for phones
 # (app-new.json, tools/opendmtq_tools/builder.py).
 if wanted moved; then
   cp "$DATA/apk/out/latest.json" "$DATA/latest.json.kept"
   now=$(date +%s)
-  printf '{"from": "192.168.1.10:8791", "to": "%s", "at": %s}' "$HOST" $((now - 3600)) > "$DATA/state/address-moved.json"
+  moved_row "$(printf '{"from": "192.168.1.10:8791", "to": "%s", "at": %s}' "$HOST" $((now - 3600)))"
   sed "s/\"host\": \"$HOST\"/\"host\": \"192.168.1.10:8791\"/" "$DATA/latest.json.kept" > "$DATA/apk/out/latest.json"
   printf '{"host": "%s", "state": "building", "time": %s}' "$HOST" "$now" > "$DATA/apk/out/build.json"
   MOVED=building stage moved
-  rm -f "$DATA/state/address-moved.json" "$DATA/apk/out/build.json"
+  moved_row
+  rm -f "$DATA/apk/out/build.json"
   cp "$DATA/latest.json.kept" "$DATA/apk/out/latest.json"
   printf '{"file": "%s", "at": %s, "changed": ["patcher"]}' "$APP" $((now - 86400)) > "$DATA/apk/out/app-new.json"
   MOVED=news stage moved
