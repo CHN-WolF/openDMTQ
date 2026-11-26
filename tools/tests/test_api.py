@@ -389,6 +389,11 @@ def a_check(inst):
     return [mock.patch.object(admin.https_card, "check_command", lambda: [sys.executable, "-c", f"print({passed!r})"])]
 
 
+def no_https_door(inst):
+    """A host install (and the Windows bundle): plain HTTP alone, no HTTPS door that would take a certificate."""
+    return [mock.patch.object(settings_card, "install_kind", lambda: "host")]
+
+
 def an_emptied_store(inst):
     """A store whose keys under the prefix go when asked (made up): three."""
     return [mock.patch.object(admin.cache_card, "empty", lambda: (True, admin.core.t("cache.emptied", n="3")))]
@@ -877,11 +882,14 @@ def CASES():
         C("server_cache_empty", "POST", "/server/cache/empty", 200, setup=an_emptied_store,
           check=lambda t, inst, r: t.assertEqual(r.get_json()["message"], "The cache is empty. 3 keys went.")),
         C("server_cache_empty", "POST", "/server/cache/empty", 409, "cache_unreachable"),
-        C("server_https_get", "GET", "/server/https", 200, check=lambda t, inst, r: t.assertIn(r.get_json()["state"], ("plain", "own"))),
+        # The test's server has no authority made (before the first up: none) where the machine has no edge's folder.
+        C("server_https_get", "GET", "/server/https", 200, check=lambda t, inst, r: t.assertIn(r.get_json()["state"], ("none", "plain", "own"))),
         C("server_https_get", "GET", "/server/https", 401, "no_token", token=None),
         C("server_https_check", "POST", "/server/https/check", 200, setup=a_check, json={"cert": "/x/chain.pem", "key": "/x/key.pem"},
           check=lambda t, inst, r: t.assertEqual((r.get_json()["ok"], r.get_json()["certificate"]["names"]), (True, ["play.example.test"]))),
         C("server_https_check", "POST", "/server/https/check", 400, "bad_pem", json={"cert": "", "key": ""}),
+        C("server_https_check", "POST", "/server/https/check", 409, "no_https", setup=no_https_door,
+          json={"cert": "/x/chain.pem", "key": "/x/key.pem"}),
         C("players_list", "GET", "/players", 200, check=lambda t, inst, r: t.assertEqual([p["name"] for p in r.get_json()["items"]], ["Sena", "Yuna", "Player 9"])),
         C("players_download", "GET", "/players/download", 200, check=lambda t, inst, r: t.assertTrue(r.data.startswith(b"\xef\xbb\xbfid,name"))),
         C("player_get", "GET", "/players/7", 200),

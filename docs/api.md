@@ -1271,6 +1271,7 @@ Answer: `200` with [HttpsCheck](#httpscheck).
 Refusals:
 
 - `400 bad_pem`: No certificate or no key named, or a file larger than a certificate's can be.
+- `409 no_https`: A host install or the Windows bundle: it answers on plain HTTP alone, with no HTTPS door for a certificate.
 
 ### Players
 
@@ -3203,7 +3204,7 @@ The cache emptied.
 
 The certificate the server answers HTTPS with, as the edge says it uses it.
 
-- `state` (string): own (the server's own authority), owner (a certificate of the owner's, checked before use), plain (no certificate the edge can use: plain HTTP), host (a host install or the Windows bundle: plain HTTP), helm (the chart's router.tls). One of `own`, `owner`, `plain`, `host`, `helm`.
+- `state` (string): own (the server's own authority), owner (a certificate of the owner's, checked before use), plain (no certificate the edge can use: plain HTTP), none (before the first ./opendmtq up: no certificate yet), host (a host install or the Windows bundle: plain HTTP), helm (the chart's router.tls). One of `own`, `owner`, `plain`, `none`, `host`, `helm`.
 - `certificate` ([Certificate](#certificate), or null): The certificate (the owner's) or the authority (the server's own) in use.
 - `authority` (string, or null): What /ca.crt hands out: own, owner (the owner's authority), public (nothing: a public authority signed it). One of `own`, `owner`, `public`.
 - `commands` (list of string): The commands that change it, on the server PC or the cluster.
@@ -3214,7 +3215,7 @@ A certificate.
 
 - `subject` (string): Its subject (CN=..., O=...).
 - `issuer` (string, or null): Who signed it.
-- `names` (list of string, or null): The names and addresses it covers.
+- `names` (list of string, or null): The names and addresses it covers, as a person reads them (play.example.org, 192.168.1.10; no DNS: or IP Address: before them).
 - `fingerprint` (string): Its SHA-256 fingerprint (AB:CD:...).
 - `begins` (integer, or null): When it begins (Unix time).
 - `ends` (integer, or null): When it ends (Unix time).

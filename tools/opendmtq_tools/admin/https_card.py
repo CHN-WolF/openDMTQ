@@ -40,9 +40,17 @@ def owner_in_use():
     return found if isinstance(found, dict) and found.get("ok") else None
 
 
+def plain_name(name):
+    """A certificate's name as a person reads it, as the command line shows it: play.example.org for check.php's
+    DNS:play.example.org, 192.168.1.10 for its IP Address:192.168.1.10."""
+    kind, _, value = str(name).partition(":")
+    return value.strip() if kind in ("DNS", "IP Address") and value else str(name)
+
+
 def look():
-    """The server's HTTPS as the group shows it: {"state": host | helm | owner | own | plain, "certificate": {subject,
-    issuer, names, fingerprint, begins, ends} or None, "authority": own | owner | public | None}."""
+    """The server's HTTPS as the group shows it: {"state": host | helm | owner | own | plain | none, "certificate":
+    {subject, issuer, names, fingerprint, begins, ends} or None, "authority": own | owner | public | None}; none before the
+    first up (no authority made yet), as the command line's https says it."""
     kind = settings.install_kind()
     if kind in ("host", "windows"):
         return {"state": "host", "certificate": None, "authority": None}
@@ -50,15 +58,18 @@ def look():
         return {"state": "helm", "certificate": None, "authority": None}
     owner = owner_in_use()
     if owner is not None:
-        cert = {k: owner.get(k) for k in ("subject", "issuer", "names", "fingerprint", "begins", "ends")}
+        cert = {k: owner.get(k) for k in ("subject", "issuer", "fingerprint", "begins", "ends")}
+        # Its names as a person reads them (check.php writes them as DNS:x, IP Address:y).
+        cert["names"] = [plain_name(n) for n in owner.get("names") or []]
         return {"state": "owner", "certificate": cert, "authority": "owner" if owner.get("authority") == "owner" else "public"}
     if os.path.exists(os.path.join(folder(), "edge-plain")):
         return {"state": "plain", "certificate": None, "authority": None}
-    text = settings.read_pem(os.path.join(folder(), "ca.crt"))
-    described = settings.describe_cert(text) if text else None
-    if described is None:
-        return {"state": "plain", "certificate": None, "authority": None}
-    return {"state": "own", "certificate": described, "authority": "own"}
+    path = os.path.join(folder(), "ca.crt")
+    if not os.path.isfile(path):
+        # Before the first up: the server's own authority not made yet.
+        return {"state": "none", "certificate": None, "authority": None}
+    text = settings.read_pem(path)
+    return {"state": "own", "certificate": settings.describe_cert(text) if text else None, "authority": "own"}
 
 
 def commands():
@@ -89,6 +100,8 @@ def view():
         words, lamp = t("https.state_own"), "on"
     elif state == "plain":
         words, lamp = t("https.state_plain"), "wait"
+    elif state == "none":
+        words, lamp = t("https.state_none", cli=settings.command_line()), "wait"
     elif state == "helm":
         words = t("https.state_helm")
     else:
@@ -107,8 +120,9 @@ def view():
                      "public": "https.authority_public"}.get(look_["authority"])
         if authority:
             rows.append({"label": t("https.authority"), "value": t(authority), "note": ""})
-    shows_commands = state in ("owner", "own", "plain", "helm")
-    return {"look": look_, "state": words, "lamp": lamp, "rows": rows, "can_check": state in ("owner", "own", "plain"),
+    shows_commands = state in ("owner", "own", "plain", "none", "helm")
+    return {"look": look_, "state": words, "lamp": lamp, "rows": rows,
+            "can_check": state in ("owner", "own", "plain", "none"),
             "by_words": (t("https.by_helm") if state == "helm" else t("https.by_command")) if shows_commands else "",
             "commands": commands() if shows_commands else []}
 
@@ -160,7 +174,10 @@ def check(form, files=None):
     """The HTTPS group's Check: a certificate chain and its key of the owner's (and their authority, for one of their own),
     uploaded or named by a path on the server PC, held to what the server's HTTPS takes (check.php: the key the
     certificate's, the chain whole and ending at the authority or one the system trusts, the names covering the server's
-    address, the dates good). Nothing is kept or put in use. {"ok", "why", "words", "certificate"}."""
+    address, the dates good). Nothing is kept or put in use. {"ok", "why", "words", "certificate"}. Refused where the
+    install has no HTTPS door (a host install, the Windows bundle), as the command line's check is there."""
+    if settings.install_kind() in ("host", "windows"):
+        raise Refused(409, "no_https", t("https.no_door"))
     command = check_command()
     if command is None:
         return {"ok": False, "why": "no_php", "words": t("https.not_checked", why=t("https.why_no_php")), "certificate": None}
@@ -183,7 +200,7 @@ def check(form, files=None):
         words = t("https.why_names", host=host) if why == "names" else \
             t(CHECK_WORDS[why]) if why in CHECK_WORDS else t("https.why_other", detail=str(answer.get("detail", ""))[:200])
         return {"ok": False, "why": why, "words": t("https.not_checked", why=words), "certificate": None}
-    names = [n.split(":", 1)[1].strip() if ":" in n else n for n in answer.get("names") or []]
+    names = [plain_name(n) for n in answer.get("names") or []]
     cert = {"subject": answer.get("subject", ""), "issuer": answer.get("issuer", ""), "names": names,
             "fingerprint": answer.get("fingerprint", ""), "begins": answer.get("begins"), "ends": answer.get("ends"),
             "authority": answer.get("authority")}

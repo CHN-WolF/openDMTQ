@@ -534,8 +534,9 @@ SHAPES = {
     "CacheEmptied": Shape("The cache emptied.", [Field("message", "string", "What the Cache group says of it: the keys that went.")]),
     "Https": Shape("The certificate the server answers HTTPS with, as the edge says it uses it.", [
         Field("state", "string", "own (the server's own authority), owner (a certificate of the owner's, checked before use), "
-              "plain (no certificate the edge can use: plain HTTP), host (a host install or the Windows bundle: plain HTTP), "
-              "helm (the chart's router.tls).", enum=["own", "owner", "plain", "host", "helm"]),
+              "plain (no certificate the edge can use: plain HTTP), none (before the first ./opendmtq up: no certificate yet), "
+              "host (a host install or the Windows bundle: plain HTTP), helm (the chart's router.tls).",
+              enum=["own", "owner", "plain", "none", "host", "helm"]),
         Field("certificate", "Certificate", "The certificate (the owner's) or the authority (the server's own) in use.", nullable=True),
         Field("authority", "string", "What /ca.crt hands out: own, owner (the owner's authority), public (nothing: a public "
               "authority signed it).", enum=["own", "owner", "public"], nullable=True),
@@ -543,7 +544,8 @@ SHAPES = {
     "Certificate": Shape("A certificate.", [
         Field("subject", "string", "Its subject (CN=..., O=...)."),
         Field("issuer", "string", "Who signed it.", nullable=True),
-        Field("names", "[string]", "The names and addresses it covers.", nullable=True),
+        Field("names", "[string]", "The names and addresses it covers, as a person reads them (play.example.org, "
+              "192.168.1.10; no DNS: or IP Address: before them).", nullable=True),
         Field("fingerprint", "string", "Its SHA-256 fingerprint (AB:CD:...)."),
         Field("begins", "integer", "When it begins (Unix time).", nullable=True),
         Field("ends", "integer", "When it ends (Unix time).", nullable=True),
@@ -1406,7 +1408,9 @@ ROUTES = [
                 Field("key", "string", "Its key, a path on the server PC.", max_length=1024),
                 Field("ca", "string", "The owner's authority, a path on the server PC.", optional=True, max_length=1024)],
           answer="HttpsCheck",
-          errors=[(400, "bad_pem", "No certificate or no key named, or a file larger than a certificate's can be.")]),
+          errors=[(400, "bad_pem", "No certificate or no key named, or a file larger than a certificate's can be."),
+                  (409, "no_https", "A host install or the Windows bundle: it answers on plain HTTP alone, with no HTTPS "
+                   "door for a certificate.")]),
     # The Players page (players.py). The writes take ?seen= as the page's forms send it.
     Route("GET", "/players", "read", "players_list", "Players", "Every player, with how they have been playing and their broadcast.",
           answer="PlayerList"),

@@ -712,7 +712,18 @@ class CacheAndHttps(unittest.TestCase):
         with Place("kubernetes"):
             self.assertEqual(https_card.look()["state"], "helm")
         with Place("docker") as place:
+            # ADM-464: before the first up (no authority made yet) the command line's words: no certificate yet, the
+            # command that makes the server's own; plain HTTP where the edge says it has none it can use.
+            self.assertEqual(https_card.look()["state"], "none")
+            with admin.app.test_request_context():
+                v = https_card.view()
+            self.assertEqual((str(v["state"]), v["lamp"], v["can_check"]),
+                             ("Off: no certificate yet (./opendmtq up makes the server's own)", "wait", True))
+            with admin.app.test_request_context(headers={"Cookie": "opendmtq_lang=ko"}):
+                self.assertEqual(str(https_card.view()["state"]), "꺼짐: 아직 인증서가 없습니다(./opendmtq up이 이 서버의 인증서를 만듭니다)")
+            place.write("https/edge-plain", "")
             self.assertEqual(https_card.look()["state"], "plain")
+            os.remove(place.path("https/edge-plain"))
             if OPENSSL:
                 certificates(place.path("https"))
                 shutil.copy(place.path("https/ca.pem"), place.path("https/ca.crt"))
@@ -722,11 +733,15 @@ class CacheAndHttps(unittest.TestCase):
             # The edge answering with the owner's certificate, as its check described it (W4's edge-owner).
             ends = int(time.time()) + 10 * 86400
             place.write("https/edge-owner", json.dumps({"ok": True, "subject": "CN=play.example.test", "issuer": "CN=Owner CA",
-                                                         "names": ["play.example.test"], "fingerprint": "AB:CD", "begins": 1,
-                                                         "ends": ends, "authority": "owner", "chain": 2}))
+                                                         "names": ["DNS:play.example.test", "IP Address:192.168.1.10"],
+                                                         "fingerprint": "AB:CD", "begins": 1, "ends": ends,
+                                                         "authority": "owner", "chain": 2}))
             with admin.app.test_request_context():
                 v = https_card.view()
             self.assertEqual((v["look"]["state"], v["lamp"]), ("owner", "wait"))
+            # ADM-464: its names as the command line shows them, without check.php's DNS: and IP Address:.
+            self.assertEqual(v["look"]["certificate"]["names"], ["play.example.test", "192.168.1.10"])
+            self.assertIn({"label": "Names", "value": "play.example.test, 192.168.1.10", "note": ""}, v["rows"])
             self.assertIn("which ends on", str(v["state"]))
             self.assertIn("./opendmtq https use <chain.pem> <key.pem> [--ca <ca.pem>]", v["commands"])
 
@@ -795,6 +810,17 @@ class Routes(unittest.TestCase):
             r = place.ask("PUT", "/server/cache", token, json={"url": "redis://127.0.0.1:9/0"})
             self.assertEqual((r.status_code, r.get_json()["error"]["code"]), (409, "cache_unreachable"))
             self.assertEqual(place.ask("GET", "/server/https", token).get_json()["state"], "host")
+            # API-346: a host install has no HTTPS door: the check refused as the command line's is, no check run.
+            with mock.patch.object(https_card, "check_command", lambda: self.fail("a check ran")):
+                r = place.ask("POST", "/server/https/check", token, json={"cert": "/c.pem", "key": "/k.pem"})
+                self.assertEqual((r.status_code, r.get_json()["error"]["code"], r.get_json()["error"]["message"]),
+                                 (409, "no_https", "This install answers on plain HTTP alone: it has no HTTPS door for a "
+                                                   "certificate."))
+                csrf = place.sign_in()
+                r = place.client.post("/opendmtq/admin/server/settings/https/check", follow_redirects=True,
+                                      data={"csrf": csrf, "cert_path": "/c.pem", "key_path": "/k.pem"})
+                self.assertIn("This install answers on plain HTTP alone: it has no HTTPS door for a certificate.",
+                              r.get_data(as_text=True))
         with Place("docker") as place:
             token = place.token()
             r = place.ask("DELETE", "/server/cache", token)
