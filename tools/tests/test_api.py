@@ -447,8 +447,10 @@ def port_free_host(inst):
 def moved_off_80(inst):
     """A server that moved off port 80 at its first start with this version a moment ago, as cli/opendmtq_cli/env.py
     note_move_off_80 notes it: its notice open."""
-    with open(os.path.join(os.path.dirname(admin.core.DB), "port-moved.json"), "w", encoding="utf-8") as f:
-        json.dump({"from": 80, "to": 8791, "address": HOST, "at": int(time.time()), "said": ["start"]}, f)
+    from opendmtq_tools import shared
+    # Kept in the database as the start's migrations keep it (ServerState's port_moved).
+    with admin.core.db() as con:
+        shared.put_value(con, "port_moved", {"from": 80, "to": 8791, "address": HOST, "at": int(time.time()), "said": ["start"]})
     return []
 
 

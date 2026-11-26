@@ -84,6 +84,14 @@ def server_with_data(root):
     write(os.path.join(root, "apk", "base", "client.apk"), b"c" * 3000)
 
 
+
+def kept_state(name, value):
+    """A value the server keeps in its database (ServerState), written as the pages read it back (shared.put_value): the
+    moves the server's start notes there."""
+    from opendmtq_tools import shared
+    with admin.core.db() as con:
+        shared.put_value(con, name, value)
+
 class DataTest(unittest.TestCase):
     """server_data.py: each part's size, and each part deleted as the Server page and the command lines delete it, while a
     server may run (ADM-110)."""
@@ -378,14 +386,12 @@ class ServerPageTest(unittest.TestCase):
                     listed = re.search(r'<ul class="removes">(.*?)</ul>', page, re.S)
                     removes = inst.client.get("/opendmtq/api/v1/server", headers=headers).get_json()["removes"]
                     self.assertEqual(listed.group(1).count("<li>"), len(removes), host_install)
-            state = os.path.dirname(admin.core.DB)
             self.assertIsNone(inst.client.get("/opendmtq/api/v1/server", headers=headers).get_json()["moved"])
-            with open(os.path.join(state, "address-moved.json"), "w", encoding="utf-8") as f:
-                json.dump({"from": "192.168.0.10", "to": admin.core.PUBLIC_HOST, "at": int(time.time())}, f)
+            # The move as the server's start notes it in the database (ServerState's address_moved, odq_note_address).
+            kept_state("address_moved", {"from": "192.168.0.10", "to": admin.core.PUBLIC_HOST, "at": int(time.time())})
             self.assertEqual(inst.client.get("/opendmtq/api/v1/server", headers=headers).get_json()["moved"]["from"], "192.168.0.10")
             # To another address than the one served, or a month old: what the page no longer says.
-            with open(os.path.join(state, "address-moved.json"), "w", encoding="utf-8") as f:
-                json.dump({"from": "192.168.0.10", "to": admin.core.PUBLIC_HOST, "at": int(time.time()) - 31 * 86400}, f)
+            kept_state("address_moved", {"from": "192.168.0.10", "to": admin.core.PUBLIC_HOST, "at": int(time.time()) - 31 * 86400})
             self.assertIsNone(inst.client.get("/opendmtq/api/v1/server", headers=headers).get_json()["moved"])
 
     def test_on_a_host_install_it_restarts_stops_and_uninstalls(self):
@@ -551,10 +557,9 @@ class PortMoveTest(unittest.TestCase):
         with Install() as inst, self.host(inst), mock.patch.object(admin.core, "PUBLIC_HOST", "192.168.0.10:8791"), \
                 mock.patch.object(admin.lifecycle, "port_free", lambda port: True):
             headers = self.token(inst)
-            record = os.path.join(os.path.dirname(admin.core.DB), "port-moved.json")
-            with open(record, "w", encoding="utf-8") as f:
-                json.dump({"from": 80, "to": 8791, "address": "192.168.0.10:8791", "at": int(time.time()) - 86400,
-                           "said": ["start", "status"]}, f)
+            # The move as the start's migrations keep it in the database (ServerState's port_moved).
+            kept_state("port_moved", {"from": 80, "to": 8791, "address": "192.168.0.10:8791", "at": int(time.time()) - 86400,
+                                      "said": ["start", "status"]})
             inst.sign_in()
             words = "The server moved from port 80 to 8791 at its first start with this version: http://192.168.0.10:8791/."
             for _ in range(2):
@@ -576,14 +581,12 @@ class PortMoveTest(unittest.TestCase):
             got = inst.client.get("/opendmtq/api/v1/server", headers=headers).get_json()
             self.assertEqual((got["moved_from"], got["move_off_80"]), (80, None))
             # The API's Done, on a notice open again; then nothing open to close.
-            with open(record, "w", encoding="utf-8") as f:
-                json.dump({"from": 80, "to": 8791, "address": "192.168.0.10:8791", "at": int(time.time())}, f)
+            kept_state("port_moved", {"from": 80, "to": 8791, "address": "192.168.0.10:8791", "at": int(time.time())})
             self.assertEqual(inst.client.post("/opendmtq/api/v1/server/moved-80/close", headers=headers).get_json(), {"closed": True})
             r = inst.client.post("/opendmtq/api/v1/server/moved-80/close", headers=headers)
             self.assertEqual((r.status_code, r.get_json()["error"]["code"]), (404, "no_move"))
             # A month after the move: no longer shown, Done or not.
-            with open(record, "w", encoding="utf-8") as f:
-                json.dump({"from": 80, "to": 8791, "address": "192.168.0.10:8791", "at": int(time.time()) - 31 * 86400}, f)
+            kept_state("port_moved", {"from": 80, "to": 8791, "address": "192.168.0.10:8791", "at": int(time.time()) - 31 * 86400})
             self.assertNotIn('id="moved-80"', inst.client.get("/opendmtq/admin/server").get_data(as_text=True))
             with inst.client.session_transaction("/opendmtq/admin/") as s:
                 csrf = s["csrf"]
@@ -610,8 +613,7 @@ class PortMoveTest(unittest.TestCase):
         for moved, english, korean in cases:
             for lang, words in (("en", english), ("ko", korean)):
                 with Install() as inst, self.host(inst), mock.patch.object(admin.core, "PUBLIC_HOST", moved["address"]):
-                    with open(os.path.join(os.path.dirname(admin.core.DB), "port-moved.json"), "w", encoding="utf-8") as f:
-                        json.dump(dict(moved, at=int(time.time()), said=["start"]), f)
+                    kept_state("port_moved", dict(moved, at=int(time.time()), said=["start"]))
                     inst.client.set_cookie("opendmtq_lang", lang)
                     inst.sign_in()
                     for _ in range(2):

@@ -19,7 +19,7 @@ import time
 from flask import abort, flash, redirect, render_template, request, session, url_for
 from markupsafe import Markup
 
-from .. import repair as repairing, server_data
+from .. import repair as repairing, server_data, shared
 from . import apps, assets, auth, backups, core, jobs, setup, status
 from .core import Refused, app, BASE, changed, t, tp
 
@@ -246,13 +246,13 @@ MOVED_DAYS = 30
 
 
 def address_moved():
-    """The server's last move to another address while the site's download page says it (address-moved.json, which the
-    server's start writes, server/game/src/config.php odq_note_address: within a month, to the address served now), as
-    {"from", "to", "at"}; None otherwise."""
+    """The server's last move to another address while the site's download page says it (ServerState's address_moved,
+    which the server's start notes in the database, server/game/src/config.php odq_note_address: within a month, to the
+    address served now), as {"from", "to", "at"}; None otherwise, or where the database cannot say."""
     try:
-        with open(os.path.join(os.path.dirname(core.DB), "address-moved.json"), encoding="utf-8") as f:
-            moved = json.load(f)
-    except (OSError, ValueError):
+        with core.db() as con:
+            moved = shared.value(con, "address_moved")
+    except core.DB_ERRORS:
         return None
     if (not isinstance(moved, dict) or not isinstance(moved.get("from"), str) or moved.get("to") != core.PUBLIC_HOST
             or not isinstance(moved.get("at"), int) or time.time() - moved["at"] >= MOVED_DAYS * 86400):
@@ -275,12 +275,13 @@ def moved_view(moved):
 
 
 def moved_off_80_record():
-    """The move off port 80 at the server's first start with this version (cli/opendmtq_cli/env.py note_move_off_80,
-    port-moved.json), as {"from", "to", "address", "at", "said", ...}; None for a server that never moved."""
+    """The move off port 80 at the server's first start with this version (cli/opendmtq_cli/env.py note_move_off_80, which
+    the start's migrations keep in the database as ServerState's port_moved), as {"from", "to", "address", "at", "said",
+    ...}; None for a server that never moved, or where the database cannot say."""
     try:
-        with open(os.path.join(os.path.dirname(core.DB), "port-moved.json"), encoding="utf-8") as f:
-            moved = json.load(f)
-    except (OSError, ValueError):
+        with core.db() as con:
+            moved = shared.value(con, "port_moved")
+    except core.DB_ERRORS:
         return None
     return moved if isinstance(moved, dict) and isinstance(moved.get("to"), int) else None
 
@@ -317,13 +318,11 @@ def close_moved_off_80():
         raise Refused(404, "no_move", t("port.moved_none"))
     moved = moved_off_80_record()
     moved["closed"] = int(time.time())
-    path = os.path.join(os.path.dirname(core.DB), "port-moved.json")
     try:
-        # Whole or not at all: shown again next time when it cannot be written.
-        with open(path + ".new", "w", encoding="utf-8") as f:
-            json.dump(moved, f)
-        os.replace(path + ".new", path)
-    except OSError as e:
+        # Its row in one statement: shown again next time when the database does not take it.
+        with core.db() as con:
+            shared.put_value(con, "port_moved", moved)
+    except core.DB_ERRORS as e:
         raise Refused(500, "close_failed", t("port.moved_not_closed", why=core.why(e)))
     changed("server:moved-80-closed", f"{moved.get('from', 80)} > {moved['to']}")
 
@@ -507,7 +506,8 @@ def password_commands():
 def change_owner_password(new, again, owner):
     """The owner's password (ADMIN_PASSWORD in .env) changed to new, typed twice (again), on a host install and the
     Windows bundle: written to .env, and taken by this service at once (core.PASSWORD), the owner's sign-in for the site
-    written again with it (owner.pass), and the owner's other sign-ins to these pages ended (auth.owner_stamp()). owner:
+    written again with it (ServerKey's owner, auth.owner_file_write), and the owner's other sign-ins to these pages ended
+    (auth.owner_stamp()). owner:
     whether the owner asks (only they change it: an admin's account or token cannot). Refused with Docker Compose and
     Kubernetes, where the command line does it (the message names the command)."""
     if not owner:
@@ -527,8 +527,8 @@ def change_owner_password(new, again, owner):
         # .env as it was: nothing changed.
         raise Refused(500, "password_failed", t("pw.not_saved", why=core.why(e)))
     core.PASSWORD = new
-    # The site's copy of it (owner.pass): without it the site would keep the old password while these pages took the new
-    # one, so what was is put back and the change is refused in words.
+    # The site's copy of it (ServerKey's owner, in the database): without it the site would keep the old password while
+    # these pages took the new one, so what was is put back and the change is refused in words.
     if auth.owner_file_write() == "failed":
         core.PASSWORD = old
         try:
