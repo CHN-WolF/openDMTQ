@@ -247,6 +247,16 @@ def check_kept(test, d, private=True):
         test.assertEqual(rows("SELECT who FROM AdminSession"), [("Ann",)])
 
 
+def backup_kept(test, d):
+    """The backup's tokens, sign-ins and broadcast switches and settings in d (keep_fixture's backup), as a server with
+    nothing of its own keeps them."""
+    rows = lambda text: [tuple(r) for r in d.rows(text)]
+    test.assertEqual(rows("SELECT id, name FROM ApiToken"), [("t0", "old")])
+    test.assertEqual(rows("SELECT access, puid FROM SignIn"), [("old", "p2")])
+    test.assertEqual(rows("SELECT guid, live FROM LiveSwitch"), [(2, 1)])
+    test.assertEqual(rows("SELECT value FROM LiveSetting WHERE name = 'on'"), [("1",)])
+
+
 class KeepRules(FreshDatabases):
     """DB-110: what of today's server a restored database keeps (admin/backups.py's and keep_tokens.py's rules, once):
     today's tokens, accounts (the backup's when the server has none), webhooks (the backup's on a server with nothing of
@@ -277,9 +287,27 @@ class KeepRules(FreshDatabases):
         self.assertEqual([r[0] for r in restored.rows("SELECT name FROM SiteUser ORDER BY name")], ["Ann", "bob"])
         self.assertEqual([r[0] for r in restored.rows("SELECT url FROM Webhook")], ["https://chat.example/old"])
         self.assertEqual(restored.value("SELECT COUNT(*) FROM WebhookMessage"), 0)
-        self.assertEqual(restored.value("SELECT COUNT(*) FROM ApiToken"), 0)
+        # DB-140: and, being a server's whole data then (a move by a backup and its restore), the backup's API tokens, its
+        # players' game sign-ins and the broadcasts' switches and settings: none of them lost by the move.
+        backup_kept(self, restored)
+        # A damaged database set aside leaves nothing either: the backup's stay.
         restored.write("restore", lambda tx: move.put_kept(tx, move.KEPT_NOTHING))
-        self.assertEqual(restored.value("SELECT COUNT(*) FROM SignIn"), 0)
+        backup_kept(self, restored)
+
+    def test_a_new_server_keeps_a_token_made_on_it_beside_the_backups(self):
+        # DB-141: a token made on the new server before the restore (the one the restore is asked with through the API)
+        # stays beside the backup's; one of the same id is the server's own.
+        restored = dbm.Database.connect(sqlite_settings(self.folder, "fresh2.db3"), "test", schema=self.schema, create=True)
+        self.addCleanup(restored.close)
+        make_schema(restored, self.schema)
+        keep_fixture(self._scratch(), restored)
+        self.lite.execute("INSERT INTO ApiToken (id, name, scope, hash, admin, owner, created_at) VALUES ('t9', 'move', "
+                          "'write', 'h9', 'admin', 1, 9)")
+        kept = move.read_kept(self.lite)
+        self.assertTrue(kept["empty"])
+        restored.write("restore", lambda tx: move.put_kept(tx, kept))
+        self.assertEqual([tuple(r) for r in restored.rows("SELECT id, name FROM ApiToken ORDER BY id")],
+                         [("t0", "old"), ("t9", "move")])
 
     def _scratch(self):
         """A database the fixture's today's rows go into when today's server is meant to be empty."""
@@ -325,6 +353,29 @@ class NetworkRestore(FreshDatabases):
         self.assertEqual(self.net.value("SELECT COUNT(*) FROM PlayLog"), 31)
         self.assertEqual(self.net.value("SELECT COUNT(*) FROM PlayLog WHERE pattern_id = 999"), 1)
         self.assertLessEqual(abs(done["at"] - restored_at), 5)
+
+    def test_restore_into_a_new_database(self):
+        # DB-142: the Kubernetes way to move (a backup, the upgrade onto a new database server, the restore there): the new
+        # database has nothing of its own yet, and keeps the backup's accounts, webhooks, API tokens, its players' game
+        # sign-ins and the broadcasts' switches and settings.
+        backup = dbm.Database.connect(sqlite_settings(self.folder, "backup-new.db3"), "test", schema=self.schema, create=True)
+        self.addCleanup(backup.close)
+        make_schema(backup, self.schema)
+        keep_fixture(self._scratch(), backup)
+        path = os.path.join(self.folder, "backup-new-snap.db3")
+        move.snapshot(backup, path)
+        self.assertTrue(move.read_kept(self.net)["empty"])
+        move.restore_into(self.net, path)
+        backup_kept(self, self.net)
+        self.assertEqual([tuple(r) for r in self.net.rows("SELECT name FROM SiteUser ORDER BY name")], [("Ann",), ("bob",)])
+        self.assertEqual([tuple(r) for r in self.net.rows("SELECT url FROM Webhook")], [("https://chat.example/old",)])
+
+    def _scratch(self):
+        """A SQLite database the fixture's today's rows go into when today's server is meant to be empty."""
+        scratch = dbm.Database.connect(sqlite_settings(self.folder, "scratch-net.db3"), "test", schema=self.schema, create=True)
+        self.addCleanup(scratch.close)
+        make_schema(scratch, self.schema)
+        return scratch
 
     def test_refused_off_version(self):
         self.net.execute("DELETE FROM OdqSchema")

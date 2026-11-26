@@ -318,12 +318,15 @@ class RealDatabaseTest(unittest.TestCase):
             self.assertEqual(sb.call(app.cmd_restore, name=name, with_key=False), 0, sb.output())
             self.assertEqual(self.rows_in(backup.DB, "SELECT id FROM ApiToken"), [("today",)])
 
-    def test_a_restore_on_a_new_machine_brings_no_tokens_back(self):
-        # Nothing live to keep: the backup's tokens are not this server's tokens of now.
+    def test_a_restore_on_a_new_machine_keeps_the_backups_tokens(self):
+        # DB-143: nothing live to keep (a new machine, a move by a backup and its restore): the backup's tokens are the
+        # server's own then, and the owner's scripts and programs go on with them.
         with Sandbox() as sb:
             name = self.archived(sb, lambda old: self.with_tokens(old, "from_the_backup"))
             self.assertEqual(sb.call(app.cmd_restore, name=name, with_key=False), 0, sb.output())
-            self.assertEqual(self.rows_in(backup.DB, "SELECT id FROM ApiToken"), [])
+            self.assertEqual(self.rows_in(backup.DB, "SELECT id FROM ApiToken"), [("from_the_backup",)])
+            # The restore's log says the backup's stayed (keep_tokens.py: None), not a count of today's.
+            self.assertIsNone(sb.tokens_kept)
 
     @staticmethod
     def with_accounts(con, *accounts):

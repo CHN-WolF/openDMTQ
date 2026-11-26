@@ -24,9 +24,10 @@ import sys
 
 def keep_all(live, restored):
     """Puts into the restored database (a SQLite file at this release's schema) what the live one keeps, by the data
-    layer's rules, in one transaction. Returns (tokens kept, accounts kept or None when the backup's stay, webhooks kept or
-    None when the backup's stay). A live database that is not there (a new machine) or cannot be read (damaged) keeps
-    nothing: the backup's accounts and webhooks stay then."""
+    layer's rules, in one transaction. Returns (tokens kept or None when the backup's stay, accounts kept or None when the
+    backup's stay, webhooks kept or None when the backup's stay). A live database that is not there (a new machine) or cannot be read (damaged) keeps
+    nothing: the backup's accounts, webhooks, API tokens, game sign-ins and broadcast switches and settings stay then,
+    as they do on a live database with nothing of its own yet (a new server)."""
     from opendmtq_tools.data import db, move
     from opendmtq_tools.data.settings import DbSettings
     kept = move.KEPT_NOTHING
@@ -51,13 +52,15 @@ def keep_all(live, restored):
         target.close()
     accounts = len(kept["accounts"]) if kept["accounts"] else None
     webhooks = None if kept["empty"] else len(kept["webhooks"])
-    return len(kept["tokens"]), accounts, webhooks
+    # A server with nothing of its own keeps the backup's tokens (with any made here): None says so.
+    tokens = None if kept["empty"] else len(kept["tokens"])
+    return tokens, accounts, webhooks
 
 
 if __name__ == "__main__":
     # Said on the way, for the restore's log: how many tokens, accounts and webhooks stay. Never the tokens, passwords or
     # webhooks' addresses themselves.
     tokens, accounts, hooks = keep_all(sys.argv[1], sys.argv[2])
-    print(f"API tokens kept: {tokens}")
+    print("API tokens: the backup's (this server has nothing of its own yet)" if tokens is None else f"API tokens kept: {tokens}")
     print("accounts: the backup's (this server has none)" if accounts is None else f"accounts kept: {accounts}")
     print("webhooks: the backup's (this server has none of its own yet)" if hooks is None else f"webhooks kept: {hooks}")

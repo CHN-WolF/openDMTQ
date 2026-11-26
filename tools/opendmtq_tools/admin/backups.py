@@ -856,8 +856,9 @@ def swap_restored(restored, damaged=False):
     chats' webhooks, the game's sign-ins, the highest player number, the server's own state and secrets and sign-ins
     (move.read_kept's rules) and the record of changes stay today's: an old backup starts nobody broadcasting, brings back
     no token or account deleted since nor an old password, sends nothing of its webhooks' queue again, and signs nobody out.
-    A damaged live database set aside has nothing to keep (move.KEPT_NOTHING: the backup's accounts and webhooks then stay)
-    but the copy's own state. Tokens and webhooks are made and changed under their locks, held from the first look to the
+    A damaged live database set aside, or one with nothing of its own yet (a new server: a move by backup and restore),
+    has nothing to keep (move.KEPT_NOTHING, or read_kept's empty: the backup's accounts, webhooks, API tokens, game
+    sign-ins and broadcast switches and settings then stay) but the copy's own state. Tokens and webhooks are made and changed under their locks, held from the first look to the
     swap's end: none comes or goes in between."""
     live_path = core.database_settings().path
     with tokens.LOCK, webhooks.LOCK:

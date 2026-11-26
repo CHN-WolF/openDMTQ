@@ -389,6 +389,18 @@ def has_players(db):
         return False
 
 
+def has_plays(db):
+    """True when db holds a play (a best or a logged play): a server that was played on is no new one, whatever else it
+    holds; False for none or no such table."""
+    for table in ("PlayLog", "Play"):
+        try:
+            if db.value(f"SELECT 1 FROM {db.q(table)} LIMIT 1") is not None:
+                return True
+        except DbError:
+            continue
+    return False
+
+
 def numbers_handed_out(db):
     """The highest player number db shows was handed out (account.php's odq_numbers_seen: MemberNumber, Member's ids,
     the numbers sign-ins and site accounts name), 0 for none; a table or a column it does not have counts as nothing."""
@@ -433,7 +445,8 @@ def sign_ins_of(rows, players):
 def read_kept(live):
     """What of the live server a restored database keeps, read from live (admin/backups.py's rules): the
     API's tokens, the accounts (None when there is none: the backup's then stay), the webhooks, whether the server has
-    nothing of its own yet (no webhook, account or player: it keeps the backup's webhooks then), the game's sign-ins in
+    nothing of its own yet (no webhook, account, player or play: it keeps the backup's webhooks, API tokens, game sign-ins and
+    broadcast switches and settings then), the game's sign-ins in
     their order, the broadcast switches and settings, ServerState's rows but the notice, the highest player number handed
     out, the change number, and every table a backup leaves out (the keys, the sessions: a restore signs nobody out)."""
     schema = schema_of(live)
@@ -446,7 +459,7 @@ def read_kept(live):
         "tokens": tokens,
         "accounts": accounts,
         "webhooks": hooks,
-        "empty": not hooks and accounts is None and not has_players(live),
+        "empty": not hooks and accounts is None and not has_players(live) and not has_plays(live),
         "sign_ins": table_rows(live, "SignIn", order="rowid" if live.dialect == "sqlite" else live.q("rowid")),
         "switches": table_rows(live, "LiveSwitch"),
         "settings": table_rows(live, "LiveSetting"),
@@ -457,13 +470,21 @@ def read_kept(live):
     }
 
 
-# What a damaged live database (set aside) leaves to keep: nothing; the backup's accounts and webhooks then stay.
+# What a damaged live database (set aside) leaves to keep: nothing; the backup's accounts, webhooks, tokens, sign-ins and
+# broadcast switches then stay.
 KEPT_NOTHING = {"tokens": [], "accounts": None, "webhooks": [], "empty": True, "sign_ins": [], "switches": [],
                 "settings": [], "state": [], "number": 0, "stamp": 0, "private": {}}
 
 
 def put_tokens(db, kept):
-    """The API's tokens today's, and only them: an old backup brings back no token revoked since and ends none made since."""
+    """The API's tokens today's, and only them: an old backup brings back no token revoked since and ends none made since.
+    A server with nothing of its own yet (a new PC, the new database of a move by backup and restore, a damaged one set
+    aside) keeps the backup's, with any made here since beside them (the one a restore through the API was asked with):
+    else the owner's tokens would be lost by the move."""
+    if kept["empty"]:
+        made_here = {r["id"] for r in kept["tokens"]}
+        put_rows(db, "ApiToken", [r for r in table_rows(db, "ApiToken") if r["id"] not in made_here] + kept["tokens"])
+        return
     put_rows(db, "ApiToken", kept["tokens"])
 
 
@@ -485,7 +506,13 @@ def put_webhooks(db, kept):
 
 def put_sign_ins(db, kept):
     """The game's sign-ins today's, of the players the restored database has (sign_ins_of), in their order: every game
-    signed in goes on signing as it did, and none signs for a player the backup does not have."""
+    signed in goes on signing as it did, and none signs for a player the backup does not have. A server with nothing of
+    its own yet and no game signed in to it keeps the backup's sign-ins (its players' games go on signing after a move),
+    of the players it has."""
+    if kept["empty"] and not kept["sign_ins"]:
+        put_rows(db, "SignIn", sign_ins_of(table_rows(db, "SignIn", order="rowid" if db.dialect == "sqlite" else db.q("rowid")),
+                                           players_in(db)))
+        return
     put_rows(db, "SignIn", sign_ins_of(kept["sign_ins"], players_in(db)))
 
 
@@ -499,9 +526,12 @@ def put_numbers(db, kept):
 
 def put_live(db, kept):
     """Who is shown live, and the broadcasts' settings, today's: an old backup starts nobody broadcasting and never turns
-    broadcasts on."""
-    put_rows(db, "LiveSwitch", kept["switches"])
-    put_rows(db, "LiveSetting", kept["settings"])
+    broadcasts on. A server with nothing of its own yet keeps the backup's switches where it has none, and its settings
+    where it has none: they are its own then (a move)."""
+    if not (kept["empty"] and not kept["switches"]):
+        put_rows(db, "LiveSwitch", kept["switches"])
+    if not (kept["empty"] and not kept["settings"]):
+        put_rows(db, "LiveSetting", kept["settings"])
 
 
 def put_state(db, kept):
