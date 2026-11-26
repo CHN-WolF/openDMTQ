@@ -8,8 +8,13 @@
 # pages ask for (run/restart.request) is made as the host program makes it: the admin service started again with .env's
 # settings in its environment.
 #
+# At the moments flows.py asks for (on PostgreSQL with every certificate's row; with Valkey in use), tests/settings/look.js
+# looks at the card in a browser: the pages' measurers at three sizes in both languages, the names' column, one main
+# button, the move's form; its lines count as the flows'.
+#
 # Usage: tests/settings/run.sh   (NAME_PREFIX, SUBNET (a /24), TAG; KEEP=1 leaves everything up; NO_BUILD=1 uses the images
-#                                 already tagged)
+#                                 already tagged; SHOTS=folder keeps the looks' pictures; NO_LOOK=1 looks at nothing;
+#                                 BROWSER_IMAGE as tests/ui/run.sh's)
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -32,6 +37,8 @@ TOOLS=$NAME_PREFIX-tools:$TAG
 MARIADB_IMAGE=${MARIADB_IMAGE:-mariadb:12.3.3}
 POSTGRES_IMAGE=${POSTGRES_IMAGE:-postgres:19.0}
 VALKEY_IMAGE=${VALKEY_IMAGE:-valkey/valkey:8.1}
+# The pages' suite's browser (tests/ui/run.sh).
+BROWSER_IMAGE=${BROWSER_IMAGE:-zenika/alpine-chrome:with-puppeteer}
 # Made-up passwords, the run's own.
 PASSWORD=settings-pass-1
 ROOT_PASSWORD=settings-root-1
@@ -43,7 +50,7 @@ WATCH_PID=
 
 cleanup() {
   if [ -n "$WATCH_PID" ]; then kill "$WATCH_PID" 2>/dev/null || true; fi
-  docker rm -f "$ADMIN" "$MARIADB" "$POSTGRES" "$VALKEY" "$NAME_PREFIX-driver" >/dev/null 2>&1 || true
+  docker rm -f "$ADMIN" "$MARIADB" "$POSTGRES" "$VALKEY" "$NAME_PREFIX-driver" "$NAME_PREFIX-browser" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
   # What the containers wrote is their users': removed from inside an image.
   docker run --rm -u 0 -v "$WORK:/w" --entrypoint sh "$TOOLS" -c 'rm -rf /w/* /w/.[!.]*' >/dev/null 2>&1 || true
@@ -60,7 +67,8 @@ fi
 
 docker network create --subnet "$SUBNET" "$NET" >/dev/null
 # The install as a host install lays it out: .env and the run folder at its root, data/ beside them.
-mkdir -p "$INSTALL/run" "$INSTALL/data/state" "$INSTALL/data/backups" "$INSTALL/data/custom" "$INSTALL/data/apk/out" "$WORK/tls"
+mkdir -p "$INSTALL/run" "$INSTALL/data/state" "$INSTALL/data/backups" "$INSTALL/data/custom" "$INSTALL/data/apk/out" "$WORK/tls" \
+  "$WORK/look"
 printf 'PUBLIC_HOST=192.168.1.10:8791\nLISTEN_PORT=8791\nADMIN_PASSWORD=%s\n' "$OWNER_PASSWORD" > "$INSTALL/.env"
 chmod -R a+rwX "$WORK"
 
@@ -136,13 +144,33 @@ start_admin() {
     --entrypoint gunicorn "$TOOLS" --chdir /t -w 1 --threads 4 -b 0.0.0.0:8000 opendmtq_tools.admin:app >/dev/null
 }
 start_admin
-# The host program's part: a restart the pages ask for starts the admin service again with .env as it is then.
+# A look flows.py asks for (look/NAME.request, its words the look's options): the browser on the same network, the card's
+# lines in look/NAME.txt, then look/NAME.done.
+look() {
+  local name=$1 options=$2 shots=${SHOTS:-$WORK/look}
+  mkdir -p "$shots" && chmod a+rwx "$shots"
+  # shellcheck disable=SC2086  # the options are words on purpose.
+  docker run --rm --name "$NAME_PREFIX-browser" --network "$NET" --cpus 2 --memory 2g -e ADMIN="http://$ADMIN_IP:8000" \
+    -e PASSWORD=$OWNER_PASSWORD -e OUT=/out -e UI=/ui -e PORTAL=/portal -v "$ROOT/tests/ui:/ui:ro" \
+    -v "$ROOT/server/portal:/portal:ro" -v "$HERE:/usr/src/app/settings:ro" -v "$shots:/out" \
+    --entrypoint node "$BROWSER_IMAGE" settings/look.js "$name" $options > "$WORK/look/$name.txt" 2>&1 || true
+  touch "$WORK/look/$name.done"
+}
+# The host program's part: a restart the pages ask for starts the admin service again with .env as it is then; and the
+# looks.
 (
   while true; do
     if [ -f "$INSTALL/run/restart.request" ]; then
       rm -f "$INSTALL/run/restart.request"
       start_admin
     fi
+    for request in "$WORK"/look/*.request; do
+      [ -e "$request" ] || continue
+      name=$(basename "$request" .request)
+      options=$(cat "$request")
+      rm -f "$request"
+      look "$name" "$options"
+    done
     sleep 1
   done
 ) &
@@ -150,7 +178,13 @@ WATCH_PID=$!
 
 # The flows, from a container on the same network.
 status=0
+# The looks' folder for it, unless NO_LOOK.
+looks=()
+if [ -z "${NO_LOOK:-}" ]; then
+  looks=(-v "$WORK/look:/look")
+fi
 docker run --rm --name "$NAME_PREFIX-driver" --network "$NET" -v "$HERE:/settings:ro" -v "$WORK/tls:/certs:ro" -v "$INSTALL:/install:ro" \
+  "${looks[@]}" \
   -e ADMIN="http://$ADMIN_IP:8000" -e OWNER_PASSWORD=$OWNER_PASSWORD -e PASSWORD=$PASSWORD -e CACHE_PASSWORD=$CACHE_PASSWORD \
   -e MARIADB=$MARIADB_IP -e POSTGRES=$POSTGRES_IP -e VALKEY=$VALKEY_IP -e PYTHONDONTWRITEBYTECODE=1 \
   --entrypoint python3 "$TOOLS" -I /settings/flows.py run || status=$?

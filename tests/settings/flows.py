@@ -5,6 +5,9 @@ signed-in cookie, a file upload among them) and the API's routes (with an API to
     python3 flows.py seed DATABASE   a few players, plays and an account in a new server's SQLite database
     python3 flows.py run             the flows; prints PASS and FAIL lines, exit status 1 when anything failed
 
+At two moments the flows ask run.sh for a look at the card in a browser (tests/settings/look.js, through the folder /look):
+on PostgreSQL with every certificate's row, and with Valkey in use. Its lines count as the flows' own.
+
 Reads ADMIN (the admin service's address), OWNER_PASSWORD, PASSWORD (the database accounts'), CACHE_PASSWORD, and the
 servers' addresses MARIADB, POSTGRES, VALKEY. The test authority's files are under /certs (tests/data/php/tls-make.php).
 """
@@ -34,6 +37,8 @@ VALKEY = os.environ.get("VALKEY", "")
 CERTS = "/certs"
 # The install's own SQLite file, as the admin service sees it (run.sh's layout).
 SQLITE_FILE = "/install/data/state/dmtq.db3"
+# Where run.sh takes the looks' requests and leaves their answers (none: NO_LOOK).
+LOOKS = "/look"
 # The tables a player's data lives in: held the same across every move (the server's own state rows change with use).
 GAME_TABLES = ("Member", "Play", "PlayLog", "SiteUser", "PlayerState", "LiveSwitch", "GameSetting")
 
@@ -102,6 +107,31 @@ class Browser:
             body = urllib.parse.urlencode(fields).encode()
             kind = "application/x-www-form-urlencoded"
         return self.open(urllib.request.Request(A + path, data=body, method="POST", headers={"Content-Type": kind}))
+
+
+def look(name, *options):
+    """The card in a browser as it is now (tests/settings/look.js, which run.sh runs when asked): the pages' measurers and
+    the card's rules, each of its lines counted here as a flow's. Nothing where run.sh gives no folder for it."""
+    if not os.path.isdir(LOOKS):
+        return
+    # The request, its words the look's options; run.sh answers with the lines, then marks it done.
+    with open(f"{LOOKS}/{name}.request", "w", encoding="utf-8") as f:
+        f.write(" ".join(options))
+    for _ in range(900):
+        if os.path.exists(f"{LOOKS}/{name}.done"):
+            break
+        time.sleep(1)
+    else:
+        check(f"look {name}: the browser answered", False, "nothing in 15 minutes")
+        return
+    with open(f"{LOOKS}/{name}.txt", encoding="utf-8", errors="replace") as f:
+        lines = f.read().splitlines()
+    results = [line for line in lines if line.startswith(("PASS ", "FAIL "))]
+    # A browser that did not start says so, not nothing.
+    check(f"look {name}: the browser's checks ran", bool(results), "\n".join(lines[-12:]))
+    for line in results:
+        word, _, rest = line.partition(" ")
+        check(rest, word == "PASS")
 
 
 def said(page):
@@ -346,6 +376,8 @@ def run():
     rows = text_of(page, "set-db-rows")
     check("PostgreSQL's rows: its version and the client certificate's subject",
           "PostgreSQL 19" in rows and "CN=odq_x509" in rows, rows)
+    # Every certificate's row and the game server's connections: the card's widest names of both languages on the page.
+    look("database", "widest")
     check("the data on PostgreSQL is the data that was on SQLite", job["state"] == "done" and game_dump(token) == before)
 
     # Back to MariaDB, which holds this server's older copy: asked first, then replaced.
@@ -377,6 +409,7 @@ def run():
     rows = text_of(page or "", "set-cache-rows")
     check("Use: Valkey over TLS, its rows", page is not None and "Valkey 8.1" in rows and f"rediss://odq@{VALKEY}:6380/0" in rows
           and "Memory" in rows, (rows, words))
+    look("cache")
     _, page, _ = b.post("/server/settings/cache/test", {"csrf": csrf_of(page or server_page(b))})
     check("the cache's Test", any(w.startswith("The cache answered in") for w in said(page)), said(page))
     _, page, _ = b.post("/server/settings/cache/empty", {"csrf": csrf_of(page)})
