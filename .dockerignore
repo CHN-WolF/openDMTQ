@@ -1,0 +1,11 @@
+# A build from the repository's root (the tools image: docker build -f tools/Dockerfile .) sees only what an image copies:
+# everything else stays out of the build, the owner's data/ and .env (the admin password) above all, and the work
+# folders, whose size would slow every build. The server image builds from server/ and does not read this file.
+*
+!tools/opendmtq_tools
+!server/schema
+!server/game/bin
+!server/game/src
+# Python's caches of a run on this computer: never in an image.
+**/__pycache__
+**/*.pyc

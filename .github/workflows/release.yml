@@ -184,7 +184,9 @@ jobs:
       - name: Tools image (amd64; the bundled 7-Zip build is x86-64)
         uses: docker/build-push-action@v7
         with:
-          context: tools
+          # From the repository's root: the image takes the server's migrations' runner and schema too.
+          context: .
+          file: tools/Dockerfile
           platforms: linux/amd64
           push: true
           tags: |

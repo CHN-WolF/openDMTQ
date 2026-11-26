@@ -107,7 +107,8 @@ services:
     # Their API at /opendmtq/api, the same way. No port of its own on this machine.
     # x86-64 only (7-Zip, and the aapt2 and zipalign that apktool and the signer carry): emulated on an ARM machine.
     platform: linux/amd64
-    build: ./tools
+    # From the repository's root: the image takes the server's migrations' runner and schema too (tools/Dockerfile).
+    build: {context: ., dockerfile: tools/Dockerfile}
     image: ${OPENDMTQ_TOOLS_IMAGE:-${COMPOSE_PROJECT_NAME:-opendmtq}-tools:local}
     container_name: ${COMPOSE_PROJECT_NAME:-opendmtq}-admin
     restart: ${RESTART:-no}
@@ -166,7 +167,8 @@ services:
     # A rebuild happens only when the address, the base APK or the patcher changed.
     # x86-64 only (7-Zip, and the aapt2 and zipalign that apktool and the signer carry): emulated on an ARM machine.
     platform: linux/amd64
-    build: ./tools
+    # From the repository's root, as the admin service's.
+    build: {context: ., dockerfile: tools/Dockerfile}
     image: ${OPENDMTQ_TOOLS_IMAGE:-${COMPOSE_PROJECT_NAME:-opendmtq}-tools:local}
     container_name: ${COMPOSE_PROJECT_NAME:-opendmtq}-builder
     restart: "no"
@@ -192,7 +194,8 @@ services:
     # copy a restored database. Run through ./opendmtq. (The import has a service of its own below.)
     # x86-64 only (7-Zip, and the aapt2 and zipalign that apktool and the signer carry): emulated on an ARM machine.
     platform: linux/amd64
-    build: ./tools
+    # From the repository's root, as the admin service's.
+    build: {context: ., dockerfile: tools/Dockerfile}
     image: ${OPENDMTQ_TOOLS_IMAGE:-${COMPOSE_PROJECT_NAME:-opendmtq}-tools:local}
     profiles: ["tools"]
     restart: "no"
@@ -226,7 +229,8 @@ services:
     # any container starts, so Docker never makes one of them as root.
     # x86-64 only (7-Zip, and the aapt2 and zipalign that apktool and the signer carry): emulated on an ARM machine.
     platform: linux/amd64
-    build: ./tools
+    # From the repository's root, as the admin service's.
+    build: {context: ., dockerfile: tools/Dockerfile}
     image: ${OPENDMTQ_TOOLS_IMAGE:-${COMPOSE_PROJECT_NAME:-opendmtq}-tools:local}
     profiles: ["tools"]
     restart: "no"

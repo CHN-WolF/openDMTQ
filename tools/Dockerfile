@@ -3,14 +3,22 @@
 # Docker releases has it only in labs. The syntax line (it must stay the first line) has BuildKit
 # use 1.7 whatever the Docker version.
 
-# OpenDMTQ tools: content import (7-Zip), APK patching (apktool, signer), QR codes.
+# OpenDMTQ tools: content import (7-Zip), APK patching (apktool, signer), QR codes, the admin pages and the worker.
 # Java for apktool and the signer; pinned to the Ubuntu 24.04 flavour for reproducible builds.
+# Built from the repository's root (docker build -f tools/Dockerfile .): it takes the server's migrations' runner and
+# schema too, which live under server/. The root's .dockerignore lets only what is copied below through.
 FROM eclipse-temurin:21-jre-noble
 
 # Python runs the tools; qrcode draws the download QR, lz4 reads and writes the client's patch
 # tables, Flask and gunicorn serve the admin pages.
+# The data layer's drivers for the network databases and the cache: PyMySQL (MySQL, MariaDB), pg8000 (PostgreSQL) and
+# redis-py (Valkey, Redis), all pure Python. PHP's command line with SQLite's, MySQL's and PostgreSQL's PDO drivers runs
+# the server's migrations' runner (setup-db.php), which the admin service runs at its start, before a restore and for a
+# move, so that the schema has one runner, in PHP, for every part (mbstring: the runner's text repairs).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 python3-qrcode python3-lz4 python3-flask gunicorn python3-pil \
+       python3-pymysql python3-pg8000 python3-redis \
+       php8.3-cli php8.3-sqlite3 php8.3-mbstring php8.3-mysql php8.3-pgsql \
        xz-utils tzdata \
     && rm -rf /var/lib/apt/lists/*
 
@@ -27,8 +35,16 @@ RUN tar -xJf /tmp/7z.tar.xz -C /usr/local/bin 7zz \
     && mkdir -p /usr/local/share/doc/7-zip && tar -xJf /tmp/7z.tar.xz -C /usr/local/share/doc/7-zip License.txt readme.txt \
     && rm /tmp/7z.tar.xz
 
+# The server's code the tools run, where the server image keeps it (OPENDMTQ_APP): the database's schema, the
+# settings' table and the figures' list (schema/), and the migrations' runner with the data layer it loads (game/bin,
+# game/src). The tools find them by OPENDMTQ_APP: setup-db.php in game/bin, schema.json and metrics.json in schema/.
+COPY server/schema /opt/opendmtq/schema
+COPY server/game/bin /opt/opendmtq/game/bin
+COPY server/game/src /opt/opendmtq/game/src
+ENV OPENDMTQ_APP=/opt/opendmtq
+
 # The tool package, installed where the system Python finds it even in isolated mode.
-COPY opendmtq_tools /usr/lib/python3/dist-packages/opendmtq_tools
+COPY tools/opendmtq_tools /usr/lib/python3/dist-packages/opendmtq_tools
 # The release this image is (release.yml passes it), for the version the admin pages show when nothing else names one: a
 # plain docker run. The command line and the Helm chart pass their own (OPENDMTQ_VERSION), which wins. Empty for an image
 # built here. After the package, so that a new number rebuilds no layer above.

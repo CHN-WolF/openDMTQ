@@ -178,7 +178,9 @@ jobs:
       - name: Build tools image
         uses: docker/build-push-action@v7
         with:
-          context: tools
+          # From the repository's root: the image takes the server's migrations' runner and schema too.
+          context: .
+          file: tools/Dockerfile
           load: true
           tags: opendmtq-tools:${{ env.TAG }}
           cache-from: type=gha,scope=tools
@@ -229,7 +231,9 @@ jobs:
       - name: Build tools image
         uses: docker/build-push-action@v7
         with:
-          context: tools
+          # From the repository's root: the image takes the server's migrations' runner and schema too.
+          context: .
+          file: tools/Dockerfile
           load: true
           tags: opendmtq-tools:${{ env.TAG }}
           cache-from: type=gha,scope=tools
@@ -519,15 +523,18 @@ jobs:
       - name: Build tools image
         uses: docker/build-push-action@v7
         with:
-          context: tools
+          # From the repository's root: the image takes the server's migrations' runner and schema too.
+          context: .
+          file: tools/Dockerfile
           load: true
           tags: opendmtq-tools:${{ env.TAG }}
           cache-from: type=gha,scope=tools
           cache-to: type=gha,mode=max,scope=tools
 
-      - name: Tools unit tests (inside the image, which has lz4, Flask and Pillow)
-        # server/portal, the game server and the runtime's build beside tools/, as in the repository: the tests read them too.
-        run: docker run --rm -v "$PWD/tools:/t:ro" -v "$PWD/server/portal:/server/portal:ro" -v "$PWD/server/game:/server/game:ro" -v "$PWD/arm32:/arm32:ro" --entrypoint sh "opendmtq-tools:$TAG" -c 'cd /t && python3 -m unittest discover -s tests -t . -v'
+      - name: Tools unit tests (inside the image, which has lz4, Flask, Pillow, the database drivers and PHP)
+        # server/portal, the game server, the schema, the runtime's build and the figures' shared fixtures beside tools/, as
+        # in the repository: the tests read them too (the migrations' runner, setup-db.php, with the schema beside it).
+        run: docker run --rm -v "$PWD/tools:/t:ro" -v "$PWD/server/portal:/server/portal:ro" -v "$PWD/server/game:/server/game:ro" -v "$PWD/server/schema:/server/schema:ro" -v "$PWD/arm32:/arm32:ro" -v "$PWD/tests/metrics:/tests/metrics:ro" --entrypoint sh "opendmtq-tools:$TAG" -c 'cd /t && python3 -m unittest discover -s tests -t . -v'
 
       - name: Edge proxy (its two configurations, and plain HTTP when the certificate cannot be used)
         run: |

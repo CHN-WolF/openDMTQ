@@ -1,6 +1,15 @@
-# OpenDMTQ server: the game server, the players' site and the live view (PHP + SQLite) behind one Apache.
-# SQLite3 is built into the image's PHP.
+# OpenDMTQ server: the game server, the players' site and the live view (PHP) behind one Apache, on SQLite (built into
+# the image's PHP) or on a MySQL, MariaDB or PostgreSQL server the owner names (DATABASE_URL).
 FROM php:8.3-apache
+
+# PDO's drivers for the network databases beside SQLite's: pdo_mysql runs on mysqlnd, which is built into PHP, and
+# pdo_pgsql on libpq. libpq5, the library it runs with, is installed by name so that it stays when the build's headers
+# (libpq-dev) go with the packages only they brought.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libpq5 libpq-dev \
+    && docker-php-ext-install pdo_mysql pdo_pgsql \
+    && apt-get purge -y --auto-remove libpq-dev \
+    && rm -rf /var/lib/apt/lists/*
 
 # The stock site is replaced by ours. opcache: every script is compiled once per start.
 # deflate/expires/headers: compressed JSON and cache hints for the song files.
