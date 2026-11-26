@@ -1,0 +1,1 @@
+redis==8.2.0 --hash=sha256:4ff649f10fae5e7e97798fb2a84e84a0a66e98310d75cad2b5a572ce0f9f15a7
