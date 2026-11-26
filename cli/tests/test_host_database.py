@@ -193,7 +193,9 @@ class InstallTest(unittest.TestCase):
         # pg8000 from host/requirements-db.txt by its hashes, the same files the Windows bundle pins; macOS's from PyPI.
         install = read("host", "install.sh")
         packages = re.search(r"^APT_PACKAGES=\((.*?)^\)", install, re.S | re.M).group(1).split()
-        for package in ("php-sqlite3", "php-mysql", "php-pgsql", "python3-pymysql", "python3-pg8000", "python3-redis"):
+        # python3-dateutil too: the newer pg8000 needs it, and Debian 12's own pg8000 does not bring it.
+        for package in ("php-sqlite3", "php-mysql", "php-pgsql", "python3-pymysql", "python3-pg8000", "python3-dateutil",
+                        "python3-redis"):
             self.assertIn(package, packages)
         self.assertIn('--require-hashes -r "$REPO/host/requirements-db.txt"', install)
         self.assertIn('--no-index --find-links "$KIT/wheels"', install)

@@ -47,13 +47,14 @@ SEVENZIP_MAC_SHA=26aa75bc262bb10bf0805617b95569c3035c2c590a99f7db55c7e9607b2685e
 
 # Debian's and Ubuntu's packages: what the system asks for, from its own sources or from the folder carried in.
 # The database's drivers beside SQLite's: PHP's PDO for MySQL and MariaDB (php-mysql) and for PostgreSQL (php-pgsql), and
-# Python's (python3-pymysql, python3-pg8000); and the cache's client for the Python parts (python3-redis). A server that
+# Python's (python3-pymysql, python3-pg8000, with python3-dateutil, which the newer pg8000 of host/requirements-db.txt
+# needs and Debian 12's own does not bring); and the cache's client for the Python parts (python3-redis). A server that
 # keeps SQLite runs none of them.
 APT_PACKAGES=(
   apache2 libapache2-mod-php php-cli php-sqlite3 php-mbstring php-mysql php-pgsql
   default-jre-headless
   python3 python3-venv python3-flask python3-waitress python3-lz4 python3-pil python3-qrcode
-  python3-pymysql python3-pg8000 python3-redis
+  python3-pymysql python3-pg8000 python3-dateutil python3-redis
   ca-certificates curl xz-utils
 )
 # The oldest pg8000 the data layer signs in to PostgreSQL with (SCRAM, which PostgreSQL 14 and later ask for): Debian
