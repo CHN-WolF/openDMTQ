@@ -79,9 +79,10 @@ pages_of() {
   # clock); the server's own SQLite file on SQLite.
   docker exec -e "OPENDMTQ_SITE_NOW=$NOW" "$NAME" php /repo/tests/site/seed.php >/dev/null
   docker exec "$NAME" php -r 'require "/opt/opendmtq/portal/lib.php"; site_db()->run("UPDATE LiveSwitch SET stream_at = NULL");'
-  # Ann's cookie, as the sign-in page makes it.
+  # Ann's cookie, as the sign-in page makes it, made at the same moment for every database (MY PAGE's JSON twin says when).
   local cookie
-  cookie=$(docker exec "$NAME" php -r 'require "/opt/opendmtq/portal/lib.php"; dl_cookie("Ann"); echo $_COOKIE[DL_COOKIE];')
+  cookie=$(docker exec -e "OPENDMTQ_SITE_NOW=$NOW" "$NAME" php -r 'require "/opt/opendmtq/portal/lib.php";
+    dl_cookie("Ann", (int)getenv("OPENDMTQ_SITE_NOW")); echo $_COOKIE[DL_COOKIE];')
   local i=0
   for page in "${PAGES[@]}"; do
     curl -s -m 20 -H "Cookie: opendmtq_dl=$cookie" -H 'Accept: text/html' "http://127.0.0.1:$PORT$page" > "$out/$i.html"
