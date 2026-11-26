@@ -63,13 +63,18 @@ def run_ids():
 
 # Folders compose.yaml mounts from data/. All are made before any container starts: Docker would
 # make a missing one as root, and the containers, which run as the invoking user, could then not
-# write there.
+# write there. secrets holds the passwords' files and the certificates the database's and the cache's
+# addresses name (the server's containers read it, the bundled database and cache their passwords);
+# mariadb and postgres the bundled databases' files (the import's container covers all three).
 DATA_DIRS = ("state", "apk", os.path.join("apk", "base"), os.path.join("apk", "out"), "custom", "content",
-             "backups", "https", os.path.join("https", "public"), os.path.join("https", "serve"))
+             "backups", "https", os.path.join("https", "public"), os.path.join("https", "serve"), "secrets", "mariadb",
+             "postgres")
+# The folders the owner's passwords and keys are in: theirs alone (nobody else lists what is kept there).
+PRIVATE_DIRS = ("secrets",)
 
 
 def make_data_dirs():
-    """Every folder the containers mount, owned by the user they run as."""
+    """Every folder the containers mount, owned by the user they run as; data/secrets its owner's alone."""
     for sub in DATA_DIRS:
         try:
             os.makedirs(os.path.join(DATA, sub), exist_ok=True)
@@ -79,6 +84,12 @@ def make_data_dirs():
             uid, gid = run_ids()
             die(data_owner_problem() or f"cannot create data/{sub} as uid {os.getuid()} (data/ belongs to another "
                 f"user: an earlier run with sudo?). Take it back once: sudo chown -R {uid}:{gid} {DATA}")
+    for sub in PRIVATE_DIRS:
+        try:
+            os.chmod(os.path.join(DATA, sub), 0o700)
+        except PermissionError:
+            # Another user's folder (an earlier run with sudo): data_owner_problem says so where it counts.
+            pass
     own_data_dirs()
 
 
@@ -97,7 +108,8 @@ def data_owner_problem():
             f"or scores (an earlier run with sudo?). Take it back once: sudo chown -R {uid}:{gid} {DATA}")
 
 
-def own_data_dirs(uid=None, gid=None, subs=("state", "apk", "content", "backups", "custom", "https")):
+def own_data_dirs(uid=None, gid=None, subs=("state", "apk", "content", "backups", "custom", "https", "secrets", "mariadb",
+                                             "postgres")):
     """When run as root, hand data/ to the container user, which writes, replaces and deletes there.
 
     With uid/gid given, hand the named folders to that owner instead (used around the import).
@@ -196,6 +208,12 @@ def compose_env(extra=None):
     # port, server/entrypoint.sh): Docker Engine passes only this machine's own visits that way, Docker Desktop and
     # rootless Docker's port driver every one (cannot_tell).
     env["ADMIN_LOCAL"] = "none" if cannot_tell() else "gateway"
+    # data/secrets in the server's, the admin pages' and the builder's containers at its own path on this PC
+    # (compose.yaml mounts OPENDMTQ_SECRETS so): a certificate or key the database's or the cache's address names there
+    # by that path is found there too. Only a folder that is there: Docker would make a missing one as root.
+    secrets = os.path.join(DATA, "secrets")
+    if os.path.isdir(secrets):
+        env["OPENDMTQ_SECRETS"] = os.path.abspath(secrets)
     env.update(extra or {})
     return env
 

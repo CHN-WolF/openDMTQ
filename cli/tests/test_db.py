@@ -945,5 +945,94 @@ class ComposeTest(unittest.TestCase):
         self.assertIn("DATABASE_PASSWORD_FILE=", args)
 
 
+class DataFoldersTest(unittest.TestCase):
+    """The folders compose.yaml mounts from data/, made before any container starts, and data/secrets in the server's
+    containers (DEP-311)."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = self._tmp.name
+        self.data = os.path.join(self.root, "data")
+        self.env_file = os.path.join(self.root, ".env")
+        # Who each file was handed to (os.chown and os.fchown, which only root may call for another user).
+        self.handed = []
+        patches = [mock.patch.multiple(app, ROOT=self.root, ENV_FILE=self.env_file, DATA=self.data),
+                   mock.patch.multiple("opendmtq_cli.system", ROOT=self.root, ENV_FILE=self.env_file, DATA=self.data),
+                   mock.patch("os.chown", lambda path, uid, gid, **kw: self.handed.append((path, uid, gid))),
+                   mock.patch("os.fchown", lambda fd, uid, gid: self.handed.append((os.readlink(f"/proc/self/fd/{fd}")
+                                                                                     if os.path.exists("/proc/self/fd")
+                                                                                     else fd, uid, gid)))]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_every_folder_a_container_mounts_is_made_first(self):
+        # DEP-311: data/secrets (its owner's alone), data/mariadb and data/postgres too (the import's container covers
+        # them and the bundled services mount them: Docker made a missing one as root, main's list left them out); run
+        # as root, each handed to the containers' user.
+        # As a user: made, nothing handed to anyone.
+        with mock.patch("os.getuid", return_value=1000):
+            app.system.make_data_dirs()
+        for sub in ("secrets", "mariadb", "postgres", "state", os.path.join("https", "serve")):
+            self.assertTrue(os.path.isdir(os.path.join(self.data, sub)), sub)
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.data, "secrets")).st_mode), 0o700)
+        self.assertEqual(self.handed, [])
+        with mock.patch("os.getuid", return_value=0):
+            app.system.make_data_dirs()
+        for sub in ("secrets", "mariadb", "postgres"):
+            self.assertIn((os.path.join(self.data, sub), 33, 33), self.handed)
+
+    def test_compose_names_data_secrets_for_the_containers(self):
+        # DEP-311: compose.yaml mounts OPENDMTQ_SECRETS at its own path in the server's, the admin pages' and the builder's
+        # containers: the command line names data/secrets there once it is there (main never did: an address's
+        # certificate in data/secrets was not in the containers); before, none (Docker would make it as root).
+        with mock.patch.object(app.system, "run_ids", return_value=(1000, 1000)), \
+                mock.patch.object(app.system, "code_version", return_value="0.12.0"), \
+                mock.patch.object(app.system, "cannot_tell", return_value=None):
+            self.assertNotIn("OPENDMTQ_SECRETS", app.system.compose_env())
+            os.makedirs(os.path.join(self.data, "secrets"))
+            self.assertEqual(app.system.compose_env()["OPENDMTQ_SECRETS"], os.path.join(self.data, "secrets"))
+
+    def test_passwords_made_here_are_the_containers_users_when_run_as_root(self):
+        # DEP-311: run as root, the bundled service's password and a typed one go into a data/secrets of the containers'
+        # user's (www-data), and their files follow the folder's owner (main left both root's, 0700 and 0600, which the
+        # bundled service, running as www-data, cannot read).
+        with mock.patch("os.getuid", return_value=0):
+            path = app.bundled_password("mariadb")
+            self.assertIn((os.path.join(self.data, "secrets"), 33, 33), self.handed)
+            owner = os.stat(os.path.join(self.data, "secrets")).st_uid
+            self.assertIn((path + ".tmp", owner, os.stat(os.path.join(self.data, "secrets")).st_gid), self.handed)
+            self.handed.clear()
+            typed = db.Commands(app.ComposePlace(), db.Container(app.system.db_step)).keep_typed("typed-here")
+            self.assertEqual(typed, os.path.join(self.data, "secrets", db.TYPED_PASSWORD))
+            self.assertIn((os.path.join(self.data, "secrets"), 33, 33), self.handed)
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(path)).st_mode), 0o700)
+
+    def test_a_bundled_databases_folder_of_another_user_is_said_before_it_starts(self):
+        # DEP-311: data/mariadb that Docker made as root before this command line made it: said with the command that
+        # takes it back, before .env changes or the service starts (main started the service, which could not write there,
+        # and waited two minutes for it).
+        env.save(self.env_file, {"PUBLIC_HOST": "192.168.1.10:8791"})
+        with open(os.path.join(self.root, "compose.yaml"), "w", encoding="utf-8") as f:
+            f.write("services:\n  mariadb:\n    image: x\n")
+        calls = []
+        real_access = os.access
+        with mock.patch.object(app.system, "compose", lambda *a, **k: calls.append(a)), \
+                mock.patch("os.access", lambda p, mode: False if p == os.path.join(self.data, "mariadb") else
+                           real_access(p, mode)), \
+                mock.patch.object(app.system, "run_ids", return_value=(1000, 1000)):
+            out = io.StringIO()
+            with mock.patch("sys.stderr", out), mock.patch("sys.stdout", io.StringIO()), self.assertRaises(SystemExit):
+                app.bundled_up("mariadb")
+        self.assertIn(f"data/mariadb belongs to another user, and the mariadb service runs as uid 1000: take it back once "
+                      f"with sudo chown -R 1000:1000 {self.data}/mariadb", out.getvalue())
+        self.assertEqual(calls, [])
+        self.assertNotIn("COMPOSE_PROFILES", env.load(self.env_file))
+
+
 if __name__ == "__main__":
     unittest.main()

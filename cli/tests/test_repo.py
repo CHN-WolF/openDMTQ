@@ -2012,9 +2012,20 @@ class ImporterTest(unittest.TestCase):
         self.assertIn("\n    network_mode: none\n", block)
 
     def test_the_hidden_folders_exist_before_it_runs(self):
-        # Docker would make a missing mount point as root, inside data/: ./opendmtq makes them first.
-        for folder in ("https", "backups", "state", "custom", "apk", os.path.join("apk", "base")):
-            self.assertIn(folder, system.DATA_DIRS)
+        # Docker would make a missing mount point as root, inside data/: ./opendmtq makes them first. Every folder the
+        # import's tmpfs covers, as compose.yaml has them (data/secrets and the bundled databases' among them: main's
+        # list left those three out, and Docker made them as root).
+        with open(os.path.join(ROOT, "compose.yaml"), encoding="utf-8") as f:
+            block = service(f.read(), "importer")
+        covered = re.findall(r"^      - /data/([a-z/]+):", block, re.M)
+        self.assertTrue({"secrets", "mariadb", "postgres", "state"} <= set(covered), covered)
+        for folder in covered + [os.path.join("apk", "base")]:
+            self.assertIn(folder.replace("/", os.sep), system.DATA_DIRS)
+        # And each folder a service mounts from data/ (the bundled databases' files, their passwords).
+        with open(os.path.join(ROOT, "compose.yaml"), encoding="utf-8") as f:
+            mounted = set(re.findall(r"- \./data/([a-z/]+):", f.read()))
+        for folder in mounted:
+            self.assertIn(folder.replace("/", os.sep), system.DATA_DIRS)
 
 
 @unittest.skipUnless(shutil.which("bash"), "needs bash")

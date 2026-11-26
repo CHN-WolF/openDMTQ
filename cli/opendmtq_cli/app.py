@@ -1418,6 +1418,12 @@ class ComposePlace(db.Place):
     def secrets(self):
         return os.path.join(DATA, "secrets")
 
+    def secrets_ready(self):
+        # Every folder the containers mount: data/secrets 0700 and, run as root, the containers' user's (whose file a
+        # password kept there then is too).
+        system.make_data_dirs()
+        return super().secrets_ready()
+
     def work(self):
         return "/data/backups"
 
@@ -1602,13 +1608,18 @@ BUNDLED_SECRETS = {"mariadb": "db-password", "postgres": "db-password", "valkey"
 
 def bundled_password(service):
     """The bundled service's password: data/secrets/<its file>, made once (random, its owner only) and kept, which the
-    service and the server's containers both read."""
+    service and the server's containers both read: the folder and the file the containers' user's (www-data's when this
+    runs as root), as the rest of data/ is."""
     import secrets
+    # Every folder the containers mount, data/secrets (0700) and the bundled databases' among them, before any container
+    # starts: Docker would make a missing one as root.
+    system.make_data_dirs()
     folder = os.path.join(DATA, "secrets")
+    os.makedirs(folder, exist_ok=True)
+    os.chmod(folder, 0o700)
     path = os.path.join(folder, BUNDLED_SECRETS[service])
     if not os.path.isfile(path):
-        os.makedirs(folder, exist_ok=True)
-        os.chmod(folder, 0o700)
+        # Its owner the folder's (write_private), which the containers' user owns.
         env.write_private(path, secrets.token_urlsafe(24) + "\n")
     return path
 
@@ -1618,10 +1629,17 @@ def bundled_up(service):
     container started, and waited for until it answers as the server would reach it (two minutes at most)."""
     if not compose_service(service):
         die(f"this copy's compose.yaml has no {service} service: update OpenDMTQ first; nothing changed")
+    password = bundled_password(service)
+    # Its files' folder the containers' user's to write (one Docker made as root, before 0.12.0's command line made it,
+    # would stop the service at its start, with nothing said here for two minutes).
+    files = os.path.join(DATA, service)
+    if service in ("mariadb", "postgres") and os.path.isdir(files) and not os.access(files, os.W_OK):
+        uid, gid = system.run_ids()
+        die(f"data/{service} belongs to another user, and the {service} service runs as uid {uid}: take it back once "
+            f"with sudo chown -R {uid}:{gid} {files}")
     profiles = [p for p in env.load(ENV_FILE).get("COMPOSE_PROFILES", "").split(",") if p]
     if service not in profiles:
         env.save(ENV_FILE, {"COMPOSE_PROFILES": ",".join(profiles + [service])})
-    password = bundled_password(service)
     system.compose("--profile", service, "up", "-d", service)
     step = "cache-test" if service == "valkey" else "test"
     key = "CACHE" if service == "valkey" else "DATABASE"

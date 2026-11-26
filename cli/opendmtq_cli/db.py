@@ -731,6 +731,14 @@ class Place:
         """The folder a typed password is kept in, on this PC (data/secrets)."""
         raise NotImplementedError
 
+    def secrets_ready(self):
+        """data/secrets made, its owner's alone (0700): its path on this PC, for a password kept there."""
+        folder = self.secrets()
+        os.makedirs(folder, exist_ok=True)
+        # The folder too: nobody else lists what is kept there.
+        os.chmod(folder, 0o700)
+        return folder
+
     def work(self):
         """The folder a move's snapshot goes into, as the steps see it (beside the backups: a database may be larger than
         the system's temporary folder)."""
@@ -896,12 +904,10 @@ class Commands:
     def keep_typed(self, password):
         """A password typed at the terminal, kept in data/secrets/database-password (its owner only): its path on this
         PC, which .env names."""
-        folder = self.place.secrets()
-        os.makedirs(folder, exist_ok=True)
-        # The folder too: nobody else lists what is kept there.
-        os.chmod(folder, 0o700)
+        folder = self.place.secrets_ready()
         from . import env as env_file
         path = os.path.join(folder, TYPED_PASSWORD)
+        # The file the folder owner's (write_private): the user the server's parts run as.
         env_file.write_private(path, password + "\n")
         return path
 
