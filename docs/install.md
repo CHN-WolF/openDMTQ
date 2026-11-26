@@ -178,6 +178,7 @@ Android phone or tablet, or the PC client on a Windows PC: [playing on a server]
 | Move the data to another database ([the database](database.md)) | admin pages, **Server**, the Settings card (or `OpenDMTQ.exe db move <url>`) | `./opendmtq db move <url>`, or the same page | `./opendmtq db move <url>`, or `./opendmtq db use mariadb` for one on this PC |
 | Use a cache ([the cache](cache.md)) | admin pages, **Server**, the Settings card (or `OpenDMTQ.exe cache use <url>`) | `./opendmtq cache use <url>`, or the same page | `./opendmtq cache use <url>`, or `./opendmtq cache use valkey` |
 | See the server's figures ([monitoring](monitoring.md)) | `OpenDMTQ.exe metrics` | `./opendmtq metrics` | `./opendmtq metrics` |
+| Answer HTTPS with a certificate of your own ([internet.md](internet.md#a-certificate-of-the-owners)) | (plain HTTP only) | (plain HTTP only) | `./opendmtq https use <chain> <key>` |
 
 Everything else is on the admin pages: the app, songs, players, accounts, broadcasts, backups and notices.
 
