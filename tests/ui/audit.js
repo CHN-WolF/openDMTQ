@@ -774,6 +774,64 @@ async function serverForms(contexts) {
   }
 }
 
+// The Server page's data, part by part (server.html's table, with a "pick" column of its own for its checkboxes): at a
+// laptop's width and a phone's, each row that can go has its checkbox in sight, at its middle the checkbox itself, and a
+// real click on it ticks it and another unticks it. And the Settings card's choice cards' look (their cut corner, their
+// raised gradient and edges), taken from a card in the database's sheet, is theirs alone: no element of any admin page
+// outside a sheet's cards takes it. Before: the cards' bare rules (.pick) hid the table's checkboxes (no opacity, no
+// pointer) and drew its column, its head too, as cards.
+async function dataParts(contexts) {
+  const rows = [];
+  for (const [width, height, mobile] of [[1280, 900, false], [360, 740, true]]) {
+    const page = await contexts.signed.newPage();
+    await page.setViewport({ width, height, deviceScaleFactor: mobile ? 2 : 1, isMobile: mobile, hasTouch: mobile });
+    await page.setCookie({ name: 'opendmtq_lang', value: 'en', url: A });
+    await page.goto(`${A}/server`, { waitUntil: 'networkidle2' });
+    for (const id of await page.$$eval('table.data-parts tbody input[type=checkbox][name=part]', bs => bs.map(b => b.id))) {
+      await page.$eval(`#${id}`, b => b.scrollIntoView({ block: 'center' }));
+      // In sight, big enough to press, taking presses, and on top where it is.
+      const seen = await page.$eval(`#${id}`, b => {
+        const s = getComputedStyle(b), r = b.getBoundingClientRect();
+        const x = r.left + r.width / 2, y = r.top + r.height / 2;
+        return { shown: s.display !== 'none' && s.visibility !== 'hidden' && Number(s.opacity) > 0 && s.pointerEvents !== 'none' && r.width >= 12 && r.height >= 12,
+                 itself: document.elementFromPoint(x, y) === b, x, y, before: b.checked };
+      });
+      // A real click at its middle, then another: ticked, then as it was.
+      await page.mouse.click(seen.x, seen.y);
+      const ticked = await page.$eval(`#${id}`, b => b.checked);
+      await page.mouse.click(seen.x, seen.y);
+      const again = await page.$eval(`#${id}`, b => b.checked);
+      rows.push({ width, id, shown: seen.shown, itself: seen.itself, ok: seen.shown && seen.itself && ticked !== seen.before && again === seen.before });
+    }
+    await page.close();
+  }
+  check("each row of the Server page's data table has its checkbox in sight, on top, ticked by a real click (1280 px and 360 px)",
+    rows.some(r => r.width === 1280) && rows.some(r => r.width === 360) && rows.every(r => r.ok),
+    JSON.stringify(rows.filter(r => !r.ok).slice(0, 4)) || String(rows.length));
+  // The cards' look, then every admin page's elements held to it.
+  const page = await contexts.signed.newPage();
+  await page.setViewport({ width: 1280, height: 900 });
+  await page.setCookie({ name: 'opendmtq_lang', value: 'en', url: A });
+  await page.goto(`${A}/server`, { waitUntil: 'networkidle2' });
+  const look = await page.$eval('dialog#sheet-db .picks > label', c => {
+    const s = getComputedStyle(c);
+    return [s.clipPath, s.backgroundImage, s.boxShadow].join(' | ');
+  }).catch(() => '');
+  const taken = [];
+  for (const [name, url] of FULL.filter(([, u]) => u.startsWith(A))) {
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    const found = await page.evaluate(look => [...document.querySelectorAll('body *')].filter(el => {
+      if (el.closest('dialog.sheet .picks')) return false;
+      const s = getComputedStyle(el);
+      return [s.clipPath, s.backgroundImage, s.boxShadow].join(' | ') === look;
+    }).map(el => `${el.tagName.toLowerCase()}.${[...el.classList].join('.')}`), look);
+    for (const f of found) taken.push(`${name}: ${f}`);
+  }
+  check("the choice cards' look is theirs alone: no other element of the admin pages takes it",
+    look !== '' && taken.length === 0, look === '' ? 'no card in the database sheet' : taken.slice(0, 6).join(' ; '));
+  await page.close();
+}
+
 // The Server page's Settings card (settings_card.html, settings_sheets.html): at a laptop's width, a phone's and 200 % (a
 // 1280 px window zoomed in: 640 CSS px at twice the pixels), in both languages: the overview, each tile's details, and each
 // change's sheet docked to the window's right edge, measured whole by the layout and spacing checks; the open sheet on top
@@ -860,7 +918,7 @@ async function settingsCard(contexts) {
   await page.click('dialog.sheet[open] [data-next]');
   await pause(150);
   const said = await page.$eval('dialog.sheet[open] .step.on', s => (s.querySelector('.field-error') || {}).textContent || '');
-  await page.click('dialog.sheet[open] .pick input[value=pgsql] + .tile-ico');
+  await page.click('dialog.sheet[open] .pick-card input[value=pgsql] + .tile-ico');
   await page.click('dialog.sheet[open] [data-next]');
   await pause(150);
   const port = await page.$eval('#db-m-port', i => i.value);
@@ -868,7 +926,7 @@ async function settingsCard(contexts) {
   await pause(150);
   const certs = await page.$eval('dialog.sheet[open] .step.on', s => s.dataset.page);
   for (let i = 0; i < 2; i++) { await page.click('dialog.sheet[open] [data-back]'); await pause(120); }
-  await page.click('dialog.sheet[open] .pick input[value=sqlite] + .tile-ico');
+  await page.click('dialog.sheet[open] .pick-card input[value=sqlite] + .tile-ico');
   await page.click('dialog.sheet[open] [data-next]');
   await pause(150);
   await page.click('dialog.sheet[open] [data-next]');
@@ -3644,6 +3702,7 @@ async function myPage(contexts) {
     await rowMore(contexts);
     await playerLists(contexts);
     await serverForms(contexts);
+    await dataParts(contexts);
     await settingsCard(contexts);
     await setupFound(contexts);
     await webhookFlows(contexts);

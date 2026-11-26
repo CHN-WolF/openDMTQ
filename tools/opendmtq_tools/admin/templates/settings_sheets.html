@@ -63,8 +63,8 @@
     <div class="page" data-page="what" data-path="*">
       <h3 class="step-title">{{ t('db.what_title') }}</h3>
       <div class="picks" role="radiogroup" aria-label="{{ t('db.what_title') }}">
-        <label class="pick"><input type="radio" name="db-flow" value="move" checked data-flow><span class="tile-ico">{{ icon('swap') }}</span><b>{{ t('db.move') }}</b><span>{{ t('db.what_move_fact') }}</span></label>
-        <label class="pick"><input type="radio" name="db-flow" value="change" data-flow><span class="tile-ico">{{ icon('key') }}</span><b>{{ t('db.what_change') }}</b><span>{{ t('db.what_change_fact') }}</span></label>
+        <label class="pick-card"><input type="radio" name="db-flow" value="move" checked data-flow><span class="tile-ico">{{ icon('swap') }}</span><b>{{ t('db.move') }}</b><span>{{ t('db.what_move_fact') }}</span></label>
+        <label class="pick-card"><input type="radio" name="db-flow" value="change" data-flow><span class="tile-ico">{{ icon('key') }}</span><b>{{ t('db.what_change') }}</b><span>{{ t('db.what_change_fact') }}</span></label>
       </div>
     </div>
     {% endif %}
@@ -75,9 +75,9 @@
         <legend class="step-title">{{ t('db.kind_title') }}</legend>
         {# A field of the form's own: what is wrong with it (no kind chosen) is said under the cards. #}
         <div class="picks field">
-          <label class="pick"><input type="radio" name="kind" value="mysql" required data-bad="{{ tp('db.bad_kind') }}"><span class="tile-ico">{{ icon('server') }}</span><b>{{ t('db.field_kind_mysql') }}</b><span>{{ t('db.kind_net_fact') }}</span><span>{{ t('db.kind_net_needs') }}</span>{% if g.current.kind == 'mysql' %}<em class="tag">{{ t('set.in_use') }}</em>{% endif %}</label>
-          <label class="pick"><input type="radio" name="kind" value="pgsql"><span class="tile-ico">{{ icon('server') }}</span><b>{{ t('db.field_kind_pg') }}</b><span>{{ t('db.kind_net_fact') }}</span><span>{{ t('db.kind_net_needs') }}</span>{% if g.current.kind == 'pgsql' %}<em class="tag">{{ t('set.in_use') }}</em>{% endif %}</label>
-          <label class="pick"><input type="radio" name="kind" value="sqlite"><span class="tile-ico">{{ icon('file') }}</span><b>{{ t('db.kind_sqlite_title') }}</b><span>{{ t('db.kind_sqlite_fact') }}</span><span>{{ t('db.kind_sqlite_needs') }}</span>{% if g.current.kind == 'sqlite' %}<em class="tag">{{ t('set.in_use') }}</em>{% endif %}</label>
+          <label class="pick-card"><input type="radio" name="kind" value="mysql" required data-bad="{{ tp('db.bad_kind') }}"><span class="tile-ico">{{ icon('server') }}</span><b>{{ t('db.field_kind_mysql') }}</b><span>{{ t('db.kind_net_fact') }}</span><span>{{ t('db.kind_net_needs') }}</span>{% if g.current.kind == 'mysql' %}<em class="tag">{{ t('set.in_use') }}</em>{% endif %}</label>
+          <label class="pick-card"><input type="radio" name="kind" value="pgsql"><span class="tile-ico">{{ icon('server') }}</span><b>{{ t('db.field_kind_pg') }}</b><span>{{ t('db.kind_net_fact') }}</span><span>{{ t('db.kind_net_needs') }}</span>{% if g.current.kind == 'pgsql' %}<em class="tag">{{ t('set.in_use') }}</em>{% endif %}</label>
+          <label class="pick-card"><input type="radio" name="kind" value="sqlite"><span class="tile-ico">{{ icon('file') }}</span><b>{{ t('db.kind_sqlite_title') }}</b><span>{{ t('db.kind_sqlite_fact') }}</span><span>{{ t('db.kind_sqlite_needs') }}</span>{% if g.current.kind == 'sqlite' %}<em class="tag">{{ t('set.in_use') }}</em>{% endif %}</label>
         </div>
       </fieldset>
       <fieldset class="step" data-page="where" data-path="move" data-when="kind=mysql,pgsql" data-when-unset>
@@ -186,8 +186,8 @@
     <div class="page" data-page="use" data-path="*">
       <h3 class="step-title">{{ t('cache.use_title') }}</h3>
       <div class="picks" role="radiogroup" aria-label="{{ t('cache.use_title') }}">
-        <label class="pick"><input type="radio" name="cache-flow" value="use" checked data-flow><span class="tile-ico">{{ icon('cache') }}</span><b>{{ t('cache.pick_store') }}</b><span>{{ t('cache.pick_store_fact') }}</span><em class="tag">{{ t('set.in_use') }}</em></label>
-        <label class="pick"><input type="radio" name="cache-flow" value="off" data-flow><span class="tile-ico">{{ icon('off') }}</span><b>{{ t('cache.state_none') }}</b><span>{{ t('cache.tile_none') }}</span></label>
+        <label class="pick-card"><input type="radio" name="cache-flow" value="use" checked data-flow><span class="tile-ico">{{ icon('cache') }}</span><b>{{ t('cache.pick_store') }}</b><span>{{ t('cache.pick_store_fact') }}</span><em class="tag">{{ t('set.in_use') }}</em></label>
+        <label class="pick-card"><input type="radio" name="cache-flow" value="off" data-flow><span class="tile-ico">{{ icon('off') }}</span><b>{{ t('cache.state_none') }}</b><span>{{ t('cache.tile_none') }}</span></label>
       </div>
     </div>
     {% endif %}

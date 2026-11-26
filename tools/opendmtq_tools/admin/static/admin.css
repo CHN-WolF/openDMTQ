@@ -1305,11 +1305,12 @@ dialog.sheet[open] .step:not(.on), dialog.sheet[open] .page:not(.on) { display: 
 .sheet-foot [hidden] { display: none; }
 @media (max-width: 520px) { .sheet-body { padding-inline: 18px; } .sheet-foot { padding-inline: 18px; } .sheet-head { padding-left: 18px; } }
 
-/* Choices as large cards in a column: each its mark, its name, one fact and what it needs. */
+/* Choices as large cards in a column: each its mark, its name, one fact and what it needs. A class of their own: the
+   Server page's data table has a "pick" column of its own (its checkboxes). */
 .picks { display: grid; gap: 10px; margin: 0; padding: 0; border: 0; }
 /* The cards' own words stay their size and colour where the cards are a field of the form. */
 .picks.field { font-weight: 400; }
-.pick {
+.pick-card {
   position: relative;
   display: grid;
   grid-template-columns: 46px minmax(0, 1fr);
@@ -1323,14 +1324,14 @@ dialog.sheet[open] .step:not(.on), dialog.sheet[open] .page:not(.on) { display: 
   clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 0 100%);
   transition: box-shadow var(--quick), background-image var(--quick);
 }
-.pick:hover { background-image: linear-gradient(180deg, #333b45 0%, #282e36 100%); }
-.pick input { position: absolute; opacity: 0; pointer-events: none; }
-.pick .tile-ico { grid-row: 1 / span 3; width: 46px; height: 46px; }
-.pick b { font-size: var(--t-md); line-height: 1.35; color: #fff; }
-.pick span { font-size: var(--t-sm); line-height: 1.45; color: var(--ash); }
-.pick .tag { position: absolute; top: 16px; right: 28px; padding: 3px 8px; font: 700 var(--t-2xs)/1.2 var(--text-face); color: var(--chalk); background: #0f1317; }
-.pick:has(input:checked) { box-shadow: inset 0 0 0 2px var(--accent); }
-.pick:has(input:checked)::after {
+.pick-card:hover { background-image: linear-gradient(180deg, #333b45 0%, #282e36 100%); }
+.pick-card input { position: absolute; opacity: 0; pointer-events: none; }
+.pick-card .tile-ico { grid-row: 1 / span 3; width: 46px; height: 46px; }
+.pick-card b { font-size: var(--t-md); line-height: 1.35; color: #fff; }
+.pick-card span { font-size: var(--t-sm); line-height: 1.45; color: var(--ash); }
+.pick-card .tag { position: absolute; top: 16px; right: 28px; padding: 3px 8px; font: 700 var(--t-2xs)/1.2 var(--text-face); color: var(--chalk); background: #0f1317; }
+.pick-card:has(input:checked) { box-shadow: inset 0 0 0 2px var(--accent); }
+.pick-card:has(input:checked)::after {
   content: "";
   position: absolute;
   top: 0;
@@ -1340,7 +1341,7 @@ dialog.sheet[open] .step:not(.on), dialog.sheet[open] .page:not(.on) { display: 
   background: var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232a1700' stroke-width='3' stroke-linecap='square'%3E%3Cpath d='M6 12.5l4 4 8-9'/%3E%3C/svg%3E") no-repeat 11px 3px / 12px 12px;
   clip-path: polygon(0 0, 100% 0, 100% 100%);
 }
-.pick:has(input:focus-visible) { outline: 2px solid var(--chalk); outline-offset: 2px; }
+.pick-card:has(input:focus-visible) { outline: 2px solid var(--chalk); outline-offset: 2px; }
 /* A pick among a few short ones, side by side: raised keys in a sunk track, the chosen one standing up in the section's
    colour; the chosen one's fact on its own line under the track. */
 /* Its top margin is the step's own spacing between its parts. */
@@ -1493,7 +1494,7 @@ details.more-settings > .fields { margin-top: 14px; }
 dialog.sheet[open] .go-inline { display: none; }
 .go-inline { display: flex; justify-content: flex-end; }
 .sheet-steps[hidden] { display: none; }
-.pick .tag { font-style: normal; }
+.pick-card .tag { font-style: normal; }
 /* A step's group of its own: a small heading over it, a line's room above it. */
 .group-title { margin: 30px 0 0; font-size: var(--t-md); font-weight: 700; color: #fff; }
 .step > .group-title + * { margin-top: 14px; }

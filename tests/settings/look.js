@@ -185,7 +185,7 @@ const pause = ms => new Promise(done => setTimeout(done, ms));
           await step(`${tag} db what`, `${file}-db-1-what`, 'sheet-db');
           await next();
           await step(`${tag} db kind`, `${file}-db-2-kind`, 'sheet-db');
-          await page.click('dialog.sheet[open] .pick input[value=mysql] + .tile-ico');
+          await page.click('dialog.sheet[open] .pick-card input[value=mysql] + .tile-ico');
           await next();
           // The address and its port side by side, the port's field as wide as a port, the kind's example address.
           const form = await page.evaluate(() => {
@@ -215,7 +215,7 @@ const pause = ms => new Promise(done => setTimeout(done, ms));
           await close(`${tag} db move`);
           await fresh();
           await open('sheet-db');
-          await page.click('dialog.sheet[open] .pick input[value=change] + .tile-ico');
+          await page.click('dialog.sheet[open] .pick-card input[value=change] + .tile-ico');
           await next();
           await step(`${tag} db sign-in`, `${file}-db-7-sign-in`, 'sheet-db');
           await next();
@@ -252,7 +252,7 @@ const pause = ms => new Promise(done => setTimeout(done, ms));
           // Its other way: no cache, said on its own last page.
           await fresh();
           await open('sheet-cache');
-          await page.click('dialog.sheet[open] .pick input[value=off] + .tile-ico');
+          await page.click('dialog.sheet[open] .pick-card input[value=off] + .tile-ico');
           await next();
           await step(`${tag} cache off`, `${file}-cache-6-off`, 'sheet-cache');
           await close(`${tag} cache off`);

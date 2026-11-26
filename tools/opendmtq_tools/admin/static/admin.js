@@ -1374,7 +1374,7 @@ function bandOnTop(stack = document.querySelector('.bar > .said-stack')) {
     const chosen = form => {
       const kind = form.querySelector('input[name=kind]:checked');
       if (!kind) return '';
-      const label = kind.closest('.pick').querySelector('b').textContent;
+      const label = kind.closest('.pick-card').querySelector('b').textContent;
       if (kind.value === 'sqlite') return `${label} · ${form.elements.file.value || form.elements.file.placeholder || ''}`.replace(/ · $/, '');
       const url = form.elements.url && form.elements.url.value.trim();
       if (url) return `${label} · ${url.replace(/(:\/\/[^:@/]*):[^@]*@/, '$1@')}`;
