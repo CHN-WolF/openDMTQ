@@ -245,6 +245,26 @@ class WindowsBundleTest(HostCase):
         # The cache's tests pin the same redis.
         self.assertIn(read("tests", "cache", "py", "requirements.txt").strip(), windows)
 
+    def test_a_move_with_the_window_closed_writes_the_bundles_ini_first(self):
+        # DEP-307: the move's migrations run the bundle's PHP with its php.ini, which only a start wrote: before the first
+        # start (or with the window closed since an update) it is written as this release makes it, its drivers loaded.
+        run = os.path.join(self.root, "run")
+        os.makedirs(run)
+        found = {"php": "C:/B/runtime/php/php.exe", "phpext": "C:/B/runtime/php/ext", "phpini": run}
+        ran = []
+        from opendmtq_host import folders
+        with mock.patch.multiple(self.database, WINDOWS=True), mock.patch("opendmtq_host.programs.programs", lambda: found), \
+                mock.patch.multiple(folders, WINDOWS=True, RUN=run, make_folders=lambda: None), \
+                mock.patch.object(self.database.subprocess, "run",
+                                  lambda cmd, **k: ran.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", "")):
+            code, _ = self.database.HostPlace().migrate({"DATABASE_URL": "postgres://odq@192.168.1.20/opendmtq"},
+                                                        ["--migrate-only"])
+        self.assertEqual(code, 0)
+        with open(os.path.join(run, "php.ini"), encoding="utf-8") as f:
+            self.assertIn("extension = pdo_pgsql", f.read())
+        self.assertEqual(ran[0][:3], ["C:/B/runtime/php/php.exe", "-c", os.path.join(run, "php.ini")])
+        self.assertEqual(ran[0][-1], "--migrate-only")
+
     def test_the_figures_reader_runs_without_a_window_and_with_the_bundles_ini(self):
         # DEP-308: Apache's log of every request piped to the figures' reader (metrics.php --log), in the image's format;
         # on Windows the windowless php-win.exe with the bundle's php.ini, and PHPRC for the PHP it starts in turn.

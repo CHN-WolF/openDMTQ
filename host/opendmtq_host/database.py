@@ -136,10 +136,20 @@ class HostPlace(db.Place):
     def migrate(self, environ, args):
         """setup-db.php with the bundle's PHP (its php.ini on Windows), on the database environ names: the server's
         programs' own environment without the database's settings of .env, then environ's."""
-        from .folders import php_command, server_env
+        from .folders import make_folders, php_command, server_env
         from .programs import programs
-        values = self.values()
+        # The programs' environment names the address phones use, which a move before the setup has none of yet: the
+        # migrations note no address (--migrate-only), so any stands in.
+        values = dict(self.values())
+        values.setdefault("PUBLIC_HOST", "localhost")
         found = programs()
+        if WINDOWS and found.get("phpext"):
+            # The bundle's php.ini (its extensions: PDO's drivers among them), which a start writes: a move before the
+            # first start, or with the window closed since an update, has it as this release makes it.
+            from .apache import php_ini
+            make_folders()
+            with open(os.path.join(found["phpini"], "php.ini"), "w", encoding="utf-8") as f:
+                f.write(php_ini(values, found))
         e = server_env(values, found)
         # The database the step is for, and only it: none of .env's (or the process's) DATABASE_* is left to count over it.
         for key in db.DATABASE_KEYS + ("OPENDMTQ_DB",):
