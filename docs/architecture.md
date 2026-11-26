@@ -828,8 +828,10 @@ PHP's dates follow.
 The admin pages, at their own start, prepare the database as the server's start does (`setup-db.php --migrate-only`,
 whichever part comes first), write the owner's sign-in for the players' site into it (`ServerKey`'s `owner`, the ID and
 password of `.env`), and keep their own sign-ins there (`AdminSession`, the cookie's key in `ServerKey`), so that a
-restart signs nobody out and every copy of them takes the same sign-ins. The keys a part needs (the site's cookie, the
-admin pages') are made once in the database by whichever part asks first, and every other part reads that one.
+restart signs nobody out and every copy of them takes the same sign-ins. The keys the parts need (the site's cookie, the
+admin pages', the internal key that signs one part's look at another's figures) are made with the database by its
+migrations, and every part reads those; a part that finds one missing makes it once, and every other part reads that one.
+No part adds a key to the data while it runs, so a canonical dump taken at any time after the start is the same.
 
 Before any of this, the command line's `up` and a host install's start move a server set up on port 80 before 0.11.0
 off it, as `port` moves a server, and note the move in `port-moved.json`, from which the start, `status` and the Server
@@ -1095,7 +1097,7 @@ erDiagram
 | `PlayerDevice` | The kind of device each account last signed in from (Android or the PC client), for the Accounts page's list of players |
 | `OdqSchema` | The schema's versions applied to this database, one row each |
 | `ServerState` | One named value a row: the site's notice, the address this start serves and the last move, the maintenance's last change, the pages' own settings (the daily backup, the figures and the logs), the database's own id |
-| `ServerKey` | The server's own secrets, each made once by whichever part asks first: the site's and the admin pages' cookie keys, the owner's site account and its last sign-out everywhere else |
+| `ServerKey` | The server's own secrets: the site's and the admin pages' cookie keys and the internal key, made with the database by its migrations; the owner's site account and its last sign-out everywhere else |
 | `AdminSession` | The admin pages' sign-ins: the SHA-256 of the session's id, whose, and until when |
 | `SignInTry` | Refused sign-ins at each door (the site, the admin pages, the API), kept ten minutes, for the limits on wrong passwords |
 | `OneTimeLink` | One-time sign-in links: the SHA-256 of the token, the account, where it leads, until when; taken by deleting the row |

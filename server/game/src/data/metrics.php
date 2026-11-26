@@ -880,9 +880,9 @@ final class OdqMetrics
     }
 
     /*
-     * The server's internal key (ServerKey's internal row: made once by insert-if-absent and read back, so that every part
-     * and replica takes the winner's), which signs the one-PC scrape's request to the admin service. '' when the database
-     * cannot give it.
+     * The server's internal key (ServerKey's internal row, made with the database by the migrations; made here by
+     * insert-if-absent and read back only where a database lacks it, so that every part and replica takes the winner's),
+     * which signs the one-PC scrape's request to the admin service. '' when the database cannot give it.
      */
     public static function internalKey(?OdqDb $db = null): string
     {
@@ -890,7 +890,8 @@ final class OdqMetrics
             $db = $db ?? OdqDb::main();
             $key = $db->value("SELECT secret FROM ServerKey WHERE name = 'internal'");
             if (!is_string($key) || $key === '') {
-                // Written only when it is not there: a scrape takes no write lock once it is.
+                // Written only when it is not there (a database the migrations did not make it in): a scrape takes no
+                // write lock once it is.
                 $db->run('INSERT OR IGNORE INTO ServerKey (name, secret, made_at) VALUES (:n, :s, :t)',
                     [':n' => 'internal', ':s' => bin2hex(random_bytes(32)), ':t' => time()]);
                 $key = $db->value("SELECT secret FROM ServerKey WHERE name = 'internal'");

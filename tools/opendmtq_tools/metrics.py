@@ -552,8 +552,9 @@ def setting(name, default, database=None):
 
 
 def internal_key(database):
-    """The server's internal key (ServerKey's internal row, made once by insert-if-absent and read back: every part and
-    replica takes the winner's), as the PHP layer makes it; '' when the database cannot give it."""
+    """The server's internal key (ServerKey's internal row, made with the database by the migrations; made here by
+    insert-if-absent and read back only where a database lacks it: every part and replica takes the winner's), as the PHP
+    layer reads it; '' when the database cannot give it."""
     try:
         db = database()
         key = db.value("SELECT secret FROM ServerKey WHERE name = 'internal'")

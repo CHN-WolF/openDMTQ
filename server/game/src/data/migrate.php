@@ -320,6 +320,27 @@ final class OdqMigrate
     }
 
     /*
+     * The server's secrets made with the database (ServerKey site_cookie, admin_cookie and internal: 64 hexadecimal digits
+     * each, the form the parts that read them take), where none was taken in from its files: a part that runs makes none
+     * later. A key made at a part's first ask came into the data at any moment (the worker's first look at the figures, the
+     * site's first sign-in), so that two canonical dumps of the same data, one taken before it and one after, differed.
+     */
+    private static function php_keys(OdqDb $db, array $options): string
+    {
+        $made = [];
+        foreach (['site_cookie', 'admin_cookie', 'internal'] as $name) {
+            // Insert-if-absent: a key the files gave (import_files runs first) or a part already made stays as it is.
+            $db->run('INSERT OR IGNORE INTO ServerKey (name, secret, made_at) VALUES (:n, :s, :t)',
+                [':n' => $name, ':s' => bin2hex(random_bytes(32)), ':t' => time()]);
+            // What this step made, for the migration's report.
+            if ($db->changes() > 0) {
+                $made[] = $name;
+            }
+        }
+        return $made ? 'keys made: ' . implode(', ', $made) : '';
+    }
+
+    /*
      * The files beside the database, copied into their tables where a row is not there yet; the files stay (an install
      * that goes back to 0.11 reads them as it did), and 0.12.0 reads them no more. The rows' forms are what the parts that
      * read them take (see "state" in server/schema/schema.json's ServerState and ServerKey):

@@ -5,7 +5,7 @@
  * nothing to do); a start killed while it holds the lock frees it at once; a database newer than the code is left as it
  * is, with the start's words; the files beside an old database copied into their tables (and not twice), the files left
  * where they are; a migration cut short is done again whole; --check's answers; two databases on one server never wait
- * for each other's lock.
+ * for each other's lock. DB-151: the server's secrets made with the database, which a part's first ask then reads.
  *
  * Usage: php tests/data/php/migrate.php      (OPENDMTQ_TEST_DATABASE_URL: the backend; SQLite without it)
  */
@@ -56,6 +56,16 @@ check_same('DB-050 its row in OdqSchema, with who applied it', [['version' => 1,
     $db->rows('SELECT version, applied_by FROM OdqSchema ORDER BY version'));
 check_same('DB-050 the database is at the code\'s version now', OdqMigrate::CURRENT, OdqMigrate::status($db));
 check('DB-050 a random id of the database is made with it', preg_match('/^"[0-9a-f]{16}"$/', (string)$db->value("SELECT value FROM ServerState WHERE name = 'db_id'")) === 1);
+// DB-151: the server's secrets come with the database, so that no part that runs adds one to the data later (a canonical
+// dump taken before a part's first ask and one taken after were not the same bytes).
+$made = array_column($db->rows('SELECT name, secret, made_at FROM ServerKey ORDER BY name'), null, 'name');
+check_same("DB-151 the server's secrets are made with it, 64 hexadecimal digits each", ['admin_cookie', 'internal', 'site_cookie'],
+    array_keys(array_filter($made, fn(array $r) => preg_match('/^[0-9a-f]{64}$/', (string)$r['secret']) === 1)));
+// The parts' first asks: the figures' internal key (the worker's first look, a signed scrape) reads the one made.
+require_once ODQ_REPO . '/server/game/src/data/metrics.php';
+$asked = OdqMetrics::internalKey($db);
+check_same("DB-151 the figures' first ask takes the internal key made with the database", (string)($made['internal']['secret'] ?? 'none'), $asked);
+check_same('DB-151 and adds or changes no row', $made, array_column($db->rows('SELECT name, secret, made_at FROM ServerKey ORDER BY name'), null, 'name'));
 $again = OdqMigrate::run($db, ['step0' => false, 'state' => $none]);
 check_same('DB-050 the second run does nothing', [1, 1, []], [$again['from'], $again['to'], $again['steps']]);
 check_same('DB-050 and adds no row', 1, (int)$db->value('SELECT COUNT(*) FROM OdqSchema'));

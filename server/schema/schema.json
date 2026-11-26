@@ -444,7 +444,7 @@
     },
     {
       "name": "ServerKey",
-      "about": "The server's own secrets, made once by insert-if-absent and read back (every replica takes the winner's): site_cookie, admin_cookie, owner, owner_signed_out_at. Never in a backup: a restore signs nobody out and brings back no key.",
+      "about": "The server's own secrets: site_cookie, admin_cookie and internal made with the database (the migrations), owner and owner_signed_out_at by the admin pages; a part that finds one missing makes it by insert-if-absent and reads it back (every replica takes the winner's). Never in a backup: a restore signs nobody out and brings back no key.",
       "backup": false,
       "since": 1,
       "columns": [
@@ -600,7 +600,8 @@
       "steps": [
         {"do": "create", "about": "every function, table, column and index of the schema the database lacks, and a new table's first rows"},
         {"do": "php", "name": "import_files", "about": "the files beside the database (the site's notice, the owner's sign-in, the keys, the admin pages' sessions and settings, the one-time links, the address records, the record of changes, the recordings' limits) copied into their tables where they are not yet; the files stay"},
-        {"do": "php", "name": "db_id", "about": "a random id for this database (ServerState db_id), the cache's keys' part"}
+        {"do": "php", "name": "db_id", "about": "a random id for this database (ServerState db_id), the cache's keys' part"},
+        {"do": "php", "name": "keys", "about": "the server's secrets (ServerKey site_cookie, admin_cookie, internal) made with the database where its files gave none, so that no part adds one to the data later while it runs"}
       ]
     }
   ]

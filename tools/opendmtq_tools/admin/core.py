@@ -265,9 +265,10 @@ def request_started():
 
 def session_key():
     """The key that signs the session cookie: ServerKey admin_cookie in the server's database (admin-session.key beside
-    it until 0.12.0, which the migrations copied in), made once by whichever process or replica asks first and read back by
-    every other, so that a restart, or a request another replica answers, signs nobody out. None while the database
-    cannot be asked, or holds no key of 64 hexadecimal digits."""
+    it until 0.12.0, which the migrations copied in; else made with the database by them), where a database lacks it made
+    once by whichever process or replica asks first, and read back by every other, so that a restart, or a request another
+    replica answers, signs nobody out. None while the database cannot be asked, or holds no key of 64 hexadecimal
+    digits."""
     try:
         with db() as con:
             # Where none is kept yet, the key this run signs with already (as random as a new one): the sign-ins made

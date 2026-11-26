@@ -26,9 +26,9 @@ function visit_is_https(): bool
 
 /* Key that signs the cookie: from the server's own secret (ServerKey site_cookie: 64 hex digits, as download.key held it,
    which the migrations took in), so that a cookie seen on the network (plain HTTP) lets nobody test password guesses
-   offline, and nobody without the server's database can make one. Made by the first request that needs it, once: every
-   copy of the site takes the one that stayed, so that a cookie one made, another takes. Empty while the database cannot
-   give one: then nobody can be signed in. */
+   offline, and nobody without the server's database can make one. Made with the database by the migrations; where a
+   database lacks it, by the first request that needs it, once: every copy of the site takes the one that stayed, so that
+   a cookie one made, another takes. Empty while the database cannot give one: then nobody can be signed in. */
 function dl_key(): string
 {
     static $key = null;

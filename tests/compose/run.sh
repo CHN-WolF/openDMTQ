@@ -250,6 +250,11 @@ print(cache.Cache.main(database=lambda: d).get("compose-check"))')" = yes
       prepare cli
       expect "the stack starts on SQLite" up
       expect "the server answers on its port" answers "http://127.0.0.1:$PORT/opendmtq/health.php"
+      # DB-151: the server's secrets are there from its start (made with the database), before any part asks for one: a
+      # key a part made at its first ask (the worker's first look at the figures) came into the data at any moment, and
+      # the dump taken before it was not the dump after.
+      expect "DB-151 the server's secrets are made with its database, before any part asks" \
+        test "$(server_rows "SELECT COUNT(*) FROM ServerKey WHERE name IN ('site_cookie', 'admin_cookie', 'internal')")" = 3
       # DB-148: players, plays and accounts as the game makes them (the game's contract against this server), so that
       # the moves carry something; the canonical dump (./opendmtq db dump) made on SQLite first and after each move, the
       # same bytes every time: SQLite, MariaDB, PostgreSQL and SQLite again.
