@@ -151,7 +151,7 @@
      database's fields here (the Database group's Move form's), so that whoever keeps the file takes no step more; where
      these pages do not keep the database's settings, the commands that change it. A move it started is followed here, then
      the restart's wait (the move restarts the server on the new database). #}
-  <div class="setup-db" id="setup-db">
+  <div id="setup-db">
     <p class="meta">{{ db.words }}{% if db.here and not job %} <a href="#setup-db-move">{{ t('setup.db_other') }}</a>{% endif %}</p>
     {% if job %}
     <p class="meta">{{ t('setup.db_running') }}</p>
