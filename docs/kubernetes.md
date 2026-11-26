@@ -179,9 +179,9 @@ it:
 2. `helm upgrade` with the database's values, as in the install above (`--reuse-values --set database.driver=postgres
    --set database.host=192.168.1.20 --set database.existingSecret=opendmtq-db`).
 3. On the **Backups** page of the release on its new database, restore that backup (the backups' folder is on the data
-   volume, which both keep). The restore keeps what a restore keeps: the accounts and the webhooks come from the backup
-   on a server with none of its own, while the API's tokens, the broadcasts' switches and settings and the game's
-   sign-ins are the new database's (the phones' game signs in again by itself).
+   volume, which both keep). The new database has nothing of its own yet (no webhook, account, player or play), so the
+   restore keeps the backup's accounts, webhooks, API tokens, broadcast switches and settings and the game's sign-ins:
+   the owner's tokens go on working, and the players' games need not sign in again.
 
 Back to SQLite is the same three steps with `--set database.driver=sqlite`: the api pod starts from Litestream's
 replica, the data as it was before the move, and the restore brings the backup made on the database server.
@@ -196,7 +196,7 @@ replica, the data as it was before the move, and the restore brings the backup m
 | `metrics.podAnnotations` | false | The `prometheus.io/scrape`, `port` and `path` annotations on each pod instead |
 | `metrics.grafanaDashboard.enabled`, `.language`, `.labels` | false, en, `grafana_dashboard: "1"` | A ConfigMap with the Grafana dashboard for Grafana's sidecar, in English (`en`) or Korean (`ko`) |
 | `networkPolicy.metricsFrom` | [] | Who else may reach the figures' ports, as a NetworkPolicy's `from` list (`networkPolicy.enabled`) |
-| `logs.format`, `logs.level` | (empty) | `text` or `json`, and `info`, `debug` or `warning`, fixed here; empty: as the admin pages set them |
+| `logs.format`, `logs.level` | (empty) | `text` or `json`, and `info`, `debug` or `warning`, fixed here; empty: as the admin pages set them (the asset servers, which have no database: `text` and `info`) |
 
 Each server pod answers its figures at `:8080/opendmtq/metrics`, the admin pages' at `:8000/opendmtq/admin/metrics`,
 the worker at `:8001/metrics` ([monitoring](monitoring.md)).

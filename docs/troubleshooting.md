@@ -194,6 +194,14 @@ password instead: the window shows it (on Linux and macOS, `setup` prints it), a
 status page then leads to the setup. From another computer, open `http://<server>:8791/opendmtq/admin/setup` (the
 server's own port, when it was moved) and sign in the same way.
 
+### Docker Compose is too old
+
+`./opendmtq up`, and every other command that runs Docker Compose, stops before it changes anything when Compose is
+older than 2.20, which cannot read the server's `compose.yaml`: "Docker Compose 2.19.1 cannot read this server's
+compose.yaml: it needs Docker Compose 2.20 or newer", or "Docker Compose is not here" when Docker has none.
+`./opendmtq doctor` lists the version it finds, and `docker compose version` says it too. Docker's own guide installs
+a newer one: [Install Docker Compose](https://docs.docker.com/compose/install/).
+
 ### Slow or failing under WSL
 
 Clone the repository inside WSL (for example `~/openDMTQ`), not on the Windows drive (`/mnt/c`): SQLite is slow there,

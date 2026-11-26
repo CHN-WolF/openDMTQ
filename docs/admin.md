@@ -224,7 +224,8 @@ as a cloud's metadata, this machine's own on any of its networks, the game serve
 where the message then goes; a chat on the local network is fine. A message a chat does not take is tried again after a wait, the chat's own when it asks for
 one, and given up after half an hour; the card says the last failure in red with why, how many wait and how many were
 given up, and the status page lists it among the things to look at. A restore keeps today's webhooks and sends nothing
-of the restored data; a server with no webhook, account or player of its own yet (a new PC) takes the backup's.
+of the restored data; a server with no webhook, account, player or play of its own yet (a new PC, the new database of
+a move) takes the backup's.
 
 ## The Server page
 

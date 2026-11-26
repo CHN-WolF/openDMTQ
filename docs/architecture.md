@@ -173,20 +173,21 @@ What the replies rely on, as the client behaves:
   server's database) goes out with U+FFFD in place of each bad byte rather than emptying the reply, and the next start
   stores it as UTF-8.
 - **The signature and the sign-in** (`src/signin.php`). The game signs every request: an `Fp` header with MD5 of the key
-  its login reply gave and the body (before its login, of the body alone). Each sign-in has a key of its own: the platform
-  login notes the access token it hands out (`SignIn`, its SHA-256), the game's login (`user.loginV2`) takes only such a
-  token, for the account it names, and gives a random key, the same at a second login with that token (the game logs in
-  twice at its start; two logins at the same moment get the one key the sign-in keeps); another token, or one whose
-  account is gone, is refused with `SVC.05401`, a code the client does not know (its own popup, whose CLOSE ends the
-  game; the next start signs in anew). A batch with a chart's start (`game.getPreviewPlayInfo`, which takes the chart's
-  price), a save, a shop call, the items equipped (`game.setSlotItem`), the name (`user.setNickname`) or one of the
-  transfer code's two calls (`user.getConnectUuid`, `user.setConnectUuid`) that names a player is taken only signed
+  its login reply gave and the body (before its login, of the body alone). Each sign-in has a key of its own: the
+  platform login notes the access token it hands out (`SignIn`, its SHA-256), the game's login (`user.loginV2`) takes
+  only such a token, for the account it names, and gives a random key, the same at a second login with that token (the
+  game logs in twice at its start; two logins at the same moment get the one key the sign-in keeps); another token, or
+  one whose account is gone, is refused with `SVC.05401`, a code the client does not know (its own popup, whose CLOSE
+  ends the game; the next start signs in anew). A batch with a chart's start (`game.getPreviewPlayInfo`, which takes the
+  chart's price), a save, a shop call, the items equipped (`game.setSlotItem`), the name (`user.setNickname`) or one of
+  the transfer code's two calls (`user.getConnectUuid`, `user.setConnectUuid`) that names a player is taken only signed
   with the key of a sign-in of that player (`403` otherwise); such a call that names nobody runs as any call. The game
   also sends the key and an API token in headers named with an underscore (`SECRET_KEY`, `API_TOKEN`), which nothing
   reads: a proxy drops such headers. An account keeps its newest eight sign-ins (a phone signs in at every start), and a
-  restore keeps the sign-ins of now. With the data disk full the platform login still answers an existing account, its
-  token not noted, so that the game's own login refuses it with the game's own popup (no answer left the game waiting on
-  its first screen); a new phone's account cannot be kept then, and gets `503`.
+  restore keeps the sign-ins of now (on a server with nothing of its own yet, the backup's). With the data disk full the
+  platform login still answers an existing account, its token not noted, so that the game's own login refuses it with
+  the game's own popup (no answer left the game waiting on its first screen); a new phone's account cannot be kept then,
+  and gets `503`.
 - **Accounts** (`src/account.php`). Each phone's account gets a number, its player id and the platform's account id at
   first: one past the highest ever handed out (`MemberNumber`), so a deleted player's number never comes back to another
   phone; the Players page's Delete takes the player's sign-ins too. Its transfer code (the game's OPTION shows it) is ten
@@ -1111,14 +1112,16 @@ a disk that cannot do it (a Windows drive under WSL, some network disks) stays i
 `dmtq.db3-wal` and `dmtq.db3-shm` belong to it: `./opendmtq backup` and the admin pages copy the database with SQLite's
 own backup, which takes in what they hold, where a copy of `dmtq.db3` alone, made while the server runs, can lack it.
 
-A backup's database is always a SQLite file at the schema's version, from any database: on a database server one read
-in one consistent view, every table a backup holds copied in its key's order (`tools/opendmtq_tools/data/move.py`). A
-restore brings the backup's file to the release's tables by the SQLite path every old database takes (`setup-db.php
---snapshot`), then swaps it in on SQLite, or loads it into the database server in one transaction under the `restore`
-guard; either way today's tokens, accounts, webhooks, sign-ins, broadcast switches and settings and the tables a backup
-leaves out (the keys, the sessions) stay. A move is a snapshot of every table, a load into the new database, and the
-two databases' canonical dumps compared byte for byte (`move.dump`: every table in its key's order, each row as JSON of
-its schema's types).
+A backup's database is always a SQLite file at the schema's version, from any database: on a database server one read in
+one consistent view, every table a backup holds copied in its key's order (`tools/opendmtq_tools/data/move.py`). A
+restore brings the backup's file to the release's tables by the SQLite path every old database takes
+(`setup-db.php --snapshot`), then swaps it in on SQLite, or loads it into the database server in one transaction under
+the `restore` guard; either way today's tokens, accounts, webhooks, sign-ins, broadcast switches and settings and the
+tables a backup leaves out (the keys, the sessions) stay. A database with nothing of its own yet (no webhook, account,
+player or play: a new PC, the new database of a move by backup and restore) keeps the backup's tokens, accounts,
+webhooks, sign-ins, switches and settings instead, with any token made on it since beside them. A move is a snapshot of
+every table, a load into the new database, and the two databases' canonical dumps compared byte for byte (`move.dump`:
+every table in its key's order, each row as JSON of its schema's types).
 
 ## The cache
 

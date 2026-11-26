@@ -136,11 +136,30 @@ own health check. No sign-in on any of them, and nothing more than ready or why 
 
 ## The logs
 
-`LOG_FORMAT` (`text`, or `json` for JSON lines on standard output, for a log collector) and `LOG_LEVEL` (`info`, `debug`
-or `warning`) are set as `METRICS` is, by **Set the figures**, with `./opendmtq settings set LOG_FORMAT json`, or by
-the Helm chart's `logs.format` and `logs.level`. The admin pages' own lines follow them from the change on: as JSON,
-each line is `{"time", "level", "part", "logger", "message"}`, with `error` for an exception. With Docker Compose each
-container's lines are `./opendmtq logs` and `docker compose logs`; a host install keeps its files in `data/state/logs`.
+`LOG_FORMAT` (`text`, the lines as they always were, or `json`: one JSON object a line on standard output, for a log
+collector) and `LOG_LEVEL` (`info`, `debug` or `warning`) are set as `METRICS` is: in the Logs group of **Set the
+figures**, with `./opendmtq settings set LOG_FORMAT json`, in `.env`, or by the Helm chart's `logs.format` and
+`logs.level`. Every part follows them from its start: the game, the site, the live view and the asset servers (Apache's
+lines and PHP's), the admin pages and the worker. A change on the pages holds in the server's parts within ten seconds,
+Apache restarting gracefully (the requests under way finish), and in the admin pages and the worker within a minute. An
+asset server of its own (Kubernetes) has no database: it follows its environment alone, else `text` and `info`. The
+lines a server part's start writes before Apache (the database prepared, the address it serves) are JSON when the
+environment says `json`.
+
+| `LOG_LEVEL` | What the logs keep |
+| :--- | :--- |
+| `info` | What the server always said: Apache's warnings, PHP's every line, and every request but the live view's (its uploads and polls) and, as JSON, the health checks |
+| `debug` | Everything: Apache's informative lines too, and every request |
+| `warning` | Only the problems: the warnings and errors, and the requests answered 500 and above |
+
+As JSON each line has `time` (UTC, to the millisecond), `level`, `part`, `logger` and `message`. A request's (`logger`
+`access`) also has `address`, `method`, `path`, `query`, `status`, `bytes`, `referrer`, `agent` and `milliseconds`, with
+its `part` and `route` as the figures name them; Apache's own lines (`apache`, `apache.<module>`) the visitor's
+`address` where Apache names one; PHP's (`php`) a stack trace's lines in their `message`; the admin pages' and the
+worker's (`part` `admin`, `worker`) an `error` for an exception. With Docker Compose each container's lines are
+`./opendmtq logs` and `docker compose logs`. A host install and the Windows bundle keep their files in `data/state/logs`
+as before: Apache's and PHP's lines in `server.log` and `access.log` whatever `LOG_FORMAT` says, the admin pages' in
+`programs.log` as it says.
 
 ## The Grafana dashboard
 
