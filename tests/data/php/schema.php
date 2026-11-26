@@ -1,8 +1,8 @@
 <?php
 /*
  * DB-009 to DB-019: the schema as server/schema/schema.json defines it and OdqSchema renders it.
- *   On every backend: SQLite's rendering is the database the server makes today, word for word: a database made by
- *   today's setup-db.php and the admin pages' own statements (read from their files, not copied) holds the same tables,
+ *   On every backend: SQLite's rendering is the database the server made before 0.12.0, word for word: a database made
+ *   by setup-db.php's step 0 and the admin pages' own statements of 0.11.3 (admin-tables-0.11.3.php) holds the same tables,
  *   columns, keys, indexes and triggers as one made from the schema as of version 0, and their statements are the same
  *   tokens; the newest SQLite rendering makes what a migrated old database holds.
  *   On a network backend: the schema made from nothing there has every table, column, type, key, index, collation and
@@ -23,16 +23,6 @@ function words(string $sql): string
 {
     $s = preg_replace('/\s+/', ' ', trim($sql));
     return preg_replace(['/\(\s+/', '/\s+\)/', '/\s*,\s*/'], ['(', ')', ', '], $s);
-}
-
-/* A Python constant's string (NAME = """...""" or "...") as its file has it: the admin pages' own statements. */
-function python_constant(string $file, string $name): string
-{
-    $src = file_get_contents(ODQ_REPO . "/$file");
-    if (preg_match('/^' . $name . ' = """(.*?)"""/ms', $src, $m) || preg_match('/^' . $name . ' = "(.*?)"$/m', $src, $m)) {
-        return $m[1];
-    }
-    throw new RuntimeException("no $name in $file");
 }
 
 /* Every table, column, index and trigger of a SQLite file, as SQLite itself reports them. */
@@ -106,17 +96,9 @@ $cmd = escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg('require $argv[1]; o
 exec($cmd, $said, $code);
 check('DB-009 step 0 alone makes the database setup-db.php made before 0.12.0', $code === 0, implode(' ', $said));
 $today = new PDO("sqlite:$dir/today/dmtq.db3");
-$admin = [
-    python_constant('tools/opendmtq_tools/admin/webhooks.py', 'HOOK_TABLE'),
-    python_constant('tools/opendmtq_tools/admin/webhooks.py', 'MESSAGE_TABLE'),
-    python_constant('tools/opendmtq_tools/admin/webhooks.py', 'STATE_TABLE'),
-    python_constant('tools/opendmtq_tools/admin/webhooks.py', 'TOP_TABLE'),
-    python_constant('tools/opendmtq_tools/admin/webhooks.py', 'MESSAGE_INDEX'),
-    python_constant('tools/opendmtq_tools/admin/auth.py', 'ACCOUNT_TABLE'),
-    python_constant('tools/opendmtq_tools/admin/tokens.py', 'TOKEN_TABLE'),
-    python_constant('tools/opendmtq_tools/admin/recordings.py', 'LIVE_TABLE'),
-    python_constant('tools/opendmtq_tools/admin/recordings.py', 'SETTING_TABLE'),
-];
+// The admin pages' own tables of 0.11.3 (made where first needed, before the schema made every table), as that
+// release's files had them: the tree keeps no statement of the admin pages' since 0.12.0.
+$admin = require __DIR__ . '/admin-tables-0.11.3.php';
 require_once ODQ_REPO . '/server/game/src/device.php';
 $admin[] = OPENDMTQ_DEVICE_TABLE;
 foreach ($admin as $sql) {
