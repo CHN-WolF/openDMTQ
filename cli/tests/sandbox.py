@@ -7,6 +7,7 @@ A command that tries to run any other program fails the test instead of touching
 
 import argparse
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -31,6 +32,34 @@ if os.path.join(REPO, "tools") not in sys.path:
 def done(code=0, stdout="", stderr=""):
     """A finished program's result."""
     return subprocess.CompletedProcess([], code, stdout, stderr)
+
+
+def check_answer(files):
+    """server/edge/check.php's answer on files (cert, key, ca), standing in for it from the files themselves: none
+    without a certificate or a key, else the certificate as it describes one ("DNS:" and "IP Address:" names, Unix
+    times), the authority the owner's with a ca.crt and public without. What it holds the key and the chain to is the
+    real check's (tests/https/compose.sh runs it)."""
+    import ipaddress
+    cert = db.certificate(files["cert"])
+    if "problem" in cert:
+        return {"ok": False, "why": "not_certificate", "detail": f"{files['cert']} holds no PEM certificate"}
+    with open(files["key"], "rb") as f:
+        key = f.read()
+    if b"PRIVATE KEY" not in key:
+        return {"ok": False, "why": "no_key", "detail": f"{files['key']} holds no PEM key it can open"}
+
+    def named(name):
+        try:
+            ipaddress.ip_address(name)
+            return f"IP Address:{name}"
+        except ValueError:
+            return f"DNS:{name}"
+
+    with open(files["cert"], encoding="ascii", errors="replace") as f:
+        chain = f.read().count("-----BEGIN CERTIFICATE-----")
+    return {"ok": True, "subject": cert["subject"], "issuer": cert["issuer"], "names": [named(n) for n in cert["names"]],
+            "fingerprint": cert["fingerprint"], "begins": int(cert["ends_at"]) - 30 * 86400, "ends": int(cert["ends_at"]),
+            "authority": "owner" if "ca" in files else "public", "chain": chain}
 
 
 class Sandbox:
@@ -82,6 +111,15 @@ class Sandbox:
         # Tool module -> function(args, extra_env) run in its place, returning its exit code, or its whole result (done())
         # where what it prints matters.
         self.tools = {}
+        # The server's HTTPS check (server/edge/check.php in the server's image) as it was asked ({"args", "files",
+        # "mark"} each), and a test's answer for it (a function of the files by the check's names and the host; None:
+        # check_answer's, from the files themselves). The edge's starts, whether nginx refuses the owner's pair, and
+        # what its log says.
+        self.edge_checks = []
+        self.edge_check = None
+        self.edge_starts = 0
+        self.edge_refuses_owner = False
+        self.edge_log = ""
         # Program name prefix -> result, for the programs a command may run.
         self.programs = {("docker", "info"): done(0, "29.0.0\n"), ("docker", "exec"): done(0),
                          # WSL in NAT mode, as the tests that pass wsl=True picture it.
@@ -152,7 +190,16 @@ class Sandbox:
         elif "python3" in args and "-c" in args and "OPENDMTQ_DB_STEP" in (extra_env or {}):
             # One step of the database's commands in the tools container (system.db_step).
             return self._db_step(json.loads(extra_env["OPENDMTQ_DB_STEP"]))
-        elif args[0] == "down":
+        elif any(a.endswith("/check.php") for a in args):
+            # The owner's certificate checked in the server's image (https.py's place).
+            return self._check_php(args)
+        elif args[0] == "logs" and "edge" in args:
+            return done(0, self.edge_log)
+        if args[0] == "up" and "edge" in args and ("--force-recreate" in args or self.edge != "running"):
+            # The edge (re)made: its start picks the certificate it answers with. Its state stays the test's (one that
+            # stops at once, say).
+            self._edge_start()
+        if args[0] == "down":
             self.state = None
         elif args[0] == "stop":
             self.state = "exited"
@@ -211,6 +258,104 @@ class Sandbox:
         stand_in = self.steps.get(asked["step"])
         answer = stand_in(asked["args"]) if stand_in else db.STEPS[asked["step"]](*[here(a) for a in asked["args"]])
         return done(0, "compose's own line\n" + json.dumps(answer) + "\n")
+
+    def _check_php(self, args):
+        """server/edge/check.php in the server's image, standing in (its answers as the real one gave them, read once
+        from a run on made-up certificates): the folder compose mounts at the files' place is this PC's, the answer a
+        test's (edge_check) or check_answer's; with --mark, owner.ok and owner.json written there when it passes and
+        both removed when it does not, as the real check does."""
+        def option(name):
+            return args[args.index(name) + 1] if name in args else None
+
+        # The mounts: "-v this:there[:ro]"; the files are named by their place there.
+        mounts = {}
+        for i, a in enumerate(args):
+            if a == "-v":
+                here, there = args[i + 1].split(":")[:2]
+                mounts[there] = here
+
+        def here(path):
+            for there, local in mounts.items():
+                if path.startswith(there + "/"):
+                    return os.path.join(local, path[len(there) + 1:])
+                if path == there:
+                    return local
+            raise AssertionError(f"the check names a path outside its mounts: {path}")
+
+        files = {"cert": here(option("--cert")), "key": here(option("--key"))}
+        if option("--ca"):
+            files["ca"] = here(option("--ca"))
+        host = option("--host")
+        mark = here(option("--mark")) if option("--mark") else None
+        self.edge_checks.append({"args": args, "files": files, "mark": mark})
+        answer = self.edge_check(files, host) if self.edge_check else check_answer(files)
+        if mark:
+            if answer.get("ok"):
+                digest = {k: hashlib.sha256(self.read_file(p)).hexdigest() for k, p in files.items()}
+                with open(os.path.join(mark, "owner.ok"), "w") as f:
+                    f.write(f"cert {digest['cert']}\nkey {digest['key']}\nca {digest.get('ca', '-')}\n")
+                with open(os.path.join(mark, "owner.json"), "w") as f:
+                    f.write(json.dumps(answer) + "\n")
+            else:
+                for name in ("owner.ok", "owner.json"):
+                    with contextlib.suppress(FileNotFoundError):
+                        os.remove(os.path.join(mark, name))
+        return done(0 if answer.get("ok") else 1, "compose's own line\n" + json.dumps(answer) + "\n")
+
+    @staticmethod
+    def read_file(path):
+        with open(path, "rb") as f:
+            return f.read()
+
+    def _edge_start(self):
+        """server/edge/start.sh's choice, as the edge makes it at each start (read from the script): the owner's pair in
+        data/https/serve/owner when each file is the one owner.ok names by its SHA-256 (ca.crt's "-" none) and nginx takes
+        it (edge_refuses_owner: not), then edge-owner (owner.json) and owner-ca.crt (ca.crt, or none) in
+        data/https/public; else neither, the server's own, and edge-plain when there is none of that either."""
+        self.edge_starts += 1
+        serve = os.path.join(self.data, "https", "serve")
+        owner = os.path.join(serve, "owner")
+        public = os.path.join(self.data, "https", "public")
+        os.makedirs(public, exist_ok=True)
+
+        def checked():
+            try:
+                lines = dict(line.split() for line in self.read_file(os.path.join(owner, "owner.ok")).decode().splitlines())
+            except (OSError, ValueError):
+                return False
+            for name, file in (("cert", "server.crt"), ("key", "server.key"), ("ca", "ca.crt")):
+                path = os.path.join(owner, file)
+                if lines.get(name) == "-":
+                    if os.path.exists(path):
+                        return False
+                elif not os.path.isfile(path) or hashlib.sha256(self.read_file(path)).hexdigest() != lines.get(name):
+                    return False
+            return True
+
+        def gone(*names):
+            for name in names:
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(os.path.join(public, name))
+
+        if all(os.path.isfile(os.path.join(owner, n)) for n in ("server.crt", "server.key")):
+            if checked() and not self.edge_refuses_owner:
+                gone("edge-plain")
+                shutil.copyfile(os.path.join(owner, "owner.json"), os.path.join(public, "edge-owner"))
+                if os.path.isfile(os.path.join(owner, "ca.crt")):
+                    shutil.copyfile(os.path.join(owner, "ca.crt"), os.path.join(public, "owner-ca.crt"))
+                else:
+                    gone("owner-ca.crt")
+                return
+            if self.edge_refuses_owner:
+                self.edge_log += ('nginx: [emerg] SSL_CTX_use_PrivateKey("/etc/opendmtq/https/owner/server.key") failed\n'
+                                  "edge: the owner's certificate in data/https/serve/owner cannot be used (see above); the "
+                                  "server's own instead\n")
+        gone("edge-owner", "owner-ca.crt")
+        if all(os.path.isfile(os.path.join(serve, n)) for n in ("server.crt", "server.key")):
+            gone("edge-plain")
+        else:
+            with open(os.path.join(public, "edge-plain"), "w"):
+                pass
 
     def _restore_job(self, line, folder):
         """The restore's shell lines in the tools container, as the container would run them: /data is this sandbox's data

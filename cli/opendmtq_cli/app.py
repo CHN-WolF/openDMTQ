@@ -7,7 +7,7 @@ import os
 import sys
 import time
 
-from . import backup, checks, db, discover, env, look, system
+from . import backup, checks, db, discover, env, https, look, system
 from .system import DATA, ENV_FILE, ROOT, count, die, ok, step, warn
 
 
@@ -1471,6 +1471,90 @@ class ComposePlace(db.Place):
         die(msg)
 
 
+# Where the HTTPS check sees the edge's folder of this copy (server/edge, read-only) and the files it checks, in the
+# server's image (its PHP has openssl: the one check, server/edge/check.php, that the edge's files are held to).
+EDGE_IN_SERVER = "/opt/opendmtq-edge"
+CHECKED_IN_SERVER = "/opt/opendmtq-check"
+
+
+class ComposeHttps(https.Place):
+    """This copy's HTTPS (DB-MSA decision 16): the edge's files in data/https, the check in the server's image, the
+    edge started again by compose."""
+
+    cli = "./opendmtq"
+
+    def data(self):
+        return DATA
+
+    def address(self):
+        return env.load(ENV_FILE).get("PUBLIC_HOST", "")
+
+    def prepare(self):
+        # The check runs in the server's image: built when it is not here yet (a copy before its first up).
+        system.build("server")
+
+    def check(self, folder, host, mark=False):
+        # The folder mounted as it is (the mark is written into it), the edge's folder of this copy read-only beside it.
+        args = ["run", "--rm", "--no-deps", "-v", f"{os.path.join(ROOT, 'server', 'edge')}:{EDGE_IN_SERVER}:ro",
+                "-v", f"{folder}:{CHECKED_IN_SERVER}", "--entrypoint", "php", "server", f"{EDGE_IN_SERVER}/check.php",
+                "--cert", f"{CHECKED_IN_SERVER}/server.crt", "--key", f"{CHECKED_IN_SERVER}/server.key", "--host", host]
+        # The owner's own authority, where there is one; without it the chain must end at one the system trusts.
+        if os.path.isfile(os.path.join(folder, "ca.crt")):
+            args += ["--ca", f"{CHECKED_IN_SERVER}/ca.crt"]
+        if mark:
+            args += ["--mark", CHECKED_IN_SERVER]
+        r = system.compose(*args, check=False, capture=True)
+        return https.answer_of((r.stdout or "") + "\n" + (r.stderr or ""), r.returncode, CHECKED_IN_SERVER, folder)
+
+    def running(self):
+        return system.container_state("edge") == "running"
+
+    def restart_edge(self):
+        # Its start picks the certificate (server/edge/start.sh); the server and the admin pages go on as they are.
+        system.compose("up", "-d", "--no-deps", "--force-recreate", "edge")
+        if not wait_healthy():
+            not_healthy()
+
+    def edge_said(self):
+        r = system.compose("logs", "--no-log-prefix", "--tail", "40", "edge", check=False, capture=True)
+        return https.edge_words((r.stdout or "") + "\n" + (r.stderr or ""))
+
+    def ensure_own(self):
+        ensure_https(self.address())
+
+    def hand_over(self, path):
+        # Run as root, the containers run as www-data (system.run_ids): the files are theirs, as data/'s are.
+        if os.getuid() == 0:
+            uid, gid = system.run_ids()
+            os.chown(path, uid, gid)
+
+    def ok(self, msg):
+        ok(msg)
+
+    def warn(self, msg):
+        warn(msg)
+
+    def say(self, msg=""):
+        print(msg)
+
+    def rows(self, pairs):
+        for line in look.rows(pairs):
+            print(line)
+
+    def die(self, msg):
+        die(msg)
+
+
+def https_commands():
+    """The HTTPS commands on this copy."""
+    return https.Https(ComposeHttps())
+
+
+def run_https(name, args):
+    """One of the HTTPS commands (https.add_commands' names), for this copy."""
+    return https.dispatch(https_commands(), name, args)
+
+
 def run_db(name, args):
     """One of the database's, the cache's or the settings' commands (db.add_commands' names), for this copy; cache use
     valkey is the bundled one's (cmd_cache_use_bundled), and cache off stops the bundled one the server used."""
@@ -1700,6 +1784,8 @@ def main(argv=None):
     p.add_argument("what", choices=["mariadb", "postgres", "sqlite"])
     p.add_argument("--replace", action="store_true", help="replace another OpenDMTQ server's data there")
     p.set_defaults(fn=cmd_db_use)
+    # The server's HTTPS certificate (DB-MSA decision 16), as the admin pages' HTTPS group has it.
+    https.add_commands(sub, run_https)
 
     args = ap.parse_args(argv)
     if not getattr(args, "fn", None):

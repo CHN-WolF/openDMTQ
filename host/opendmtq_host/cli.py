@@ -7,8 +7,8 @@ import sys
 from .paths import CLI, WINDOWS
 from .output import die
 # After .paths, which puts the command line's modules on the path.
-from opendmtq_cli import db
-from . import database
+from opendmtq_cli import db, https
+from . import certificate, database
 from .server import cmd_run
 from .commands import (cmd_apk, cmd_check, cmd_delete_data, cmd_host, cmd_import, cmd_name, cmd_password, cmd_port,
                        cmd_repair, cmd_restart, cmd_runtime, cmd_service, cmd_start, cmd_status, cmd_stop, cmd_uninstall)
@@ -74,6 +74,8 @@ def main(argv=None):
     # The database, the cache and the settings, as the admin pages' Settings card has them (the Docker command line has
     # the same ones, in the same words).
     db.add_commands(sub, database.run)
+    # The server's HTTPS certificate, as the HTTPS group says it: this install answers on plain HTTP alone.
+    https.add_commands(sub, certificate.run)
     argv = sys.argv[1:] if argv is None else argv
     if len(argv) == 1 and argv[0] not in sub.choices and os.path.exists(argv[0]):
         # A folder or file dropped on OpenDMTQ.exe: imported, the songs with it.

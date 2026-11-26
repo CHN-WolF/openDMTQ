@@ -184,8 +184,9 @@ def last_words(text):
 
 def certificate(path):
     """The first certificate in a PEM file (a certificate, or a chain or a bundle whose first is the one in use), as the
-    pages say it (decision 16): {"subject", "issuer", "ends", "ended", "fingerprint"}, or {"problem"} for a file that
-    cannot be read or holds none. Read with Python's own ssl, so that nothing new is needed for it."""
+    pages say it (decision 16): {"subject", "issuer", "names", "ends" (its day), "ends_at" (Unix time), "ended",
+    "fingerprint"}, or {"problem"} for a file that cannot be read or holds none. Read with Python's own ssl, so that
+    nothing new is needed for it."""
     try:
         with open(path, encoding="ascii", errors="replace") as f:
             text = f.read()
@@ -226,9 +227,13 @@ def certificate(path):
 
     out["subject"] = name(decoded.get("subject"))
     out["issuer"] = name(decoded.get("issuer"))
+    # The addresses it is for (its alternative names, what every browser goes by): ('DNS', 'x'), ('IP Address', 'y').
+    out["names"] = [value for _, value in decoded.get("subjectAltName") or ()]
     try:
         ends = ssl.cert_time_to_seconds(decoded.get("notAfter", ""))
         out["ends"] = datetime.datetime.fromtimestamp(ends, datetime.timezone.utc).strftime("%Y-%m-%d")
+        # The moment itself, for an end said ahead of time (the HTTPS group's 30 days).
+        out["ends_at"] = ends
         # An ended one is said so: the connection will refuse it.
         out["ended"] = ends < time.time()
     except (ValueError, TypeError):
