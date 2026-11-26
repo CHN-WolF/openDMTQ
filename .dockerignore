@@ -6,6 +6,7 @@
 !server/schema
 !server/game/bin
 !server/game/src
+!server/edge/check.php
 # Python's caches of a run on this computer: never in an image.
 **/__pycache__
 **/*.pyc

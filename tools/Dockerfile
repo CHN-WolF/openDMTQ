@@ -36,11 +36,13 @@ RUN tar -xJf /tmp/7z.tar.xz -C /usr/local/bin 7zz \
     && rm /tmp/7z.tar.xz
 
 # The server's code the tools run, where the server image keeps it (OPENDMTQ_APP): the database's schema, the
-# settings' table and the figures' list (schema/), and the migrations' runner with the data layer it loads (game/bin,
-# game/src). The tools find them by OPENDMTQ_APP: setup-db.php in game/bin, schema.json and metrics.json in schema/.
+# settings' table and the figures' list (schema/), the migrations' runner with the data layer it loads (game/bin,
+# game/src), and the check of an owner's own HTTPS certificate before it is used (edge/check.php). The tools find them
+# by OPENDMTQ_APP: setup-db.php in game/bin, schema.json and metrics.json in schema/.
 COPY server/schema /opt/opendmtq/schema
 COPY server/game/bin /opt/opendmtq/game/bin
 COPY server/game/src /opt/opendmtq/game/src
+COPY server/edge/check.php /opt/opendmtq/edge/check.php
 ENV OPENDMTQ_APP=/opt/opendmtq
 
 # The tool package, installed where the system Python finds it even in isolated mode.
