@@ -105,8 +105,9 @@ a Secret ([its values](kubernetes.md#with-a-database-server)).
 
 ## Moving the data
 
-On the server PC, in the install's folder (`OpenDMTQ.exe db ...` on Windows); on Windows and a host install the admin
-pages' **Server** page does the same:
+On the server PC, in the install's folder (`OpenDMTQ.exe db ...` on Windows); on Windows and a host install the
+Database tile's **Change the database**, on the admin pages' Server page, does the same step by step
+([the server's settings](admin.md#the-servers-settings)):
 
 ```sh
 ./opendmtq db test mysql://opendmtq@192.168.1.20/opendmtq --password-file ~/db-password
@@ -136,10 +137,10 @@ after the move too. Without `--password-file` the command line asks for the pass
 - **Kubernetes:** a move is a backup, `helm upgrade` with the new `database` values, and that backup restored
   ([Kubernetes](kubernetes.md#moving-to-a-database-server-and-back)).
 
-`./opendmtq db` says which database the server uses, its version, encryption, certificates with their end, time limits,
-state, size with its plays and players, and where it is set; `./opendmtq status` says where the data is. `./opendmtq db
-dump <file>` writes every table in its key's order, one JSON line a row: two databases hold the same data when their
-dumps are the same bytes.
+`./opendmtq db`, and the Database tile with its **Details**, say which database the server uses, its version,
+encryption, certificates with their end, time limits, state, size with its plays and players, and where it is set;
+`./opendmtq status` says where the data is. `./opendmtq db dump <file>` writes every table in its key's order, one JSON
+line a row: two databases hold the same data when their dumps are the same bytes.
 
 ## A database on this PC with Docker Compose
 

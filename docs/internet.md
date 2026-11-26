@@ -115,6 +115,15 @@ server's own when it has ended, no longer covers the address or changed since it
 `doctor` says its end 30 days ahead, and `https use` takes the new one. A host install and the Windows bundle answer
 on plain HTTP alone, and their `https` says so.
 
+On the admin pages the Server page's **HTTPS** tile says which certificate answers, when it ends with the days left,
+and its issuer or what `/ca.crt` hands out. Its **Change the certificate** goes in four steps
+([the server's settings](admin.md#the-servers-settings)): **Now**, the certificate in use as a card (its subject and
+issuer, its names, a bar of the time it has left between its dates, its SHA-256 fingerprint, what `/ca.crt` hands
+out); **Files**, the chain, its key and the owner's authority, each dropped in or given by a path on the server PC;
+**Check**, the server's own check of them, item by item; **Use**, the `./opendmtq https use` line with those files and
+the `./opendmtq https own` line, each with **Copy**, to run on the server PC: putting a certificate in use starts the
+edge again, which the command line does.
+
 The containers run unprivileged with a read-only root filesystem, and only the edge holds the certificate's key. The
 game's protocol stays open as described above.
 

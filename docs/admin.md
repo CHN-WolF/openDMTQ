@@ -252,6 +252,8 @@ The server's own life in one place, a card each:
   characters, is refused.
 - **The owner's password:** by the owner alone, typed twice: written to `.env` and taken at once, for these pages and
   the players' site; the owner's other sign-ins end, this one stays.
+- **Settings:** where the server keeps its data and its cache, who reads its figures, and how it answers HTTPS, a tile
+  each ([the server's settings](#the-servers-settings)).
 - **Repair**, **Check and repair:** the folders, the database's integrity, the owner's sign-in for the players' site,
   the song list, the site's look kept here, the phone app (built again when it is missing or built for another address),
   and the program's own files against the install's list of them, put back from its release where it can be.
@@ -267,6 +269,69 @@ Neither a repair nor a deletion runs beside a restore. With Docker Compose and K
 instead: `./opendmtq down`, `restart`, `repair`, `delete-data`, `uninstall`, `port`, `name` and `password`, or `kubectl`
 and `helm`; on the server PC's own install, where these pages were started without its program's run folder or `.env`
 (by hand), the install's own (`opendmtq stop`, `OpenDMTQ.exe uninstall`). Every card has its command ([everyday use](install.md#everyday-use)) and its route in the [API](api.md).
+
+### The server's settings
+
+The **Settings** card shows four tiles, each with its name and lamp, one sentence of what is in use, at most two facts
+and one button that says what it changes. **Details**, under a tile's row, has where each value comes from (`.env`,
+the environment, the Helm chart, this page, or the default), the database's and the cache's **Test the connection**,
+and **Empty the cache**.
+
+| Tile | Says | Its button |
+| :--- | :--- | :--- |
+| Database | A file on this PC (SQLite) with its size, or the kind, version and address of a database server; the plays and players it holds, its encryption | **Change the database** |
+| Cache | The server works without a cache, or the store and its address; its hit rate in the last hour, its memory | **Turn on a cache**, or **Change the cache** |
+| Monitoring | The figures' address, or that the server publishes none; the logs' format and level | **Set the figures** |
+| HTTPS | The certificate the server answers HTTPS with: its own, or the owner's names; when it ends and the days left, its issuer or what `/ca.crt` hands out. A host install and the Windows bundle answer on plain HTTP alone | **Change the certificate** |
+
+Each change opens step by step in a sheet at the window's right edge: its steps along its head, the one in hand marked,
+and **Back** and the step's one button at its foot. Every change tests before it applies, says what it changes and what
+starts again, and the page comes back with the new state.
+
+- **Change the database.** On a database server it asks first what changes: **Move to another database**, which copies
+  all the data there and starts the server again on it, or **How this database is reached**, its password, encryption,
+  certificates and time limits. The move's steps:
+  1. **Kind:** MySQL or MariaDB, PostgreSQL, or a file on this PC.
+  2. **Where:** field by field (the address with the kind's own port beside it, the database's name, the user, the
+     password) or the whole address; **Give certificates** adds the next step. For a file, its path, empty for this
+     server's own.
+  3. **Certificates:** the encryption, **Off**, **Automatic** (when the server offers it), **On** or **Checked**
+     (against the authority's certificate given for it); a client certificate and its key, each dropped in its box or
+     given by a path on the server PC, and the key's password.
+  4. **Check:** runs by itself, one line along the connection's way: reaches the server, encryption, signs in,
+     version, can keep this server's data (empty, or holding this server's tables). **Check again** after a change.
+  5. **Move:** what happens, with what was chosen: the data, at its size now, copied to the new database; about how
+     long players cannot start a song; the server started again on it once both hold the same; the old data kept as
+     it was. A database holding another OpenDMTQ server's data is replaced only with its box ticked.
+
+  While it moves, the sheet follows the move's stages ([the database](database.md#moving-the-data)), then the
+  restart, and the page comes back saying where the data is now; a move that stops changes nothing. The change of how
+  the database is reached: **Connection** (the password, empty to keep the one set, the encryption and certificates),
+  **Time limits** (connecting, waiting for a lock, a query; one connection for each request or one kept by each of the
+  game server's processes), **Check**, and **Apply**, which starts the server again on the same database with them.
+- **Turn on a cache:** **Where** (field by field, the address, port, ACL user and password, with the database number
+  and the key prefix under **More settings**; or the whole address), **Encryption** (**Off**, **On** or **Checked**,
+  the authority, a client certificate and its key), **Check** (reaches the server, encryption, signs in, version), then
+  **Use this cache**: the server starts again with it ([the cache](cache.md)). **Change the cache** asks first whether
+  to keep a store or to use none: the same steps end with **Apply**, or one step with **Stop using the cache**.
+- **Set the figures:** one step: **Publish figures** (on or off), who may read them (**This PC only**, **Local
+  network**, **API token**), the figures' address and a scrape for Prometheus, each with **Copy**, and the logs' format
+  (**Text**, **JSON**) and level (**Info**, **Debug**, **Warning**); **Save** ([monitoring](monitoring.md)). A value
+  the environment or the Helm chart fixes is shown with where it is set, and cannot be picked.
+- **Change the certificate** (Docker Compose): **Now**, the certificate in use as a card of its own (its subject and
+  issuer, its names, a bar of the time it has left between its dates, its SHA-256 fingerprint, what `/ca.crt` hands
+  out); **Files**, the owner's chain (the certificate first), its key (not encrypted) and the owner's authority (none
+  for a public one), each dropped in its box or given by a path on the server PC; **Check**, the same check the server
+  makes before it uses one (the certificate, its key, the chain, the names, the dates); **Use**, the command that puts
+  it in use on the server PC, `./opendmtq https use` with those files, and `./opendmtq https own` for the server's own
+  again, each with **Copy** ([a certificate of the owner's](internet.md#a-certificate-of-the-owners)).
+
+Where these pages do not change a setting (Docker Compose's database and cache, Kubernetes, or a value the environment
+sets), its sheet names what does instead, on the server PC (`./opendmtq db move <address>`, `./opendmtq db set
+<address>`, `./opendmtq cache use <address>`, `./opendmtq cache off`) or with the Helm chart (`helm upgrade ...
+--reuse-values --set
+...`). On Kubernetes the database's sheet gives its move as three steps, so that the data goes with it: **Back up now** on the Backups page, the `helm
+upgrade` that names the new database, and that backup restored on the Backups page of the release on its new database ([Kubernetes](kubernetes.md#moving-to-a-database-server-and-back)).
 
 ## A player's page
 

@@ -77,8 +77,10 @@ On the server PC, in the install's folder (`OpenDMTQ.exe cache ...` on Windows):
 ```
 
 `cache use` tests the store first, then writes `CACHE_URL` into `.env` and starts the server again; `cache off` takes it
-out and starts the server again. On Windows and a host install the admin pages' **Server** page does the same. On
-Kubernetes the chart's `cache` values set it ([Kubernetes](kubernetes.md#with-a-database-server)).
+out and starts the server again. On Windows and a host install the Cache tile's **Turn on a cache**, on the admin pages'
+Server page, does the same step by step, and its **Details** have the test and **Empty the cache**
+([the server's settings](admin.md#the-servers-settings)). On Kubernetes the chart's `cache` values set it
+([Kubernetes](kubernetes.md#with-a-database-server)).
 
 With Docker Compose, `./opendmtq cache use valkey` starts a Valkey 8.1.12 of this server's own on this PC: the `valkey`
 profile in `COMPOSE_PROFILES`, a random password in `data/secrets/cache-password`, one ACL user, `opendmtq`, on the keys
@@ -92,7 +94,7 @@ Every failure of the store is a miss: the part works from the database and its r
 figures and says it in its log at most once a minute. A store that failed is left alone for 10 seconds, so an address
 that stopped answering costs each process one wait of `connect_timeout` every 10 seconds. The server's readiness says
 `"cache": "down"` with the reason and stays ready ([monitoring](monitoring.md#health-and-readiness)), and the admin
-pages' Cache group says "Cannot connect: `<why>`. The server works without it."
+pages' Cache tile says "Cannot connect: `<why>`. The server works without it."
 
 The figures `opendmtq_cache_requests_total` (hits, misses, errors), `opendmtq_cache_up`, `opendmtq_cache_memory_bytes`
 and `opendmtq_cache_keys` follow it ([monitoring](monitoring.md#the-figures)).

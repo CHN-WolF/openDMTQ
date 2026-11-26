@@ -167,9 +167,9 @@ Each Secret reaches the pods as a file, never as a variable.
 
 ### Moving to a database server and back
 
-The admin pages on Kubernetes name the `helm upgrade` that changes the database, and do not change it themselves: the
-release's values do. A `helm upgrade` to another database starts the server on it with the tables the Job makes and no
-data, so the data goes by a backup:
+On Kubernetes the release's values name the database, and a `helm upgrade` to another one starts the server on it with
+the tables the Job makes and no data, so the data goes by a backup, as the admin pages' **Change the database** gives
+it:
 
 1. On the admin pages' **Backups** page, **Back up now**.
 2. `helm upgrade` with the database's values, as in the install above (`--reuse-values --set database.driver=postgres

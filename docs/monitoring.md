@@ -31,7 +31,7 @@ read or a write token); a wrong or revoked token is refused, even from an addres
 proxy passed on to the server (with an `X-Forwarded-For` or a `Forwarded` header) counts as neither this PC nor the
 local network. `METRICS=off` turns the figures off, and the address answers 404.
 
-Both are set on the admin pages' **Server** page (the Settings card's Monitoring group), with `./opendmtq settings set
+Both are set by the Monitoring tile's **Set the figures** on the admin pages' Server page, with `./opendmtq settings set
 METRICS_FROM token` (`./opendmtq settings unset METRICS_FROM` for the default), or by the API's `PUT /settings/{name}`
 ([api.md](api.md)). A value the environment or the Helm chart fixes (`metrics.enabled`, `metrics.from`) is shown with
 where it comes from, and the pages leave it. `./opendmtq metrics` prints the figures as Prometheus reads them, with a
@@ -137,7 +137,7 @@ own health check. No sign-in on any of them, and nothing more than ready or why 
 ## The logs
 
 `LOG_FORMAT` (`text`, or `json` for JSON lines on standard output, for a log collector) and `LOG_LEVEL` (`info`, `debug`
-or `warning`) are set as `METRICS` is, on the Monitoring group, with `./opendmtq settings set LOG_FORMAT json`, or by
+or `warning`) are set as `METRICS` is, by **Set the figures**, with `./opendmtq settings set LOG_FORMAT json`, or by
 the Helm chart's `logs.format` and `logs.level`. The admin pages' own lines follow them from the change on: as JSON,
 each line is `{"time", "level", "part", "logger", "message"}`, with `error` for an exception. With Docker Compose each
 container's lines are `./opendmtq logs` and `docker compose logs`; a host install keeps its files in `data/state/logs`.
