@@ -212,8 +212,14 @@ def tries(db, door, address=None, window=600):
 def note_try(db, door, address, attempt="", at_admin=1, window=600):
     """A refused sign-in at door from address (cut to the column's 64 characters), and the door's tries older than the
     window gone (they count for nothing any more). attempt: what was tried, where the door keeps it; at_admin: 1 for a try
-    at an account with admin rights (every try of the admin pages' door)."""
+    at an account with admin rights (every try of the admin pages' door). One transaction under the door's own guard
+    (sign-in-try:<door>, as the site's door takes sign-in-try:site): two refusals at once both count."""
     now = int(time.time())
-    db.execute("DELETE FROM SignInTry WHERE door = ? AND at <= ?", (door, now - int(window)))
-    db.execute("INSERT INTO SignInTry (door, address, attempt, at_admin, at) VALUES (?, ?, ?, ?, ?)",
-               (door, str(address)[:64], str(attempt)[:64], int(at_admin), now))
+
+    def work(tx):
+        """The door's old tries gone and this one kept, together."""
+        tx.execute("DELETE FROM SignInTry WHERE door = ? AND at <= ?", (door, now - int(window)))
+        tx.execute("INSERT INTO SignInTry (door, address, attempt, at_admin, at) VALUES (?, ?, ?, ?, ?)",
+                   (door, str(address)[:64], str(attempt)[:64], int(at_admin), now))
+
+    db.write("sign-in-try:" + door, work)

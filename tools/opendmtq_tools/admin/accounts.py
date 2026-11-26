@@ -299,9 +299,21 @@ def link(name, value):
         raise Refused(400, "bad_player", t("acc.bad_player"))
     if guid == (row["guid"] if "guid" in row.keys() else None):
         raise Refused(409, "already_so", message=f"The account “{name}” is linked so already.")
+    # The players it was linked to and is linked to now, each under its own guard (player:<guid>), as the site's claim of
+    # a player takes it (portal/client_lib.php): a claim and a link of the same player wait for each other. Taken in one
+    # order (sorted), so that two links that swap two players wait rather than lock each other out.
+    was = row["guid"] if "guid" in row.keys() else None
+    guards = sorted({f"player:{g}" for g in (was, guid) if g is not None}) or ["site-user:" + name]
+
+    def work(tx):
+        """The link, with every guard taken: each guard after the first joins the transaction the first opened."""
+        for more in guards[1:]:
+            tx.write(more, lambda inner: None)
+        tx.execute("UPDATE SiteUser SET guid = ? WHERE name = ?", (guid, name))
+
     try:
         with db() as con:
-            con.execute("UPDATE SiteUser SET guid = ? WHERE name = ?", (guid, name))
+            con.write(guards[0], work)
             player = dict(auth.game_players(con)).get(guid, "")
     except DB_ERRORS as e:
         raise Refused(503, "database_unavailable", t("err.db_title") + f": {why(e)}")

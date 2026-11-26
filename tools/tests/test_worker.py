@@ -133,6 +133,44 @@ class SharedValuesTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
+class GuardsTest(unittest.TestCase):
+    """SVC-048: the writes the site makes too take the site's guards (the data layer's write locks, one per guard on MySQL,
+    MariaDB and PostgreSQL): a refused sign-in at the admin pages' door under sign-in-try:admin, an account's link of a
+    player under that player's guard (the site's claim of a player takes it), the old player's and the new one's in one
+    order."""
+
+    def guards_of(self, action):
+        """Every guard a write took while action ran, in order."""
+        seen, real = [], dbm.Database.attempts
+
+        def spy(con, guard, tries=dbm.TRIES):
+            seen.append(guard)
+            return real(con, guard, tries)
+
+        with mock.patch.object(dbm.Database, "attempts", spy):
+            action()
+        return seen
+
+    def test_a_refused_sign_in_takes_its_doors_guard(self):
+        with Install() as inst:
+            guards = self.guards_of(lambda: inst.client.post("/opendmtq/admin/login", data={"name": "admin", "password": "wrong"}))
+            self.assertIn("sign-in-try:admin", guards)
+
+    def test_a_link_takes_the_players_guards_in_one_order(self):
+        with Install() as inst:
+            admin_db.run(inst.db, "INSERT INTO Member (id, nickname, guid, puid, udid) VALUES (9, 'Nine', '9', '9', 'n')")
+            admin_db.run(inst.db, "INSERT INTO Member (id, nickname, guid, puid, udid) VALUES (10, 'Ten', '10', '10', 't')")
+            admin_db.run(inst.db, "INSERT INTO SiteUser (name, pass, created_at) VALUES ('sena', 'x', 1)")
+            with admin.app.test_request_context():
+                self.assertEqual(self.guards_of(lambda: admin.accounts.link("sena", "10"))[:1], ["player:10"])
+                # From 10 to 9: both players' guards, the smaller name first (as any two links take them).
+                self.assertEqual(self.guards_of(lambda: admin.accounts.link("sena", "9"))[:2], ["player:10", "player:9"])
+                # Unlinked: the player it was linked to.
+                self.assertEqual(self.guards_of(lambda: admin.accounts.link("sena", ""))[:1], ["player:9"])
+            self.assertEqual(admin_db.rows(inst.db, "SELECT guid FROM SiteUser"), [(None,)])
+
+
+@unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
 class JobsAcrossCopiesTest(unittest.TestCase):
     """SVC-050: a job is the server's database's (Job, its lease job:<id> held while it runs): any copy of the admin
     service answers for it, and one whose copy stopped is said to have stopped with it, in the page's words."""
