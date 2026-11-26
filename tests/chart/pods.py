@@ -438,6 +438,18 @@ def main():
         check("the site's pod answers none of the game's paths", on_site["code"] == 404, on_site["code"])
         on_game = visit(f"http://{cluster.address(pods['game'][0][0])}:8080/opendmtq/")
         check("the game's pod answers none of the site's paths", on_game["code"] == 404, on_game["code"])
+        # Prometheus' scrape of each part where the ServiceMonitor names it: a pod's own address, from a private address
+        # of the cluster's network (the kubelet's container here). The server's parts at :8080/opendmtq/metrics (the
+        # site's pods pass the admin pages on, which once made every scrape there a proxied visit: 403), the admin
+        # pages' at :8000/opendmtq/admin/metrics, the worker's at :8001/metrics.
+        for part, port, path in (("game", 8080, "/opendmtq/metrics"), ("site", 8080, "/opendmtq/metrics"),
+                                 ("live", 8080, "/opendmtq/metrics"), ("assets", 8080, "/opendmtq/metrics"),
+                                 ("admin", 8000, "/opendmtq/admin/metrics"), ("worker", 8001, "/metrics")):
+            if part not in pods:
+                continue
+            got = visit(f"http://{cluster.address(pods[part][0][0])}:{port}{path}")
+            check(f"Prometheus reads the {part}'s figures at its pod's {port}{path}",
+                  got["code"] == 200 and "opendmtq_build_info" in got["body"], (got["code"], got["body"][:120]))
     finally:
         if not os.environ.get("KEEP"):
             # Each container with the unnamed volumes its image made (-v): none is left behind.
