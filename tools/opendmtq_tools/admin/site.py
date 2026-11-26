@@ -211,6 +211,7 @@ def month_keys(con, since, until, players):
         # odq:sqlite: the players as json_each reads them.
         return keys_counts(con, MONTH_KEYS, (json.dumps([int(p) for p in players]), since, until))
     listed = ", ".join(str(int(p)) for p in players)
+    # odq:sqlite: the piece of SQLite's text that the guids take the place of (the statement that runs has none of it).
     return keys_counts(con, MONTH_KEYS.replace("SELECT value FROM json_each(?)", listed), (since, until))
 
 

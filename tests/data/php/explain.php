@@ -4,7 +4,9 @@
  * of it on the schema made from nothing (in the second database) must parse it and find every table, column and function
  * it names. A statement the scanner says the port still answers by hand (its "port" rules in server/schema/corpus.json)
  * may fail until then and is counted apart; any other that fails is a rendering or a rule the rewriter and the scanner
- * lack. Left out: what runs on SQLite alone, what the rewriter refuses, pieces of statements and statements with the
+ * lack. A statement the code runs on some dialects alone (the corpus's "only", from its odq: marks) is put to those
+ * servers alone, and a dialect's own text the code hands to native() as it is written, never rendered (the layer runs
+ * it so). Left out: what runs on SQLite alone, what the rewriter refuses, pieces of statements and statements with the
  * code's own {pieces} in them, and the SQLite path's scratch table.
  *
  * Usage: php tests/data/php/explain.php      (OPENDMTQ_TEST_DATABASE_URL: a network backend; nothing to do on SQLite)
@@ -26,7 +28,12 @@ $corpus = json_decode(file_get_contents(ODQ_REPO . '/server/schema/corpus.json')
 $explained = 0;
 $waiting = [];
 foreach ($corpus['statements'] as $st) {
-    $sql = $st[$dialect];
+    // A dialect's own text runs as the code wrote it; any other as the rewriter renders it for this server.
+    $sql = !empty($st['native']) ? $st['sqlite'] : $st[$dialect];
+    // Another dialect's alone: this server never runs it.
+    if (isset($st['only']) && !in_array($dialect, $st['only'], true)) {
+        continue;
+    }
     // What is left out (see the head).
     if (!empty($st['sqlite_only']) || !is_string($sql) || str_contains($st['sqlite'], '{')
         || !preg_match('/^\s*(SELECT|INSERT|UPDATE|DELETE|REPLACE|WITH)\b/i', $st['sqlite']) || str_contains($st['sqlite'], 'PlayMerged')) {

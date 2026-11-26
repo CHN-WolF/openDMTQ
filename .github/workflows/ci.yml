@@ -123,6 +123,13 @@ jobs:
       - name: PHP syntax (game server, portal and the test helpers, PHP 8.3)
         run: docker run --rm -v "$PWD/server:/s:ro" -v "$PWD/tests/ui:/ui:ro" -v "$PWD/tests/game:/gametest:ro" php:8.3-cli sh -c 'for f in /s/portal/*.php /ui/*.php /gametest/*.php $(find /s/game -name "*.php"); do php -l "$f" || exit 1; done'
 
+      # The SQL scanner (.github/sqlscan.py): its rules' detection on statements made up for it; then the tree's own: the
+      # corpus the data layers' tests read (server/schema/corpus.json) is the tree's, and no statement of the product is
+      # left for the port to answer by hand (DESIGN.md 2.4). PHP's own tokenizer reads the PHP files (the php:8.3-cli image
+      # where the runner has no php).
+      - name: SQL scanner
+        run: python3 .github/sqlscan.py --selftest && python3 .github/sqlscan.py --check
+
       - uses: azure/setup-helm@v5
         with:
           version: v3.16.4

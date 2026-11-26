@@ -319,11 +319,11 @@ fi
 SQLITE_FILE=$(php -r 'require "/opt/opendmtq/game/src/data/settings.php";
     try { $s = OdqDbSettings::current(); echo $s->driver === "sqlite" ? $s->path : ""; } catch (Throwable $e) { }')
 if [ "$PART" != assets ] && [ -n "$SQLITE_FILE" ]; then
-    # odq:sqlite (the keeper runs on SQLite alone)
     # shellcheck disable=SC2016  # PHP code: its $variables are PHP's, not the shell's.
     php -r '
         $db = new SQLite3($argv[1]);
         $db->busyTimeout(5000);
+        // odq:sqlite: the keeper runs on SQLite alone (the mark the SQL scanner reads right above a statement).
         @$db->querySingle("SELECT 1 FROM sqlite_master LIMIT 1");
         while (true) {
             sleep(86400);

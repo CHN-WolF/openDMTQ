@@ -276,9 +276,9 @@ function odq_ban_notice(int $guid, bool $again = true): void
     $db = odq_db();
     try {
         if (!$again && in_array($db->dialect(), ['mysql', 'mariadb'], true)) {
-            // MySQL and MariaDB have no upsert with a condition (DESIGN 2.4.13): each column keeps its value where the notice is
-            // the ban's already. toast_id first, as it reads toast, which the second assignment changes (SET goes left to
-            // right there); <=> is SQLite's IS (a row with no notice, NULL, is not the ban's).
+            // odq:mysql. MySQL and MariaDB have no upsert with a condition (DESIGN 2.4.13): each column keeps its value where
+            // the notice is the ban's already. toast_id first, as it reads toast, which the second assignment changes (SET
+            // goes left to right there); <=> is SQLite's IS (a row with no notice, NULL, is not the ban's).
             $db->native("INSERT INTO LiveSwitch (guid, live, toast, toast_id) VALUES (:g, 0, 'ban', 1)
                          ON DUPLICATE KEY UPDATE toast_id = IF(toast <=> 'ban', toast_id, toast_id + 1),
                          toast = IF(toast <=> 'ban', toast, 'ban')", [':g' => $guid]);

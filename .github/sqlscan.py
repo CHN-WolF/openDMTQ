@@ -12,10 +12,13 @@ SQLite-only or dialect-sensitive thing in it (RULES), each with the form it take
                                                   --write), and no statement of the product meets a rule the code must
                                                   answer by hand (2.4 of the database design) or one the rewriter refuses:
                                                   each is listed with its file and line (exit 1)
+    python3 .github/sqlscan.py --selftest         the rules' detection on statements made up for it (exit 1 when one is
+                                                  wrong); reads no tree
 
 A statement that only ever runs on SQLite (the SQLite upgrade path, a SQLite snapshot's checks) says so with "odq:sqlite"
-in the comment right above it, or lives in a file of SQLITE_ONLY. The data layers' own files hold each dialect's own SQL
-and are not read. PHP files are read by PHP's own tokenizer (.github/sqlscan.php, with php on the PATH or in the php:8.3-cli
+in the comment right above it, or lives in a file of SQLITE_ONLY; one that only ever runs on MySQL and MariaDB says so with
+"odq:mysql", one on PostgreSQL alone with "odq:pgsql" (a dialect's own text the code hands to the layer's native(), beside
+the portable or SQLite form the others run). The data layers' own files hold each dialect's own SQL and are not read. PHP files are read by PHP's own tokenizer (.github/sqlscan.php, with php on the PATH or in the php:8.3-cli
 image with the tree mounted read-only); Python files by ast. Standard library only.
 """
 
@@ -38,6 +41,9 @@ LAYER_DIRS = ("server/game/src/data/", "tools/opendmtq_tools/data/")
 SQLITE_ONLY = ("server/game/bin/setup-db.php", "server/game/src/data/sqlite_upgrade.php")
 # The marker a comment right above a statement carries when the statement runs on SQLite alone.
 SQLITE_MARK = "odq:sqlite"
+# The markers of a statement that runs on some dialects alone, and those dialects (the corpus's names; MySQL's mark covers
+# MariaDB, whose text is MySQL's). A word boundary after each, so that no longer word is taken for one.
+DIALECT_MARKS = {"odq:sqlite": ("sqlite",), "odq:mysql": ("mysql", "mariadb"), "odq:pgsql": ("pgsql",)}
 # The names MySQL and MariaDB refuse unquoted (probe P1: every version tried), as the code writes them.
 MYSQL_RESERVED = ("before", "by", "key", "keys")
 
@@ -349,6 +355,44 @@ def balanced(text, start):
     return len(text)
 
 
+def top_level(text):
+    """text with everything inside its parentheses blanked (the parentheses too): what is at its own depth."""
+    out, depth = [], 0
+    for ch in text:
+        if ch == "(":
+            depth += 1
+        # The closing one is still inside: blanked with the rest before the depth falls back.
+        out.append(ch if depth == 0 else " ")
+        if ch == ")":
+            depth = max(0, depth - 1)
+    return "".join(out)
+
+
+def without_case(text):
+    """text with each CASE ... END blanked, innermost first: its WHEN's comparisons decide a value, they are none."""
+    pattern = re.compile(r"\bCASE\b(?:(?!\bCASE\b).)*?\bEND\b", re.S | re.I)
+    while True:
+        blanked = pattern.sub(lambda m: " " * len(m.group(0)), text)
+        if blanked == text:
+            return text
+        text = blanked
+
+
+def in_derived_table(up, pos):
+    """Whether position pos of a statement (literals blanked) is inside a derived table: a parenthesis that FROM or JOIN
+    opens with a SELECT in it. MySQL and MariaDB make such a table whole before the statement around it changes a row,
+    which is why DESIGN.md 2.4.3 reads a statement's own table through one."""
+    opened = []
+    # The parentheses still open at pos, outermost first.
+    for i, ch in enumerate(up[:pos]):
+        if ch == "(":
+            opened.append(i)
+        elif ch == ")" and opened:
+            opened.pop()
+    return any(re.search(r"\b(FROM|JOIN)\s*$", up[:at], re.I) and re.match(r"\s*SELECT\b", up[at + 1:], re.I)
+               for at in opened)
+
+
 def split_top(text, sep=","):
     """text split at sep where no parenthesis is open."""
     parts, depth, cur = [], 0, []
@@ -432,18 +476,21 @@ def detect(st, source_lines, text_cols, schema_names):
     aggregate_only = re.match(r"\s*SELECT\s+(COUNT|MAX|MIN|SUM|AVG|TOTAL|EXISTS|1\b|\d)", up)
     if verb == "SELECT" and single and "ORDER BY" not in up and not aggregate_only and " FROM " in up:
         add("FIRST_ROW_NO_ORDER")
-    # A LIMIT anywhere inside an IN (SELECT ...): the rewriter refuses it at its own depth, this flags any.
-    for m in re.finditer(r"\bIN\s*\(\s*SELECT\b", up):
-        close = balanced(up, up.index("(", m.start()))
-        if re.search(r"\bLIMIT\b", up[m.start():close]):
+    # A LIMIT at the own depth of an IN (SELECT ...), as MySQL and MariaDB refuse it (error 1235) and the rewriter does: one
+    # inside a parenthesis of the subquery's own (a derived table, the form DESIGN.md 2.4.3 writes) is that table's.
+    for m in re.finditer(r"\bIN\s*\(\s*SELECT\b", updyn):
+        opened = updyn.index("(", m.start())
+        if re.search(r"\bLIMIT\b", top_level(updyn[opened + 1:balanced(updyn, opened)])):
             add("LIMIT_IN_SUBQUERY")
-    # An UPDATE or DELETE whose subquery names its own table (MySQL refuses it outside a derived table).
-    m = re.match(r"\s*(DELETE\s+FROM|UPDATE)\s+(\w+)", up)
+    # An UPDATE or DELETE whose subquery reads its own table, MySQL's error 1093: refused unless read through a derived
+    # table (MySQL makes it whole first), so only a read outside one is flagged.
+    m = re.match(r"\s*(DELETE\s+FROM|UPDATE)\s+(\w+)", updyn)
     if m:
         table = m.group(2)
-        rest = up[m.end():]
-        if re.search(r"\(\s*SELECT\b[^()]*\bFROM\s+" + table + r"\b", rest) or re.search(r"\bFROM\s+" + table + r"\b", rest):
-            add("DML_READS_OWN_TABLE", table)
+        for read in re.finditer(r"\b(FROM|JOIN)\s+" + table + r"\b", updyn[m.end():]):
+            if not in_derived_table(updyn, m.end() + read.start()):
+                add("DML_READS_OWN_TABLE", table)
+                break
     # A SET read from left to right (MySQL) against SQLite's old row: an UPDATE's, and an upsert's.
     m = re.match(r"\s*UPDATE\s+\w+(?:\s+\w+)?\s+SET\s+(.*?)(?:\bWHERE\b|$)", sql, re.S | re.I)
     if m:
@@ -497,7 +544,8 @@ def detect(st, source_lines, text_cols, schema_names):
             depth += ch == "("
             depth -= ch == ")"
             top.append(ch if depth == 0 else " ")
-        top = "".join(top)
+        # A CASE's WHEN compares to choose a number (SUM(CASE WHEN x THEN 1 ELSE 0 END), the portable form): no boolean.
+        top = without_case("".join(top))
         if "," not in top and re.search(r"<>|!=|<=|>=|=|<|>|\b(AND|OR|NOT|IS|IN|LIKE|BETWEEN)\b", top):
             add("BOOL_IN_AGGREGATE", m.group(1).lower())
     if re.search(r"\b(strftime|datetime|julianday|unixepoch)\s*\(|\bdate\s*\(", sql, re.I) or "'now'" in raw.lower():
@@ -680,13 +728,20 @@ def collect(root):
             rows += py_scan(os.path.join(root, f), f)
         except SyntaxError:
             pass
-    # Shell scripts: lines that hand SQL to sqlite3 or to php -r, as they are.
+    # Shell scripts: lines that hand SQL to sqlite3 or to php -r, as they are, each with the comment lines right above it
+    # (the shell's # or, inside a php -r block, PHP's //), where a mark says where it runs.
     for f in sh_files:
         with open(os.path.join(root, f), encoding="utf-8", errors="replace") as fh:
-            for n, line in enumerate(fh, 1):
-                if re.search(r"\b(SELECT|INSERT|UPDATE|DELETE FROM|CREATE TABLE|PRAGMA)\b", line) and not line.lstrip().startswith("#"):
-                    rows.append({"file": f, "line": n, "end": n, "func": "", "call": "shell", "named": "", "note": "",
-                                 "text": line.strip()})
+            lines = fh.read().splitlines()
+        for n, line in enumerate(lines, 1):
+            if re.search(r"\b(SELECT|INSERT|UPDATE|DELETE FROM|CREATE TABLE|PRAGMA)\b", line) and not line.lstrip().startswith("#"):
+                note = []
+                i = n - 2
+                while i >= 0 and i >= n - 8 and lines[i].strip().startswith(("#", "//")):
+                    note.insert(0, lines[i].strip().lstrip("#/").strip())
+                    i -= 1
+                rows.append({"file": f, "line": n, "end": n, "func": "", "call": "shell", "named": "", "note": " ".join(note),
+                             "text": line.strip()})
     # Only what reads as SQL in capitals (the PHP side's case-blind start word lets a sentence or two in).
     rows = [x for x in rows if looks_like_sql(x["text"])]
     cache_lines, cache_docs = {}, {}
@@ -706,7 +761,12 @@ def collect(root):
         x["tables"] = tables_of(x["text"], tables)
         x["rules"] = detect(x, lines, text_cols, schema_names)
         x["area"] = area_of(x["file"])
-        x["sqlite_only"] = x["file"] in SQLITE_ONLY or SQLITE_MARK in x["note"]
+        # Where it runs: the dialects its marks name (none: every one), a file of SQLite's path being SQLite's alone.
+        only = sorted({d for mark, ds in DIALECT_MARKS.items() if re.search(re.escape(mark) + r"\b", x["note"]) for d in ds})
+        x["only"] = ["sqlite"] if x["file"] in SQLITE_ONLY else only
+        x["sqlite_only"] = x["only"] == ["sqlite"]
+        # A dialect's own text handed to native(): the layer runs it as it is, never rendered.
+        x["native"] = x.get("call") == "native"
         out.append(x)
     for i, x in enumerate(out, 1):
         x["id"] = f"S{i:04d}"
@@ -790,19 +850,31 @@ def product_statements(statements):
     for s in statements:
         if s["area"] == "tests":
             continue
-        entry = by_text.setdefault(s["text"], {"sqlite": s["text"], "where": [], "port": set(), "sqlite_only": True})
+        entry = by_text.setdefault(s["text"], {"sqlite": s["text"], "where": [], "port": set(), "sqlite_only": True,
+                                               "only": set(), "everywhere": False, "native": True})
         entry["where"].append(f"{s['file']}:{s['line']}")
         # The rules the port still answers by hand, and whether every place it is at runs on SQLite alone.
         entry["port"] |= {r for r, _ in s["rules"] if r in HAND}
         entry["sqlite_only"] = entry["sqlite_only"] and s["sqlite_only"]
+        # The dialects its places run it on (one place with no mark: every one), and whether every place hands it to
+        # native() as a dialect's own text.
+        entry["only"] |= set(s["only"])
+        entry["everywhere"] = entry["everywhere"] or not s["only"]
+        entry["native"] = entry["native"] and s["native"]
     out = []
     for e in by_text.values():
         e["port"] = sorted(e["port"])
-        # Written only where they say something, so that most entries stay as short as before.
+        e["only"] = [] if e.pop("everywhere") else sorted(e["only"])
+        # Written only where they say something, so that most entries stay as short as before. SQLite's alone says so
+        # by sqlite_only, as before.
         if not e["port"]:
             del e["port"]
         if not e["sqlite_only"]:
             del e["sqlite_only"]
+        if not e["only"] or e.get("sqlite_only"):
+            del e["only"]
+        if not e["native"]:
+            del e["native"]
         out.append(e)
     return out
 
@@ -819,7 +891,7 @@ def make_corpus(root, statements, old):
     renders = rendered(root, [e["sqlite"] for e in entries] + [c["sqlite"] for c in cases])
     for e, r in zip(entries, renders):
         # The renderings right after the text, the scanner's notes after them (a diff then reads in that order).
-        notes = {k: e.pop(k) for k in ("where", "port", "sqlite_only") if k in e}
+        notes = {k: e.pop(k) for k in ("where", "port", "sqlite_only", "only", "native") if k in e}
         e.update(r)
         e.update(notes)
     for c, r in zip(cases, renders[len(entries):]):
@@ -865,18 +937,72 @@ def check(root, statements):
                 if o.get(d) != f.get(d):
                     problems.append(f"the corpus's {d} form of a statement is not what the layer renders now: "
                                     f"{o['sqlite'][:80]} (run --write)")
-    # The port's list: every product statement outside SQLite-only code that meets a hand rule or is refused.
+            # What the tests read beside the forms (where it runs, what the port answers, a native text): the tree's too.
+            # Its places (where) move with any line above them and are only named in messages: not held to it.
+            for note in ("port", "sqlite_only", "only", "native"):
+                if o.get(note) != f.get(note):
+                    problems.append(f"the corpus's {note} of a statement is not the tree's: {o['sqlite'][:80]} (run --write)")
+    # The port's list: every product statement outside SQLite-only code that meets a hand rule or is refused. A dialect's
+    # own text handed to native() is never rendered: what it is held to is that dialect's server (DB-017).
     by_text = {e["sqlite"]: e for e in fresh["statements"]}
     for s in statements:
-        if s["area"] == "tests" or s["sqlite_only"]:
+        if s["area"] == "tests" or s["sqlite_only"] or s["native"]:
             continue
         hand = [(r, n) for r, n in s["rules"] if r in HAND]
         entry = by_text.get(s["text"], {})
-        refused = sorted({entry[d]["refused"] for d in ("mysql", "mariadb", "pgsql") if isinstance(entry.get(d), dict)})
+        # Refused only where it runs (its marks' dialects, or every one).
+        where = [d for d in ("mysql", "mariadb", "pgsql") if not s["only"] or d in s["only"]]
+        refused = sorted({entry[d]["refused"] for d in where if isinstance(entry.get(d), dict)})
         if hand or refused:
             what = "; ".join([f"{r}{': ' + n if n else ''} ({HAND[r]})" for r, n in hand] + [f"refused: {w}" for w in refused])
             problems.append(f"{s['file']}:{s['line']} {s['func']}: {what}")
     return problems
+
+
+# --selftest: made-up statements, each with the hand rules it must be flagged by and those it must not be (the forms of
+# DESIGN.md 2.4 the port writes are answered; the same reads written the way MySQL refuses are flagged).
+SELFTEST = [
+    # A LIMIT right inside IN: MySQL's error 1235.
+    ("DELETE FROM SignIn WHERE puid = :p AND access NOT IN (SELECT access FROM SignIn WHERE puid = :p LIMIT 8)",
+     {"LIMIT_IN_SUBQUERY", "DML_READS_OWN_TABLE"}, set()),
+    # The same through a derived table of its own (2.4.3): answered.
+    ("DELETE FROM SignIn WHERE puid = :p AND access NOT IN (SELECT access FROM (SELECT access FROM SignIn WHERE puid = :p "
+     "ORDER BY at DESC LIMIT 8) AS keep)", set(), {"LIMIT_IN_SUBQUERY", "DML_READS_OWN_TABLE"}),
+    # A scalar subquery's LIMIT inside IN's subquery is that subquery's own, which MySQL takes.
+    ("SELECT id FROM Job WHERE id IN (SELECT id FROM Job WHERE ended = (SELECT MAX(ended) FROM Job LIMIT 1))",
+     set(), {"LIMIT_IN_SUBQUERY"}),
+    # An UPDATE reading its own table in a plain subquery: MySQL's error 1093.
+    ("UPDATE Member SET code = :new WHERE rowid = (SELECT rowid FROM Member WHERE guid = :g ORDER BY rowid LIMIT 1)",
+     {"DML_READS_OWN_TABLE"}, set()),
+    # Through a derived table: answered, also with no LIMIT in it.
+    ("UPDATE Member SET code = :new WHERE rowid = (SELECT rowid FROM (SELECT rowid FROM Member WHERE guid = :g "
+     "ORDER BY rowid LIMIT 1) AS r)", set(), {"DML_READS_OWN_TABLE"}),
+    ("UPDATE SiteUser SET guid = :g WHERE name = :n AND NOT EXISTS (SELECT 1 FROM (SELECT guid FROM SiteUser WHERE "
+     "guid = :g) AS linked)", set(), {"DML_READS_OWN_TABLE"}),
+    # A derived table beside a plain read of the own table: the plain one is still refused.
+    ("DELETE FROM Job WHERE id IN (SELECT id FROM (SELECT id FROM Job) AS k) OR id IN (SELECT id FROM Job WHERE x = 1)",
+     {"DML_READS_OWN_TABLE"}, set()),
+    # A comparison summed: PostgreSQL sums no boolean.
+    ("SELECT SUM(off = 0) FROM SiteUser", {"BOOL_IN_AGGREGATE"}, set()),
+    # A CASE that compares to choose a number: the portable form.
+    ("SELECT COUNT(*), COALESCE(SUM(CASE WHEN off = 0 THEN 1 ELSE 0 END), 0) FROM SiteUser", set(), {"BOOL_IN_AGGREGATE"}),
+    ("SELECT SUM(CASE WHEN a = 1 THEN CASE WHEN b > 2 THEN 1 ELSE 0 END ELSE 0 END) FROM Play", set(), {"BOOL_IN_AGGREGATE"}),
+    # A CASE compared in the sum: that comparison is still a boolean.
+    ("SELECT SUM((CASE WHEN a = 1 THEN 1 ELSE 0 END) = 1) FROM Play", {"BOOL_IN_AGGREGATE"}, set()),
+]
+
+
+def selftest():
+    """The rules' detection on SELFTEST's statements; prints each one that is wrong, returns how many."""
+    wrong = 0
+    for text, flagged, answered in SELFTEST:
+        st = {"text": text, "file": "selftest.php", "line": 1, "end": 1, "call": "run"}
+        rules = {r for r, _ in detect(st, [], set(), set())}
+        missed, extra = flagged - rules, answered & rules
+        if missed or extra:
+            wrong += 1
+            print(f"selftest: {text[:90]}: not flagged {sorted(missed)}, flagged though answered {sorted(extra)}")
+    return wrong
 
 
 def main():
@@ -885,7 +1011,13 @@ def main():
     ap.add_argument("--inventory", metavar="DIR", help="write the inventory into DIR")
     ap.add_argument("--write", action="store_true", help="make server/schema/corpus.json again from the tree")
     ap.add_argument("--check", action="store_true", help="the corpus is the tree's, and nothing is left to port by hand")
+    ap.add_argument("--selftest", action="store_true", help="the rules' detection on statements made up for it, and nothing else")
     args = ap.parse_args()
+    if args.selftest:
+        failed = selftest()
+        print(f"sqlscan: the rules' detection, {len(SELFTEST)} statements, {failed} wrong" if failed
+              else f"sqlscan: the rules' detection, {len(SELFTEST)} statements, as they should be")
+        sys.exit(1 if failed else 0)
     root = os.path.abspath(args.root)
     # The tree's statements once, for whatever was asked.
     statements = collect(root)

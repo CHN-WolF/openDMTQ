@@ -110,6 +110,7 @@ const KEYS_IN_MONTH = "SELECT EXISTS (SELECT 1 FROM PlayLog l WHERE l.keys = 1 A
    set it), capped as the board caps it. One read of those players' plays of that month, from the index the board reads
    (PlayLog_board), each chart's plays put in that order and the first one taken. tests/game/protocol.sh checks the plan
    SQLite makes of it. */
+// odq:sqlite: json_each is SQLite's; month_keys_sql() gives the other databases the guids in its place.
 const MONTH_KEYS = "SELECT best.user_id, COUNT(*) AS n FROM (
         SELECT l.user_id, l.keys, ROW_NUMBER() OVER (PARTITION BY l.user_id, l.pattern_id
                                                   ORDER BY MIN(MAX(l.score, 0), 2147483647) DESC, l.played_at, l.id) AS place
@@ -126,6 +127,7 @@ function month_keys_sql(OdqDb $db, array $players): string
     if ($db->dialect() === 'sqlite') {
         return MONTH_KEYS;
     }
+    // odq:sqlite: the piece of SQLite's text that the guids take the place of (the statement that runs has none of it).
     return str_replace('SELECT value FROM json_each(:players)', implode(', ', array_map('intval', $players)), MONTH_KEYS);
 }
 
