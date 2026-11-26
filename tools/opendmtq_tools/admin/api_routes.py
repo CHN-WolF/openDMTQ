@@ -660,7 +660,8 @@ SHAPES = {
     "Token": Shape("An API token. Never the token itself.", [
         Field("id", "string", "Its id (the 12 hex digits after odq_ in the token)."),
         Field("name", "string", "What it is for."),
-        Field("scope", "string", "What it may do.", enum=["read", "write"]),
+        Field("scope", "string", "What it may do: read, write, or metrics (the figures alone, as an outside monitor reads "
+              "them at /opendmtq/metrics).", enum=["read", "write", "metrics"]),
         Field("admin", "string", "The admin it belongs to."),
         Field("owner", "boolean", "True for a token of the owner's account (.env)."),
         Field("created_at", "integer", "When it was made (Unix time)."),
@@ -1034,7 +1035,8 @@ ROUTES = [
     Route("GET", "/jobs", "read", "jobs_list", "Jobs", "The jobs this service keeps: its last twenty, and every one running.",
           "Jobs live in the admin service's memory: a restart of it forgets them.", answer="JobList"),
     Route("GET", "/jobs/{job}", "read", "job_get", "Jobs", "One job: whether it runs, is done or failed, its output, why it failed.",
-          answer="JobAnswer", errors=[(404, "job_not_found", "No such job (or it was forgotten in a restart).")]),
+          answer="JobAnswer", errors=[(404, "job_not_found", "No such job: the server keeps every running job and the newest twenty that "
+                                                         "ended.")]),
     # The App page (apps.py): the build on offer, every build, the invite link.
     Route("GET", "/app", "read", "app_get", "App", "The app players get: its build, whether it is right for this server, a build running now.",
           answer="AppOnOffer"),
@@ -1559,7 +1561,8 @@ ROUTES = [
           "The token comes back this once; only its hash is kept.",
           body=[Field("name", "string", "What it is for, 1 to 40 characters."),
                 Field("scope", "string", "What it may do: read only answers GET, and not a backup's download or a look at the "
-                      "server PC's folders.", enum=["read", "write"])],
+                      "server PC's folders; metrics reads the figures alone (/opendmtq/metrics, where only a token reads "
+                      "them).", enum=["read", "write", "metrics"])],
           answer="TokenMade", status=201,
           errors=[(400, "bad_name", "No name, or one over 40 characters.")]),
     Route("DELETE", "/tokens/{token}", "write", "token_revoke", "Tokens", "Revokes a token for good. It may be the token that asks.",

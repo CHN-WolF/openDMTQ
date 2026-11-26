@@ -408,7 +408,7 @@ Answer: `200` with [JobAnswer](#jobanswer).
 
 Refusals:
 
-- `404 job_not_found`: No such job (or it was forgotten in a restart).
+- `404 job_not_found`: No such job: the server keeps every running job and the newest twenty that ended.
 
 ### App
 
@@ -1831,7 +1831,7 @@ Makes a token for the same admin as the token that asks. The token comes back th
 Body (JSON):
 
 - `name` (string): What it is for, 1 to 40 characters.
-- `scope` (string): What it may do: read only answers GET, and not a backup's download or a look at the server PC's folders. One of `read`, `write`.
+- `scope` (string): What it may do: read only answers GET, and not a backup's download or a look at the server PC's folders; metrics reads the figures alone (/opendmtq/metrics, where only a token reads them). One of `read`, `write`, `metrics`.
 
 Answer: `201` with [TokenMade](#tokenmade).
 
@@ -3423,7 +3423,7 @@ An API token. Never the token itself.
 
 - `id` (string): Its id (the 12 hex digits after odq_ in the token).
 - `name` (string): What it is for.
-- `scope` (string): What it may do. One of `read`, `write`.
+- `scope` (string): What it may do: read, write, or metrics (the figures alone, as an outside monitor reads them at /opendmtq/metrics). One of `read`, `write`, `metrics`.
 - `admin` (string): The admin it belongs to.
 - `owner` (boolean): True for a token of the owner's account (.env).
 - `created_at` (integer): When it was made (Unix time).
