@@ -429,7 +429,33 @@ inside "OPENDMTQ_TARBALL=file:///tmp/release.tar.gz opendmtq start" >/dev/null |
 # The app build the server runs at its start ends first (data/apk/out/build.json): a repair waits for any build, as the
 # page says when it refuses one while it runs, and a person presses again after it.
 builder_done
-inside "rm OpenDMTQ/server/portal/robots.txt && echo changed >> OpenDMTQ/docs/faq.md && rm -rf OpenDMTQ/data/backups OpenDMTQ/data/state/owner.pass"
+# owner_key <count|delete>: the owner's sign-in for the site as the admin pages keep it, in the server's database
+# (ServerKey owner, since 0.12.0; owner.pass beside the database before): how many such rows there are, after taking it
+# out for delete.
+owner_key() {
+  docker exec -i -u player -w /home/player "$NAME" python3 - "$1" <<'PY'
+import sqlite3, sys
+con = sqlite3.connect("OpenDMTQ/data/state/dmtq.db3", timeout=10)
+if sys.argv[1] == "delete":
+    con.execute("DELETE FROM ServerKey WHERE name = 'owner'")
+    con.commit()
+print(con.execute("SELECT COUNT(*) FROM ServerKey WHERE name = 'owner'").fetchone()[0])
+PY
+}
+# The status of the owner's sign-in to the players' site with .env's ID and password, in a browser of its own (303: in).
+owner_on_site() {
+  local jar code
+  jar=$(mktemp)
+  web "$jar" -o /dev/null "http://127.0.0.1:$PORT/opendmtq/login.php"
+  code=$(web "$jar" -o /dev/null -w '%{http_code}' --data-urlencode "user=admin" --data-urlencode "password=hosttest" \
+    -d "next=/opendmtq/" "http://127.0.0.1:$PORT/opendmtq/login.php")
+  rm -f "$jar"
+  echo "$code"
+}
+inside "rm OpenDMTQ/server/portal/robots.txt && echo changed >> OpenDMTQ/docs/faq.md && rm -rf OpenDMTQ/data/backups"
+expect "the owner's sign-in for the site taken out of the database" test "$(owner_key delete)" = 0
+gone=$(owner_on_site)
+expect "and the owner cannot sign in to the players' site then ($gone)" test "$gone" != 303
 signed_in
 went=$(web "$admin" -o /dev/null -w '%{redirect_url}' --data-urlencode "csrf=$(web "$admin" "$A/server" | token)" "$A/server/repair")
 state=$(job_ends "$went")
@@ -437,7 +463,9 @@ expect "Check and repair on the Server page ends ($state) (SRV-47)" test "$state
 expect "the program file that was gone is back" inside "test -s OpenDMTQ/server/portal/robots.txt"
 expect "the one that was changed is as the release has it" inside "! grep -q '^changed$' OpenDMTQ/docs/faq.md"
 expect "the data folder is there again" inside "test -d OpenDMTQ/data/backups"
-expect "and the owner's sign-in for the site" inside "test -s OpenDMTQ/data/state/owner.pass"
+expect "and the owner's sign-in for the site, in the database" test "$(owner_key count)" = 1
+back=$(owner_on_site)
+expect "the owner signs in to the players' site again ($back)" test "$back" = 303
 # The same from the command line, once the build of the repair's own restart has ended.
 builder_done
 inside "rm OpenDMTQ/server/portal/robots.txt"
