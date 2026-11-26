@@ -41,8 +41,12 @@ itself, and Docker Engine on Linux needs `tonistiigi/binfmt` carried in too, and
 `docker run --privileged --rm tonistiigi/binfmt --install amd64` once. An ARM server has not been tried on a closed
 network.
 
-On the closed computer, which needs [Docker](https://docs.docker.com/get-docker/) 23 or newer with the Compose plugin, and
-Python 3.9 or newer:
+For Docker Compose's own database or cache on the same PC
+([the database](database.md#a-database-on-this-pc-with-docker-compose)), pull and save its image with the others:
+`mariadb:12.3.3`, `postgres:19.0` or `valkey/valkey:8.1.12`.
+
+On the closed computer, which needs [Docker](https://docs.docker.com/get-docker/) 23 or newer with the Compose plugin
+2.20 or newer, and Python 3.9 or newer:
 
 ```sh
 docker load -i opendmtq-images.tar.gz
@@ -58,7 +62,8 @@ The tools image holds the runtime for newer phones.
 ## Kubernetes
 
 Five images go into your registry. The last is only for the chart's own object store: leave it out when the cluster has
-S3-compatible storage of its own. The tools image exists for x86-64 only, so the builder job and the admin pages need such a node.
+S3-compatible storage of its own, and leave out the last two with a database server, where the chart runs no Litestream.
+The tools image exists for x86-64 only, so the builder job, the admin pages and the worker need such a node.
 
 ```sh
 V=1.2.3

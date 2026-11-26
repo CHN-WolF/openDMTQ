@@ -2,14 +2,15 @@
 
 For the server's owner: each way to run OpenDMTQ's server, step by step, then everyday use, updates, backups and the
 settings. The server answers the game, the players' site, the admin pages and their API on one port, 8791 unless
-another program has it, and keeps everything of yours in its `data` folder. Each way runs the same server:
+another program has it, and keeps everything of yours in its `data` folder: the database is a SQLite file there, or a
+MySQL, MariaDB or PostgreSQL server if you want one ([the database](database.md)). Each way runs the same server:
 
 | Way | Runs on | Needs |
 | :--- | :--- | :--- |
 | [Windows](#windows) | 64-bit Windows 10 or 11 | Nothing else: the release's zip brings what the server runs |
 | [Linux or macOS](#linux-or-macos) | Debian 12, Ubuntu 24.04, or macOS with [Homebrew](https://brew.sh) | Nothing else: it installs Apache, PHP, Java and Python from apt (asking for `sudo`) or Homebrew |
-| [Docker](#docker) | Linux, or Windows with WSL 2 | Docker 23 or newer with Compose, Python 3.9 or newer, and git |
-| [Kubernetes](#kubernetes) | A cluster | Helm, a volume with the game's files, and S3-compatible storage |
+| [Docker](#docker) | Linux, or Windows with WSL 2 | Docker 23 or newer with Compose 2.20 or newer, Python 3.9 or newer, and git |
+| [Kubernetes](#kubernetes) | A cluster | Helm, a volume with the game's files, and S3-compatible storage or a database server |
 
 Phones join over the same Wi-Fi, or over the internet once the server is [reachable from outside](internet.md). What
 the computer needs: [what it runs on](#what-it-runs-on).
@@ -112,7 +113,7 @@ cd ~/openDMTQ
 
 ## Docker
 
-On Linux, or on Windows with WSL 2, with Docker 23 or newer and Compose, Python 3.9 or newer, and git:
+On Linux, or on Windows with WSL 2, with Docker 23 or newer and Compose 2.20 or newer, Python 3.9 or newer, and git:
 
 ```sh
 git clone --branch v0.11.3 --depth 1 https://github.com/kanggu12/openDMTQ.git && cd openDMTQ
@@ -133,6 +134,10 @@ address with `/opendmtq/admin/`, as `admin` with the password the setup ends wit
 the same ID and password sign in to the players' site. Make an account for each player on the admin pages' **Accounts**
 page.
 
+The data is in a SQLite file in `data/state`. `./opendmtq db use mariadb` (or `postgres`) moves it to a database of its
+own on this PC, in a container beside the server, and `./opendmtq db move <url>` to a database server of yours
+([the database](database.md)); `./opendmtq cache use valkey` adds a cache the same way ([the cache](cache.md)).
+
 The clone is of one release. To update, take the newer release's tag (this guide names its own) and start again;
 `.env` and `data` stay:
 
@@ -143,8 +148,8 @@ git fetch origin tag v0.11.3 && git checkout -q v0.11.3
 
 ## Kubernetes
 
-The Helm chart needs a volume with the game files and S3-compatible storage for the database first:
-[install on a cluster](kubernetes.md#install-on-a-cluster) has the commands.
+The Helm chart needs a volume with the game files, and S3-compatible storage for the database or a database server of
+yours, first: [install on a cluster](kubernetes.md#install-on-a-cluster) has the commands.
 
 ## <a id="on-each-android-phone"></a><a id="on-a-windows-pc"></a>The players
 
@@ -168,6 +173,9 @@ Android phone or tablet, or the PC client on a Windows PC: [playing on a server]
 | Remove it | admin pages, **Server**, **Uninstall** (or `OpenDMTQ.exe uninstall`) | `./opendmtq uninstall`, or the same page | `./opendmtq uninstall` |
 | Move it to another port | admin pages, **Server**, **Move to this port** (or `OpenDMTQ.exe port <port>`) | `./opendmtq port <port>`, or the same page | `./opendmtq port <port>` |
 | Change the owner's password | admin pages, **Server**, **The owner's password** (or `OpenDMTQ.exe password`) | `./opendmtq password`, or the same page | `./opendmtq password` |
+| Move the data to another database ([the database](database.md)) | admin pages, **Server**, the Settings card (or `OpenDMTQ.exe db move <url>`) | `./opendmtq db move <url>`, or the same page | `./opendmtq db move <url>`, or `./opendmtq db use mariadb` for one on this PC |
+| Use a cache ([the cache](cache.md)) | admin pages, **Server**, the Settings card (or `OpenDMTQ.exe cache use <url>`) | `./opendmtq cache use <url>`, or the same page | `./opendmtq cache use <url>`, or `./opendmtq cache use valkey` |
+| See the server's figures ([monitoring](monitoring.md)) | `OpenDMTQ.exe metrics` | `./opendmtq metrics` | `./opendmtq metrics` |
 
 Everything else is on the admin pages: the app, songs, players, accounts, broadcasts, backups and notices.
 
@@ -213,14 +221,15 @@ by `port 80`.
 ## Backups and a new computer
 
 The server makes a backup a day while something changed, and keeps the latest seven, in `data/backups`. A backup holds
-the database (accounts, scores, players, settings), the app's signing key and the added songs; recordings and live
-video stay out of it. The admin pages' **Backups** page makes one at any time, downloads, uploads and restores them
-([the admin pages](admin.md#the-admin-pages)). With Docker Compose the command line does the same: `./opendmtq backup`,
-`./opendmtq backups` and `./opendmtq restore <name>`, and `./opendmtq down` backs up as it stops
-([restoring](troubleshooting.md#restoring)).
+the database (accounts, scores, players, settings), from whichever database the server uses, the app's signing key and
+the added songs; recordings and live video stay out of it. The admin pages' **Backups** page makes one at any time,
+downloads, uploads and restores them ([the admin pages](admin.md#the-admin-pages)). With Docker Compose the command line
+does the same: `./opendmtq backup`, `./opendmtq backups` and `./opendmtq restore <name>`, and `./opendmtq down` backs up
+as it stops ([restoring](troubleshooting.md#restoring)).
 
 To move a server to another computer, stop it, copy its `data` folder and `.env` into a new install of the same kind,
-and start it there. The signing key comes along in `data/apk/keystore`, so phones update their app over the old one.
+and start it there; a server on a database server of yours reaches the same database from there, as `.env` names it.
+The signing key comes along in `data/apk/keystore`, so phones update their app over the old one.
 Give the new computer's address with `./opendmtq host <address>` (`OpenDMTQ.exe host <address>` on Windows) when it
 differs, and phones install the app it builds.
 
@@ -244,6 +253,14 @@ counts from the server's next start.
 | `BIND_ADDRESS` | The interface the server's port is published on (all when unset) | by hand |
 | `COMPOSE_PROJECT_NAME` | What this server's containers are called; a second copy of the repository gets its own by itself | `./opendmtq`, for a second copy |
 | `OPENDMTQ_SERVER_IMAGE`, `OPENDMTQ_TOOLS_IMAGE` | A release's images to run instead of building them here ([without internet](closed-network.md)) | by hand |
+| `DATABASE_URL` | Where the data is: unset for the SQLite file in `data/state`, else a MySQL, MariaDB or PostgreSQL server's address ([the database](database.md#database_url)) | `./opendmtq db move`, `db set`, `db use`, `setup --database`, the admin pages' Server page |
+| `DATABASE_PASSWORD_FILE`, `DATABASE_PASSWORD` | The database account's password: the first line of that file, or the password itself | the same |
+| `DATABASE_KEY_PASSWORD_FILE`, `DATABASE_KEY_PASSWORD` | The password of a client certificate's key, when it is encrypted | the same |
+| `DATABASE_PERSISTENT` | `yes`: each of Apache's processes keeps its connection to a database server open | by hand |
+| `CACHE_URL`, `CACHE_PASSWORD_FILE`, `CACHE_PASSWORD`, `CACHE_KEY_PASSWORD_FILE`, `CACHE_KEY_PASSWORD` | A Valkey or Redis store the server shares, and its passwords ([the cache](cache.md#cache_url)); none when unset | `./opendmtq cache use`, `cache off`, the admin pages' Server page |
+| `METRICS`, `METRICS_FROM` | The figures `off`, and who may read them (`local`, `lan`, `token`) ([monitoring](monitoring.md)): a line here counts over what the admin pages and `./opendmtq settings set` keep in the database (`on` and `lan` by default) | by hand |
+| `LOG_FORMAT`, `LOG_LEVEL` | The logs' form (`text`, `json`) and detail (`info`, `debug`, `warning`), the same way | by hand |
+| `COMPOSE_PROFILES` | Docker Compose's own database or cache on this PC (`mariadb`, `postgres`, `valkey`) | `./opendmtq db use`, `cache use valkey` |
 
 ## A release's files
 

@@ -60,6 +60,12 @@ starts the same setup.
 Only while people play. The server runs while its window is open on Windows, and you can have it start with the computer
 ([everyday use](install.md#everyday-use)).
 
+**Does it need a database server?**
+No: the data is in a SQLite file in `data/`, with nothing to set up. A MySQL, MariaDB or PostgreSQL server of yours
+works too, and the data moves there and back with one command or from the admin pages
+([the database](database.md)); a Valkey or Redis cache and figures for Prometheus are there beside it
+([the cache](cache.md), [monitoring](monitoring.md)).
+
 **How big a computer does it need?**
 2 GB of memory: at rest the server takes about 170 MB, and building the app up to 1.6 GB for half a minute. Two
 processor cores serve hundreds of requests a second ([measured](../README.md#fast-on-little-hardware)). Disk: about
@@ -103,7 +109,8 @@ on the server PC.
 ### Privacy
 
 **What leaves my computer?**
-Accounts, scores, recordings and backups stay on the server's computer, in `data/`, and phones talk to the server alone.
+Accounts, scores, recordings and backups stay on the server's computer, in `data/` (the accounts and scores in the
+database server you chose, when you chose one), and phones talk to the server alone.
 The server asks the internet for what it hands out, from this repository's release of its own version (else the
 latest), each checked against the release's signed checksums: the runtime for newer phones, when it builds the app
 without one, and the PC client's installer and updates, when none came with it, then once a week for a newer one (a

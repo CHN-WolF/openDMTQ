@@ -242,6 +242,47 @@ A host install and the Windows bundle have no HTTPS.
 - "no answer from the server, still waiting": the first start can take a few minutes while an antivirus checks the new
   programs. Leave the window open: the setup opens in the browser once the server answers.
 
+### The database does not answer, or a move stops
+
+On a database server ([the database](database.md)), `./opendmtq db` says the database's state and `./opendmtq db test`
+asks it again (`OpenDMTQ.exe db` on Windows); the admin pages' Server page and the start say the same words. A move
+that stops changes nothing: the server keeps its data where it was.
+
+| The words | What they mean |
+| :--- | :--- |
+| nothing answers at `<address>` | No database server listens at that address and port |
+| the name `<host>` is not found | The name does not lead anywhere from where the server runs (with Docker Compose, from its containers) |
+| no answer from `<address>` within 5 seconds | Something between drops the connection, or the address is one the server PC cannot reach |
+| the user or the password is not right | The password is the first line of `DATABASE_PASSWORD_FILE`'s file, else `DATABASE_PASSWORD`, else the address's; on MySQL and MariaDB the account's host lets the server PC in (`'opendmtq'@'%'`) |
+| there is no database named `<name>` | The database is made before the server's first start on it ([the server's account](database.md#the-servers-account)) |
+| the account may not make tables there | The account lacks a right of [the list](database.md#the-servers-account) |
+| the account may not make tables in the public schema of a database it does not own | PostgreSQL 15 and later: the account is to own the database |
+| its certificate is not one this server trusts | `tls=verify` checks the server's certificate against `ca=` (or the system's authorities) and its name against the address; `tls=on` encrypts without checking |
+| it takes encrypted connections only | The address has `tls=off` |
+| it offers no encrypted connection | The address has `tls=on` or `verify`, and the server has no TLS |
+| the client certificate or its key cannot be used | The key is not the certificate's, or its password (`DATABASE_KEY_PASSWORD_FILE`, `DATABASE_KEY_PASSWORD`) is not right |
+| the server refused the client certificate | It has ended, or another authority signed it |
+| the server asks for a client certificate | The account signs in by a certificate: `cert=` and `key=` |
+| the oldest version this server works with is ... | MySQL 8.4, MariaDB 10.11, PostgreSQL 14 |
+| it holds tables that are not OpenDMTQ's | A move goes into an empty database, or one with this server's tables alone |
+| it was prepared by a newer OpenDMTQ | That release, or a newer one, opens it |
+| it takes no writes (a replica) | The address is a replica's: scores would not be saved |
+| the program this PC needs to reach that kind of database is not installed | A host install installed before 0.12.0 gets the drivers by `host/install.sh` again; the Windows zip and the images have them |
+| Being prepared for this version | The database is behind this release's tables until a start or `./opendmtq db migrate` prepares it |
+
+While the database does not answer, the parts' readiness says `database`
+([monitoring](monitoring.md#health-and-readiness)), and a save the database does not take opens the game's own question
+to try again, which sends the same result: the score is kept once the database answers.
+
+### The cache does not answer
+
+The server works without it: every part goes on from the database ([the
+cache](cache.md#when-the-store-does-not-answer)). `./opendmtq cache` says its state and why, `./opendmtq cache test`
+asks it again, in the database's words where they are the same (nothing answers, the name, the time limit, the password,
+the certificates), and else: the user may not do what the cache needs (its ACL: [the commands it
+needs](cache.md#cache_url)), it is loading its data, it is full (`maxmemory`), or the encrypted connection could not be
+made.
+
 ### Restoring
 
 `./opendmtq restore <file>` (a name from `./opendmtq backups`, or the path of an archive copied to this machine)

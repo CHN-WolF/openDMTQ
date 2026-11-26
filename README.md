@@ -96,7 +96,8 @@ the server's one port.
   the admin pages; a notice on the site, maintenance in the game, and messages to Discord or Slack when someone goes
   live or takes a chart's #1.
 - **Admin pages and an HTTP API.** The setup, the app, songs, players, accounts, broadcasts, backups and the server
-  itself (restart, repair, its port, uninstall) in the browser, all also as JSON ([the API](docs/api.md)).
+  itself (restart, repair, its port, its database, cache and figures, uninstall) in the browser, all also as JSON
+  ([the API](docs/api.md)).
 - **No internet needed** once the files are in ([without internet](docs/closed-network.md)).
 - **Tested before every release** on the real game files, on Windows, Debian, Ubuntu and Docker, and the PC client
   under Wine and on Windows itself ([testing](docs/testing.md)).
@@ -135,7 +136,8 @@ adds its own runtime to the app, which translates the game's code as it runs, at
 ### Fast on little hardware
 
 Plain PHP and SQLite, with no database server to run. Two CPU cores answer hundreds of game requests a second
-([how it was measured](docs/testing.md#measurements)).
+([how it was measured](docs/testing.md#measurements)). MySQL, MariaDB or PostgreSQL if you want one
+([the database](docs/database.md)), with an optional Valkey or Redis cache and figures for Prometheus.
 
 <p align="center">
   <img src="docs/images/chart-requests.svg" alt="The game's requests on two cores with eight phones and a million plays: half of the answers within 2.4 milliseconds for a sign-in, 2.5 for every chart's ranking, 6.8 for one song's, 8.5 for the song list and 18.3 for saving a play" width="100%">
@@ -149,8 +151,8 @@ Plain PHP and SQLite, with no database server to run. Two CPU cores answer hundr
 
 The patched app points the game's four official hosts at your server, which answers the game, its login, its downloads
 and the website from one address and port. The game server is OpenDMTQ's own code
-([architecture](docs/architecture.md)). Accounts, scores and recordings stay in `data/` on your computer
-([privacy](docs/faq.md#privacy)).
+([architecture](docs/architecture.md)). Accounts, scores and recordings stay in `data/` on your computer, or in a
+database server of yours ([privacy](docs/faq.md#privacy)).
 
 ## What it runs on
 
@@ -167,8 +169,9 @@ and the website from one address and port. The game server is OpenDMTQ's own cod
   [troubleshooting](docs/troubleshooting.md#for-players)
 - **For server owners:** [installing](docs/install.md) · [the game's files](docs/game-files.md) · [the site and the
   admin pages](docs/admin.md) · [songs](docs/songs.md) · [playing from outside your home](docs/internet.md) · [live
-  broadcasts](docs/live.md) · [Kubernetes](docs/kubernetes.md) · [without internet](docs/closed-network.md) · [the
-  API](docs/api.md) · [troubleshooting](docs/troubleshooting.md#for-server-owners) · [questions and
+  broadcasts](docs/live.md) · [the database](docs/database.md) · [the cache](docs/cache.md) ·
+  [monitoring](docs/monitoring.md) · [Kubernetes](docs/kubernetes.md) · [without internet](docs/closed-network.md) ·
+  [the API](docs/api.md) · [troubleshooting](docs/troubleshooting.md#for-server-owners) · [questions and
   answers](docs/faq.md)
 
 ## Contributing

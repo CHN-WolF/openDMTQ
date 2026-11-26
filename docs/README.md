@@ -25,13 +25,16 @@ ask first.
 
 | Guide | For |
 | :--- | :--- |
-| [Installing](install.md) | The four ways side by side, each step by step (Windows, Linux or macOS, Docker, Kubernetes), the players' accounts, everyday use, updates, the server's one port and moving it, backups and moving to another computer, the `.env` settings, a release's files and their signature, what it runs on |
+| [Installing](install.md) | The four ways side by side, each step by step (Windows, Linux or macOS, Docker, Kubernetes), the players' accounts, everyday use, updates, the server's one port and moving it, backups and moving to another computer, the `.env` settings (the database's, the cache's and the figures' among them), a release's files and their signature, what it runs on |
 | [The game's files](game-files.md) | What your APK, client data and song data have to be, the forms they come in, how to check them |
 | [The site and the admin pages](admin.md) | The setup in the browser, the players' site and MY PAGE, building the app, players and each player's game, accounts, recordings, backups, the Notices page (the site's notice, maintenance, Discord and Slack), the Server page (restart, repair, the port, the data, uninstall), the PC client's installer and its updates, Play on this PC |
 | [Songs](songs.md) | Importing the songs, hiding them, adding your own as song packages |
 | [Playing from outside your home](internet.md) | What it needs (a host name, one forwarded port), `expose`, checking it from outside, what is open, HTTPS |
 | [Live broadcasts](live.md) | Turning broadcasts on for the server and its players, recordings, their limits |
-| [Kubernetes](kubernetes.md) | Installing the Helm chart, its values, trying it on this computer, how it is built, failover and the database replica, broadcasts, what was measured |
+| [The database](database.md) | SQLite by default, or MySQL, MariaDB or PostgreSQL: the server's account there, `DATABASE_URL`, encryption with the owner's authority and client certificates, choosing one at the first setup, moving the data there and back, Docker Compose's own database, backups and restores on every database, what stays SQLite's |
+| [The cache](cache.md) | An optional Valkey or Redis store: what it holds and never holds, `CACHE_URL`, using one, Docker Compose's own, when it does not answer |
+| [Monitoring](monitoring.md) | The figures for Prometheus, who may read them and a scrape, every figure, health and readiness, the logs, the Grafana dashboard |
+| [Kubernetes](kubernetes.md) | Installing the Helm chart with SQLite or a database server, its values, the parts apart and their copies, moving between databases, the figures, trying it on this computer, how it is built, failover and the database replica, broadcasts, what was measured |
 | [Without internet](closed-network.md) | A server and phones on a network with no way out: what to carry in for each way of running it |
 | [The API](api.md) | All the admin pages show and do, and what the players' site shows, as JSON |
 | [Troubleshooting](troubleshooting.md#for-server-owners) | When a phone cannot connect, the app does not install or build, or the server does not start |
@@ -45,7 +48,7 @@ ask first.
 
 | Guide | For |
 | :--- | :--- |
-| [Architecture](architecture.md) | How the parts fit together: the server and its one port, the game server's code and each player's game state, the content, the app patch, the PC client and its updates (how the player paces and draws the picture, mixes the sound, lays its pieces over the game out and was measured), the database, the security model, releases and their signature |
+| [Architecture](architecture.md) | How the parts fit together: the server and its one port, the game server's code and each player's game state, the content, the app patch, the PC client and its updates (how the player paces and draws the picture, mixes the sound, lays its pieces over the game out and was measured), the start-up, the services, the database and its data layer, the cache, monitoring, the security model, releases and their signature |
 | [Testing](testing.md) | What runs before a change reaches a server, and how to run it |
 | [Test cases](test-cases.md) | Every case, one table per area, with what checks it |
 | [The arm32 runtime](../arm32/README.md) | How the 32-bit game runs on phones without 32-bit support |
