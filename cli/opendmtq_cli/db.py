@@ -290,9 +290,11 @@ def step_look(env):
     schema version, and why it cannot be reached."""
     data_db, _, data_schema, _ = _layer()
     s, refused = parsed(env)
+    # A DATABASE_URL that names nothing a server can open: down, with the parser's own words.
     if refused:
         return dict(refused, state="down")
     out = described(s)
+    # This release's schema beside the database's, and the figures left empty until the database gives them.
     out.update({"ok": True, "code_schema": data_schema.Schema.load().version, "schema": None, "size": None,
                 "plays": None, "players": None, "version": ""})
     if s.dialect == "sqlite" and not os.path.isfile(s.path):
@@ -300,14 +302,18 @@ def step_look(env):
         out["state"] = "none"
         return out
     d, refused = connected(s)
+    # No connection: down, its reason (the look itself went fine: ok).
     if refused:
         out.update(refused, state="down", ok=True)
         return out
     try:
+        # MariaDB told from MySQL by the server itself, whatever the URL's scheme said.
         out["dialect"] = d.dialect
         out["version"] = d.server_version
+        # None before the first migration; the size by the database's own reckoning (the file, its tables, the database).
         out["schema"] = d.schema_version()
         out["size"] = d.size()
+        # One state, in the order the pages say them: too old a server, a newer schema, one behind, read-only, fine.
         if not d.supported():
             out.update({"state": "down", "why": "old"})
         elif out["schema"] is not None and out["schema"] > out["code_schema"]:
@@ -325,8 +331,10 @@ def step_look(env):
                 try:
                     out[key] = int(d.value(statement, params) or 0)
                 except data_db.DbError:
+                    # A table a hand-made database lacks: no figure, not a failure.
                     out[key] = None
     except data_db.DbError as e:
+        # Lost while looking: down, as a connection that never came.
         out.update({"state": "down", "why": e.why or "other", "detail": str(e)})
     finally:
         d.close()
@@ -338,9 +346,11 @@ def step_test(env):
     group's Test): data.move.check_target's answer, with its settings (described()) and its size when it answers."""
     _, data_move, _, _ = _layer()
     s, refused = parsed(env)
+    # An address that names nothing: the parser's refusal is the test's answer.
     if refused:
         return refused
     out = dict(described(s))
+    # The data layer's test (it answers, its version, the account's rights, what it holds), over the settings' own words.
     out.update(data_move.check_target(s.for_tool()))
     out["size"] = None
     if out.get("ok") and s.dialect == "sqlite":
@@ -364,6 +374,7 @@ def step_check(env, dialect):
     s, refused = parsed(env)
     if refused:
         return refused
+    # Opened as a move's (its role named so to the server): the check reads every row of every table.
     d, refused = connected(s, "move")
     if refused:
         return refused
@@ -381,6 +392,7 @@ def step_copy(env, target_env, work):
     the target (prepared by the migrations already), and the two canonical dumps compared. {"ok", "rows" by table} or
     {"ok": False, "why": differ and the others, "table", "detail"}. work: the folder of the snapshot."""
     data_db, data_move, _, _ = _layer()
+    # Both databases' settings first: neither is opened while the other cannot be.
     s, refused = parsed(env)
     if refused:
         return refused
@@ -393,14 +405,17 @@ def step_copy(env, target_env, work):
     try:
         target, refused = connected(t, "move")
         if refused:
-            return refused
+            # The side that could not be opened says so (the target, here).
+            return dict(refused, side="target")
         try:
+            # The snapshot's folder (beside the backups) made where it is not yet.
             os.makedirs(work, exist_ok=True)
             return {"ok": True, "rows": data_move.copy(source, target, work=work)}
         except data_move.MoveError as e:
             # differ: the first table whose dump differs, the two counts in detail.
             return {"ok": False, "why": e.why, "table": e.table, "detail": e.detail}
         except data_db.DbError as e:
+            # A statement either database refused: its kind when it has no connection's reason.
             return {"ok": False, "why": e.why or e.kind, "detail": str(e)}
         finally:
             target.close()
@@ -713,9 +728,12 @@ class Place:
         raise NotImplementedError
 
     def scratch(self, name):
-        """A file of the steps' own for a moment: (as the steps see it, on this PC)."""
-        path = os.path.join(self.on_this_pc(self.work()), name)
-        return path, path
+        """A file of the steps' own for a moment, beside the backups: (as the steps see it, on this PC), its folder made."""
+        here = os.path.join(self.on_this_pc(self.work()), name)
+        os.makedirs(os.path.dirname(here), exist_ok=True)
+        # The steps' own name for the same file (a container sees data/ elsewhere); "/" joins a container's path.
+        there = self.work().rstrip("/\\") + ("/" if "/" in self.work() else os.sep) + name
+        return there, here
 
     def running(self):
         """True while the server runs."""
@@ -927,15 +945,18 @@ class Commands:
         """./opendmtq db: the server's database and its state; 1 when it cannot be used."""
         look = self.runner.run("look", self.place.environ())
         self.place.rows(self.look_lines(look))
+        # A state the server starts on (one not made or not prepared yet included) is no failure of the command.
         return 0 if look.get("state") in ("ok", "none", "preparing") else 1
 
     def test(self, url=None, password_file=None):
         """./opendmtq db test [URL]: the database answers, and could take this server's data (the server's own without
         a URL)."""
+        # Another database by its address, or the server's own as its settings name it.
         env = self.target(url, password_file)[0] if url else self.place.environ()
         t = self.runner.run("test", env)
         if not t.get("ok"):
             self.place.die(f"The database did not answer: {why_words(t.get('why'), t.get('detail', ''), where_of(t))}")
+        # db.tested: its time, kind, version and size (a SQLite file answers without a time of its own).
         size = f", {size_words(t['size'])}" if t.get("size") is not None else ""
         if t.get("dialect") == "sqlite":
             self.place.ok(f"SQLite {t.get('version', '')}{size}: {self.place.on_this_pc(t.get('path', ''))}.")
@@ -1078,10 +1099,13 @@ class Commands:
         fixed = self.fixed_by_environment(DATABASE_KEYS)
         if fixed:
             self.place.die(f"{fixed} is set in the environment, which .env does not change; change it there")
+        # SQLite's own file has nothing to reach another way: going back there is a move.
         if sqlite_alone(url):
             self.place.die(f"sqlite: is this install's own file: {self.place.cli} db move sqlite: moves the data there")
         if self.place.unheard("DATABASE_URL"):
             self.place.die(f"{self.place.unheard('DATABASE_URL')}; nothing changed")
+        # The database as the server reaches it now (it may not answer: the new settings may be what it needs), and the
+        # new settings' test, which must answer.
         source = self.runner.run("look", self.place.environ())
         env, updates, typed = self.target(url, password_file)
         t = self.runner.run("test", env)
@@ -1093,6 +1117,7 @@ class Commands:
                            "moves the data there")
         if typed:
             updates["DATABASE_PASSWORD_FILE"] = self.keep_typed(typed)
+        # The new address and its password's source in .env, every other password line out (each beats the URL's own).
         self.place.save({k: v for k, v in updates.items() if v is not None}, drop=PASSWORD_KEYS)
         self.place.ok(f"The server reaches {t.get('shown')} with the new settings (encryption: "
                       f"{TLS_WORDS.get(t.get('tls'), t.get('tls', '')).lower()}).")
@@ -1102,19 +1127,23 @@ class Commands:
     def migrate(self):
         """./opendmtq db migrate: the database brought to this release's schema (the migrations, under their lock)."""
         code, said = self.place.migrate(self.place.environ(), ["--migrate-only"])
+        # What the runner did, version by version, in its own lines (without its program's name in front).
         for line in (said or "").splitlines():
             if line.strip():
                 self.place.say(line.strip().removeprefix("opendmtq: "))
+        # 4: a newer release's database, which this one leaves as it is (setup-db.php's exits).
         if code == 4:
             self.place.die("This database was prepared by a newer OpenDMTQ: start that release or a newer one on it")
         if code != 0:
             self.place.die("the database could not be prepared" + (f": {last_words(said)}" if last_words(said) else ""))
+        # The version it is at now, as the database itself says it.
         look = self.runner.run("look", self.place.environ())
         self.place.ok(f"the database is at this release's schema (version {look.get('schema')})")
         return 0
 
     def dump(self, path):
         """./opendmtq db dump FILE: the canonical dump (DESIGN.md 5.4), into FILE on this PC."""
+        # Written by the step beside the backups (where a container can write too), then moved where it was asked for.
         there, here = self.place.scratch(f".dump-{os.getpid()}.jsonl")
         try:
             out = self.runner.run("dump", self.place.environ(), there)
@@ -1124,6 +1153,7 @@ class Commands:
             if os.path.abspath(here) != os.path.abspath(path):
                 shutil.move(here, path)
         finally:
+            # Nothing of the step's own left beside the backups, whatever happened.
             if os.path.abspath(here) != os.path.abspath(path) and os.path.exists(here):
                 os.remove(here)
         self.place.ok(f"{number(out['lines'])} lines in {path}")

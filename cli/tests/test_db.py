@@ -704,8 +704,8 @@ class ComposeTest(unittest.TestCase):
         """docker compose, standing in: a step of db.py runs here with the container's environment and its /data."""
         self.calls.append((args, dict(extra_env or {})))
         if "python3" in args and "-c" in args:
-            environ = {k: v.replace("/data/", self.data + "/") for k, v in (extra_env or {}).items()}
-            step = json.loads(environ["OPENDMTQ_DB_STEP"])
+            # The step's inputs, the container's /data named as this test's data folder once.
+            step = json.loads((extra_env or {})["OPENDMTQ_DB_STEP"])
             step["args"] = [self.here(a) for a in step["args"]]
             with mock.patch.dict(os.environ, {"OPENDMTQ_DB_STEP": json.dumps(step)}):
                 out = io.StringIO()
@@ -868,6 +868,19 @@ class ComposeTest(unittest.TestCase):
             self.assertEqual(app.run_db("cache-off", argparse.Namespace()), 0)
             self.assertNotIn("COMPOSE_PROFILES", env.load(self.env_file))
             self.assertIn(("--profile", "valkey", "stop", "valkey"), [c[0] for c in self.calls])
+
+    def test_the_dump_is_written_where_the_container_can_and_moved_here(self):
+        # CLI-213: the step writes the dump under /data/backups (the container's own name for data/backups), and the
+        # file comes to the path asked for on this PC; nothing of the step's own is left beside the backups.
+        prepared(os.path.join(self.data, "state", "dmtq.db3"), players=2)
+        target = os.path.join(self.root, "support", "dump.jsonl")
+        os.makedirs(os.path.dirname(target))
+        self.assertEqual(db.Commands(app.ComposePlace(), db.Container(app.system.db_step)).dump(target), 0)
+        step = json.loads(self.calls[-1][1]["OPENDMTQ_DB_STEP"])
+        self.assertEqual(step["step"], "dump")
+        self.assertTrue(step["args"][1].startswith("/data/backups/.dump-"), step["args"][1])
+        self.assertTrue(read(target).startswith('{"opendmtq-dump": 1'))
+        self.assertEqual(os.listdir(os.path.join(self.data, "backups")), [])
 
     def test_the_migrations_run_in_the_servers_image(self):
         # CLI-213: setup-db.php in the server's own image, its /data the state folder (the tools container's
