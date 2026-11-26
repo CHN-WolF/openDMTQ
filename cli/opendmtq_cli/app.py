@@ -486,10 +486,15 @@ def wait_builder(since=None):
 def cmd_down(args):
     # Stop first: with nothing writing, a plain copy of the database is consistent, and an online
     # snapshot that fails (a large database, a full disk) cannot keep the server from stopping.
-    system.compose("down")
-    path = backup.create("stop")
-    if path:
-        ok(f"backup {os.path.relpath(path, ROOT)}")
+    # The parts that write stop; a database of this PC's own (the mariadb or postgres service) answers
+    # until its backup is made, and everything goes after it, the backup made or not.
+    system.compose("stop", "server", "admin", "builder", "edge")
+    try:
+        path = backup.create("stop")
+        if path:
+            ok(f"backup {os.path.relpath(path, ROOT)}")
+    finally:
+        system.compose("down")
 
 
 def cmd_restart(args):

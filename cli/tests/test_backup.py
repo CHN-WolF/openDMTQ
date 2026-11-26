@@ -788,6 +788,34 @@ class DownTest(unittest.TestCase):
             self.assertIsNone(sb.state)
             self.assertEqual(len(sb.backups()), 1, sb.output())
 
+    def test_a_database_of_this_pcs_own_is_backed_up_before_it_goes(self):
+        # CLI-234: with the data in the mariadb service of this PC's own (COMPOSE_PROFILES), down stops the parts that
+        # write, backs the database up while its service still answers, then takes everything down (main took the
+        # service down first, and the backup's snapshot found no database to read); a backup that fails still ends down.
+        with Sandbox("PUBLIC_HOST=192.168.0.10\nCOMPOSE_PROFILES=mariadb\n"
+                     "DATABASE_URL=mariadb://opendmtq@mariadb:3306/opendmtq\n") as sb:
+            sb.state = "running"
+            taken = []
+
+            def snapshot(args):
+                # The database's service is there while the snapshot reads it: nothing took the stack down yet.
+                taken.append([c[0] for c in sb.compose_calls])
+                with open(args[1].replace("/data/", sb.data + "/"), "wb") as f:
+                    f.write(b"snapshot")
+                return {"ok": True, "tables": 1}
+
+            sb.steps["snapshot"] = snapshot
+            self.assertEqual(sb.call(app.cmd_down), 0, sb.output())
+            self.assertEqual(len(taken), 1)
+            self.assertNotIn("down", taken[0])
+            self.assertEqual(sb.compose_calls[0], ("stop", "server", "admin", "builder", "edge"))
+            self.assertEqual(sb.compose_calls[-1], ("down",))
+            self.assertEqual(len(sb.backups()), 1, sb.output())
+            sb.steps["snapshot"] = lambda args: {"ok": False, "why": "refused", "detail": "nothing answers"}
+            self.assertNotEqual(sb.call(app.cmd_down), 0)
+            self.assertEqual(sb.compose_calls[-1], ("down",))
+            self.assertIn("database backup failed", sb.output())
+
 
 if __name__ == "__main__":
     unittest.main()
