@@ -2,7 +2,8 @@
 run's MySQL, MariaDB or PostgreSQL server (OPENDMTQ_TEST_DATABASE_URL) whose certificate a test authority made for the
 run signed, and which keeps an account that signs in only with a client certificate of that authority.
 
-OPENDMTQ_TEST_TLS names the folder the runner made with the servers: ca.pem (the authority), server.pem and server.key
+OPENDMTQ_TEST_TLS names the folder the runner made with the servers: ca.pem (the authority), ca-expired.pem (its name
+and key under an ended certificate), server.pem and server.key
 (its names the servers' addresses only), server-expired.pem (the same, ended: 127.0.0.1 among its names, for a
 stand-in), client.pem and client.key (CN odq_x509), client-expired.pem and .key, client-encrypted.key
 with key-password.txt, client-other.key (a key of no certificate here), other-ca.pem, other-client.pem and .key (of
@@ -117,8 +118,8 @@ class TlsTest(unittest.TestCase):
 
 class ServerCertificate(TlsTest):
     """DB-071: the server's certificate of an authority of the owner's is checked against it (ca=) with the server's
-    name; another authority, another name, an ended certificate refused (certificate), an authority's file that is not
-    there too (ca); on and prefer encrypted without the check; off plain."""
+    name; another authority, another name, an ended certificate or authority refused (certificate), an authority's
+    file that is not there too (ca); on and prefer encrypted without the check; off plain."""
 
     def test_the_owners_authority(self):
         d = self.connect(self.s.copy(tls="verify", ca=self.file("ca.pem")))
@@ -132,6 +133,9 @@ class ServerCertificate(TlsTest):
             self.assertEqual(self.why(self.s.copy(tls="verify", ca=self.file("ca.pem"), host=name)), "certificate")
         # An authority's file that is not there: said before any connection.
         self.assertEqual(self.why(self.s.copy(tls="verify", ca=self.file("no-such-ca.pem"))), "ca")
+        # The authority's own certificate ended (its name and key, so that the chain is whole): refused too.
+        if os.path.isfile(self.file("ca-expired.pem")):
+            self.assertEqual(self.why(self.s.copy(tls="verify", ca=self.file("ca-expired.pem"))), "certificate")
 
     def test_an_expired_server_certificate(self):
         # A server whose certificate has ended: refused under verify. A stand-in on this container's own address shows
@@ -139,6 +143,15 @@ class ServerCertificate(TlsTest):
         # each server starts its TLS (MySQL's greeting offers it, PostgreSQL answers S).
         if not os.path.isfile(self.file("server-expired.pem")):
             self.skipTest("no expired certificate in the test authority's folder")
+        # The stand-in's address must be one of its names, so that only the dates are wrong (another maker's file may
+        # name the servers' addresses alone).
+        try:
+            names = [v for k, v in ssl._ssl._test_decode_cert(self.file("server-expired.pem")).get("subjectAltName", ())
+                     if k == "IP Address"]
+        except (AttributeError, ssl.SSLError, OSError):
+            names = ["127.0.0.1"]
+        if "127.0.0.1" not in names:
+            self.skipTest("the expired certificate does not name 127.0.0.1, the stand-in's address")
         for dialect in ("mysql", "pgsql"):
             port = tls_stand_in(self, dialect, self.file("server-expired.pem"), self.file("server.key"))
             s = self.s.copy(driver=dialect, host="127.0.0.1", port=port, tls="verify", ca=self.file("ca.pem"),
