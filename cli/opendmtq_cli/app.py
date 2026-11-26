@@ -821,6 +821,13 @@ TOOLS_PATHS = {"OPENDMTQ_DB": "/data/state/dmtq.db3", "OPENDMTQ_APK": "/apk", "O
 DATA_PARTS = ("database", "recordings", "songs", "apps", "backups", "logs", "game")
 
 
+def tools_env(**more):
+    """What the tools' modules that read the server's data are given (the repair, the data's parts): where each part is
+    in the tools container, and the server's database (DATABASE_URL and its password, as the database's steps get them),
+    so that they read the database the server uses."""
+    return dict(TOOLS_PATHS, **ComposePlace().environ(), **more)
+
+
 def typed_yes(word, question):
     """True when the person types word at the question (a terminal only: a script passes --yes)."""
     if not sys.stdin.isatty():
@@ -865,7 +872,7 @@ def cmd_repair(args):
     ensure_https(host)
     # The steps that look at the data, in the tools container as the admin pages run them.
     values = env.load(ENV_FILE)
-    extra = dict(TOOLS_PATHS, ADMIN_USER=values.get("ADMIN_USER", ""), ADMIN_PASSWORD=values.get("ADMIN_PASSWORD", ""))
+    extra = tools_env(ADMIN_USER=values.get("ADMIN_USER", ""), ADMIN_PASSWORD=values.get("ADMIN_PASSWORD", ""))
     status = system.tool("repair", container_env=extra).returncode
     # Every part again, with the images and certificates as they are now; the builder makes the app when it has to.
     since = time.time()
@@ -886,7 +893,7 @@ def cmd_delete_data(args):
     if unknown:
         die(f"no such part: {', '.join(unknown)} (the parts: {', '.join(DATA_PARTS)})")
     if not args.parts:
-        r = system.tool("server_data", "sizes", container_env=TOOLS_PATHS, capture=True)
+        r = system.tool("server_data", "sizes", container_env=tools_env(), capture=True)
         try:
             sizes = jsonlib.loads(r.stdout.strip().splitlines()[-1])
         except (ValueError, IndexError):
@@ -904,7 +911,7 @@ def cmd_delete_data(args):
             ok(f"backup {os.path.relpath(made, ROOT)}")
             keep = ["--keep", os.path.basename(made)]
     # In the tools container, as the server's own files are seen there; while the server runs, as on the admin pages.
-    status = system.tool("server_data", "delete", *args.parts, *keep, container_env=TOOLS_PATHS).returncode
+    status = system.tool("server_data", "delete", *args.parts, *keep, container_env=tools_env()).returncode
     if status != 0:
         die("not everything could be deleted (see above)")
     if "songs" in args.parts or "game" in args.parts:
@@ -1135,11 +1142,18 @@ def commit_gates(sha):
     return problems
 
 
+# How many players are in a song or on air right now, asked of the server's own database by its own data layer (its
+# settings from its environment: DATABASE_URL, else the SQLite file the image names), the time a bound number of this
+# moment's (the program's clock, as every database takes it: DESIGN.md 2.4 rule 8).
+PLAYERS_NOW = ('require "/opt/opendmtq/game/src/data/db.php"; '
+               '$d = OdqDb::open(OdqDbSettings::current()->forTool(), "opendmtq-cli"); '
+               'echo (int)$d->value("SELECT COUNT(*) FROM LiveSwitch WHERE playing = 1 AND play_at > :since", '
+               '[":since" => time() - 900]);')
+
+
 def players_now():
     """How many players are in a song or on air right now, by the server's own table; None when it cannot be asked."""
-    code = ('$d = new SQLite3("/data/dmtq.db3", SQLITE3_OPEN_READONLY); $d->busyTimeout(3000);'
-            'echo (int)$d->querySingle("SELECT COUNT(*) FROM LiveSwitch WHERE playing = 1 AND play_at > strftime(\'%s\', \'now\') - 900");')
-    r = system.compose("exec", "-T", "server", "php", "-r", code, check=False, capture=True)
+    r = system.compose("exec", "-T", "server", "php", "-r", PLAYERS_NOW, check=False, capture=True)
     return int(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip().isdigit() else None
 
 

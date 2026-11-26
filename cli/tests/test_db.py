@@ -650,6 +650,17 @@ class WordsTest(unittest.TestCase):
             os.rmdir(tmp)
 
 
+class PlayersNowTest(unittest.TestCase):
+    def test_who_is_playing_is_asked_through_the_servers_data_layer(self):
+        # CLI-220: the server's own layer with its own settings (DATABASE_URL, else its SQLite file), the time bound from
+        # the program's clock: SQLite's clock (strftime) and SQLite's own class read the file alone.
+        self.assertIn('require "/opt/opendmtq/game/src/data/db.php"', app.PLAYERS_NOW)
+        self.assertIn("OdqDb::open(OdqDbSettings::current()->forTool()", app.PLAYERS_NOW)
+        self.assertIn('[":since" => time() - 900]', app.PLAYERS_NOW)
+        for old in ("SQLite3", "strftime", "/data/dmtq.db3"):
+            self.assertNotIn(old, app.PLAYERS_NOW)
+
+
 class ComposeTest(unittest.TestCase):
     """The Docker command line: each step in the tools container, the rest on this PC."""
 

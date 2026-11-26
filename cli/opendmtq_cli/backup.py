@@ -1,6 +1,10 @@
 """Backups of everything that cannot be downloaded again: the database, the signing key, .env.
 
-A backup is one .tar.gz in data/backups. The newest KEEP are kept.
+A backup is one .tar.gz in data/backups. The newest KEEP are kept. Its database is always a SQLite file at the schema's
+version, whichever database the server uses (DESIGN.md 5.1): SQLite's online backup as before, or on MySQL, MariaDB and
+PostgreSQL the data layer's snapshot, made in the tools container. A restore brings any backup's database to this
+release's schema by the migrations' runner (setup-db.php --snapshot, in the server's image) and then keeps what the live
+server keeps (data/move.py's rules), on SQLite by swapping the file in, elsewhere by loading it into the database.
 """
 
 import datetime
@@ -17,7 +21,7 @@ import time
 import tempfile
 import zlib
 
-from . import system
+from . import db, env, system
 from .system import DATA, ENV_FILE
 
 BACKUPS = os.path.join(DATA, "backups")
@@ -29,8 +33,44 @@ KEEP = 30
 # the same limit as STORE_ONLY_FROM in tools/opendmtq_tools/admin.
 STORE_ONLY_FROM = 64 * 1024 * 1024
 # Where a restore makes the restored database ready, in the container, beside the live one: on the same disk, so that it
-# takes the live one's place in one rename.
+# takes the live one's place in one rename. The server's container sees data/state as /data: the same file there.
 RESTORING = "/data/state/.restoring.db3"
+RESTORING_IN_SERVER = "/data/.restoring.db3"
+# The migrations' runner in the server's image.
+SETUP_DB = "/opt/opendmtq/game/bin/setup-db.php"
+
+
+def network_database():
+    """True when the server keeps its data in a network database (DATABASE_URL in .env or the environment, which only
+    names MySQL, MariaDB or PostgreSQL here: the containers see one SQLite file, data/state/dmtq.db3)."""
+    url = os.environ.get("DATABASE_URL") or env.load(ENV_FILE).get("DATABASE_URL") or ""
+    return bool(url.strip()) and not url.strip().lower().startswith("sqlite")
+
+
+def database_environ():
+    """The data layer's environment for the server's database, as the tools container sees it (the command line's
+    ComposePlace: passwords read here, data/ as /data)."""
+    from .app import ComposePlace
+    return ComposePlace().environ()
+
+
+def _snapshot_network(dest):
+    """A backup's database from the server's network database, by the data layer in the tools container: a SQLite file
+    at the schema's version (one consistent read: writers go on meanwhile), written beside the backups, then moved to
+    dest."""
+    name = f".backup-{os.getpid()}.db3"
+    here = os.path.join(BACKUPS, name)
+    os.makedirs(BACKUPS, exist_ok=True)
+    try:
+        answer = db.Container(system.db_step).run("snapshot", database_environ(), f"/data/backups/{name}")
+        if not answer.get("ok"):
+            system.die("database backup failed: " + db.why_words(answer.get("why"), answer.get("detail", "")))
+        shutil.move(here, dest)
+    finally:
+        # Nothing of the step's own left beside the backups.
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            if os.path.exists(here + suffix):
+                os.remove(here + suffix)
 
 
 def _snapshot_db(dest):
@@ -87,7 +127,9 @@ def create(reason="manual", protect=None):
 
     protect is an archive the pruning must keep: the one a restore is about to read.
     """
-    if not os.path.isfile(DB):
+    network = network_database()
+    # SQLite before its first start has nothing to back up; a network database always has its tables.
+    if not network and not os.path.isfile(DB):
         return None
     # Archives hold the signing key, its password and .env's passwords: owner only.
     os.makedirs(BACKUPS, exist_ok=True)
@@ -97,7 +139,10 @@ def create(reason="manual", protect=None):
     archive = os.path.join(BACKUPS, f"opendmtq-server-backup-{stamp}-{reason}.tar.gz")
     with tempfile.TemporaryDirectory() as tmp:
         db_copy = os.path.join(tmp, "dmtq.db3")
-        _snapshot_db(db_copy)
+        if network:
+            _snapshot_network(db_copy)
+        else:
+            _snapshot_db(db_copy)
         # Under another name until it is whole: on a full disk, half an archive would be listed as the newest backup and
         # push a good one out.
         partial = archive + ".part"
@@ -251,26 +296,45 @@ def restore(name, with_key=False):
             members = [m for m in tar.getmembers()
                        if (m.isfile() or m.isdir()) and not m.name.startswith("/") and ".." not in m.name]
             tar.extractall(tmp, members=members)
-        db = os.path.join(tmp, "dmtq.db3")
-        if not os.path.isfile(db):
+        restored = os.path.join(tmp, "dmtq.db3")
+        if not os.path.isfile(restored):
             system.die(f"{path} holds no database")
-        # The API's tokens and the site's accounts of now go into the restored database (keep_tokens.py), run by the
+        # What of the live server the restored database keeps (keep_tokens.py: the data layer's rules), run by the
         # container from here.
         shutil.copyfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "keep_tokens.py"), os.path.join(tmp, "keep_tokens.py"))
         # The copying container runs unprivileged; let it read the extracted files.
         os.chmod(tmp, 0o755)
-        os.chmod(db, 0o644)
+        os.chmod(restored, 0o644)
         os.chmod(os.path.join(tmp, "keep_tokens.py"), 0o644)
-        # Written through a container so it works whoever owns data/state. The restored file is made ready beside the
-        # live one first: today's API tokens and accounts read from the live database (through its log, which holds the
-        # newest) and put in it. Then the old database's own log and journal go, as SQLite would apply them to the
-        # restored file and damage it, and the restored file takes the live one's place in one step.
+        # Written through containers so it works whoever owns data/state. The restored file is made ready beside the
+        # live one first, then brought to this release's schema by the migrations' runner (the path every old SQLite
+        # database takes: a backup of any release restores).
         system.compose("--profile", "tools", "run", "--rm", "--no-deps", "--entrypoint", "sh",
-                       "tools", "-c", f"mkdir -p /data/state && cp /in/dmtq.db3 {RESTORING} "
-                       f"&& python3 /in/keep_tokens.py /data/state/dmtq.db3 {RESTORING} "
-                       "&& rm -f /data/state/dmtq.db3-wal /data/state/dmtq.db3-shm /data/state/dmtq.db3-journal "
-                       f"&& mv {RESTORING} /data/state/dmtq.db3",
+                       "tools", "-c", f"mkdir -p /data/state && cp /in/dmtq.db3 {RESTORING}",
                        extra_env={"IMPORT_FROM": tmp}, capture=True)
+        prepare_restored(os.path.basename(path))
+        if network_database():
+            # The network database takes the backup's rows in one transaction, today's kept (data/move.py
+            # restore_into); the prepared copy goes after.
+            answer = db.Container(system.db_step).run("restore-into", database_environ(), RESTORING)
+            remove_restoring()
+            if not answer.get("ok"):
+                system.die(f"{os.path.basename(path)} could not be restored: "
+                           + db.why_words(answer.get("why"), answer.get("detail", "")) + "; nothing changed")
+        else:
+            # Today's tokens, accounts, webhooks, sign-ins, numbers and keys read from the live database (through its
+            # log, which holds the newest) and put in the copy. Then the old database's own log and journal go, as SQLite
+            # would apply them to the restored file and damage it, and the restored file takes the live one's place in
+            # one step.
+            mounts, variables = system.tools_mounts()
+            passed = []
+            for key in variables:
+                passed += ["-e", key]
+            system.compose("--profile", "tools", "run", "--rm", "--no-deps", *mounts, *passed, "--entrypoint", "sh",
+                           "tools", "-c", f"python3 -I /in/keep_tokens.py /data/state/dmtq.db3 {RESTORING} "
+                           "&& rm -f /data/state/dmtq.db3-wal /data/state/dmtq.db3-shm /data/state/dmtq.db3-journal "
+                           f"{RESTORING}.lock && mv {RESTORING} /data/state/dmtq.db3",
+                           extra_env=dict(variables, IMPORT_FROM=tmp), capture=True)
         # Added songs travel with the records that refer to them. They go back as the admin pages' restore puts them back:
         # in the tools container, through songs.put_back, which copies them and makes the song list for them in one go
         # under the songs' lock. The admin pages stay up through a restore, and an add, a hide or a removal there waits
@@ -324,6 +388,30 @@ def restore(name, with_key=False):
                         "move from another PC, its players' phones can only update with that key: restore "
                         f"again with ./opendmtq restore {os.path.basename(path)} --with-key")
     return False
+
+
+def prepare_restored(name):
+    """The restored copy (RESTORING) brought to this release's schema by the migrations' runner, in the server's own
+    image: SQLite's steps of every older release, then the versions, as every old database takes them at a start. Stops,
+    the copy gone and nothing else changed, when the runner cannot (a backup of a newer release, a damaged database)."""
+    system.build("server")
+    r = system.compose("run", "--rm", "--no-deps", "--entrypoint", "php", "server", SETUP_DB, "--snapshot",
+                       RESTORING_IN_SERVER, check=False, capture=True)
+    if r.returncode == 0:
+        return
+    remove_restoring()
+    said = db.last_words((r.stderr or "") + (r.stdout or ""))
+    if r.returncode == 4:
+        system.die(f"{name} cannot be restored here: it was made by a newer OpenDMTQ ({said}); nothing changed")
+    system.die(f"{name} cannot be restored: its database could not be prepared ({said or f'exit {r.returncode}'}); "
+               "nothing changed")
+
+
+def remove_restoring():
+    """The restored copy and its migration's lock gone from beside the live database."""
+    system.compose("--profile", "tools", "run", "--rm", "--no-deps", "--entrypoint", "sh", "tools", "-c",
+                   f"rm -f {RESTORING} {RESTORING}-wal {RESTORING}-shm {RESTORING}-journal {RESTORING}.lock",
+                   check=False, capture=True)
 
 
 def put_back_said(output):

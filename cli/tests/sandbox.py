@@ -11,16 +11,21 @@ import io
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
+import sys
 import tarfile
 import tempfile
 import urllib.parse
 from unittest import mock
 
-from opendmtq_cli import app, backup, checks, env, keep_tokens, system
+from opendmtq_cli import app, backup, checks, db, env, keep_tokens, system
 
 # The real repository, for files a command reads from it (the firewall script).
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# The data layer, which the restore's keep rules run on (the tools image has it; here the repository's).
+if os.path.join(REPO, "tools") not in sys.path:
+    sys.path.append(os.path.join(REPO, "tools"))
 
 
 def done(code=0, stdout="", stderr=""):
@@ -66,6 +71,14 @@ class Sandbox:
         self.accounts_kept = None
         # How many webhooks of the Notices page it kept (keep_tokens.keep_webhooks), None before one ran.
         self.webhooks_kept = None
+        # The restored copies the migrations' runner prepared (setup-db.php --snapshot), and its result when a test says
+        # it fails: (exit status, output, error).
+        self.prepared = []
+        self.prepare_fails = None
+        # The database's steps the tools container was asked for ({"step", "args"} each), and stand-ins by a step's name
+        # for those that need a network database (a function of the step's arguments, giving its answer).
+        self.db_steps = []
+        self.steps = {}
         # Tool module -> function(args, extra_env) run in its place, returning its exit code, or its whole result (done())
         # where what it prints matters.
         self.tools = {}
@@ -130,9 +143,15 @@ class Sandbox:
     def _compose(self, *args, extra_env=None, check=True, capture=False):
         self.compose_calls.append(args)
         words = " ".join(args)
-        if "cp /in/dmtq.db3 " in words:
-            # The restore's copy job: its shell line, step by step, on this sandbox's folders.
-            self._restore_job(args[-1], extra_env["IMPORT_FROM"])
+        if "cp /in/dmtq.db3 " in words or "/in/keep_tokens.py" in words or "rm -f /data/state/.restoring.db3" in words:
+            # The restore's jobs in the tools container: each shell line, step by step, on this sandbox's folders.
+            self._restore_job(args[-1], (extra_env or {}).get("IMPORT_FROM", ""))
+        elif "--snapshot" in args:
+            # The migrations' runner on the restored copy, in the server's image (data/state is /data there).
+            return self._prepare_snapshot(args[args.index("--snapshot") + 1])
+        elif "python3" in args and "-c" in args and "OPENDMTQ_DB_STEP" in (extra_env or {}):
+            # One step of the database's commands in the tools container (system.db_step).
+            return self._db_step(json.loads(extra_env["OPENDMTQ_DB_STEP"]))
         elif args[0] == "down":
             self.state = None
         elif args[0] == "stop":
@@ -141,10 +160,62 @@ class Sandbox:
             self.state = "running"
         return done()
 
+    # What a database file starts with: the restore's jobs leave the tests' archives that hold a few bytes for one alone
+    # (the restore's own check of the archive, database_problem, stands before them in a real run).
+    SQLITE_HEADER = b"SQLite format 3\x00"
+
+    def is_database(self, path):
+        """True when path is a SQLite database file."""
+        try:
+            with open(path, "rb") as f:
+                return f.read(16) == self.SQLITE_HEADER
+        except OSError:
+            return False
+
+    def _prepare_snapshot(self, path):
+        """setup-db.php --snapshot, standing in: the restored copy at this release's schema, its tables made where it has
+        none (the data layer's SQLite rendering of the schema, as the runner's versions make them). The server's /data is
+        this sandbox's data/state."""
+        here = os.path.join(self.data, "state", path[len("/data/"):])
+        self.prepared.append(here)
+        if self.prepare_fails:
+            return done(*self.prepare_fails)
+        if self.is_database(here):
+            from opendmtq_tools.data import schema as data_schema
+            s = data_schema.Schema.load()
+            con = sqlite3.connect(here)
+            try:
+                for statement in s.create("sqlite"):
+                    try:
+                        con.execute(statement)
+                    except sqlite3.OperationalError:
+                        # A table from long ago without a column an index names: the real runner adds it first.
+                        pass
+                con.execute("INSERT INTO OdqSchema (version, name, applied_at, applied_by) SELECT ?, '0.12.0', 1, 'test' "
+                            "WHERE NOT EXISTS (SELECT 1 FROM OdqSchema)", (s.version,))
+                con.commit()
+            finally:
+                con.close()
+        return done(0, "opendmtq: the database is at schema version 1 now\n")
+
+    def _db_step(self, asked):
+        """A step of cli/opendmtq_cli/db.py as the tools container answers it: a test's stand-in (steps[name](args)) or
+        the step itself here, the container's /data as this sandbox's data folder; its answer the last line printed."""
+        self.db_steps.append(asked)
+
+        def here(value):
+            if isinstance(value, dict):
+                return {k: here(v) for k, v in value.items()}
+            return value.replace("/data/", self.data + "/") if isinstance(value, str) else value
+
+        stand_in = self.steps.get(asked["step"])
+        answer = stand_in(asked["args"]) if stand_in else db.STEPS[asked["step"]](*[here(a) for a in asked["args"]])
+        return done(0, "compose's own line\n" + json.dumps(answer) + "\n")
+
     def _restore_job(self, line, folder):
-        """The restore's shell line in the tools container, as the container would run it: /data is this sandbox's data
+        """The restore's shell lines in the tools container, as the container would run them: /data is this sandbox's data
         folder, /in the folder the restore unpacked the archive into. Each step its own way here: mkdir -p, cp, rm -f, mv,
-        and python3 of keep_tokens.py (the module itself, called with the same paths)."""
+        and python3 -I of keep_tokens.py (the module itself, called with the same paths)."""
         def here(path):
             # A container path on this machine.
             if path.startswith("/data/"):
@@ -166,9 +237,11 @@ class Sandbox:
                         os.remove(here(path))
             elif words[0] == "mv":
                 os.replace(here(words[1]), here(words[2]))
-            elif words[:2] == ["python3", "/in/keep_tokens.py"]:
-                # The script the restore put beside the archive's files: the package's own module.
-                self.tokens_kept, self.accounts_kept, self.webhooks_kept = keep_tokens.keep_all(here(words[2]), here(words[3]))
+            elif words[:3] == ["python3", "-I", "/in/keep_tokens.py"]:
+                # The script the restore put beside the archive's files: the package's own module, on a database.
+                if self.is_database(here(words[4])):
+                    self.tokens_kept, self.accounts_kept, self.webhooks_kept = keep_tokens.keep_all(here(words[3]),
+                                                                                                    here(words[4]))
             else:
                 raise AssertionError(f"the restore's line has a step this sandbox does not know: {step.strip()}")
 

@@ -415,6 +415,48 @@ def step_dump(env, path):
         d.close()
 
 
+def step_snapshot(env, path):
+    """A backup's database from the server's (DESIGN.md 5.1): a SQLite file at path holding a backup's tables, made
+    from any database by one consistent read (the online backup on SQLite). {"ok", "rows" by table}."""
+    data_db, data_move, _, _ = _layer()
+    s, refused = parsed(env)
+    if refused:
+        return refused
+    d, refused = connected(s, "backup")
+    if refused:
+        return refused
+    try:
+        return {"ok": True, "rows": data_move.snapshot(d, path)}
+    except data_move.MoveError as e:
+        # older or newer: the database is not at this release's schema (the server's start prepares it).
+        return {"ok": False, "why": e.why, "detail": e.detail}
+    except data_db.DbError as e:
+        return {"ok": False, "why": e.why or e.kind, "detail": str(e)}
+    finally:
+        d.close()
+
+
+def step_restore_into(env, path):
+    """A backup's database (path: its snapshot, brought to this release's schema by setup-db.php --snapshot) restored
+    into the server's network database in one transaction under the restore guard, today's tokens, accounts, webhooks,
+    sign-ins, numbers, broadcast switches and settings kept (DESIGN.md 5.2). {"ok", "rows" by table}."""
+    data_db, data_move, _, _ = _layer()
+    s, refused = parsed(env)
+    if refused:
+        return refused
+    d, refused = connected(s, "restore")
+    if refused:
+        return refused
+    try:
+        return {"ok": True, "rows": data_move.restore_into(d, path)}
+    except data_move.MoveError as e:
+        return {"ok": False, "why": e.why, "detail": e.detail}
+    except data_db.DbError as e:
+        return {"ok": False, "why": e.why or e.kind, "detail": str(e)}
+    finally:
+        d.close()
+
+
 def registry_path():
     """server/schema/settings.json, beside the schema the data layer reads (OPENDMTQ_SCHEMA's folder, the images'
     OPENDMTQ_APP/schema, or the repository's)."""
@@ -561,6 +603,7 @@ def step_cache_empty(env):
 
 # Every step by its name, for the tools container's main() and the runner in this process.
 STEPS = {"look": step_look, "test": step_test, "check": step_check, "copy": step_copy, "dump": step_dump,
+         "snapshot": step_snapshot, "restore-into": step_restore_into,
          "registry": step_registry, "kept-settings": step_kept_settings, "keep-setting": step_keep_setting,
          "cache-look": step_cache_look, "cache-test": step_cache_test, "cache-empty": step_cache_empty}
 

@@ -28,11 +28,6 @@ def thirty(sb):
             for i in range(1, 31)]
 
 
-# The table of the highest player number handed out, as the game server makes it (server/game/src/account.php,
-# OPENDMTQ_NUMBER_TABLE), for the tests' databases.
-NUMBER_TABLE = "CREATE TABLE IF NOT EXISTS MemberNumber (last INTEGER NOT NULL)"
-
-
 def put_back_said(why_not=None):
     """The tools container's `songs put-back` when done, as it prints it (tools/opendmtq_tools/songs.py, main()): the songs
     back, and their song list made, or why not."""
@@ -94,6 +89,32 @@ class CreateTest(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(path)).st_mode), 0o700)
 
 
+# The tables 0.12.0 adds (DESIGN.md 3.1): a backup of 0.11.x and older has none of them, and the restore's migrations
+# make them in the restored copy before the keep rules write there.
+NEW_IN_0_12 = ("OdqSchema", "ServerState", "ServerKey", "AdminSession", "SignInTry", "OneTimeLink", "ShownOnce", "AuditLog",
+               "Job", "Lease", "OdqLock")
+
+
+def made(path, release="0.12", without=()):
+    """A game database as a release's server leaves it (the data layer's SQLite rendering of the schema, which is the
+    server's own statements word for word): 0.12's whole, at the schema's version, or 0.11's (none of NEW_IN_0_12), each
+    without the tables named; the connection left open, in write-ahead mode as the server has it."""
+    from opendmtq_tools.data import schema as data_schema
+    s = data_schema.Schema.load()
+    skip = set(without) | (set() if release == "0.12" else set(NEW_IN_0_12))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA journal_mode = WAL")
+    con.execute("PRAGMA wal_autocheckpoint = 0")
+    for statement in s.create("sqlite", tables=[t.name for t in s.tables if t.name not in skip]):
+        con.execute(statement)
+    if release == "0.12":
+        con.execute("INSERT INTO OdqSchema (version, name, applied_at, applied_by) VALUES (?, '0.12.0', 1, 'test')",
+                    (s.version,))
+    con.commit()
+    return con
+
+
 class RealDatabaseTest(unittest.TestCase):
     """With real SQLite files, for what the file's side files and contents decide."""
 
@@ -135,84 +156,123 @@ class RealDatabaseTest(unittest.TestCase):
             for end in ("-wal", "-shm", "-journal"):
                 self.assertFalse(os.path.exists(backup.DB + end), end)
 
-    def with_tokens(self, con, *ids):
-        """API tokens in a database, as the admin pages keep them (their ids only matter here)."""
-        con.execute(keep_tokens.TOKEN_TABLE)
-        con.executemany("INSERT INTO ApiToken (id, name, scope, hash, admin, owner, created_at) VALUES (?, 'n', 'read', 'h', 'admin', 1, 1)",
-                        [(i,) for i in ids])
-        con.commit()
+    def live(self, sb):
+        """The server's database of now, at this release's schema; the connection left open (its newest rows only in
+        its log, as a running server leaves them)."""
+        return made(backup.DB)
 
-    def archived(self, sb, tokens=None):
-        """A backup archive of an older database, with these API tokens (None: from before their table)."""
+    def archived(self, sb, fill=None, release="0.11", without=()):
+        """A backup archive of an older server's database, filled by fill(con) when given: its file name."""
         with tempfile_folder() as tmp:
-            old = self.database(os.path.join(tmp, "old.db3"))
-            if tokens is not None:
-                self.with_tokens(old, *tokens)
+            old = made(os.path.join(tmp, "old.db3"), release=release, without=without)
+            if fill:
+                fill(old)
+                old.commit()
             # Its last connection closed: everything is in the file itself.
             old.close()
             with open(os.path.join(tmp, "old.db3"), "rb") as f:
                 content = f.read()
         return sb.archive("data/backups/opendmtq-20260101-120000-manual.tar.gz", {"dmtq.db3": content})
 
-    def tokens_in(self, path):
-        """The ids of the API tokens in a database."""
+    @staticmethod
+    def with_tokens(con, *ids):
+        """API tokens in a database, as the admin pages keep them (their ids only matter here)."""
+        con.executemany("INSERT INTO ApiToken (id, name, scope, hash, admin, owner, created_at) VALUES (?, 'n', 'read', 'h', "
+                        "'admin', 1, 1)", [(i,) for i in ids])
+        con.commit()
+
+    @staticmethod
+    def rows_in(path, statement):
+        """A statement's rows in a database file."""
         con = sqlite3.connect(path)
         try:
-            return sorted(r[0] for r in con.execute("SELECT id FROM ApiToken"))
+            return con.execute(statement).fetchall()
         finally:
             con.close()
 
     def test_a_restore_keeps_todays_api_tokens(self):
         # A token revoked since the backup stays revoked, one made since keeps working: as the admin pages' restore does.
         with Sandbox() as sb:
+            live = self.live(sb)
             # Five plays now, against the backup's one.
-            live = self.database(backup.DB, rows=5)
+            live.executemany("INSERT INTO PlayLog (user_id, pattern_id, score, played_at) VALUES (1, ?, 9, 1)",
+                             [(n,) for n in range(5)])
             # Made since, and still only in the live database's log: the newest is read from there.
             self.with_tokens(live, "made_since")
-            name = self.archived(sb, tokens=["revoked_since"])
+            name = self.archived(sb, lambda old: (self.with_tokens(old, "revoked_since"),
+                                                  old.execute("INSERT INTO PlayLog (user_id, pattern_id, score, played_at) "
+                                                              "VALUES (1, 1, 9, 1)")))
             self.assertEqual(sb.call(app.cmd_restore, name=name, with_key=False), 0, sb.output())
             live.close()
-            self.assertEqual(self.tokens_in(backup.DB), ["made_since"])
+            self.assertEqual(self.rows_in(backup.DB, "SELECT id FROM ApiToken"), [("made_since",)])
             self.assertEqual(sb.tokens_kept, 1)
             # The restored database itself, its plays, is the backup's.
-            con = sqlite3.connect(backup.DB)
-            self.assertEqual(con.execute("SELECT COUNT(*) FROM Play").fetchone()[0], 1)
-            con.close()
+            self.assertEqual(self.rows_in(backup.DB, "SELECT COUNT(*) FROM PlayLog"), [(1,)])
             # Nothing of the job is left beside the database.
-            self.assertFalse(os.path.exists(os.path.join(sb.data, "state", ".restoring.db3")))
+            self.assertEqual(sorted(os.listdir(os.path.join(sb.data, "state"))), ["dmtq.db3"])
+
+    def test_a_restore_prepares_the_backups_database_first(self):
+        # CLI-217: the backup's database brought to this release's schema by the migrations' runner, in the server's
+        # image, before the keep rules write there; then the old file's log, journal and the runner's lock go and the copy
+        # takes its place.
+        with Sandbox() as sb:
+            self.live(sb).close()
+            name = self.archived(sb)
+            self.assertEqual(sb.call(app.cmd_restore, name=name, with_key=False), 0, sb.output())
+            lines = [" ".join(c) for c in sb.compose_calls]
+            copy = next(i for i, l in enumerate(lines) if "cp /in/dmtq.db3 /data/state/.restoring.db3" in l)
+            runner = next(i for i, l in enumerate(lines) if "--snapshot /data/.restoring.db3" in l)
+            keep = next(i for i, l in enumerate(lines) if "python3 -I /in/keep_tokens.py" in l)
+            self.assertLess(copy, runner)
+            self.assertLess(runner, keep)
+            self.assertIn("--entrypoint php server /opt/opendmtq/game/bin/setup-db.php --snapshot", lines[runner])
+            self.assertIn("/data/state/.restoring.db3.lock", lines[keep])
+            # The schema this copy has, which the image's data layer reads (the install's folder is the sandbox's here).
+            self.assertIn(f"{sb.root}/server/schema:/opt/opendmtq-schema:ro", lines[keep])
+            self.assertEqual(sb.prepared, [os.path.join(sb.data, "state", ".restoring.db3")])
+            # The restored file is at this release's schema, with the tables 0.12.0 adds.
+            self.assertEqual(self.rows_in(backup.DB, "SELECT version FROM OdqSchema"), [(1,)])
+
+    def test_a_backup_the_runner_cannot_prepare_changes_nothing(self):
+        # CLI-217: a backup of a newer release (the runner's exit 4), or one it cannot read: said, the copy gone, the
+        # database of now untouched, the server started again as it was found.
+        for code, said in ((4, "cannot be restored here: it was made by a newer OpenDMTQ"),
+                           (1, "cannot be restored: its database could not be prepared")):
+            with Sandbox() as sb:
+                live = self.live(sb)
+                self.with_tokens(live, "today")
+                live.close()
+                before = sb.read("data/state/dmtq.db3")
+                name = self.archived(sb)
+                sb.state = "running"
+                sb.prepare_fails = (code, "", "opendmtq: This database was prepared by a newer OpenDMTQ (version 9).\n")
+                self.assertEqual(sb.call(app.cmd_restore, name=name, with_key=False), 1)
+                self.assertIn(f"{name} {said}", sb.output())
+                self.assertIn("nothing changed", sb.output())
+                self.assertEqual(sb.read("data/state/dmtq.db3"), before)
+                self.assertFalse(os.path.exists(os.path.join(sb.data, "state", ".restoring.db3")))
+                self.assertEqual(sb.state, "running")
 
     def test_a_restore_keeps_todays_game_sign_ins(self):
         # A game signed in now goes on signing after the restore with the key its login gave it; the backup's sign-ins
         # sign nothing: as the admin pages' restore does.
         with Sandbox() as sb:
-            live = self.database(backup.DB)
-            for statement in keep_tokens.SIGN_IN_TABLE:
-                live.execute(statement)
+            live = self.live(sb)
             live.execute("INSERT INTO SignIn (access, puid, at, key, guid) VALUES ('today', '7', 2, 'k2', 7)")
             live.commit()
             live.close()
-            with tempfile_folder() as tmp:
-                old = self.database(os.path.join(tmp, "old.db3"))
+
+            def fill(old):
                 # The backup's player 7, its account as the platform's login makes it (server/game/src/platform.php).
                 self.with_players(old, ("7", "7"))
-                for statement in keep_tokens.SIGN_IN_TABLE:
-                    old.execute(statement)
                 old.execute("INSERT INTO SignIn (access, puid, at, key, guid) VALUES ('from_the_backup', '7', 1, 'k1', 7)")
-                old.commit()
-                old.close()
-                with open(os.path.join(tmp, "old.db3"), "rb") as f:
-                    content = f.read()
-            name = sb.archive("data/backups/opendmtq-20260101-120000-manual.tar.gz", {"dmtq.db3": content})
+            name = self.archived(sb, fill)
             self.assertEqual(sb.call(app.cmd_restore, name=name, with_key=False), 0, sb.output())
-            con = sqlite3.connect(backup.DB)
-            self.assertEqual(con.execute("SELECT access, key, guid FROM SignIn").fetchall(), [("today", "k2", 7)])
-            con.close()
+            self.assertEqual(self.rows_in(backup.DB, "SELECT access, key, guid FROM SignIn"), [("today", "k2", 7)])
 
     @staticmethod
     def with_players(con, *pairs):
         """Players in a game database as the game server makes them: (puid, guid) each, as text."""
-        for column in ("guid", "puid"):
-            con.execute(f"ALTER TABLE Member ADD COLUMN {column} TEXT")
         con.executemany("INSERT INTO Member (id, puid, guid) VALUES (?, ?, ?)", [(int(p), p, g) for p, g in pairs])
         con.commit()
 
@@ -221,139 +281,118 @@ class RealDatabaseTest(unittest.TestCase):
         # table made for a backup from before it.
         for backup_last, today, want in ((9, 12, 12), (None, 12, 12), (20, 12, 20)):
             with Sandbox() as sb:
-                live = self.database(backup.DB)
-                live.execute(NUMBER_TABLE)
+                live = self.live(sb)
                 live.execute("INSERT INTO MemberNumber (last) VALUES (?)", (today,))
                 live.commit()
                 live.close()
-                with tempfile_folder() as tmp:
-                    old = self.database(os.path.join(tmp, "old.db3"))
-                    if backup_last is not None:
-                        old.execute(NUMBER_TABLE)
-                        old.execute("INSERT INTO MemberNumber (last) VALUES (?)", (backup_last,))
-                        old.commit()
-                    old.close()
-                    with open(os.path.join(tmp, "old.db3"), "rb") as f:
-                        content = f.read()
-                name = sb.archive("data/backups/opendmtq-20260101-120000-manual.tar.gz", {"dmtq.db3": content})
+                if backup_last is None:
+                    name = self.archived(sb, without=("MemberNumber",))
+                else:
+                    name = self.archived(sb, lambda old: old.execute("INSERT INTO MemberNumber (last) VALUES (?)",
+                                                                     (backup_last,)))
                 self.assertEqual(sb.call(app.cmd_restore, name=name, with_key=False), 0, sb.output())
-                con = sqlite3.connect(backup.DB)
-                self.assertEqual(con.execute("SELECT last FROM MemberNumber").fetchall(), [(want,)], (backup_last, today))
-                con.close()
+                self.assertEqual(self.rows_in(backup.DB, "SELECT last FROM MemberNumber"), [(want,)], (backup_last, today))
 
     def test_a_restore_keeps_only_the_sign_ins_of_players_the_backup_has(self):
         # As the admin pages' restore: a player of the backup's and an account of its not logged in yet stay; a player made
         # since (the server gives their number to the next new phone) and an account moved onto another player since
         # go (CLI-91; main kept every sign-in of now).
         with Sandbox() as sb:
-            live = self.database(backup.DB)
-            for statement in keep_tokens.SIGN_IN_TABLE:
-                live.execute(statement)
+            live = self.live(sb)
             live.executemany("INSERT INTO SignIn (access, puid, at, key, guid) VALUES (?, ?, 2, ?, ?)",
                              [("player 7", "7", "k7", 7), ("account 9, no login yet", "9", None, None),
                               ("player 12", "12", "k12", 12), ("account 8 as player 7", "8", "k8", 7)])
             live.commit()
             live.close()
-            with tempfile_folder() as tmp:
-                old = self.database(os.path.join(tmp, "old.db3"))
-                self.with_players(old, ("7", "7"), ("8", "8"), ("9", "9"))
-                old.close()
-                with open(os.path.join(tmp, "old.db3"), "rb") as f:
-                    content = f.read()
-            name = sb.archive("data/backups/opendmtq-20260101-120000-manual.tar.gz", {"dmtq.db3": content})
+            name = self.archived(sb, lambda old: self.with_players(old, ("7", "7"), ("8", "8"), ("9", "9")))
             self.assertEqual(sb.call(app.cmd_restore, name=name, with_key=False), 0, sb.output())
-            con = sqlite3.connect(backup.DB)
-            self.assertEqual(sorted(r[0] for r in con.execute("SELECT access FROM SignIn")), ["account 9, no login yet", "player 7"])
-            con.close()
+            self.assertEqual(sorted(r[0] for r in self.rows_in(backup.DB, "SELECT access FROM SignIn")),
+                             ["account 9, no login yet", "player 7"])
 
     def test_a_backup_from_before_the_tokens_gets_their_table(self):
         with Sandbox() as sb:
-            live = self.database(backup.DB)
+            live = self.live(sb)
             self.with_tokens(live, "today")
             live.close()
-            name = self.archived(sb, tokens=None)
+            name = self.archived(sb, without=("ApiToken",))
             self.assertEqual(sb.call(app.cmd_restore, name=name, with_key=False), 0, sb.output())
-            self.assertEqual(self.tokens_in(backup.DB), ["today"])
+            self.assertEqual(self.rows_in(backup.DB, "SELECT id FROM ApiToken"), [("today",)])
 
     def test_a_restore_on_a_new_machine_brings_no_tokens_back(self):
         # Nothing live to keep: the backup's tokens are not this server's tokens of now.
         with Sandbox() as sb:
-            name = self.archived(sb, tokens=["from_the_backup"])
+            name = self.archived(sb, lambda old: self.with_tokens(old, "from_the_backup"))
             self.assertEqual(sb.call(app.cmd_restore, name=name, with_key=False), 0, sb.output())
-            self.assertEqual(self.tokens_in(backup.DB), [])
+            self.assertEqual(self.rows_in(backup.DB, "SELECT id FROM ApiToken"), [])
 
-    def with_accounts(self, con, *accounts):
+    @staticmethod
+    def with_accounts(con, *accounts):
         """Site accounts in a database, as the admin pages keep them: (ID, password hash) each."""
-        con.execute(keep_tokens.ACCOUNT_TABLE)
-        con.execute(keep_tokens.ACCOUNT_GUID)
         con.executemany("INSERT INTO SiteUser (name, pass, created_at, guid) VALUES (?, ?, 1, 7)", accounts)
         con.commit()
-
-    def accounts_in(self, path):
-        """The accounts of a database: (ID, password hash, guid) each."""
-        con = sqlite3.connect(path)
-        try:
-            return sorted(con.execute("SELECT name, pass, guid FROM SiteUser").fetchall())
-        finally:
-            con.close()
 
     def test_a_restore_keeps_todays_accounts(self):
         # An account deleted since the backup stays deleted, a password changed since stays changed, one made since
         # stays: who may sign in is today's, as the admin pages' restore keeps it.
         with Sandbox() as sb:
-            with tempfile_folder() as tmp:
-                old = self.database(os.path.join(tmp, "old.db3"))
-                self.with_accounts(old, ("deleted_since", "h1"), ("sena", "old password"))
-                old.close()
-                with open(os.path.join(tmp, "old.db3"), "rb") as f:
-                    name = sb.archive("data/backups/opendmtq-20260101-120000-manual.tar.gz", {"dmtq.db3": f.read()})
-            live = self.database(backup.DB, rows=5)
+            name = self.archived(sb, lambda old: self.with_accounts(old, ("deleted_since", "h1"), ("sena", "old password")))
+            live = self.live(sb)
             self.with_accounts(live, ("sena", "new password"), ("made_since", "h2"))
+            # Signed out everywhere else since (SRV-56): the moment kept with the account.
+            live.execute("UPDATE SiteUser SET signed_out_at = 1767225600 WHERE name = 'sena'")
+            live.commit()
             live.close()
             self.assertEqual(sb.call(app.cmd_restore, name=name, with_key=False), 0, sb.output())
-            self.assertEqual(self.accounts_in(backup.DB), [("made_since", "h2", 7), ("sena", "new password", 7)])
+            self.assertEqual(sorted(self.rows_in(backup.DB, "SELECT name, pass, guid, signed_out_at FROM SiteUser")),
+                             [("made_since", "h2", 7, None), ("sena", "new password", 7, 1767225600)])
             self.assertEqual(sb.accounts_kept, 2)
 
     def test_a_server_with_no_account_yet_takes_the_backups(self):
         # A move to a new machine: nothing of its own to keep, and every player of the backup still signs in.
         with Sandbox() as sb:
-            with tempfile_folder() as tmp:
-                old = self.database(os.path.join(tmp, "old.db3"))
-                self.with_accounts(old, ("sena", "h1"))
-                old.close()
-                with open(os.path.join(tmp, "old.db3"), "rb") as f:
-                    name = sb.archive("data/backups/opendmtq-20260101-120000-manual.tar.gz", {"dmtq.db3": f.read()})
-            live = self.database(backup.DB)
-            self.with_accounts(live)
-            live.close()
+            name = self.archived(sb, lambda old: self.with_accounts(old, ("sena", "h1")))
+            self.live(sb).close()
             self.assertEqual(sb.call(app.cmd_restore, name=name, with_key=False), 0, sb.output())
-            self.assertEqual(self.accounts_in(backup.DB), [("sena", "h1", 7)])
+            self.assertEqual(self.rows_in(backup.DB, "SELECT name, pass, guid FROM SiteUser"), [("sena", "h1", 7)])
             self.assertIsNone(sb.accounts_kept)
 
-    def test_the_accounts_table_is_the_one_the_server_makes(self):
-        # Three copies of one statement, as for the tokens: the server's start (its SQLite step 0), the admin pages,
-        # and this restore.
-        def words(text):
-            return " ".join(text.split())
-        with open(os.path.join(REPO, "tools", "opendmtq_tools", "admin", "auth.py"), encoding="utf-8") as f:
-            pages = f.read()
-        with open(os.path.join(REPO, "server", "game", "src", "data", "sqlite_upgrade.php"), encoding="utf-8") as f:
-            server = re.search(r'\$db->exec\("(CREATE TABLE IF NOT EXISTS SiteUser .*?)"\);', f.read(), re.S).group(1)
-        self.assertEqual(words(keep_tokens.ACCOUNT_TABLE), words(server))
-        # The pages' own has the game player's column in it, which an older table gets added (ACCOUNT_GUID).
-        made = re.search(r'ACCOUNT_TABLE = """(.*?)"""', pages, re.S).group(1)
-        self.assertEqual(words(keep_tokens.ACCOUNT_TABLE)[:-1] + ", guid INTEGER)", words(made))
-        self.assertIn(f'"{keep_tokens.ACCOUNT_GUID}"', pages)
-        # The sign-out moment's column, which all three add to an older table in the same words.
-        self.assertIn(f'"{keep_tokens.ACCOUNT_SIGNED_OUT}"', pages)
-        with open(os.path.join(REPO, "server", "game", "src", "data", "sqlite_upgrade.php"), encoding="utf-8") as f:
-            self.assertIn(f"'{keep_tokens.ACCOUNT_SIGNED_OUT}'", f.read())
-        self.assertIn(f"ACCOUNT_COLUMNS = {keep_tokens.ACCOUNT_COLUMNS!r}".replace("'", '"'), pages)
+    def test_the_keep_rules_are_the_data_layers_own(self):
+        # CLI-218: the rules live once, in the data layer (data/move.py), the admin pages' restore's too: the restore's
+        # script calls them and holds no table or statement of its own (it had copies of four tables' statements, which
+        # three tests kept equal to the server's and the admin pages').
+        with open(keep_tokens.__file__, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("move.read_kept(", text)
+        self.assertIn("move.put_kept(", text)
+        for word in ("CREATE TABLE", "INSERT INTO", "DELETE FROM", "SELECT "):
+            self.assertNotIn(word, text)
 
-    def with_webhooks(self, con, *urls, queued=True):
+    def test_a_restore_keeps_the_keys_and_sessions_of_now(self):
+        # CLI-218: what a backup leaves out (the site's and the admin pages' keys, their sessions, the one-time links) is
+        # today's after a restore: nobody signed out, no key brought back; the server's own state today's too, the
+        # backup's notice with it.
+        with Sandbox() as sb:
+            live = self.live(sb)
+            live.execute("INSERT INTO ServerKey (name, secret, made_at) VALUES ('site_cookie', 'key of now', 1)")
+            live.execute("INSERT INTO AdminSession (id_hash, who, made_at, until) VALUES ('s1', 'admin', 1, 4102444800)")
+            live.execute("INSERT INTO ServerState (name, value, changed_at) VALUES ('address', '{\"host\": \"now\"}', 1)")
+            live.commit()
+            live.close()
+
+            def fill(old):
+                old.execute("INSERT INTO ServerKey (name, secret, made_at) VALUES ('site_cookie', 'key of then', 1)")
+                old.execute("INSERT INTO ServerState (name, value, changed_at) VALUES ('notice', '{\"text\": \"then\"}', 1)")
+                old.execute("INSERT INTO ServerState (name, value, changed_at) VALUES ('address', '{\"host\": \"then\"}', 1)")
+            name = self.archived(sb, fill, release="0.12")
+            self.assertEqual(sb.call(app.cmd_restore, name=name, with_key=False), 0, sb.output())
+            self.assertEqual(self.rows_in(backup.DB, "SELECT secret FROM ServerKey"), [("key of now",)])
+            self.assertEqual(self.rows_in(backup.DB, "SELECT id_hash FROM AdminSession"), [("s1",)])
+            self.assertEqual(sorted(self.rows_in(backup.DB, "SELECT name, value FROM ServerState")),
+                             [("address", '{"host": "now"}'), ("notice", '{"text": "then"}')])
+
+    @staticmethod
+    def with_webhooks(con, *urls, queued=True):
         """Webhooks in a database, as the admin pages keep them, with what their loop knew and a message waiting for each."""
-        for statement in keep_tokens.WEBHOOK_TABLES:
-            con.execute(statement)
         con.executemany("INSERT INTO Webhook (url, kind, lang, events, made_at) VALUES (?, 'slack', 'en', 'maint_on', 1)", [(u,) for u in urls])
         if queued:
             con.execute("""INSERT INTO WebhookState (name, value) VALUES ('state', '{"gen": "old", "rev": 3, "cursor": 1, "air": {"7": {"began": 1, "rec": 1, "name": "Sena", "seen": 1}}}')""")
@@ -364,25 +403,18 @@ class RealDatabaseTest(unittest.TestCase):
 
     def webhooks_in(self, path):
         """A database's webhooks by address, and how many rows its loop's state, chart #1s and queue hold."""
-        con = sqlite3.connect(path)
-        try:
-            return (sorted(r[0] for r in con.execute("SELECT url FROM Webhook")),
-                    [con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("WebhookState", "WebhookTop", "WebhookMessage")])
-        finally:
-            con.close()
+        return (sorted(r[0] for r in self.rows_in(path, "SELECT url FROM Webhook")),
+                [self.rows_in(path, f"SELECT COUNT(*) FROM {t}")[0][0] for t in ("WebhookState", "WebhookTop", "WebhookMessage")])
 
     def test_a_restore_keeps_todays_webhooks_and_sends_nothing_of_the_backups(self):
         # A webhook deleted since stays deleted, one added since stays; what the backup's loop knew (who was on air) and
         # had waiting goes, so that the restored database is looked at anew and nothing old is sent: as the admin pages'
         # restore does it.
         with Sandbox() as sb:
-            with tempfile_folder() as tmp:
-                old = self.database(os.path.join(tmp, "old.db3"))
-                self.with_webhooks(old, "https://chat.example/hooks/deleted-since")
-                old.close()
-                with open(os.path.join(tmp, "old.db3"), "rb") as f:
-                    name = sb.archive("data/backups/opendmtq-20260101-120000-manual.tar.gz", {"dmtq.db3": f.read()})
-            live = self.database(backup.DB, rows=5)
+            name = self.archived(sb, lambda old: self.with_webhooks(old, "https://chat.example/hooks/deleted-since"))
+            live = self.live(sb)
+            live.executemany("INSERT INTO PlayLog (user_id, pattern_id, score, played_at) VALUES (1, ?, 9, 1)",
+                             [(n,) for n in range(5)])
             self.with_webhooks(live, "https://chat.example/hooks/added-since", queued=False)
             live.close()
             self.assertEqual(sb.call(app.cmd_restore, name=name, with_key=False), 0, sb.output())
@@ -391,19 +423,14 @@ class RealDatabaseTest(unittest.TestCase):
 
     def backup_with_a_webhook(self, sb):
         """A backup whose database has a webhook, what its loop knew and a message waiting: the archive's name."""
-        with tempfile_folder() as tmp:
-            old = self.database(os.path.join(tmp, "old.db3"))
-            self.with_webhooks(old, "https://chat.example/hooks/from-the-backup")
-            old.close()
-            with open(os.path.join(tmp, "old.db3"), "rb") as f:
-                return sb.archive("data/backups/opendmtq-20260101-120000-manual.tar.gz", {"dmtq.db3": f.read()})
+        return self.archived(sb, lambda old: self.with_webhooks(old, "https://chat.example/hooks/from-the-backup"))
 
     def test_a_restore_on_a_server_with_players_and_no_webhooks_brings_none_back(self):
         # Every webhook deleted since on a server in use: none comes back, its chat hears nothing more from here.
         with Sandbox() as sb:
             name = self.backup_with_a_webhook(sb)
-            live = self.database(backup.DB)
-            live.execute("INSERT INTO Member (id) VALUES (7)")
+            live = self.live(sb)
+            live.execute("INSERT INTO Member (id, udid, guid) VALUES (7, 'device-7', '7')")
             live.commit()
             live.close()
             self.assertEqual(sb.call(app.cmd_restore, name=name, with_key=False), 0, sb.output())
@@ -415,7 +442,7 @@ class RealDatabaseTest(unittest.TestCase):
         # do, and nothing it had waiting is sent (ADM-171; main dropped them).
         with Sandbox() as sb:
             name = self.backup_with_a_webhook(sb)
-            self.database(backup.DB).close()
+            self.live(sb).close()
             self.assertEqual(sb.call(app.cmd_restore, name=name, with_key=False), 0, sb.output())
             self.assertEqual(self.webhooks_in(backup.DB), (["https://chat.example/hooks/from-the-backup"], [0, 0, 0]))
             self.assertIsNone(sb.webhooks_kept)
@@ -424,28 +451,6 @@ class RealDatabaseTest(unittest.TestCase):
             name = self.backup_with_a_webhook(sb)
             self.assertEqual(sb.call(app.cmd_restore, name=name, with_key=False), 0, sb.output())
             self.assertEqual(self.webhooks_in(backup.DB), (["https://chat.example/hooks/from-the-backup"], [0, 0, 0]))
-
-    def test_the_webhooks_tables_are_the_ones_the_admin_pages_make(self):
-        # Two copies of each statement: the admin pages' (webhooks.py, which makes them) and this restore's.
-        def words(text):
-            return " ".join(text.split())
-        with open(os.path.join(REPO, "tools", "opendmtq_tools", "admin", "webhooks.py"), encoding="utf-8") as f:
-            pages = f.read()
-        made = [re.search(rf'{name} = """(.*?)"""', pages, re.S) or re.search(rf'{name} = "(.*?)"\n', pages, re.S)
-                for name in ("HOOK_TABLE", "MESSAGE_TABLE", "STATE_TABLE", "TOP_TABLE")]
-        self.assertEqual([words(t) for t in keep_tokens.WEBHOOK_TABLES], [words(m.group(1)) for m in made])
-        self.assertIn(f"COLUMNS = {keep_tokens.WEBHOOK_COLUMNS!r}".replace("'", '"'), pages)
-
-    def test_the_tokens_table_is_the_one_the_server_makes(self):
-        # Three copies of one statement: the server's start (its SQLite step 0), the admin pages, and this restore.
-        def words(text):
-            return " ".join(text.split())
-        with open(os.path.join(REPO, "tools", "opendmtq_tools", "admin", "tokens.py"), encoding="utf-8") as f:
-            pages = re.search(r'TOKEN_TABLE = """(.*?)"""', f.read(), re.S).group(1)
-        with open(os.path.join(REPO, "server", "game", "src", "data", "sqlite_upgrade.php"), encoding="utf-8") as f:
-            server = re.search(r"\$db->exec\('(CREATE TABLE IF NOT EXISTS ApiToken .*?)'\);", f.read(), re.S).group(1)
-        self.assertEqual(words(keep_tokens.TOKEN_TABLE), words(pages))
-        self.assertEqual(words(keep_tokens.TOKEN_TABLE), words(server))
 
     def problem_of(self, content):
         with Sandbox() as sb:
@@ -502,6 +507,67 @@ class RealDatabaseTest(unittest.TestCase):
                 self.assertEqual(sb.call(app.cmd_restore, name=name, with_key=False), 1)
             self.assertEqual(sb.read("data/state/dmtq.db3"), b"current")
             self.assertEqual(sb.backups(), [name])
+
+
+class NetworkDatabaseTest(unittest.TestCase):
+    """With DATABASE_URL naming a network database: the backup's database is the data layer's snapshot of it, and a
+    restore loads the backup into it, both in the tools container (CLI-219)."""
+
+    def test_a_backup_is_a_snapshot_of_the_network_database(self):
+        with Sandbox(env_text="PUBLIC_HOST=192.168.0.10\nDATABASE_URL=mariadb://opendmtq@192.168.1.20/opendmtq\n") as sb:
+
+            def snapshot(args):
+                # The data layer's snapshot: a SQLite file at the schema's version where the step was told.
+                made(os.path.join(sb.data, args[1][len("/data/"):])).close()
+                return {"ok": True, "rows": {"Member": 0}}
+
+            sb.steps["snapshot"] = snapshot
+            path = backup.create("manual")
+            self.assertIsNotNone(path)
+            asked = sb.db_steps[-1]
+            self.assertEqual(asked["step"], "snapshot")
+            self.assertEqual(asked["args"][0]["DATABASE_URL"], "mariadb://opendmtq@192.168.1.20/opendmtq")
+            self.assertTrue(asked["args"][1].startswith("/data/backups/.backup-"))
+            with tarfile.open(path) as tar:
+                self.assertIn("dmtq.db3", tar.getnames())
+            # The step's own file gone: the archive alone is left.
+            self.assertEqual(sb.backups(), [os.path.basename(path)])
+
+    def test_a_snapshot_that_fails_is_said(self):
+        with Sandbox(env_text="PUBLIC_HOST=192.168.0.10\nDATABASE_URL=mariadb://opendmtq@192.168.1.20/opendmtq\n") as sb:
+            sb.steps["snapshot"] = lambda args: {"ok": False, "why": "refused", "detail": "x"}
+            with self.assertRaises(SystemExit):
+                backup.create("manual")
+            self.assertIn("database backup failed: nothing answers at that address", sb.output())
+            self.assertEqual(sb.backups(), [])
+
+    def test_a_restore_loads_the_backup_into_the_network_database(self):
+        with Sandbox(env_text="PUBLIC_HOST=192.168.0.10\nDATABASE_URL=postgres://opendmtq@192.168.1.20/opendmtq\n") as sb:
+            sb.steps["snapshot"] = lambda args: (made(os.path.join(sb.data, args[1][len("/data/"):])).close(),
+                                                 {"ok": True, "rows": {}})[1]
+            loaded = {}
+
+            def restore_into(args):
+                # What the data layer would load: the copy the runner prepared, at this release's schema.
+                loaded["path"] = os.path.join(sb.data, args[1][len("/data/"):])
+                loaded["version"] = RealDatabaseTest.rows_in(loaded["path"], "SELECT version FROM OdqSchema")
+                return {"ok": True, "rows": {"Member": 2}}
+
+            sb.steps["restore-into"] = restore_into
+            with tempfile_folder() as tmp:
+                made(os.path.join(tmp, "old.db3"), release="0.11").close()
+                with open(os.path.join(tmp, "old.db3"), "rb") as f:
+                    name = sb.archive("data/backups/opendmtq-20260101-120000-manual.tar.gz", {"dmtq.db3": f.read()})
+            self.assertEqual(sb.call(app.cmd_restore, name=name, with_key=False), 0, sb.output())
+            self.assertEqual(loaded["version"], [(1,)])
+            self.assertEqual(sb.db_steps[-1]["args"][1], "/data/state/.restoring.db3")
+            self.assertEqual(sb.db_steps[-1]["args"][0]["DATABASE_URL"], "postgres://opendmtq@192.168.1.20/opendmtq")
+            # Nothing of the job beside the state folder's own; no SQLite file swapped in.
+            self.assertEqual(os.listdir(os.path.join(sb.data, "state")), [])
+            # A load the database refuses: said, nothing changed.
+            sb.steps["restore-into"] = lambda args: {"ok": False, "why": "read_only", "detail": ""}
+            self.assertEqual(sb.call(app.cmd_restore, name=name, with_key=False), 1)
+            self.assertIn(f"{name} could not be restored: it takes no writes (a replica); nothing changed", sb.output())
 
 
 class PermissionTest(unittest.TestCase):
