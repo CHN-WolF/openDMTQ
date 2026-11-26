@@ -51,15 +51,15 @@ const OPENDMTQ_BAN_REASON_MAX = 200;
  * for every player (off until the owner turns it on), and what a player starts with: MAX POINT, Q and the level, the values
  * every player had before the server kept any (999,999, 999,999 and 99) until the owner sets others. Once per request.
  */
-function odq_game_settings(?SQLite3 $db = null): array
+function odq_game_settings(?OdqDb $db = null): array
 {
     static $settings = null;
     if ($settings !== null && $db === null) {
         return $settings;
     }
     $out = ['unlimited' => false, 'start_mpoint' => 999999, 'start_qpoint' => 999999, 'start_level' => OPENDMTQ_LEVEL_TOP];
-    $r = @($db ?? odq_db())->query('SELECT name, value FROM GameSetting');
-    while ($r && ($row = $r->fetchArray(SQLITE3_ASSOC))) {
+    // A database that cannot be read gives the start values every player had before (none of the rows below).
+    foreach (odq_try_rows($db ?? odq_db(), 'SELECT name, value FROM GameSetting') ?? [] as $row) {
         $name = (string)$row['name'];
         $value = (string)$row['value'];
         if ($name === 'unlimited') {
@@ -101,17 +101,12 @@ function odq_level_exp(int $level): int
  * server's), 'kept' (a row of theirs exists)]. Without a row, the server's start values. $db: a handle in a transaction,
  * which then reads what it has written.
  */
-function odq_player_state(int $guid, ?SQLite3 $db = null): array
+function odq_player_state(int $guid, ?OdqDb $db = null): array
 {
     $db = $db ?? odq_db();
     $settings = odq_game_settings();
-    $row = false;
-    $q = @$db->prepare('SELECT mpoint, qpoint, exp, unlimited FROM PlayerState WHERE guid = :g');
-    if ($q) {
-        $q->bindValue(':g', $guid, SQLITE3_INTEGER);
-        $r = @$q->execute();
-        $row = $r ? $r->fetchArray(SQLITE3_ASSOC) : false;
-    }
+    // A read that fails outside a transaction is no row of theirs (the start values); inside one it goes up (odq_try_rows()).
+    $row = (odq_try_rows($db, 'SELECT mpoint, qpoint, exp, unlimited FROM PlayerState WHERE guid = :g', [':g' => $guid]) ?? [])[0] ?? null;
     if ($row) {
         // What another program may have written outside the game's range is read inside it.
         $exp = odq_clamp($row['exp'], 0, OPENDMTQ_EXP_MAX);
@@ -140,7 +135,7 @@ function odq_shown_points(array $state): array
  * Changes a player's kept state by amounts (each may be negative), within the game's ranges, inside the caller's
  * transaction on $db: a player without a row gets one from the server's start values first. Returns the state after.
  */
-function odq_state_add(SQLite3 $db, int $guid, int $mpoint, int $qpoint, int $exp): array
+function odq_state_add(OdqDb $db, int $guid, int $mpoint, int $qpoint, int $exp): array
 {
     $before = odq_player_state($guid, $db);
     $after = [
@@ -148,17 +143,11 @@ function odq_state_add(SQLite3 $db, int $guid, int $mpoint, int $qpoint, int $ex
         'qpoint' => odq_clamp($before['qpoint'] + $qpoint, 0, OPENDMTQ_POINTS_MAX),
         'exp' => odq_clamp($before['exp'] + $exp, 0, OPENDMTQ_EXP_MAX),
     ];
-    $w = $db->prepare('INSERT INTO PlayerState (guid, mpoint, qpoint, exp, unlimited, changed_at) VALUES (:g, :m, :q, :e, 0, :now)
-                       ON CONFLICT (guid) DO UPDATE SET mpoint = excluded.mpoint, qpoint = excluded.qpoint, exp = excluded.exp,
-                       changed_at = excluded.changed_at');
-    $w->bindValue(':g', $guid, SQLITE3_INTEGER);
-    $w->bindValue(':m', $after['mpoint'], SQLITE3_INTEGER);
-    $w->bindValue(':q', $after['qpoint'], SQLITE3_INTEGER);
-    $w->bindValue(':e', $after['exp'], SQLITE3_INTEGER);
-    $w->bindValue(':now', time(), SQLITE3_INTEGER);
-    if (!@$w->execute()) {
-        throw new RuntimeException($db->lastErrorMsg());
-    }
+    // A database that does not take it throws (OdqDbError): the caller's transaction then keeps none of its work.
+    $db->run('INSERT INTO PlayerState (guid, mpoint, qpoint, exp, unlimited, changed_at) VALUES (:g, :m, :q, :e, 0, :now)
+              ON CONFLICT (guid) DO UPDATE SET mpoint = excluded.mpoint, qpoint = excluded.qpoint, exp = excluded.exp,
+              changed_at = excluded.changed_at',
+        [':g' => $guid, ':m' => $after['mpoint'], ':q' => $after['qpoint'], ':e' => $after['exp'], ':now' => time()]);
     return odq_player_state($guid, $db);
 }
 
@@ -172,16 +161,12 @@ function odq_state_add(SQLite3 $db, int $guid, int $mpoint, int $qpoint, int $ex
 function odq_owned_items(int $guid): array
 {
     $given = $taken = [];
-    $q = @odq_db()->prepare('SELECT item_id, owned FROM PlayerItem WHERE guid = :g ORDER BY item_id');
-    if ($q) {
-        $q->bindValue(':g', $guid, SQLITE3_INTEGER);
-        $r = @$q->execute();
-        while ($r && ($row = $r->fetchArray(SQLITE3_ASSOC))) {
-            if ((int)$row['owned'] === 1) {
-                $given[(int)$row['item_id']] = true;
-            } else {
-                $taken[(int)$row['item_id']] = true;
-            }
+    // Through the request's handle, inside the shop's transaction too; a read that fails outside one is no row of theirs.
+    foreach (odq_try_rows(odq_db(), 'SELECT item_id, owned FROM PlayerItem WHERE guid = :g ORDER BY item_id', [':g' => $guid]) ?? [] as $row) {
+        if ((int)$row['owned'] === 1) {
+            $given[(int)$row['item_id']] = true;
+        } else {
+            $taken[(int)$row['item_id']] = true;
         }
     }
     $items = [];
@@ -197,17 +182,12 @@ function odq_owned_items(int $guid): array
 }
 
 /* Notes in $db that a player has an item now (bought, given): their own from then on, whatever the catalog says. */
-function odq_item_owned(SQLite3 $db, int $guid, int $item, string $how): void
+function odq_item_owned(OdqDb $db, int $guid, int $item, string $how): void
 {
-    $w = $db->prepare('INSERT INTO PlayerItem (guid, item_id, owned, how, at) VALUES (:g, :i, 1, :how, :now)
-                       ON CONFLICT (guid, item_id) DO UPDATE SET owned = 1, how = excluded.how, at = excluded.at');
-    $w->bindValue(':g', $guid, SQLITE3_INTEGER);
-    $w->bindValue(':i', $item, SQLITE3_INTEGER);
-    $w->bindValue(':how', $how, SQLITE3_TEXT);
-    $w->bindValue(':now', time(), SQLITE3_INTEGER);
-    if (!@$w->execute()) {
-        throw new RuntimeException($db->lastErrorMsg());
-    }
+    // A database that does not take it throws (OdqDbError): the caller's transaction then keeps none of its work.
+    $db->run('INSERT INTO PlayerItem (guid, item_id, owned, how, at) VALUES (:g, :i, 1, :how, :now)
+              ON CONFLICT (guid, item_id) DO UPDATE SET owned = 1, how = excluded.how, at = excluded.at',
+        [':g' => $guid, ':i' => $item, ':how' => $how, ':now' => time()]);
 }
 
 /* ------------------------------------------------------------------------------------------------------------------ bans */
@@ -216,9 +196,9 @@ function odq_item_owned(SQLite3 $db, int $guid, int $item, string $how): void
  * A player's ban while it lasts: ['reason', 'since', 'until' (null: until it is lifted), 'by'], or null. A ban whose end
  * has passed is over by itself: null, its row left for the admin pages to tidy. Read once per request through the
  * request's own handle: rpc.php asks before each call of a player's, fourteen of one player in the batch after the game's
- * sign-in. Through another handle (the site's) it is read each time.
+ * sign-in. Through another handle (the site's: odq_handle()) it is read each time.
  */
-function odq_ban_of(int $guid, ?SQLite3 $db = null): ?array
+function odq_ban_of(int $guid, $db = null): ?array
 {
     // What this request read of each player, by guid.
     static $seen = [];
@@ -226,16 +206,12 @@ function odq_ban_of(int $guid, ?SQLite3 $db = null): ?array
         return $seen[$guid];
     }
     $ban = null;
-    $q = @($db ?? odq_db())->prepare('SELECT reason, since, until, by FROM PlayerBan WHERE guid = :g');
-    if ($q) {
-        $q->bindValue(':g', $guid, SQLITE3_INTEGER);
-        $r = @$q->execute();
-        $row = $r ? $r->fetchArray(SQLITE3_ASSOC) : false;
-        // A ban that lasts: one without an end, or one whose end has not come.
-        if ($row && ($row['until'] === null || (int)$row['until'] > time())) {
-            $ban = ['reason' => (string)$row['reason'], 'since' => (int)$row['since'],
-                    'until' => $row['until'] === null ? null : (int)$row['until'], 'by' => (string)$row['by']];
-        }
+    // A database that cannot be read bans nobody, as it always did.
+    $row = (odq_try_rows(odq_handle($db), 'SELECT reason, since, until, by FROM PlayerBan WHERE guid = :g', [':g' => $guid]) ?? [])[0] ?? null;
+    // A ban that lasts: one without an end, or one whose end has not come.
+    if ($row && ($row['until'] === null || (int)$row['until'] > time())) {
+        $ban = ['reason' => (string)$row['reason'], 'since' => (int)$row['since'],
+                'until' => $row['until'] === null ? null : (int)$row['until'], 'by' => (string)$row['by']];
     }
     // Kept for the rest of the request, unless read through another handle.
     if ($db === null) {
@@ -297,11 +273,22 @@ function odq_ban_notice(int $guid, bool $again = true): void
         return;
     }
     $left[$guid] = true;
-    // Without $again, an update only of a row whose notice is not the ban's already (none waiting, or another kind).
-    $only = $again ? '' : " WHERE LiveSwitch.toast IS NOT 'ban'";
+    $db = odq_db();
     try {
-        @odq_db()->exec("INSERT INTO LiveSwitch (guid, live, toast, toast_id) VALUES ($guid, 0, 'ban', 1)
-                         ON CONFLICT (guid) DO UPDATE SET toast = 'ban', toast_id = LiveSwitch.toast_id + 1$only");
+        if (!$again && in_array($db->dialect(), ['mysql', 'mariadb'], true)) {
+            // MySQL and MariaDB have no upsert with a condition (DESIGN 2.4.13): each column keeps its value where the notice is
+            // the ban's already. toast_id first, as it reads toast, which the second assignment changes (SET goes left to
+            // right there); <=> is SQLite's IS (a row with no notice, NULL, is not the ban's).
+            $db->native("INSERT INTO LiveSwitch (guid, live, toast, toast_id) VALUES (:g, 0, 'ban', 1)
+                         ON DUPLICATE KEY UPDATE toast_id = IF(toast <=> 'ban', toast_id, toast_id + 1),
+                         toast = IF(toast <=> 'ban', toast, 'ban')", [':g' => $guid]);
+        } else {
+            // Without $again, an update only of a row whose notice is not the ban's already (none waiting, or another kind).
+            $only = $again ? '' : " WHERE LiveSwitch.toast IS NOT 'ban'";
+            $db->run("INSERT INTO LiveSwitch (guid, live, toast, toast_id) VALUES (:g, 0, 'ban', 1)
+                      ON CONFLICT (guid) DO UPDATE SET toast = 'ban', toast_id = LiveSwitch.toast_id + 1$only", [':g' => $guid]);
+        }
     } catch (Throwable $e) {
+        // Never in the way of the reply: the refusal says enough, and the next refused call leaves the notice again.
     }
 }

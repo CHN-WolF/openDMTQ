@@ -15,6 +15,8 @@
 $app = getenv('OPENDMTQ_APP') ?: '/opt/opendmtq';
 $setup = "$app/game/bin/setup-db.php";
 require_once "$app/game/src/config.php";
+// The data layer, through which the checks read and write the server's own database (src/db.php).
+require_once "$app/game/src/db.php";
 [$_, $path, $base] = $argv;
 
 // One line per check, as protocol.py prints them; the count of failures decides the exit status.
@@ -30,10 +32,10 @@ function check(string $name, bool $ok, string $detail = ''): void
 
 // A player no other check uses, with an account as the game's login makes one (a save for an id without one is refused).
 const KEYS_PLAYER = 9101;
-$db = new SQLite3($path);
-// The server is running on the same database: wait for its writers rather than fail.
-$db->busyTimeout(5000);
-$db->exec("INSERT INTO Member (id, nickname, guid, puid, udid, code) VALUES (" . KEYS_PLAYER . ", 'Kay', '" . KEYS_PLAYER
+// The server's own database, as the server's settings name it (its SQLite file, or DATABASE_URL), through the data layer,
+// which waits for the running server's writers rather than fail.
+$db = OdqDb::main();
+$db->run("INSERT INTO Member (id, nickname, guid, puid, udid, code) VALUES (" . KEYS_PLAYER . ", 'Kay', '" . KEYS_PLAYER
     . "', '" . KEYS_PLAYER . "', 'protocol-keys', 'keyscode01')");
 
 // The key each player's game login gave, by player: the game signs every request after its login with it.
@@ -109,24 +111,44 @@ function as_read(?array $result): ?array
 }
 
 /* The mark of $player's newest play on $chart (PlayLog) and of their best there (Play), as [log, best]; null for none. */
-function marks(SQLite3 $db, int $chart, int $player = KEYS_PLAYER): array
+function marks(OdqDb $db, int $chart, int $player = KEYS_PLAYER): array
 {
     // The newest play's row, then the best's.
-    $log = $db->querySingle("SELECT keys FROM PlayLog WHERE user_id = $player AND pattern_id = $chart ORDER BY id DESC LIMIT 1");
-    $best = $db->querySingle("SELECT keys FROM Play WHERE user_id = $player AND pattern_id = $chart");
+    $log = $db->value('SELECT keys FROM PlayLog WHERE user_id = :p AND pattern_id = :c ORDER BY id DESC LIMIT 1', [':p' => $player, ':c' => $chart]);
+    $best = $db->value('SELECT keys FROM Play WHERE user_id = :p AND pattern_id = :c', [':p' => $player, ':c' => $chart]);
     return [$log, $best];
 }
 
-// The two columns, as every start leaves them: whole numbers that are never null, 0 when nothing says otherwise.
+/* The marks of a statement's rows, in its order, joined by commas ('1,0'), as SQLite's GROUP_CONCAT() gave them. */
+function marks_of(OdqDb $db, string $sql, array $params = []): string
+{
+    return implode(',', array_map(fn($row) => (string)$row['keys'], $db->rows($sql, $params)));
+}
+
+// The two columns, as every start leaves them: whole numbers that are never null, 0 when nothing says otherwise. SQLite's
+// own declaration (as setup-db.php makes it), and on every database what a row without one gets and a NULL's refusal, on a
+// row of a player and a chart nobody has (taken out again).
 foreach (['Play', 'PlayLog'] as $table) {
-    $column = null;
-    $columns = $db->query("PRAGMA table_info($table)");
-    while ($columns && ($c = $columns->fetchArray(SQLITE3_ASSOC))) {
-        $column = $c['name'] === 'keys' ? $c : $column;
+    if ($db->dialect() === 'sqlite') {
+        $column = null;
+        foreach ($db->rows("PRAGMA table_info($table)") as $c) {
+            $column = $c['name'] === 'keys' ? $c : $column;
+        }
+        $declared = $column !== null && $column['type'] === 'INTEGER' && (int)$column['notnull'] === 1 && $column['dflt_value'] === '0';
+    } else {
+        $declared = true;
     }
+    $db->run("INSERT INTO $table (pattern_id, user_id, score, grade, judgement) VALUES (999999, 999999, 0, 'F', 0)");
+    $given = $db->value("SELECT keys FROM $table WHERE user_id = 999999");
+    try {
+        $db->run("UPDATE $table SET keys = NULL WHERE user_id = 999999");
+        $refused = false;
+    } catch (OdqDbError $e) {
+        $refused = $e->kind === 'constraint' || $e->kind === 'other';
+    }
+    $db->run("DELETE FROM $table WHERE user_id = 999999");
     check("$table has the keyboard's column: a whole number, never null, 0 unless a save says otherwise",
-        $column !== null && $column['type'] === 'INTEGER' && (int)$column['notnull'] === 1 && $column['dflt_value'] === '0',
-        json_encode($column));
+        $declared && $given === 0 && $refused, json_encode([$declared, $given, $refused]));
 }
 
 // Charts of song 5 of the stand-in songs (make_content.php numbers nine charts a song): no other check plays them.
@@ -155,12 +177,11 @@ check('a new best with the keyboard after one by touch marks the best',
 // The header with another value is no keyboard's: 0, and a word.
 $zero = save($base, $c, 100, 0, '0');
 $word = save($base, $c, 100, 0, 'yes');
-$logged = $db->querySingle('SELECT GROUP_CONCAT(keys) FROM (SELECT keys FROM PlayLog WHERE user_id = ' . KEYS_PLAYER
-    . " AND pattern_id = $c ORDER BY id)");
+$logged = marks_of($db, 'SELECT keys FROM PlayLog WHERE user_id = :p AND pattern_id = :c ORDER BY id', [':p' => KEYS_PLAYER, ':c' => $c]);
 check('a header with another value than 1 marks nothing', $zero !== null && $word !== null && $logged === '0,0'
     && marks($db, $c) === [0, 0], json_encode([$logged, marks($db, $c)]));
 // Every play of the player: one row each, the keyboard's two marked, in the order they were made.
-$all = $db->querySingle('SELECT GROUP_CONCAT(keys) FROM (SELECT keys FROM PlayLog WHERE user_id = ' . KEYS_PLAYER . ' ORDER BY id)');
+$all = marks_of($db, 'SELECT keys FROM PlayLog WHERE user_id = :p ORDER BY id', [':p' => KEYS_PLAYER]);
 check('every play is logged with its own mark', $all === '1,0,0,0,0,1,0,0', (string)$all);
 
 // The game sees no difference. Two new players, the older account first, play song 6's 2LINE NORMAL (chart 46) the same
@@ -170,7 +191,7 @@ check('every play is logged with its own mark', $all === '1,0,0,0,0,1,0,0', (str
 [$keyed, $touched, $song6] = [9102, 9103, 46];
 // Their accounts, as the game's login makes them: a save for an id without one is refused.
 foreach ([$keyed => 'Kei', $touched => 'Tou'] as $guid => $name) {
-    $db->exec("INSERT INTO Member (id, nickname, guid, puid, udid, code) VALUES ($guid, '$name', '$guid', '$guid', 'protocol-keys-$guid', 'keys$guid')");
+    $db->run("INSERT INTO Member (id, nickname, guid, puid, udid, code) VALUES ($guid, '$name', '$guid', '$guid', 'protocol-keys-$guid', 'keys$guid')");
     // Each signs in as the game does.
     sign_in($base, "protocol-keys-$guid");
 }
@@ -202,9 +223,8 @@ foreach ([$keyed, $touched] as $guid) {
 }
 check("the game's rankings and own scores show the keyboard's play as any other, the database alone telling the two apart",
     $board === [[1, 'Kei', 65000], [2, 'Tou', 65000]] && $own[0] === $own[1] && $own[0] !== []
-    && $db->querySingle("SELECT GROUP_CONCAT(keys) FROM (SELECT keys FROM Play WHERE pattern_id = $song6 AND user_id IN ($keyed, $touched) ORDER BY user_id)") === '1,0',
+    && marks_of($db, "SELECT keys FROM Play WHERE pattern_id = $song6 AND user_id IN ($keyed, $touched) ORDER BY user_id") === '1,0',
     json_encode([$board, $own]));
-$db->close();
 
 // A database as the release before this mark left it: the tables without the column, a best, two plays, the rankings'
 // change number with its triggers. In a scratch folder of the container, with the server's own start step.

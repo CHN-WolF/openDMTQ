@@ -1,45 +1,93 @@
 <?php
 /*
- * The database every part of the server shares (data/state/dmtq.db3): one handle per request, the tables the
- * game's own data lives in, and the lookups of a player that most methods start with. The tables and their
- * columns are the game's: Member and Play keep the names, types and quirks of the tables earlier DMTQ servers used,
- * so that databases from those servers and from earlier OpenDMTQ versions open unchanged.
+ * The database every part of the server shares: one handle per request on the data layer (data/db.php), which runs the
+ * statements below on whichever database the server's settings name (the SQLite file data/state/dmtq.db3 by default, as
+ * always; or MySQL, MariaDB or PostgreSQL), and the lookups of a player that most methods start with. The tables and their
+ * columns are the game's: Member and Play keep the names, types and quirks of the tables earlier DMTQ servers used, so that
+ * databases from those servers and from earlier OpenDMTQ versions open unchanged.
  */
 
 require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/data/db.php';
 
 /*
- * The request's database handle, opened on first use. Writers wait up to five seconds for each other instead
- * of failing at once ("database is locked"), and in write-ahead mode a commit waits for the disk once.
+ * The request's database handle (the data layer's own, OdqDb::main()), opened at its first statement and closed when the
+ * request ends. On SQLite it waits up to five seconds for another writer instead of failing at once ("database is
+ * locked"), and in write-ahead mode a commit waits for the disk once, as it always did (the layer opens it so).
  */
-function odq_db(): SQLite3
+function odq_db(): OdqDb
 {
-    static $db = null;
-    if ($db === null) {
-        $db = new SQLite3(odq_db_path());
-        // Several phones save at the same moment: wait for the other writer rather than fail.
-        $db->busyTimeout(5000);
-        odq_tune_db($db);
-    }
-    return $db;
+    return OdqDb::main();
 }
 
 /*
- * Settings of one database handle. SQLite's write-ahead mode (bin/setup-db.php turns it on where the disk
- * allows it) needs no second wait for the disk per commit: a crash of the program loses nothing, a power cut
- * at worst the last moments' commits and never the file. In the older rollback mode the same setting could
- * damage the file on a power cut, so it is left at its default there.
+ * The handle a caller passed, on the data layer: the layer's own as it is; anything else (the site's pages, which open the
+ * SQLite file with their own SQLite3 handle until they read through the layer too) as the request's own handle, which
+ * reads the same file; none as the request's own.
  */
-function odq_tune_db(SQLite3 $db): void
+function odq_handle($db): OdqDb
 {
-    if (@$db->querySingle('PRAGMA journal_mode') === 'wal') {
-        @$db->exec('PRAGMA synchronous = NORMAL');
+    return $db instanceof OdqDb ? $db : odq_db();
+}
+
+/*
+ * The words of the last error a read or a write the code lets fail met (odq_try_rows(), odq_try_run()), for the line the
+ * server's log gets when a reply says so; '' when none failed. $said: what to keep (null: only read it).
+ */
+function odq_db_said(?string $said = null): string
+{
+    static $last = '';
+    if ($said !== null) {
+        $last = $said;
+    }
+    return $last;
+}
+
+/*
+ * The rows of a statement the code lets fail, or null when it failed (a table an older database lacks, a database that
+ * cannot be reached): what SQLite3's false result was before, read as nothing by the callers. Inside a write transaction a
+ * failure goes up instead (odq_tolerated()).
+ */
+function odq_try_rows(OdqDb $db, string $sql, array $params = []): ?array
+{
+    try {
+        return $db->rows($sql, $params);
+    } catch (OdqDbError $e) {
+        odq_tolerated($db, $e);
+        return null;
+    }
+}
+
+/* A write the code lets fail (a mark it can make again at the next call), outside a transaction: true when it ran. */
+function odq_try_run(OdqDb $db, string $sql, array $params = []): bool
+{
+    try {
+        $db->run($sql, $params);
+        return true;
+    } catch (OdqDbError $e) {
+        odq_tolerated($db, $e);
+        return false;
+    }
+}
+
+/*
+ * A failure the caller lets go, noted for the log (odq_db_said()); thrown again inside a write transaction: what the work
+ * would do next would rest on a read or a write that did not happen, and PostgreSQL keeps nothing of a transaction one of
+ * whose statements failed. A statement a transaction may lose is the layer's soft() instead.
+ */
+function odq_tolerated(OdqDb $db, OdqDbError $e): void
+{
+    odq_db_said($e->getMessage());
+    if ($db->inTransaction()) {
+        throw $e;
     }
 }
 
 /*
  * The first row of Member whose $column equals $value, as an associative array, or null. "First" is in rowid
- * order: a transfer code can give two rows one guid, and the game has always read the older one.
+ * order: a transfer code can give two rows one guid, and the game has always read the older one (the network databases
+ * keep SQLite's row number as their rowid column). $value is what a request sent, compared as SQLite compares it with the
+ * text the column holds (odq_compared()).
  */
 function odq_member_by(string $column, $value): ?array
 {
@@ -47,15 +95,10 @@ function odq_member_by(string $column, $value): ?array
     if (!in_array($column, ['guid', 'puid', 'code'], true)) {
         return null;
     }
-    $q = @odq_db()->prepare(odq_member_sql($column));
-    if (!$q) {
-        return null;
-    }
-    // Bound as the type it came as: the columns hold text, and SQLite compares a number with them as text.
-    $q->bindValue(':v', $value, odq_sqlite_type($value));
-    $r = @$q->execute();
-    $row = $r ? $r->fetchArray(SQLITE3_ASSOC) : false;
-    return $row ?: null;
+    $db = odq_db();
+    // A database that cannot say is no player, as it always was.
+    $rows = odq_try_rows($db, odq_member_sql($column), [':v' => odq_compared($value, 'text')]);
+    return $rows[0] ?? null;
 }
 
 /*
@@ -69,21 +112,66 @@ function odq_member_sql(string $column): string
 }
 
 /*
- * The SQLite type a value is bound as, the way PHP's own guess goes: ints and booleans as integers, floats as
- * reals, null as NULL, anything else as text. The columns' affinity then decides how it is stored.
+ * A value of a request (JSON's null, a bool, a number, a text, a list) as a statement binds it, the way SQLite3 bound it by
+ * its PHP type before: ints and booleans as integers, floats as reals, null as NULL, text as text. Only what PDO binds
+ * otherwise is put in the form SQLite3 gave it: a list as PHP's own text of one ("Array", whose warning SQLite3 never let
+ * reach the log), an infinity (a number past a double's range in the JSON) as the text SQLite makes of one ("Inf"), not a
+ * number as NULL (SQLite keeps no NaN).
  */
-function odq_sqlite_type($value): int
+function odq_bound($value)
 {
-    if (is_int($value) || is_bool($value)) {
-        return SQLITE3_INTEGER;
+    if (is_array($value) || is_object($value)) {
+        return 'Array';
     }
-    if (is_float($value)) {
-        return SQLITE3_FLOAT;
+    if (is_float($value) && !is_finite($value)) {
+        return is_nan($value) ? null : ($value > 0 ? 'Inf' : '-Inf');
     }
-    if ($value === null) {
-        return SQLITE3_NULL;
+    return $value;
+}
+
+/*
+ * A request's value as a statement binds it where a column of $type is compared with it: 'text' (Member's guid, puid and
+ * code, which hold the numbers as text) or 'int' (a player's rows by their guid). On SQLite as SQLite3 bound it
+ * (odq_bound()): SQLite then compares it as it always did, a number with a text column as text, a text with a number
+ * column as a number when it reads as one. The network databases compare no text with a number (PostgreSQL refuses it,
+ * MySQL turns both into numbers and finds the guid "5abc" for 5: DESIGN 2.4.5): there it is what SQLite would have
+ * compared, the text of the number for a text column, the whole number of the text for a number column, and null (which
+ * equals nothing) where SQLite would have found no row.
+ */
+function odq_compared($value, string $type)
+{
+    $value = odq_bound($value);
+    if ($value === null || odq_db()->dialect() === 'sqlite') {
+        return $value;
     }
-    return SQLITE3_TEXT;
+    if ($type === 'text') {
+        // A bool as SQLite's integer, an int as its digits, a real as SQLite writes one (odq_real_text()).
+        if (is_bool($value) || is_int($value)) {
+            return (string)(int)$value;
+        }
+        return is_float($value) ? odq_real_text($value) : (string)$value;
+    }
+    // A number column: a whole number as it is; a real or a text only when SQLite reads it as a whole number (5.0, " 5",
+    // "5e0"), as SQLite's numeric affinity turns them into one; anything else matches no row there.
+    if (is_bool($value) || is_int($value)) {
+        return (int)$value;
+    }
+    $number = is_float($value) ? $value : (is_numeric($value) ? (float)$value : null);
+    return $number !== null && floor($number) === $number && abs($number) < 9.0e18 ? (int)$number : null;
+}
+
+/*
+ * A real as SQLite writes it as text (its "%!.15g"): fifteen significant digits, always with a point ("5.0", "1.5",
+ * "1.0e+20"). A real compared with a text column on the network databases is compared as this text, as SQLite compared it.
+ */
+function odq_real_text(float $value): string
+{
+    $text = sprintf('%.15g', $value);
+    // The point SQLite always writes: after the digits, or before the exponent.
+    if (!str_contains($text, '.')) {
+        $text = str_contains($text, 'e') ? str_replace('e', '.0e', $text) : $text . '.0';
+    }
+    return $text;
 }
 
 /*

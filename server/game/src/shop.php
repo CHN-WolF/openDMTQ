@@ -61,62 +61,46 @@ function odq_shop_buy(int $guid, int $product_id, $extra): bool
     $cash = max(0, (int)($product['cash'] ?? 0));
     $currency = $point > 0 ? 'max' : ($cash > 0 ? 'q' : 'free');
     $price = $point > 0 ? $point : $cash;
-    $db = odq_db();
-    if (!@$db->exec('BEGIN IMMEDIATE')) {
-        return false;
-    }
     try {
-        $state = odq_player_state($guid, $db);
-        // What is taken: the price, unless their currency is unlimited; more than they have is no purchase.
-        $paid = $state['unlimited'] ? 0 : $price;
-        $has = $currency === 'max' ? $state['mpoint'] : ($currency === 'q' ? $state['qpoint'] : 0);
-        if ($paid > $has) {
-            @$db->exec('ROLLBACK');
-            return false;
-        }
-        $kind = (string)($product['kind'] ?? '');
-        // A partner, note skin or skin the player has already is no purchase (the shop says so itself, as it does
-        // for a song they own); an add-on's uses may be bought again.
-        if (in_array($kind, ['C', 'N', 'K'], true) && in_array((int)($product['item'] ?? 0), odq_owned_items($guid), true)) {
-            @$db->exec('ROLLBACK');
-            return false;
-        }
-        // A pack of MAX POINT gives its amount when it has a price: the free ones in the tables were the publisher's gifts,
-        // which the shop never sells. Nothing while the player's currency is unlimited: nothing is paid then, and their own
-        // balance stays as it was (player.php), so a pack never adds to it for free.
-        $amount = $kind === 'M' && $price > 0 && !$state['unlimited'] ? max(0, (int)($product['amount'] ?? 0)) : 0;
-        // The price out, and a pack's MAX POINT in, in one change.
-        odq_state_add($db, $guid, ($currency === 'max' ? -$paid : 0) + $amount, $currency === 'q' ? -$paid : 0, 0);
-        $item = (int)($product['item'] ?? 0);
-        if ($kind === 'L') {
-            // A level unlock: what it unlocks, as the shop names it (the product the player wanted before their level).
-            $unlocked = is_numeric($extra) && (int)$extra > 0 ? (int)$extra : $product_id;
-            $u = $db->prepare('INSERT OR IGNORE INTO PlayerUnlock (guid, product_id, at) VALUES (:g, :p, :now)');
-            $u->bindValue(':g', $guid, SQLITE3_INTEGER);
-            $u->bindValue(':p', $unlocked, SQLITE3_INTEGER);
-            $u->bindValue(':now', time(), SQLITE3_INTEGER);
-            if (!@$u->execute()) {
-                throw new RuntimeException($db->lastErrorMsg());
+        // Behind the player's guard (their currency and items), the whole of it or nothing; run again whole on a deadlock.
+        // The work answers whether it bought: a "no" has written nothing, so its empty transaction commits as nothing.
+        return odq_db()->write("player:$guid", function (OdqDb $db) use ($guid, $product, $product_id, $extra, $currency, $price) {
+            $state = odq_player_state($guid, $db);
+            // What is taken: the price, unless their currency is unlimited; more than they have is no purchase.
+            $paid = $state['unlimited'] ? 0 : $price;
+            $has = $currency === 'max' ? $state['mpoint'] : ($currency === 'q' ? $state['qpoint'] : 0);
+            if ($paid > $has) {
+                return false;
             }
-        } elseif ($kind !== 'M' && $item > 0) {
-            // An item: the player's from now on, whether everyone else has it or not.
-            odq_item_owned($db, $guid, $item, 'bought');
-        }
-        $w = $db->prepare('INSERT INTO PlayerPurchase (guid, product_id, item_id, currency, price, paid, at)
-                           VALUES (:g, :p, :i, :c, :price, :paid, :now)');
-        $w->bindValue(':g', $guid, SQLITE3_INTEGER);
-        $w->bindValue(':p', $product_id, SQLITE3_INTEGER);
-        $w->bindValue(':i', $item, SQLITE3_INTEGER);
-        $w->bindValue(':c', $currency, SQLITE3_TEXT);
-        $w->bindValue(':price', $price, SQLITE3_INTEGER);
-        $w->bindValue(':paid', $paid, SQLITE3_INTEGER);
-        $w->bindValue(':now', time(), SQLITE3_INTEGER);
-        if (!@$w->execute() || !@$db->exec('COMMIT')) {
-            throw new RuntimeException($db->lastErrorMsg());
-        }
-        return true;
+            $kind = (string)($product['kind'] ?? '');
+            // A partner, note skin or skin the player has already is no purchase (the shop says so itself, as it does
+            // for a song they own); an add-on's uses may be bought again. Their items as this transaction reads them.
+            if (in_array($kind, ['C', 'N', 'K'], true) && in_array((int)($product['item'] ?? 0), odq_owned_items($guid), true)) {
+                return false;
+            }
+            // A pack of MAX POINT gives its amount when it has a price: the free ones in the tables were the publisher's
+            // gifts, which the shop never sells. Nothing while the player's currency is unlimited: nothing is paid then,
+            // and their own balance stays as it was (player.php), so a pack never adds to it for free.
+            $amount = $kind === 'M' && $price > 0 && !$state['unlimited'] ? max(0, (int)($product['amount'] ?? 0)) : 0;
+            // The price out, and a pack's MAX POINT in, in one change.
+            odq_state_add($db, $guid, ($currency === 'max' ? -$paid : 0) + $amount, $currency === 'q' ? -$paid : 0, 0);
+            $item = (int)($product['item'] ?? 0);
+            if ($kind === 'L') {
+                // A level unlock: what it unlocks, as the shop names it (the product the player wanted before their level).
+                $unlocked = is_numeric($extra) && (int)$extra > 0 ? (int)$extra : $product_id;
+                $db->run('INSERT OR IGNORE INTO PlayerUnlock (guid, product_id, at) VALUES (:g, :p, :now)',
+                    [':g' => $guid, ':p' => $unlocked, ':now' => time()]);
+            } elseif ($kind !== 'M' && $item > 0) {
+                // An item: the player's from now on, whether everyone else has it or not.
+                odq_item_owned($db, $guid, $item, 'bought');
+            }
+            // Noted with what was paid; a database that does not take it throws, and nothing of the purchase is kept.
+            $db->run('INSERT INTO PlayerPurchase (guid, product_id, item_id, currency, price, paid, at)
+                      VALUES (:g, :p, :i, :c, :price, :paid, :now)',
+                [':g' => $guid, ':p' => $product_id, ':i' => $item, ':c' => $currency, ':price' => $price, ':paid' => $paid, ':now' => time()]);
+            return true;
+        });
     } catch (Throwable $e) {
-        @$db->exec('ROLLBACK');
         error_log('opendmtq: shop: ' . $e->getMessage());
         return false;
     }
@@ -171,13 +155,9 @@ function odq_shop_own_items(array $p)
 function odq_shop_unlocked(array $p)
 {
     $ids = [];
-    $q = @odq_db()->prepare('SELECT product_id FROM PlayerUnlock WHERE guid = :g ORDER BY product_id');
-    if ($q) {
-        $q->bindValue(':g', odq_intval($p[0] ?? null), SQLITE3_INTEGER);
-        $r = @$q->execute();
-        while ($r && ($row = $r->fetchArray(SQLITE3_NUM))) {
-            $ids[] = (int)$row[0];
-        }
+    // A database that cannot be read gives none.
+    foreach (odq_try_rows(odq_db(), 'SELECT product_id FROM PlayerUnlock WHERE guid = :g ORDER BY product_id', [':g' => odq_intval($p[0] ?? null)]) ?? [] as $row) {
+        $ids[] = (int)$row['product_id'];
     }
     return $ids;
 }

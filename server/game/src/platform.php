@@ -70,44 +70,39 @@ function odq_platform_login(string $body, bool $old): void
     // An account found by the phone's device id (its account is there whatever happens to the note).
     $found = false;
     try {
-        if (!@$db->exec('BEGIN IMMEDIATE')) {
-            throw new RuntimeException($db->lastErrorMsg());
-        }
-        $q = $db->prepare('SELECT puid FROM Member WHERE udid = :u ORDER BY rowid LIMIT 1');
-        $q->bindValue(':u', $udid, SQLITE3_TEXT);
-        $row = $q->execute()->fetchArray(SQLITE3_ASSOC);
-        if ($row) {
-            $puid = (string)$row['puid'];
-            $found = true;
-        } else {
-            // A new account: the next number (never a deleted player's), which is its puid and its guid too.
-            $id = odq_next_number($db);
-            $w = $db->prepare("INSERT INTO Member (id, nickname, guid, puid, udid, code) VALUES (:id, ' ', :p, :p, :u, :c)");
-            $w->bindValue(':id', $id, SQLITE3_INTEGER);
-            $w->bindValue(':p', (string)$id, SQLITE3_TEXT);
-            $w->bindValue(':u', $udid, SQLITE3_TEXT);
-            // The transfer code (user.getConnectUuid): random, of the form codes have always had.
-            $w->bindValue(':c', odq_new_code($db), SQLITE3_TEXT);
-            if (!$w->execute()) {
-                throw new RuntimeException($db->lastErrorMsg());
+        // One transaction behind the accounts' guard ('member'): two logins never number two accounts the same, nor give
+        // one device id two accounts (SQLite: the whole file, as always; the others: a lock of the guard's own). The work
+        // may run again whole on a deadlock, so what it found is only taken from what it returns.
+        [$puid, $found, $token] = $db->write('member', function (OdqDb $db) use ($udid, $random, $t) {
+            $row = $db->row('SELECT puid FROM Member WHERE udid = :u ORDER BY rowid LIMIT 1', [':u' => $udid]);
+            if ($row) {
+                $puid = (string)$row['puid'];
+            } else {
+                // A new account: the next number (never a deleted player's), which is its puid and its guid too.
+                $id = odq_next_number($db);
+                // The transfer code (user.getConnectUuid): random, of the form codes have always had.
+                $db->run("INSERT INTO Member (id, nickname, guid, puid, udid, code) VALUES (:id, ' ', :p, :p, :u, :c)",
+                    [':id' => $id, ':p' => (string)$id, ':u' => $udid, ':c' => odq_new_code($db)]);
+                $puid = (string)$id;
             }
-            $puid = (string)$id;
-        }
-        // The token this login hands out, noted with the account: the game's login takes no other (signin.php).
-        $token = "$puid|576|IPHONE|KR|$random|$t";
-        odq_sign_in_note($db, $puid, $token);
-        // The kind of device it signs in from, for the owner's Accounts page (device.php).
-        odq_device_note($db, $puid, (string)($_SERVER['HTTP_USER_AGENT'] ?? ''));
-        if (!@$db->exec('COMMIT')) {
-            throw new RuntimeException($db->lastErrorMsg());
-        }
+            // The token this login hands out, noted with the account: the game's login takes no other (signin.php).
+            $token = "$puid|576|IPHONE|KR|$random|$t";
+            odq_sign_in_note($db, $puid, $token);
+            // The kind of device it signs in from, for the owner's Accounts page (device.php).
+            odq_device_note($db, $puid, (string)($_SERVER['HTTP_USER_AGENT'] ?? ''));
+            return [$puid, $row !== null, $token];
+        });
     } catch (Throwable $e) {
-        // Why it failed, read before the rollback (which has its own result): SQLite's busy or locked (5, 6, in the low byte
-        // that an extended code keeps), or anything else.
-        $busy = in_array($db->lastErrorCode() & 0xff, [5, 6], true);
-        // Never a token for an account that was not saved, nor one that was noted only in part.
-        @$db->exec('ROLLBACK');
+        // Why it failed: another writer past the wait (SQLite's busy or locked; a deadlock, a lock's wait or a lost
+        // connection that the layer's tries did not get past elsewhere), which the SDK's next try may find over, or anything
+        // else (a full disk). Nothing was kept either way: never a token for an account that was not saved, nor one noted
+        // only in part.
+        $busy = $e instanceof OdqDbError && in_array($e->kind, ['busy', 'deadlock', 'lock_wait', 'serialization', 'timeout', 'gone', 'connect'], true);
         error_log('opendmtq: platform login: ' . $e->getMessage());
+        // The account the phone has, when the database can say (read again now that the transaction is over: its own first
+        // read found the same, as a failed transaction made no account): its token is handed out not noted.
+        $row = (odq_try_rows($db, 'SELECT puid FROM Member WHERE udid = :u ORDER BY rowid LIMIT 1', [':u' => $udid]) ?? [])[0] ?? null;
+        [$puid, $found] = $row ? [(string)$row['puid'], true] : [null, false];
         if (!$found || $busy) {
             // The SDK tries again a moment later.
             odq_send(503, 'application/json', '{"result_code":"503","result_msg":"SERVER_BUSY"}', ['Retry-After: 1']);

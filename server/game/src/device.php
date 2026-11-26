@@ -7,8 +7,11 @@
 
 require_once __DIR__ . '/db.php';
 
-// The table, as the platform's login makes it where it is not (a database from before it, or restored): one row per
-// account (its puid), the kind of device it last signed in from and when.
+// The table: one row per account (its puid), the kind of device it last signed in from and when. Every database has it from
+// the schema (server/schema; on SQLite its first version adds it where an older start did not make it), and no request
+// makes a table (DESIGN 2.4.9): this is the statement SQLite's platform login ran before the schema, which the schema's
+// SQLite form keeps word for word (tests/data/php/schema.php compares the two).
+// odq:sqlite: never run by the server now.
 const OPENDMTQ_DEVICE_TABLE = 'CREATE TABLE IF NOT EXISTS PlayerDevice (puid TEXT PRIMARY KEY, kind TEXT NOT NULL, at INTEGER NOT NULL)';
 
 /*
@@ -27,20 +30,14 @@ function odq_device_kind(string $agent): string
 /*
  * Notes the kind of device the account $puid signs in from ($agent: the login's User-Agent), in the caller's transaction
  * on $db. Nothing for an agent that names no kind; a database that does not take it leaves the login as it is (the list
- * then shows no device for the account until its next start).
+ * then shows no device for the account until its next start): a statement the transaction may lose (the layer's soft(),
+ * which keeps the rest of it on PostgreSQL too).
  */
-function odq_device_note(SQLite3 $db, string $puid, string $agent): void
+function odq_device_note(OdqDb $db, string $puid, string $agent): void
 {
     $kind = odq_device_kind($agent);
-    if ($kind === '' || !@$db->exec(OPENDMTQ_DEVICE_TABLE)) {
+    if ($kind === '') {
         return;
     }
-    $w = @$db->prepare('INSERT OR REPLACE INTO PlayerDevice (puid, kind, at) VALUES (:p, :k, :now)');
-    if (!$w) {
-        return;
-    }
-    $w->bindValue(':p', $puid, SQLITE3_TEXT);
-    $w->bindValue(':k', $kind, SQLITE3_TEXT);
-    $w->bindValue(':now', time(), SQLITE3_INTEGER);
-    @$w->execute();
+    $db->soft('INSERT OR REPLACE INTO PlayerDevice (puid, kind, at) VALUES (:p, :k, :now)', [':p' => $puid, ':k' => $kind, ':now' => time()]);
 }

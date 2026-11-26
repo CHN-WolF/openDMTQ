@@ -54,10 +54,10 @@ function odq_live_seen($method, $params)
         $kind = $kinds[$method];
         // The row, read once per request (a failed read is read again by the next call).
         if (!array_key_exists($guid, $rows)) {
-            $read = @$db->querySingle("SELECT playing, pattern_id, play_at FROM LiveSwitch WHERE guid = $guid", true);
-            // An empty array is no row; a failed read (false) is not kept.
-            if ($read !== false) {
-                $rows[$guid] = $read ?: false;
+            $read = odq_try_rows($db, 'SELECT playing, pattern_id, play_at FROM LiveSwitch WHERE guid = :g', [':g' => $guid]);
+            // No row is kept as none; a failed read (null) is not kept.
+            if ($read !== null) {
+                $rows[$guid] = $read[0] ?? false;
             }
         }
         $row = $rows[$guid] ?? false;
@@ -77,9 +77,12 @@ function odq_live_seen($method, $params)
             if ($row && $row['playing'] && (int)$row['pattern_id'] === $pattern && $now - (int)$row['play_at'] <= $start_grace) {
                 return;
             }
-            $written = @$db->exec("INSERT INTO LiveSwitch (guid, playing, pattern_id, play_at)
-                        SELECT $guid, 1, $pattern, $now WHERE EXISTS (SELECT 1 FROM Member WHERE guid = $guid)
-                        ON CONFLICT (guid) DO UPDATE SET playing = 1, pattern_id = $pattern, play_at = $now");
+            // The player by their guid as the column holds it, text (PostgreSQL compares no text with a number: DESIGN
+            // 2.4.5); LiveSwitch keeps it as a number.
+            $written = odq_try_run($db, 'INSERT INTO LiveSwitch (guid, playing, pattern_id, play_at)
+                        SELECT :g, 1, :p, :now WHERE EXISTS (SELECT 1 FROM Member WHERE guid = :guid)
+                        ON CONFLICT (guid) DO UPDATE SET playing = 1, pattern_id = :p, play_at = :now',
+                [':g' => $guid, ':p' => $pattern, ':now' => $now, ':guid' => (string)$guid]);
             if (!$written) {
                 // Not written (the database busy past the wait): the next call reads the row again.
                 unset($rows[$guid]);
@@ -92,7 +95,7 @@ function odq_live_seen($method, $params)
         }
         // Asked last, only of a request that would end a play: whose game signed it (one look at the player's sign-ins).
         if ($row && $row['playing'] && ($kind === 'close' || time() - (int)$row['play_at'] > $start_grace)
-            && odq_request_signed_by($guid) && @$db->exec("UPDATE LiveSwitch SET playing = 0 WHERE guid = $guid")) {
+            && odq_request_signed_by($guid) && odq_try_run($db, 'UPDATE LiveSwitch SET playing = 0 WHERE guid = :g', [':g' => $guid])) {
             // The play is over for the rest of this request too (a write that failed is tried by the next call).
             $rows[$guid]['playing'] = 0;
         }
@@ -100,3 +103,53 @@ function odq_live_seen($method, $params)
     }
 }
 
+/*
+ * The live view's state (live/state.php): marks the maintenance's change $id as told to player $guid, raising their
+ * notice's number in the same write. True only for the one request whose write marked it (two polls that cross hand it
+ * out once), false when it was marked already or the database did not take it. A player with no row of the live view yet
+ * gets one (switch off, untouched).
+ */
+function odq_live_mark_maintenance(OdqDb $db, int $guid, int $id): bool
+{
+    try {
+        // The row's update by its condition first, then the row made where there was none: the form every database takes
+        // alike (MySQL and MariaDB have no upsert with a condition, and count an upsert that changed nothing as one row,
+        // as they count the rows matched), with SQLite's answer whatever two polls do at once: of two that cross, one
+        // marks it and the other finds it marked, or makes the row while the other's insert-if-absent makes nothing.
+        $db->run('UPDATE LiveSwitch SET toast_id = toast_id + 1, maint_seen = :m WHERE guid = :g AND maint_seen < :m',
+            [':g' => $guid, ':m' => $id]);
+        if ($db->changes() === 1) {
+            return true;
+        }
+        $db->run('INSERT OR IGNORE INTO LiveSwitch (guid, live, toast_id, maint_seen) VALUES (:g, 0, 1, :m)', [':g' => $guid, ':m' => $id]);
+        return $db->changes() === 1;
+    } catch (OdqDbError $e) {
+        // Not marked: the next poll tries again.
+        return false;
+    }
+}
+
+/*
+ * The live view's state (live/state.php): switches a new player's broadcast on by the owner's choice for new players
+ * ($kind: the notice it leaves, "on" or "wait"; $token: the upload key), only while nobody has touched their switch (off,
+ * and never set by the admin pages, which set changed_at). True only for the request whose write switched it on, false
+ * when it was on or touched already, or the database did not take it. A player with no row of the live view yet gets one.
+ */
+function odq_live_switch_new(OdqDb $db, int $guid, string $token, string $kind): bool
+{
+    $values = [':g' => $guid, ':t' => $token, ':k' => $kind, ':now' => time()];
+    try {
+        // The row's update by its condition first, then the row made where there was none, as odq_live_mark_maintenance()
+        // does: one form on every database, the one request that switched it told so.
+        $db->run('UPDATE LiveSwitch SET live = 1, token = :t, toast = :k, toast_id = toast_id + 1, changed_at = :now
+                  WHERE guid = :g AND live = 0 AND changed_at IS NULL', $values);
+        if ($db->changes() === 1) {
+            return true;
+        }
+        $db->run('INSERT OR IGNORE INTO LiveSwitch (guid, live, token, toast, toast_id, changed_at) VALUES (:g, 1, :t, :k, 1, :now)', $values);
+        return $db->changes() === 1;
+    } catch (OdqDbError $e) {
+        // Not switched: the next poll tries again.
+        return false;
+    }
+}

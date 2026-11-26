@@ -49,20 +49,13 @@ $stamp = getmypid() . '-' . time();
 $pc = login($base, "device-pc-$stamp", PC_AGENT);
 $phone = login($base, "device-phone-$stamp", PHONE_AGENT);
 $script = login($base, "device-script-$stamp", 'curl/8.5.0');
-$db = new SQLite3($path, SQLITE3_OPEN_READONLY);
-$db->busyTimeout(5000);
+// The server's own database, as the server's settings name it (its SQLite file, or DATABASE_URL), through the data layer.
+$db = OdqDb::main();
 $kind = function (string $puid) use ($db): ?string {
-    $q = @$db->prepare('SELECT kind FROM PlayerDevice WHERE puid = :p');
-    if (!$q) {
-        return null;
-    }
-    $q->bindValue(':p', $puid, SQLITE3_TEXT);
-    $row = $q->execute()->fetchArray(SQLITE3_NUM);
-    return $row ? $row[0] : null;
+    return $db->value('SELECT kind FROM PlayerDevice WHERE puid = :p', [':p' => $puid]);
 };
 check('SRV-112 the platform login notes the kind of device each account signs in from, and none it does not name',
     $pc !== '' && $phone !== '' && $script !== '' && $kind($pc) === 'pc' && $kind($phone) === 'android' && $kind($script) === null,
     json_encode([$pc => $kind($pc), $phone => $kind($phone), $script => $kind($script)]));
-$db->close();
 
 exit($failures > 0 ? 1 : 0);

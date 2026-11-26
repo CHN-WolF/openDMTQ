@@ -8,6 +8,10 @@
 # Also runs tests/game/lock.php, tests/game/names.php, tests/game/keys.php, tests/game/state.php, tests/game/trust.php,
 # tests/game/moved.php, tests/game/claim.php, tests/game/signin.php and tests/game/device.php on the same database, and
 # fails on any PHP warning in the server's log.
+# DATABASE_URL: the server's database on a MySQL, MariaDB or PostgreSQL server instead of its SQLite file (an empty
+# database, as the server's first start would find; DATABASE_NETWORK names the Docker network that reaches it). The checks
+# then run on it, through the data layer as the server's own code does; those of SQLite's own make (its plans, its start
+# step's repairs of what older servers left) say SKIP there.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -53,9 +57,14 @@ cat > "$DATA/custom/catalog.json" <<'CATALOG'
           "K": [[100001, "Made Skin"]]}}
 CATALOG
 docker rm -f "$NAME" >/dev/null 2>&1 || true
+# The server's database: its SQLite file, or the network database DATABASE_URL names (on DATABASE_NETWORK's network).
+database=()
+if [ -n "${DATABASE_URL:-}" ]; then
+  database=(-e "DATABASE_URL=$DATABASE_URL" ${DATABASE_NETWORK:+--network "$DATABASE_NETWORK"})
+fi
 # As compose starts it: read-only, unprivileged, capped.
 docker run -d --name "$NAME" --cpus 2 --memory 1g -u 33:33 --read-only --tmpfs /var/opendmtq:mode=1777 --tmpfs /tmp:mode=1777 \
-  -e PUBLIC_HOST="127.0.0.1:$PORT" -e ADMIN_ON_PUBLIC_PORT=no -e TZ=Asia/Seoul \
+  -e PUBLIC_HOST="127.0.0.1:$PORT" -e ADMIN_ON_PUBLIC_PORT=no -e TZ=Asia/Seoul "${database[@]}" \
   -v "$DATA/content:/srv/content:ro" -v "$DATA/state:/data" -v "$DATA/apk:/srv/apk:ro" -v "$DATA/custom:/srv/custom:ro" \
   -p "127.0.0.1:$PORT:8080" "opendmtq-server:$TAG" >/dev/null
 # Until it answers, or give up with its log.
@@ -70,12 +79,17 @@ if ! curl -sf -m 3 -o /dev/null "http://127.0.0.1:$PORT/opendmtq/health.php"; th
 fi
 failed=0
 PROTOCOL_HIDDEN_SONG="$HIDDEN_SONG" python3 "$ROOT/tests/game/protocol.py" "http://127.0.0.1:$PORT" || failed=1
-# Storing achievements while another writer holds the database, on the same database, beside the running server.
-docker run --rm -u 33:33 -v "$DATA/state:/data" -v "$ROOT/tests/game:/t:ro" --entrypoint php "opendmtq-server:$TAG" \
-  /t/lock.php /data/dmtq.db3 || failed=1
+# Storing achievements while another writer holds the player's write lock, inside the running server, on its database.
+docker exec -i "$NAME" php -- /data/dmtq.db3 < "$ROOT/tests/game/lock.php" || failed=1
 # Players' names that are no UTF-8, as an older server's database can hold them: the start batch that lists one, and the
 # next start's repair of them (tests/game/names.php), inside the running server, on its database and at its own address.
-docker exec -i "$NAME" php -- /data/dmtq.db3 http://127.0.0.1:8080 < "$ROOT/tests/game/names.php" || failed=1
+# SQLite's alone: a network database refuses text that is no UTF-8, and receives data only through SQLite's start step,
+# which repairs it (DESIGN 2.4.14).
+if [ -z "${DATABASE_URL:-}" ]; then
+  docker exec -i "$NAME" php -- /data/dmtq.db3 http://127.0.0.1:8080 < "$ROOT/tests/game/names.php" || failed=1
+else
+  echo "SKIP players' names that are no UTF-8: SQLite's own, as its start step repairs them"
+fi
 # The keyboard's mark (X-OpenDMTQ-Keys on a save of the PC client's player): what the play's row and the best keep, as the
 # best changes hands, and the column a database from before it gets at the next start (tests/game/keys.php), inside the
 # running server, on its database and at its own address.
@@ -101,6 +115,9 @@ docker exec -i "$NAME" php -- /data/dmtq.db3 http://127.0.0.1:8080 < "$ROOT/test
 # The kind of device an account signs in from, as the platform's login notes it for the owner's Accounts page
 # (tests/game/device.php).
 docker exec -i "$NAME" php -- /data/dmtq.db3 http://127.0.0.1:8080 < "$ROOT/tests/game/device.php" || failed=1
+# The plans below are SQLite's own (its planner, its words); a network database has the same indexes from the schema, and
+# plans of its own.
+if [ -z "${DATABASE_URL:-}" ]; then
 # The monthly rankings read the play log from one index alone (PlayLog_board, setup-db.php), never the table once per
 # play: the plan SQLite makes of the statement the server runs (odq_month_board_sql()), for TOTAL and a line's tab, on
 # the server's own database.
@@ -108,8 +125,7 @@ docker exec -i "$NAME" php -- /data/dmtq.db3 http://127.0.0.1:8080 < "$ROOT/test
 plan=$(docker exec "$NAME" php -r '
   require "/opt/opendmtq/game/src/ranking.php";
   foreach (["TOTAL" => NULL, "2LINE" => odq_patterns(3)] as $board => $patterns) {
-      $r = odq_db()->query("EXPLAIN QUERY PLAN " . odq_month_board_sql($patterns));
-      while ($r && ($row = $r->fetchArray(SQLITE3_ASSOC))) {
+      foreach (odq_db()->rows("EXPLAIN QUERY PLAN " . odq_month_board_sql($patterns)) as $row) {
           echo $board, ": ", $row["detail"], "\n";
       }
   }' 2>&1) || true
@@ -129,8 +145,7 @@ fi
 plan=$(docker exec "$NAME" php -r '
   require "/opt/opendmtq/game/src/rpc.php";
   foreach (["best" => odq_held_best_sql(), "clears" => odq_held_clears_sql()] as $what => $sql) {
-      $r = odq_db()->query("EXPLAIN QUERY PLAN " . $sql);
-      while ($r && ($row = $r->fetchArray(SQLITE3_ASSOC))) {
+      foreach (odq_db()->rows("EXPLAIN QUERY PLAN " . $sql) as $row) {
           echo $what, ": ", $row["detail"], "\n";
       }
   }' 2>&1) || true
@@ -150,8 +165,7 @@ fi
 plan=$(docker exec "$NAME" php -r '
   require "/opt/opendmtq/game/src/db.php";
   foreach (["guid", "puid"] as $column) {
-      $r = odq_db()->query("EXPLAIN QUERY PLAN " . odq_member_sql($column));
-      while ($r && ($row = $r->fetchArray(SQLITE3_ASSOC))) {
+      foreach (odq_db()->rows("EXPLAIN QUERY PLAN " . odq_member_sql($column)) as $row) {
           echo $column, ": ", $row["detail"], "\n";
       }
   }' 2>&1) || true
@@ -163,21 +177,26 @@ else
   echo "$plan" | sed 's/^/  /'
   failed=1
 fi
+else
+  echo "SKIP the plans of the monthly rankings, a save's achievements and a player's lookup: SQLite's own"
+fi
 # The batch after a sign-in (fourteen calls, nine of them a player's, seven the live view follows) asks for the player's
-# ban once and reads their row of the live view once, not once a call: the statements SQLite makes of each table, as an
-# authorizer sees each one made, while the server's own code answers the batch on its database, signed as the game signs.
+# ban once and reads their row of the live view once, not once a call: the statements the server's own handle makes that
+# read each table (the data layer's connection hands every statement it makes to a class of this check's, as an
+# authorizer saw each one SQLite made), while the server's own code answers the batch on its database, signed as the game
+# signs.
 # shellcheck disable=SC2016  # PHP code: its $variables are PHP's, not the shell's.
 once=$(docker exec "$NAME" php -r '
   require "/opt/opendmtq/game/src/rpc.php";
-  $g = (int)odq_db()->querySingle("SELECT CAST(guid AS INTEGER) FROM Member WHERE udid IS NOT NULL AND code IS NOT NULL
-                                     AND CAST(guid AS INTEGER) NOT IN (SELECT guid FROM PlayerBan) ORDER BY rowid LIMIT 1");
-  $made = [];
-  odq_db()->setAuthorizer(function (int $action, ...$what) use (&$made) {
-      if ($action === SQLite3::READ && in_array($what[0] . "." . $what[1], ["PlayerBan.reason", "LiveSwitch.playing"], true)) {
-          $made[$what[0]] = ($made[$what[0]] ?? 0) + 1;
+  // Every statement of the handle, by its text as the database got it, as it is made.
+  final class Made extends PDOStatement {
+      public static array $texts = [];
+      protected function __construct() {
+          self::$texts[] = $this->queryString;
       }
-      return SQLite3::OK;
-  });
+  }
+  $g = (int)odq_db()->value("SELECT CAST(guid AS INTEGER) FROM Member WHERE udid IS NOT NULL AND code IS NOT NULL
+                                 AND CAST(guid AS INTEGER) NOT IN (SELECT guid FROM PlayerBan) ORDER BY rowid LIMIT 1");
   $calls = [["game.getLineTopRankWithLevel", [0, 1, 20, [$g]]], ["game.getAchievementCount", []], ["board.getNoticeList", ["US", 0, 4]],
             ["user.getConnectUuid", [$g, "ANDROID"]], ["memo.getMemoList", [$g, 0, 50]], ["game.getUserAsset", [$g]],
             ["game.getOwnSongList", [$g]], ["shop.getOwnItemList", [$g]], ["game.getOwnAchievementList", [$g]],
@@ -185,16 +204,15 @@ once=$(docker exec "$NAME" php -r '
             ["game.getFirstResourceSongList", []], ["user.getUsersByPuid", [[(string)$g], ["display_name"]]]];
   $body = json_encode(array_map(fn($c, $i) => ["id" => $i, "method" => $c[0], "params" => $c[1]], $calls, array_keys($calls)));
   // Signed as the player'"'"'s own game signs after its sign-in, with the key that sign-in keeps (signin.php).
-  odq_sign_in_table(odq_db());
-  $w = odq_db()->prepare("INSERT OR REPLACE INTO SignIn (access, puid, at, key, guid) VALUES (:a, :p, :t, :k, :g)");
-  foreach ([":a" => "protocol-once", ":p" => (string)$g, ":t" => time(), ":k" => "protocol-once-key", ":g" => $g] as $name => $value) {
-      $w->bindValue($name, $value);
-  }
-  $w->execute();
+  odq_db()->run("INSERT OR REPLACE INTO SignIn (access, puid, at, key, guid) VALUES (:a, :p, :t, :k, :g)",
+      [":a" => "protocol-once", ":p" => (string)$g, ":t" => time(), ":k" => "protocol-once-key", ":g" => $g]);
+  odq_db()->pdo()->setAttribute(PDO::ATTR_STATEMENT_CLASS, [Made::class]);
   $_SERVER["HTTP_FP"] = md5("protocol-once-key" . $body);
   [$status, $out] = odq_rpc($body);
   $errors = array_filter(array_column(json_decode($out, true) ?: [], "error"));
-  ksort($made);
+  // The reads of the ban, and of the live view'"'"'s row with its mark of a song (a name in quotes on some databases).
+  $made = ["LiveSwitch" => count(preg_grep("/^\\s*SELECT\\b[^;]*\\bplaying\\b[^;]*\\bFROM\\s+[`\"]?LiveSwitch\\b/s", Made::$texts)),
+           "PlayerBan" => count(preg_grep("/\\bFROM\\s+[`\"]?PlayerBan\\b/", Made::$texts))];
   echo $g > 0 ? "" : "no player ", $status, " ", count(json_decode($out, true) ?: []), " errors ", count($errors), " ", json_encode($made);' 2>&1) || true
 if [ "$once" = '200 14 errors 0 {"LiveSwitch":1,"PlayerBan":1}' ]; then
   echo "PASS the batch after a sign-in asks for the player's ban once and reads their live view's row once"
@@ -203,30 +221,34 @@ else
   failed=1
 fi
 # Phones signing in at the same moment: the game's login of one, with another phone's sign-in written between its look at
-# its sign-in and its write of the key (an authorizer of the server's own handle writes through a second handle as the
-# login's write is made), gets its key once the other's write is done, where it failed at once ("database is locked").
+# its sign-in and its write of the key (the server's own handle hands its statements to a class of this check's, which
+# writes through a second handle as the login's write is made, as an authorizer of SQLite3's did), gets its key once the
+# other's write is done, where it failed at once ("database is locked").
 # shellcheck disable=SC2016  # PHP code: its $variables are PHP's, not the shell's.
 crowd=$(docker exec "$NAME" php -r '
   require "/opt/opendmtq/game/src/rpc.php";
-  $db = odq_db();
-  odq_sign_in_table($db);
-  $w = $db->prepare("INSERT OR REPLACE INTO SignIn (access, puid, at) VALUES (:a, :p, :t)");
-  $w->bindValue(":a", hash("sha256", "9311|576|ANDROID|KR|crowd|1"));
-  $w->bindValue(":p", "9311");
-  $w->bindValue(":t", time());
-  $w->execute();
-  $w->close();
-  $other = new SQLite3(odq_db_path());
-  $other->busyTimeout(5000);
-  $wrote = false;
-  $db->setAuthorizer(function (int $action, ...$what) use ($other, &$wrote) {
-      if (!$wrote && $action === SQLite3::UPDATE && $what[0] === "SignIn") {
-          $wrote = true;
-          // Another phone'"'"'s sign-in, committed through its own handle.
-          $other->exec("INSERT INTO SignIn (access, puid, at) VALUES (lower(hex(randomblob(16))), 9312, " . time() . ")");
+  // The first write of the sign-ins made through the handle runs Made::$then as it is made, before it runs.
+  final class Made extends PDOStatement {
+      public static $then = null;
+      protected function __construct() {
+          if (self::$then !== null && preg_match("/^\\s*UPDATE\\s+[`\"]?SignIn\\b/", $this->queryString)) {
+              [$then, self::$then] = [self::$then, null];
+              $then();
+          }
       }
-      return SQLite3::OK;
-  });
+  }
+  $db = odq_db();
+  $db->run("INSERT OR REPLACE INTO SignIn (access, puid, at) VALUES (:a, :p, :t)",
+      [":a" => hash("sha256", "9311|576|ANDROID|KR|crowd|1"), ":p" => "9311", ":t" => time()]);
+  // Another phone'"'"'s request: a connection of its own to the same database.
+  $other = OdqDb::open(OdqDbSettings::current(), "opendmtq-test");
+  $wrote = false;
+  Made::$then = function () use ($other, &$wrote) {
+      $wrote = true;
+      // Another phone'"'"'s sign-in, committed through its own handle.
+      $other->run("INSERT INTO SignIn (access, puid, at) VALUES (:a, :p, :t)", [":a" => bin2hex(random_bytes(16)), ":p" => "9312", ":t" => time()]);
+  };
+  $db->pdo()->setAttribute(PDO::ATTR_STATEMENT_CLASS, [Made::class]);
   $key = odq_sign_in_key("9311|576|ANDROID|KR|crowd|1", 9311);
   echo $wrote ? "" : "no write between ", $key === null ? "refused" : (strlen($key) === 32 ? "key" : "odd key");' 2>&1) || true
 if [ "$crowd" = "key" ]; then
@@ -236,35 +258,37 @@ else
   failed=1
 fi
 # Two game logins with one access token at the same moment: the other login's key written (through a second handle, as a
-# second request's write) just as this login writes its own (an authorizer of the server's own handle sees the write being
-# made). Both replies then hold the one key the sign-in keeps: the first written stays, and this login hands out that one.
-# Two keys handed out left one of the two games refused at its next start, purchase or save.
+# second request's write) just as this login writes its own (the server's own handle hands its statements to a class of
+# this check's, which sees the write being made). Both replies then hold the one key the sign-in keeps: the first written
+# stays, and this login hands out that one. Two keys handed out left one of the two games refused at its next start,
+# purchase or save.
 # shellcheck disable=SC2016  # PHP code: its $variables are PHP's, not the shell's.
 crossed=$(docker exec "$NAME" php -r '
   require "/opt/opendmtq/game/src/rpc.php";
-  $db = odq_db();
-  odq_sign_in_table($db);
-  $access = "9313|576|ANDROID|KR|crossed|1";
-  $w = $db->prepare("INSERT OR REPLACE INTO SignIn (access, puid, at) VALUES (:a, :p, :t)");
-  $w->bindValue(":a", hash("sha256", $access));
-  $w->bindValue(":p", "9313");
-  $w->bindValue(":t", time());
-  $w->execute();
-  $w->close();
-  $other = new SQLite3(odq_db_path());
-  $other->busyTimeout(5000);
-  $wrote = false;
-  $db->setAuthorizer(function (int $action, ...$what) use ($other, $access, &$wrote) {
-      if (!$wrote && $action === SQLite3::UPDATE && $what[0] === "SignIn") {
-          $wrote = true;
-          // The other login of the same token, its key written and committed first.
-          $other->exec("UPDATE SignIn SET key = \x27the-other-login-key\x27, guid = 9313 WHERE access = \x27" . hash("sha256", $access) . "\x27");
+  // The first write of the sign-ins made through the handle runs Made::$then as it is made, before it runs.
+  final class Made extends PDOStatement {
+      public static $then = null;
+      protected function __construct() {
+          if (self::$then !== null && preg_match("/^\\s*UPDATE\\s+[`\"]?SignIn\\b/", $this->queryString)) {
+              [$then, self::$then] = [self::$then, null];
+              $then();
+          }
       }
-      return SQLite3::OK;
-  });
+  }
+  $db = odq_db();
+  $access = "9313|576|ANDROID|KR|crossed|1";
+  $db->run("INSERT OR REPLACE INTO SignIn (access, puid, at) VALUES (:a, :p, :t)", [":a" => hash("sha256", $access), ":p" => "9313", ":t" => time()]);
+  // The other login'"'"'s request: a connection of its own to the same database.
+  $other = OdqDb::open(OdqDbSettings::current(), "opendmtq-test");
+  $wrote = false;
+  Made::$then = function () use ($other, $access, &$wrote) {
+      $wrote = true;
+      // The other login of the same token, its key written and committed first.
+      $other->run("UPDATE SignIn SET key = :k, guid = 9313 WHERE access = :a", [":k" => "the-other-login-key", ":a" => hash("sha256", $access)]);
+  };
+  $db->pdo()->setAttribute(PDO::ATTR_STATEMENT_CLASS, [Made::class]);
   $key = odq_sign_in_key($access, 9313);
-  $db->setAuthorizer(null);
-  $kept = $db->querySingle("SELECT key FROM SignIn WHERE access = \x27" . hash("sha256", $access) . "\x27");
+  $kept = $db->value("SELECT key FROM SignIn WHERE access = :a", [":a" => hash("sha256", $access)]);
   echo $wrote ? "" : "no crossing ", $key === $kept && $key === "the-other-login-key" ? "one key" : "two keys: this login handed out " . var_export($key, true) . ", the sign-in keeps " . var_export($kept, true);' 2>&1) || true
 if [ "$crossed" = "one key" ]; then
   echo "PASS two game logins with one token at the same moment hand out the one key the sign-in keeps"
@@ -272,6 +296,9 @@ else
   echo "FAIL two game logins with one token at the same moment: $crossed"
   failed=1
 fi
+# The site's own reads below (its handle, its statements' plans) are SQLite's own today: its pages open the SQLite file
+# with a handle of their own.
+if [ -z "${DATABASE_URL:-}" ]; then
 # A page of the site opens the database once and works out the signed-in player's figures once, whoever asks: the header
 # (the name and place at the top of every page) and MY PAGE (its profile, its account, its places) asked three times each.
 # The reads SQLite makes of the best scores' table, as an authorizer sees each statement made, on the server's database.
@@ -305,8 +332,7 @@ fi
 # shellcheck disable=SC2016  # PHP code: its $variables are PHP's, not the shell's.
 plan=$(docker exec "$NAME" php -r '
   require "/opt/opendmtq/portal/ranking_lib.php";
-  $r = odq_db()->query("EXPLAIN QUERY PLAN " . recent_records_sql());
-  while ($r && ($row = $r->fetchArray(SQLITE3_ASSOC))) {
+  foreach (odq_db()->rows("EXPLAIN QUERY PLAN " . recent_records_sql()) as $row) {
       echo $row["detail"], "\n";
   }' 2>&1) || true
 if grep -q '^SCAN l USING INDEX PlayLog_records$' <<<"$plan"; then
@@ -324,8 +350,7 @@ fi
 plan=$(docker exec "$NAME" php -r '
   require "/opt/opendmtq/portal/ranking_lib.php";
   foreach (["bests" => KEYS_BESTS, "any" => KEYS_IN_MONTH, "month" => MONTH_KEYS] as $what => $sql) {
-      $r = odq_db()->query("EXPLAIN QUERY PLAN " . $sql);
-      while ($r && ($row = $r->fetchArray(SQLITE3_ASSOC))) {
+      foreach (odq_db()->rows("EXPLAIN QUERY PLAN " . $sql) as $row) {
           echo $what, ": ", $row["detail"], "\n";
       }
   }' 2>&1) || true
@@ -361,6 +386,9 @@ if [ "$looked" = "[] BoardStamp.n PlayLog.keys PlayLog.played_at" ]; then
 else
   echo "FAIL a month nobody played with the keyboard reads more than one look: $looked"
   failed=1
+fi
+else
+  echo "SKIP the site's handle and its reads' plans: its own SQLite file today"
 fi
 # What saves and rankings need of the song list (every chart's line and difficulty, the charts of a line and of a song)
 # is kept as one PHP file in the run folder, named after the list file, so that no request decodes the list for it; a
@@ -425,8 +453,9 @@ kept=$(docker exec "$NAME" php -r '
   $first = odq_board(NULL);
   $one = odq_board_kept($file);
   $was = odq_board_stamp($db);
-  // A change of a player that changes nothing in it still counts as one: the number goes up.
-  $db->exec("UPDATE Member SET nickname = nickname WHERE rowid = (SELECT MIN(rowid) FROM Member)");
+  // A change of a player that changes nothing in it still counts as one: the number goes up. (The first row found first:
+  // MySQL takes no UPDATE whose subquery reads the table it changes.)
+  $db->run("UPDATE Member SET nickname = nickname WHERE rowid = :r", [":r" => (int)$db->value("SELECT MIN(rowid) FROM Member")]);
   $raised = odq_board_stamp($db) > $was;
   $second = odq_board(NULL);
   $two = odq_board_kept($file);

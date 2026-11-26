@@ -187,13 +187,11 @@ function odq_game_own_pattern_scores(array $p)
 {
     $guid = $p[0] ?? null;
     $rows = [];
-    $q = @odq_db()->prepare('SELECT pattern_id, score, grade, isAllCombo, isPerfectPlay, judgement FROM Play WHERE user_id = :g ORDER BY pattern_id');
-    if (!$q) {
-        return $rows;
-    }
-    $q->bindValue(':g', $guid, odq_sqlite_type($guid));
-    $r = @$q->execute();
-    while ($r && ($row = $r->fetchArray(SQLITE3_ASSOC))) {
+    // The guid as it was sent, compared as SQLite compares it with the player's rows (odq_compared()); a database that
+    // cannot be read gives no scores.
+    $found = odq_try_rows(odq_db(), 'SELECT pattern_id, score, grade, isAllCombo, isPerfectPlay, judgement FROM Play WHERE user_id = :g ORDER BY pattern_id',
+        [':g' => odq_compared($guid, 'int')]);
+    foreach ($found ?? [] as $row) {
         $rows[] = [
             // The guid comes back as it was sent (number or text).
             'guid' => $guid,
@@ -288,20 +286,21 @@ function odq_pay_for_chart(int $guid, int $pattern): void
     }
     $value = max(0, (int)($cost['point_value'] ?? 0));
     $type = (int)($cost['point_type'] ?? 0);
-    $db = odq_db();
-    if ($value === 0 || !in_array($type, [1, 2], true) || !@$db->exec('BEGIN IMMEDIATE')) {
+    if ($value === 0 || !in_array($type, [1, 2], true)) {
         return;
     }
     try {
-        $state = odq_player_state($guid, $db);
-        if (!$state['unlimited']) {
-            // What the player has of it, at most.
-            $taken = min($value, $type === 1 ? $state['mpoint'] : $state['qpoint']);
-            odq_state_add($db, $guid, $type === 1 ? -$taken : 0, $type === 2 ? -$taken : 0, 0);
-        }
-        @$db->exec('COMMIT');
+        // Behind the player's guard (their currency), the whole of it or nothing; run again whole on a deadlock.
+        odq_db()->write("player:$guid", function (OdqDb $db) use ($guid, $value, $type) {
+            $state = odq_player_state($guid, $db);
+            if (!$state['unlimited']) {
+                // What the player has of it, at most.
+                $taken = min($value, $type === 1 ? $state['mpoint'] : $state['qpoint']);
+                odq_state_add($db, $guid, $type === 1 ? -$taken : 0, $type === 2 ? -$taken : 0, 0);
+            }
+        });
     } catch (Throwable $e) {
-        @$db->exec('ROLLBACK');
+        // Not taken (another writer past the wait, a full disk): the play is free, and its start goes on.
         error_log('opendmtq: getPreviewPlayInfo: ' . $e->getMessage());
     }
 }
@@ -379,15 +378,10 @@ function odq_save_valid($guid, $pattern, $stat): bool
  */
 function odq_account_known(int $guid): ?bool
 {
-    $q = @odq_db()->prepare('SELECT 1 FROM Member WHERE guid = :g LIMIT 1');
-    if (!$q) {
-        return null;
-    }
-    // As text, as the column holds the id.
-    $q->bindValue(':g', (string)$guid, SQLITE3_TEXT);
-    $r = @$q->execute();
+    // As text, as the column holds the id (and as every database compares it: DESIGN 2.4.5).
+    $rows = odq_try_rows(odq_db(), 'SELECT 1 FROM Member WHERE guid = :guid LIMIT 1', [':guid' => (string)$guid]);
     // A failed read is no answer: the caller must not take it for "no account".
-    return $r ? $r->fetchArray(SQLITE3_NUM) !== false : null;
+    return $rows === null ? null : $rows !== [];
 }
 
 /*
@@ -444,7 +438,7 @@ function odq_game_save_play(array $p)
     }
     // The database could not say: the code the client retries, as when the database does not take the save (below).
     if ($known === null) {
-        error_log('opendmtq: savePlayResult: ' . odq_db()->lastErrorMsg());
+        error_log('opendmtq: savePlayResult: ' . odq_db_said());
         return odq_save_failed();
     }
     // Points per judgement, 1 % to 100 %: the notes' share of the score.
@@ -472,84 +466,58 @@ function odq_game_save_play(array $p)
     // Whether this play was made with the keyboard, as the request says: 1 or 0, the column's values.
     $keys = odq_save_by_keys() ? 1 : 0;
 
-    $db = odq_db();
-    // The best row and the log row together or not at all, waiting out other writers (busy timeout).
-    if (!@$db->exec('BEGIN IMMEDIATE')) {
-        error_log('opendmtq: savePlayResult: ' . $db->lastErrorMsg());
-        return odq_save_failed();
-    }
-    // The player's best on this chart so far.
-    $q = $db->prepare('SELECT score FROM Play WHERE pattern_id = :p AND user_id = :g');
-    $q->bindValue(':p', $pattern, SQLITE3_INTEGER);
-    $q->bindValue(':g', $guid, SQLITE3_INTEGER);
-    $r = @$q->execute();
-    $row = $r ? $r->fetchArray(SQLITE3_ASSOC) : false;
-    $last = $row ? $row['score'] : null;
-    $first = $last === null;
-    $record = $first || $total > $last;
-    if ($first) {
-        // The first play on the chart is its best: its keyboard mark with it.
-        $w = $db->prepare('INSERT INTO Play (pattern_id, user_id, score, grade, isAllCombo, isPerfectPlay, judgement, keys)
-                           VALUES (:p, :g, :score, :grade, :combo, :perfect, :ratio, :keys)');
-    } else {
-        // Every expression sees the old row: the score and the accuracy keep their best, the grade follows the best
-        // accuracy, and the two marks only ever turn on. The keyboard's mark follows the best score: the mark of the play
-        // that beats it (one by touch clears it), the old one's while no play does (a tie keeps the play that got there first).
-        $w = $db->prepare("UPDATE Play SET score = max(score, :score), judgement = max(judgement, :ratio),
-                           grade = CASE WHEN :ratio > judgement THEN :grade ELSE grade END,
-                           isAllCombo = CASE WHEN isAllCombo = 'N' THEN :combo ELSE isAllCombo END,
-                           isPerfectPlay = CASE WHEN isPerfectPlay = 'N' THEN :perfect ELSE isPerfectPlay END,
-                           keys = CASE WHEN :score > score THEN :keys ELSE keys END
-                           WHERE pattern_id = :p AND user_id = :g");
-    }
-    $stored = false;
-    if ($w) {
-        $w->bindValue(':p', $pattern, SQLITE3_INTEGER);
-        $w->bindValue(':g', $guid, SQLITE3_INTEGER);
-        $w->bindValue(':score', $total, SQLITE3_INTEGER);
-        $w->bindValue(':grade', $grade, SQLITE3_TEXT);
-        $w->bindValue(':combo', $allCombo ? 'Y' : 'N', SQLITE3_TEXT);
-        $w->bindValue(':perfect', $perfect ? 'Y' : 'N', SQLITE3_TEXT);
-        $w->bindValue(':ratio', $ratio, SQLITE3_INTEGER);
-        $w->bindValue(':keys', $keys, SQLITE3_INTEGER);
-        // A second save of the same first play at the same moment is refused by the index Play_one.
-        $stored = @$w->execute() !== false;
-    }
-    // Every play is logged, for the monthly rankings and the achievements' dates; a failure here loses no score. With
-    // the keyboard's mark: the site marks the play itself, and the month's best when this play set it.
-    $l = @$db->prepare('INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at, keys)
-                        VALUES (:g, :p, :score, :grade, :ratio, :record, :at, :keys)');
-    if ($l) {
-        $l->bindValue(':g', $guid, SQLITE3_INTEGER);
-        $l->bindValue(':p', $pattern, SQLITE3_INTEGER);
-        $l->bindValue(':score', $total, SQLITE3_INTEGER);
-        $l->bindValue(':grade', $grade, SQLITE3_TEXT);
-        $l->bindValue(':ratio', $ratio, SQLITE3_INTEGER);
-        $l->bindValue(':record', $record ? 1 : 0, SQLITE3_INTEGER);
-        $l->bindValue(':at', time(), SQLITE3_INTEGER);
-        $l->bindValue(':keys', $keys, SQLITE3_INTEGER);
-        @$l->execute();
-    }
-    // What the play earns, kept with it (player.php): MAX POINT and experience, the level following the experience. The
-    // state before it too, for the reply's figures of what was earned (none past the most the game shows).
-    $earned = null;
-    if ($stored) {
-        try {
+    // The best row, the log row and what the play earns together or not at all, behind the player's guard (their bests and
+    // currency), waiting out other writers (SQLite's busy timeout, a lock's wait elsewhere). The work runs again whole on a
+    // deadlock, so what it found comes back as its result, never through a variable of the request.
+    try {
+        [$first, $record, $earned] = odq_db()->write("player:$guid", function (OdqDb $db) use ($guid, $pattern, $total, $grade, $allCombo, $perfect, $ratio, $keys, $p) {
+            // The player's best on this chart so far.
+            $row = $db->row('SELECT score FROM Play WHERE pattern_id = :p AND user_id = :g', [':p' => $pattern, ':g' => $guid]);
+            $last = $row ? $row['score'] : null;
+            $first = $last === null;
+            $record = $first || $total > $last;
+            $values = [':p' => $pattern, ':g' => $guid, ':score' => $total, ':grade' => $grade, ':combo' => $allCombo ? 'Y' : 'N',
+                       ':perfect' => $perfect ? 'Y' : 'N', ':ratio' => $ratio, ':keys' => $keys];
+            if ($first) {
+                // The first play on the chart is its best: its keyboard mark with it. A second save of the same first play at
+                // the same moment is refused by the index Play_one, and nothing of it kept.
+                $db->run('INSERT INTO Play (pattern_id, user_id, score, grade, isAllCombo, isPerfectPlay, judgement, keys)
+                          VALUES (:p, :g, :score, :grade, :combo, :perfect, :ratio, :keys)', $values);
+            } else {
+                // Every expression sees the old row: the score and the accuracy keep their best, the grade follows the best
+                // accuracy, and the two marks only ever turn on. The keyboard's mark follows the best score: the mark of the
+                // play that beats it (one by touch clears it), the old one's while no play does (a tie keeps the play that
+                // got there first). Each column after the expressions that read it: MySQL and MariaDB work SET out from left
+                // to right, where an expression after score's would see the new best (DESIGN 2.4.2); SQLite and PostgreSQL
+                // read the old row in every one, in any order.
+                $db->run("UPDATE Play SET keys = CASE WHEN :score > score THEN :keys ELSE keys END,
+                          grade = CASE WHEN :ratio > judgement THEN :grade ELSE grade END,
+                          isAllCombo = CASE WHEN isAllCombo = 'N' THEN :combo ELSE isAllCombo END,
+                          isPerfectPlay = CASE WHEN isPerfectPlay = 'N' THEN :perfect ELSE isPerfectPlay END,
+                          score = max(score, :score), judgement = max(judgement, :ratio)
+                          WHERE pattern_id = :p AND user_id = :g", $values);
+            }
+            // Every play is logged, for the monthly rankings and the achievements' dates; a failure here loses no score (a
+            // statement the transaction may lose: the layer's soft(), under a savepoint on PostgreSQL, which keeps nothing of
+            // a transaction one statement failed in otherwise). With the keyboard's mark: the site marks the play itself,
+            // and the month's best when this play set it.
+            $db->soft('INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at, keys)
+                       VALUES (:g, :p, :score, :grade, :ratio, :record, :at, :keys)',
+                [':g' => $guid, ':p' => $pattern, ':score' => $total, ':grade' => $grade, ':ratio' => $ratio, ':record' => $record ? 1 : 0,
+                 ':at' => time(), ':keys' => $keys]);
+            // What the play earns, kept with it (player.php): MAX POINT and experience, the level following the experience.
+            // The state before it too, for the reply's figures of what was earned (none past the most the game shows).
             $before = odq_player_state($guid, $db);
-            // Earned once for the play this sign-in started (its token, the save's last parameter: signin.php); a save of
-            // no play started, or of one paid for already, is kept as a play and earns nothing.
+            // Earned once for the play this sign-in started (its token, the save's last parameter: signin.php); a save of no
+            // play started, or of one paid for already, is kept as a play and earns nothing. The play is not kept without
+            // what it earned: a failure here throws, and the client offers to retry, which sends the same result again.
             $after = odq_play_take($db, $guid, $pattern, $p[7] ?? null)
                 ? odq_state_add($db, $guid, OPENDMTQ_PLAY_MPOINT, 0, OPENDMTQ_PLAY_EXP) : $before;
-            $earned = [$before, $after];
-        } catch (Throwable $e) {
-            // The play is not kept without what it earned: the client offers to retry, which sends the same result again.
-            $stored = false;
-        }
-    }
-    // Kept only when the best row was written and the commit works; otherwise nothing of it.
-    if (!$stored || !@$db->exec('COMMIT')) {
-        error_log('opendmtq: savePlayResult: ' . $db->lastErrorMsg());
-        @$db->exec('ROLLBACK');
+            return [$first, $record, [$before, $after]];
+        });
+    } catch (Throwable $e) {
+        // Kept only when the best row was written and the commit worked; otherwise nothing of it.
+        error_log('opendmtq: savePlayResult: ' . $e->getMessage());
         return odq_save_failed();
     }
     return [
@@ -607,15 +575,14 @@ function odq_game_set_slots(array $p)
         // by its number (the game sends numbers), and an empty slot otherwise.
         $kept[$n] = !$value ? $value : (is_numeric($value) && isset($owned[(int)$value]) ? $value : null);
     }
-    $q = @odq_db()->prepare('UPDATE Member SET slot_item1 = :s1, slot_item2 = :s2, slot_item3 = :s3, slot_item4 = :s4 WHERE guid = :g');
-    if ($q) {
-        for ($n = 1; $n <= 4; $n++) {
-            $value = $kept[$n];
-            // An empty slot, or an item that was not the player's, as NULL.
-            $q->bindValue(":s$n", $value ?: null, $value ? odq_sqlite_type($value) : SQLITE3_NULL);
-        }
-        $q->bindValue(':g', $p[0] ?? null, odq_sqlite_type($p[0] ?? null));
-        @$q->execute();
+    $values = [];
+    for ($n = 1; $n <= 4; $n++) {
+        // An empty slot, or an item that was not the player's, as NULL; an item as it was sent (a number, as the game sends).
+        $values[":s$n"] = $kept[$n] ? odq_bound($kept[$n]) : null;
     }
+    // On every row of the player: the guid as it was sent, compared as SQLite compares it with the text the column holds.
+    // A database that does not take it leaves the items as they were.
+    odq_try_run(odq_db(), 'UPDATE Member SET slot_item1 = :s1, slot_item2 = :s2, slot_item3 = :s3, slot_item4 = :s4 WHERE guid = :guid',
+        $values + [':guid' => odq_compared($p[0] ?? null, 'text')]);
     return ['slot_item1' => $kept[1], 'slot_item2' => $kept[2], 'slot_item3' => $kept[3], 'slot_item4' => $kept[4]];
 }

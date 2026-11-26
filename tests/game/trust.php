@@ -25,6 +25,8 @@
 
 $app = getenv('OPENDMTQ_APP') ?: '/opt/opendmtq';
 require_once "$app/game/src/config.php";
+// The data layer, through which the checks read and write the server's own database (src/db.php).
+require_once "$app/game/src/db.php";
 [$_, $path, $base] = $argv;
 
 // One line per check, as protocol.py prints them; the count of failures decides the exit status.
@@ -38,12 +40,12 @@ function check(string $name, bool $ok, string $detail = ''): void
     echo ($ok ? 'PASS ' : 'FAIL ') . $name . ($detail !== '' && !$ok ? " | $detail" : '') . "\n";
 }
 
-$db = new SQLite3($path);
-// The server is running on the same database: wait for its writers rather than fail.
-$db->busyTimeout(5000);
+// The server's own database, as the server's settings name it (its SQLite file, or DATABASE_URL), through the data layer,
+// which waits for the running server's writers rather than fail.
+$db = OdqDb::main();
 // Players no other check uses, each with an account as the platform's login makes one, by a device id of its own.
 foreach ([9401 => 'Ana', 9402 => 'Ben', 9403 => 'Cy', 9404 => 'Dee', 9405 => 'Fin', 9406 => 'Gus', 9407 => 'Hob'] as $id => $name) {
-    $db->exec("INSERT INTO Member (id, nickname, guid, puid, udid, code) VALUES ($id, '$name', '$id', '$id', 'trust-$id', 'trustcode$id')");
+    $db->run("INSERT INTO Member (id, nickname, guid, puid, udid, code) VALUES ($id, '$name', '$id', '$id', 'trust-$id', 'trustcode$id')");
 }
 
 /* A POST of $body to the server's own address with $headers: [status, body]. */
@@ -91,16 +93,16 @@ function call(string $base, string $key, string $method, array $params): ?array
 }
 
 /* A player's state as the admin pages keep it (game.py write_state): MAX, Q, experience, their own unlimited switch. */
-function keep(SQLite3 $db, int $guid, int $mpoint, int $qpoint, int $exp, int $unlimited = 0): void
+function keep(OdqDb $db, int $guid, int $mpoint, int $qpoint, int $exp, int $unlimited = 0): void
 {
-    $db->exec("INSERT INTO PlayerState (guid, mpoint, qpoint, exp, unlimited, changed_at) VALUES ($guid, $mpoint, $qpoint, $exp, $unlimited, " . time() . ")
+    $db->run("INSERT INTO PlayerState (guid, mpoint, qpoint, exp, unlimited, changed_at) VALUES ($guid, $mpoint, $qpoint, $exp, $unlimited, " . time() . ")
                ON CONFLICT (guid) DO UPDATE SET mpoint = excluded.mpoint, qpoint = excluded.qpoint, exp = excluded.exp, unlimited = excluded.unlimited");
 }
 
 /* What the player keeps, as the database has it: "MAX/Q". */
-function kept(SQLite3 $db, int $guid): string
+function kept(OdqDb $db, int $guid): string
 {
-    return (string)$db->querySingle("SELECT mpoint || '/' || qpoint FROM PlayerState WHERE guid = $guid");
+    return (string)$db->value("SELECT mpoint || '/' || qpoint FROM PlayerState WHERE guid = $guid");
 }
 
 // The players' sign-ins, before any ban: each one's own key.
@@ -115,7 +117,7 @@ foreach ([9401, 9402, 9403, 9404, 9405, 9406, 9407] as $guid) {
 // ------------------------------------------------------------------ GAME-100: a ban, whatever form the id takes
 
 keep($db, 9402, 1000, 1000, 0);
-$db->exec("INSERT INTO PlayerBan (guid, reason, since, until, by) VALUES (9402, 'Made-up scores', " . time() . ", NULL, 'admin')");
+$db->run("INSERT INTO PlayerBan (guid, reason, since, until, by) VALUES (9402, 'Made-up scores', " . time() . ", NULL, 'admin')");
 foreach (['9402x', ' 9402', 9402.0, '9402'] as $form) {
     // A purchase of the pack of MAX POINT for Q, then the balance, in one request as the game sends a purchase.
     [$status, $r] = batch($base, $keys[9402], [['shop.buyProductByQPoint', [$form, 50001, 0]], ['game.getUserAsset', [$form]]]);
@@ -124,8 +126,8 @@ foreach (['9402x', ' 9402', 9402.0, '9402'] as $form) {
         json_encode([$status, $r[0]['error'] ?? $r[0]['result'] ?? null, $r[1]['error'] ?? null]));
 }
 check('GAME-100 nothing was bought for the banned player and nothing was paid', kept($db, 9402) === '1000/1000'
-    && (int)$db->querySingle('SELECT COUNT(*) FROM PlayerPurchase WHERE guid = 9402') === 0,
-    kept($db, 9402) . ' ' . $db->querySingle('SELECT COUNT(*) FROM PlayerPurchase WHERE guid = 9402'));
+    && (int)$db->value('SELECT COUNT(*) FROM PlayerPurchase WHERE guid = 9402') === 0,
+    kept($db, 9402) . ' ' . $db->value('SELECT COUNT(*) FROM PlayerPurchase WHERE guid = 9402'));
 
 // ------------------------------------------------------------------ GAME-101: unlimited currency and a pack of MAX POINT
 
@@ -134,9 +136,9 @@ for ($i = 0; $i < 3; $i++) {
     call($base, $keys[9403], 'shop.buyProductByQPoint', [9403, 50001, 0]);
 }
 check('GAME-101 unlimited: a pack of MAX POINT bought with Q takes nothing and gives nothing, each purchase kept with nothing paid',
-    kept($db, 9403) === '1000/1000' && $db->querySingle("SELECT COUNT(*) || ' ' || SUM(paid) FROM PlayerPurchase WHERE guid = 9403") === '3 0',
-    kept($db, 9403) . ' ' . $db->querySingle("SELECT COUNT(*) || ' ' || SUM(paid) FROM PlayerPurchase WHERE guid = 9403"));
-$db->exec('UPDATE PlayerState SET unlimited = 0 WHERE guid = 9403');
+    kept($db, 9403) === '1000/1000' && $db->value("SELECT COUNT(*) || ' ' || SUM(paid) FROM PlayerPurchase WHERE guid = 9403") === '3 0',
+    kept($db, 9403) . ' ' . $db->value("SELECT COUNT(*) || ' ' || SUM(paid) FROM PlayerPurchase WHERE guid = 9403"));
+$db->run('UPDATE PlayerState SET unlimited = 0 WHERE guid = 9403');
 $asset = call($base, $keys[9403], 'game.getUserAsset', [9403])['result'] ?? [];
 check('GAME-101 unlimited off again: the game is told the balance the player had before',
     ($asset['mpoint'] ?? null) === 1000 && ($asset['amt_total'] ?? null) === '1000', json_encode($asset));
@@ -148,8 +150,11 @@ check('GAME-101 without unlimited the pack takes its 10 Q and gives its 2,500 MA
 
 // 30001 and 100001 everyone has (the catalog's items); 90001 the owner gave Dee; 30002 the owner took from Dee; 90002 nobody
 // has at first; 123456 no catalog has.
-$db->exec("INSERT INTO PlayerItem (guid, item_id, owned, how, at) VALUES (9404, 90001, 1, 'given', " . time() . "), (9404, 30002, 0, 'taken', " . time() . ")");
-$slots = fn() => $db->querySingle("SELECT coalesce(slot_item1, 'null') || ',' || coalesce(slot_item2, 'null') || ',' || coalesce(slot_item3, 'null') || ',' || coalesce(slot_item4, 'null') FROM Member WHERE guid = '9404'");
+$db->run("INSERT INTO PlayerItem (guid, item_id, owned, how, at) VALUES (9404, 90001, 1, 'given', " . time() . "), (9404, 30002, 0, 'taken', " . time() . ")");
+// The four slots as "a,b,c,d" with "null" for an empty one, joined here: PostgreSQL takes no text in place of a number's
+// NULL (coalesce(slot_item1, 'null')), as SQLite did.
+$slots = fn() => implode(',', array_map(fn($v) => $v === null ? 'null' : (string)$v,
+    array_values($db->row("SELECT slot_item1, slot_item2, slot_item3, slot_item4 FROM Member WHERE guid = '9404'") ?? [])));
 $set = call($base, $keys[9404], 'game.setSlotItem', [9404, 30001, 0, 90001, 100001]);
 check("GAME-102 the player's own items are equipped as sent: one everyone has, one given, an empty slot",
     $slots() === '30001,null,90001,100001' && ($set['result'] ?? null) === ['slot_item1' => 30001, 'slot_item2' => 0, 'slot_item3' => 90001, 'slot_item4' => 100001],
@@ -233,7 +238,7 @@ for ($i = 0; $i < 64; $i++) {
 }
 [$status, $r] = batch($base, $keys[9405], $many);
 check('GAME-105 64 saves of no play started, in one request, earn nothing', $status === 200 && count($r) === 64
-    && kept($db, 9405) === '800/1000' && (int)$db->querySingle('SELECT exp FROM PlayerState WHERE guid = 9405') === 654,
+    && kept($db, 9405) === '800/1000' && (int)$db->value('SELECT exp FROM PlayerState WHERE guid = 9405') === 654,
     "$status " . count($r) . ' ' . kept($db, 9405));
 // Two starts, then the first one's save: a sign-in starts one play at a time, the last; its save earns once.
 $first = (string)(call($base, $keys[9405], 'game.getPreviewPlayInfo', [9405, 55])['result']['game_token'] ?? '');
@@ -249,10 +254,10 @@ check("GAME-105 a save for another player, signed with one's own key, is refused
     "$status " . kept($db, 9405));
 // A player the owner deleted while their game was in: the save is theirs, and handled without a popup as before.
 $hob_token = (string)(call($base, $keys[9407], 'game.getPreviewPlayInfo', [9407, 55])['result']['game_token'] ?? '');
-$db->exec("DELETE FROM Member WHERE guid = '9407'");
+$db->run("DELETE FROM Member WHERE guid = '9407'");
 [$status, $gone] = save_with($base, $keys[9407], 9407, 55, $hob_token);
 check('GAME-105 the save of a player deleted while their game was in is handled without a popup (SVC.05008) and kept nowhere',
-    $status === 200 && ($gone['error']['code'] ?? null) === 'SVC.05008' && (int)$db->querySingle('SELECT COUNT(*) FROM Play WHERE user_id = 9407') === 0,
+    $status === 200 && ($gone['error']['code'] ?? null) === 'SVC.05008' && (int)$db->value('SELECT COUNT(*) FROM Play WHERE user_id = 9407') === 0,
     json_encode([$status, $gone]));
 
 // ------------------------------------------------------------------ GAME-140: the transfer code, the name and the items are the player's own game's
@@ -269,10 +274,15 @@ function unsigned(string $base, array $calls): array
 }
 
 /* What the database has of a player's account, by their first row: "name/code/slots" (each slot's item or null). */
-function account(SQLite3 $db, int $guid): string
+function account(OdqDb $db, int $guid): string
 {
-    return (string)$db->querySingle("SELECT nickname || '/' || coalesce(code, 'null') || '/' || coalesce(slot_item1, 'null') || ','
-        || coalesce(slot_item2, 'null') FROM Member WHERE guid = '$guid' ORDER BY rowid LIMIT 1");
+    // The row read whole and joined here: PostgreSQL takes no text in place of a number's NULL, as SQLite did.
+    $row = $db->row("SELECT nickname, code, slot_item1, slot_item2 FROM Member WHERE guid = '$guid' ORDER BY rowid LIMIT 1");
+    if ($row === null) {
+        return '';
+    }
+    $or_null = fn($v) => $v === null ? 'null' : (string)$v;
+    return $row['nickname'] . '/' . $or_null($row['code']) . '/' . $or_null($row['slot_item1']) . ',' . $or_null($row['slot_item2']);
 }
 
 /* A transfer code made from a number, as servers before 0.11.3 made every code: the last ten hex digits of MD5("CODE_" . n). */
@@ -284,10 +294,10 @@ function code_of_number(int $number, string $prefix = 'CODE_'): string
 // Ivy and Jon: two phones of their own, new accounts as the platform's login makes them, each signed in as the game does.
 [$ivy, $ivy_key] = sign_in($base, 'trust-ivy');
 [$jon, $jon_key] = sign_in($base, 'trust-jon');
-$db->exec("UPDATE Member SET nickname = 'Ivy', slot_item1 = 30001 WHERE guid = '$ivy'");
-$db->exec("UPDATE Member SET nickname = 'Jon' WHERE guid = '$jon'");
+$db->run("UPDATE Member SET nickname = 'Ivy', slot_item1 = 30001 WHERE guid = '$ivy'");
+$db->run("UPDATE Member SET nickname = 'Jon' WHERE guid = '$jon'");
 $ivy_before = account($db, $ivy);
-$jon_code = (string)$db->querySingle("SELECT code FROM Member WHERE guid = '$jon'");
+$jon_code = (string)$db->value("SELECT code FROM Member WHERE guid = '$jon'");
 // Each of the four calls naming Ivy, sent by someone other than Ivy's game: unsigned, and signed with Jon's own key.
 $others = [
     'user.getConnectUuid' => [$ivy, 'ANDROID'],
@@ -317,7 +327,7 @@ check("GAME-140 the player's own game is shown the code, picks the name and equi
 $old_path = (int)explode('|', (string)(json_decode($raw, true)['value']['access_token'] ?? ''))[0];
 $codes = [];
 foreach ([$ivy, $jon, $old_path] as $guid) {
-    $codes[$guid] = (string)$db->querySingle("SELECT code FROM Member WHERE guid = '$guid'");
+    $codes[$guid] = (string)$db->value("SELECT code FROM Member WHERE guid = '$guid'");
 }
 $made = array_filter($codes, fn($code, $guid) => in_array($code, [code_of_number($guid), code_of_number($guid, 'CODE')], true), ARRAY_FILTER_USE_BOTH);
 check('GAME-141 a new account\'s transfer code is ten lowercase hex digits of its own, none made from its number (both logins\' paths)',
@@ -354,40 +364,46 @@ check('GAME-142 a code worked out from a player\'s number is no code: refused (S
 [$lee, $lee_key] = sign_in($base, 'trust-lee');
 [$mae] = sign_in($base, 'trust-mae');
 [$ned] = sign_in($base, 'trust-ned');
-$db->exec("UPDATE Member SET code = '" . code_of_number($lee) . "' WHERE guid = '$lee'");
-$db->exec("UPDATE Member SET code = '" . code_of_number($mae, 'CODE') . "' WHERE guid = '$mae'");
-$db->exec("UPDATE Member SET code = 'nedscode01' WHERE guid = '$ned'");
+$db->run("UPDATE Member SET code = '" . code_of_number($lee) . "' WHERE guid = '$lee'");
+$db->run("UPDATE Member SET code = '" . code_of_number($mae, 'CODE') . "' WHERE guid = '$mae'");
+$db->run("UPDATE Member SET code = 'nedscode01' WHERE guid = '$ned'");
 // Before any start: Lee's own game is shown a new random code, never the one made from the number; Mae's is taken by nobody.
 $lee_shown = call($base, $lee_key, 'user.getConnectUuid', [$lee, 'ANDROID'])['result']['uuid'] ?? null;
 $mae_taken = call($base, $kim_key, 'user.setConnectUuid', [$kim, code_of_number($mae, 'CODE'), 'ANDROID'])['error']['code'] ?? 'taken';
 check('GAME-143 before a start, the player\'s own game is shown a random code in place of one made from the number, and nobody can type such a code',
     is_string($lee_shown) && preg_match('/^[0-9a-f]{10}$/', $lee_shown) === 1 && $lee_shown !== code_of_number($lee)
-    && (string)$db->querySingle("SELECT code FROM Member WHERE guid = '$lee'") === $lee_shown && $mae_taken === 'SVC.05001',
+    && (string)$db->value("SELECT code FROM Member WHERE guid = '$lee'") === $lee_shown && $mae_taken === 'SVC.05001',
     json_encode([$lee_shown, $mae_taken]));
 // The next start of the server (its start step, as at every start): each code made from a number replaced, the other kept.
-$db->exec("UPDATE Member SET code = '" . code_of_number($lee) . "' WHERE guid = '$lee'");
-exec('php ' . escapeshellarg("$app/game/bin/setup-db.php") . ' ' . escapeshellarg($path) . ' 2>&1', $said, $code);
-$after = [];
-foreach ([$lee, $mae, $ned] as $guid) {
-    $after[$guid] = (string)$db->querySingle("SELECT code FROM Member WHERE guid = '$guid'");
+// SQLite's step alone (a repair of what older servers left: a network database only ever receives data that went through
+// it, DESIGN 2.4.14), so on SQLite alone.
+if ($db->dialect() === 'sqlite') {
+    $db->run("UPDATE Member SET code = '" . code_of_number($lee) . "' WHERE guid = '$lee'");
+    exec('php ' . escapeshellarg("$app/game/bin/setup-db.php") . ' ' . escapeshellarg($path) . ' 2>&1', $said, $code);
+    $after = [];
+    foreach ([$lee, $mae, $ned] as $guid) {
+        $after[$guid] = (string)$db->value("SELECT code FROM Member WHERE guid = '$guid'");
+    }
+    check('GAME-143 a start gives each account whose code was made from its number a random one, says how many, and keeps any other code',
+        $code === 0 && preg_match('/^[0-9a-f]{10}$/', $after[$lee]) === 1 && $after[$lee] !== code_of_number($lee)
+        && preg_match('/^[0-9a-f]{10}$/', $after[$mae]) === 1 && $after[$mae] !== code_of_number($mae, 'CODE') && $after[$ned] === 'nedscode01'
+        && (bool)preg_grep('/new random transfer code/', $said), json_encode([$code, $after, $said]));
+} else {
+    echo "SKIP GAME-143 a start's repair of codes made from numbers: SQLite's start step alone\n";
 }
-check('GAME-143 a start gives each account whose code was made from its number a random one, says how many, and keeps any other code',
-    $code === 0 && preg_match('/^[0-9a-f]{10}$/', $after[$lee]) === 1 && $after[$lee] !== code_of_number($lee)
-    && preg_match('/^[0-9a-f]{10}$/', $after[$mae]) === 1 && $after[$mae] !== code_of_number($mae, 'CODE') && $after[$ned] === 'nedscode01'
-    && (bool)preg_grep('/new random transfer code/', $said), json_encode([$code, $after, $said]));
 
 // ------------------------------------------------------------------ GAME-144: the live view follows the player's own game
 
 // Pia: in no song. A chart's address asked by anyone (unsigned), as the game asks it right after a start.
 [$pia, $pia_key] = sign_in($base, 'trust-pia');
-$playing = fn() => (string)$db->querySingle("SELECT coalesce(max(playing), 0) || ' ' || coalesce(max(pattern_id), 0) FROM LiveSwitch WHERE guid = $pia");
+$playing = fn() => (string)$db->value("SELECT coalesce(max(playing), 0) || ' ' || coalesce(max(pattern_id), 0) FROM LiveSwitch WHERE guid = $pia");
 [$status] = unsigned($base, [['game.getPatternUrl', [$pia, 61, 'n', 'ANDROID']]]);
 check('GAME-144 a chart\'s address, asked unsigned for a player, puts nobody in a song', $status === 200 && $playing() === '0 0', "$status " . $playing());
 // Her own game starts a chart: in a song.
 call($base, $pia_key, 'game.getPreviewPlayInfo', [$pia, 1]);
 $in = $playing();
 // A minute into the song, a menu call for her from anyone else, unsigned and signed with Jon's key: still in it.
-$db->exec("UPDATE LiveSwitch SET play_at = play_at - 60 WHERE guid = $pia");
+$db->run("UPDATE LiveSwitch SET play_at = play_at - 60 WHERE guid = $pia");
 unsigned($base, [['game.getUserAsset', [$pia]]]);
 batch($base, $jon_key, [['game.getUserAsset', [$pia]]]);
 $still = $playing();
@@ -403,15 +419,15 @@ check("GAME-144 the player's own start puts them in a song, and only their own g
 [$quinn] = sign_in($base, 'trust-quinn');
 [, $raw] = post("$base/api/accounts/v3/global/login_dmq", 'app_id=576&udid=trust-quinn&device_cd=ANDROID', ['Content-Type: application/x-www-form-urlencoded']);
 $quinn_token = (string)(json_decode($raw, true)['value']['access_token'] ?? '');
-$db->exec("DELETE FROM Member WHERE guid = '$quinn'");
+$db->run("DELETE FROM Member WHERE guid = '$quinn'");
 [$next] = sign_in($base, 'trust-after-quinn');
 check('GAME-145 the newest player gone, a new phone gets a number past theirs, and the highest number handed out is kept',
-    $quinn > 0 && $next === $quinn + 1 && (int)@$db->querySingle('SELECT MAX(last) FROM MemberNumber') === $next,
-    json_encode([$quinn, $next, @$db->querySingle('SELECT MAX(last) FROM MemberNumber')]));
+    $quinn > 0 && $next === $quinn + 1 && (int)$db->value('SELECT MAX(last) FROM MemberNumber') === $next,
+    json_encode([$quinn, $next, $db->value('SELECT MAX(last) FROM MemberNumber')]));
 // Quinn's sign-in of before, its account gone: the game's login refuses it, and makes no account with Quinn's number.
 $refused = call($base, '', 'user.loginV2', [$quinn_token, ' ', '', '1.3.4', 'ANDROID', 'KR']);
 check("GAME-145 a sign-in whose account is gone is refused by the game's login (SVC.05401), no account made with its number",
-    ($refused['error']['code'] ?? null) === 'SVC.05401' && (int)$db->querySingle("SELECT COUNT(*) FROM Member WHERE guid = '$quinn'") === 0,
-    json_encode([$refused, $db->querySingle("SELECT COUNT(*) FROM Member WHERE guid = '$quinn'")]));
+    ($refused['error']['code'] ?? null) === 'SVC.05401' && (int)$db->value("SELECT COUNT(*) FROM Member WHERE guid = '$quinn'") === 0,
+    json_encode([$refused, $db->value("SELECT COUNT(*) FROM Member WHERE guid = '$quinn'")]));
 
 exit($failures ? 1 : 0);

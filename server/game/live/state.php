@@ -6,6 +6,8 @@
  * lasts. See docs/live.md.
  */
 require __DIR__ . '/../../portal/live_lib.php';
+// The live view's own writes of a player's row (src/live.php): the maintenance's mark and a new player's switch.
+require_once __DIR__ . '/../src/live.php';
 
 // The notices, by what changed, in the phone's own language: a short title, then where the broadcast and its recording can
 // be watched (the site's LIVE page, named by the server's name as the site shows it), or what the server's switch means
@@ -94,15 +96,12 @@ function live_take_toast(array $row, ?array $ban = null): array
     if ($row['toast'] !== 'ban' && ($ban !== null || live_in_song($row))) {
         return ['', 0, ''];
     }
-    $rw = live_db(true);
-    $q = $rw ? @$rw->prepare("UPDATE LiveSwitch SET toast = '' WHERE guid = :g AND toast = :t AND toast_id = :n") : false;
-    if (!$q) {
-        return ['', 0, ''];
-    }
-    $q->bindValue(':g', (int)$row['guid'], SQLITE3_INTEGER);
-    $q->bindValue(':t', $row['toast'], SQLITE3_TEXT);
-    $q->bindValue(':n', (int)$row['toast_id'], SQLITE3_INTEGER);
-    if (!@$q->execute() || $rw->changes() !== 1) {
+    // Through the request's handle (the site's own, once it reads through the data layer). The row it matched is the one it
+    // cleared: the notice is part of what it matched, and MySQL counts matched rows as SQLite counts changed ones.
+    $db = odq_db();
+    $cleared = odq_try_run($db, "UPDATE LiveSwitch SET toast = '' WHERE guid = :g AND toast = :t AND toast_id = :n",
+        [':g' => (int)$row['guid'], ':t' => $row['toast'], ':n' => (int)$row['toast_id']]);
+    if (!$cleared || $db->changes() !== 1) {
         return ['', 0, ''];
     }
     $lang = ($_GET['lang'] ?? '') === 'ko' ? 'ko' : 'en';
@@ -140,19 +139,12 @@ function live_take_maintenance(array $row): array
     if ($m['kind'] === 'off' && is_int($m['since'] ?? null) && (int)$row['maint_seen'] < $m['since']) {
         return ['', 0, ''];
     }
-    $rw = live_db(true);
-    $q = $rw ? @$rw->prepare("INSERT INTO LiveSwitch (guid, live, toast_id, maint_seen) VALUES (:g, 0, 1, :m)
-                              ON CONFLICT (guid) DO UPDATE SET toast_id = LiveSwitch.toast_id + 1, maint_seen = excluded.maint_seen
-                              WHERE LiveSwitch.maint_seen < excluded.maint_seen") : false;
-    if (!$q) {
+    $db = odq_db();
+    if (!odq_live_mark_maintenance($db, (int)$row['guid'], (int)$m['id'])) {
         return ['', 0, ''];
     }
-    $q->bindValue(':g', (int)$row['guid'], SQLITE3_INTEGER);
-    $q->bindValue(':m', (int)$m['id'], SQLITE3_INTEGER);
-    if (!@$q->execute() || $rw->changes() !== 1) {
-        return ['', 0, ''];
-    }
-    $number = (int)@$rw->querySingle('SELECT toast_id FROM LiveSwitch WHERE guid = ' . (int)$row['guid']);
+    // The player's notice number as the mark left it (a read that fails gives 0, as before).
+    $number = (int)((odq_try_rows($db, 'SELECT toast_id FROM LiveSwitch WHERE guid = :g', [':g' => (int)$row['guid']]) ?? [])[0]['toast_id'] ?? 0);
     $lang = ($_GET['lang'] ?? '') === 'ko' ? 'ko' : 'en';
     $kind = 'maint_' . $m['kind'];
     // The owner's message on one line under the title; the plain line when they wrote none.
@@ -170,22 +162,10 @@ $ban = $row ? odq_ban_of((int)$row['guid'], $db) : null;
 // or "wait" while the server's are off). A row can exist before that, from song tracking; only the admin pages set
 // changed_at, and what they set stays.
 if ($row && $ban === null && !$row['live'] && live_settings()['new_players']) {
-    $rw = live_db(true);
-    $token = bin2hex(random_bytes(16));
-    $kind = $enabled ? 'on' : 'wait';
-    $q = $rw ? @$rw->prepare("INSERT INTO LiveSwitch (guid, live, token, toast, toast_id, changed_at) VALUES (:g, 1, :t, :k, 1, :now)
-                              ON CONFLICT (guid) DO UPDATE SET live = 1, token = excluded.token, toast = excluded.toast,
-                                  toast_id = LiveSwitch.toast_id + 1, changed_at = excluded.changed_at
-                              WHERE LiveSwitch.live = 0 AND LiveSwitch.changed_at IS NULL") : false;
-    if ($q) {
-        $q->bindValue(':g', (int)$row['guid'], SQLITE3_INTEGER);
-        $q->bindValue(':t', $token, SQLITE3_TEXT);
-        $q->bindValue(':k', $kind, SQLITE3_TEXT);
-        $q->bindValue(':now', time(), SQLITE3_INTEGER);
-        if (@$q->execute() && $rw->changes() === 1) {
-            // The row as written, its notice's number included.
-            $row = live_player($rw, live_ids((string)($_GET['ids'] ?? ''))) ?? $row;
-        }
+    // Written through the request's handle; the row as written, its notice's number included, read again with the handle
+    // the site's live_player() reads with (one and the same once the site reads through the data layer).
+    if (odq_live_switch_new(odq_db(), (int)$row['guid'], bin2hex(random_bytes(16)), $enabled ? 'on' : 'wait')) {
+        $row = live_player($db, live_ids((string)($_GET['ids'] ?? ''))) ?? $row;
     }
 }
 if ($row) {

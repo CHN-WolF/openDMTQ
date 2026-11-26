@@ -10,6 +10,10 @@ require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/content.php';
 require_once __DIR__ . '/util.php';
 require_once __DIR__ . '/player.php';
+// The cache's layer (DESIGN 7), where this server has it: the kept boards of every replica in one store (odq_kept()).
+if (is_file(__DIR__ . '/data/cache.php')) {
+    require_once __DIR__ . '/data/cache.php';
+}
 
 /*
  * The pattern ids (charts) a ranking counts: those of one line ($line 3, 4 or 5), optionally of one
@@ -27,8 +31,8 @@ function odq_patterns($line, $songId = NULL)
 /*
  * One month's ranked players for a set of charts, from the plays from $since to before $until: [[guid, score, charts],
  * ...], best first. The one monthly board of the game and the site: the in-game rankings (odq_board(), this month) and
- * the site's This month tab and the months before (portal/ranking_lib.php), on the handle the caller passes (the site's
- * is read-only). A player's score is the sum of their best scores that month on those charts, from the log of every
+ * the site's This month tab and the months before (portal/ranking_lib.php), on the handle the caller passes (odq_handle():
+ * the site's own is read as the request's). A player's score is the sum of their best scores that month on those charts, from the log of every
  * play (PlayLog), and charts is how many charts that is; for the total ranking ($patterns null) every chart counts.
  * Ties go to the older account. Players who did not play these charts that month are not ranked, nor players without
  * an account, nor the server's own check account. A player's own best (MAX SCORE, NEW RECORD) and the site's other
@@ -39,8 +43,9 @@ function odq_patterns($line, $songId = NULL)
  * with the time of the play in them: by the player (PlayLog_board, which holds all a board reads), or for a chart
  * of its own (PlayLog_chart).
  */
-function odq_month_board(SQLite3 $db, int $since, int $until, ?array $patterns): array
+function odq_month_board($db, int $since, int $until, ?array $patterns): array
 {
+    $db = odq_handle($db);
     // A line or song with no charts in the list has nobody ranked.
     if ($patterns !== NULL && !$patterns) {
         return [];
@@ -54,18 +59,35 @@ function odq_month_board(SQLite3 $db, int $since, int $until, ?array $patterns):
 }
 
 /*
- * What $make works out from the play log, the bests and the players, kept in the server's run folder by $name (a RAM disk
- * in the container) with the rankings' change number it was worked out at, and served again while that number stays:
- * a month's board, the site's totals. Without the number (a database restored from before it, until the server's next
- * start) it is worked out each time, as before. One request works it out again; others asking meanwhile wait for it and
- * take what it kept when that is as new as what they found, so that a request after a save always sees the save.
+ * What $make works out from the play log, the bests and the players, kept by $name with the rankings' change number it was
+ * worked out at, and served again while that number stays: a month's board, the site's totals. With a cache store
+ * (CACHE_URL: data/cache.php) every replica of the server keeps it there, one making it while the others wait for it
+ * (OdqCache::kept()); without one, or while the store is away, in the server's run folder (a RAM disk in the container), as
+ * before. Without the number (a database restored from before it, until the server's next start) it is worked out each
+ * time, as before. The number is the one this request read from the database, never one the cache holds: a request after
+ * a save always sees the save.
  */
-function odq_kept(SQLite3 $db, string $name, callable $make)
+function odq_kept($db, string $name, callable $make)
 {
+    // The number through the handle the caller passed (odq_board_stamp()).
     $stamp = odq_board_stamp($db);
     if ($stamp === null) {
         return $make();
     }
+    // The cache's layer where the server has it (it counts as none while CACHE_URL is unset: then the run folder's).
+    if (class_exists('OdqCache')) {
+        return OdqCache::main()->kept($name, $stamp, $make, 3600, fn() => odq_kept_here($db, $name, $make, $stamp));
+    }
+    return odq_kept_here($db, $name, $make, $stamp);
+}
+
+/*
+ * odq_kept() in the server's run folder: kept at $stamp or a later number, the board is served from its file. One request
+ * works it out again; others asking meanwhile wait for it and take what it kept when that is as new as what they found.
+ * $db: the caller's handle, as odq_kept() took it.
+ */
+function odq_kept_here($db, string $name, callable $make, int $stamp)
+{
     $file = odq_run_dir() . '/boards/' . md5($name) . '.kept';
     // Kept at this number or a later one: nothing in the log, the bests or the players has changed since.
     $kept = odq_board_kept($file);
@@ -100,13 +122,23 @@ function odq_kept(SQLite3 $db, string $name, callable $make)
 }
 
 /*
- * The rankings' change number (BoardStamp, raised by triggers at every change of the play log, the bests and the
- * players; setup-db.php), or null without the table.
+ * The rankings' change number, or null without it: BoardStamp's rows added up. SQLite raises its one row by triggers at
+ * every change of the play log, the bests and the players (setup-db.php); the network databases have 16 rows, one of which
+ * the data layer raises once per transaction that changed them (DESIGN 2.7): the sum goes up either way, which is all a
+ * kept board asks of it. Through the request's handle unless another is passed (odq_handle()).
  */
-function odq_board_stamp(SQLite3 $db): ?int
+function odq_board_stamp($db = null): ?int
 {
-    $n = @$db->querySingle('SELECT n FROM BoardStamp');
-    return ($n === null || $n === false) ? null : (int)$n;
+    // The site's own SQLite3 handle, until its pages read through the layer: the number through it, as the site read it.
+    if ($db instanceof SQLite3) {
+        // odq:sqlite: the site's SQLite3 handle reads SQLite's file alone.
+        $n = @$db->querySingle('SELECT SUM(n) FROM BoardStamp');
+        return ($n === null || $n === false) ? null : (int)$n;
+    }
+    // No row (or no table, or a database that cannot be read): no number, every board worked out each time.
+    $rows = odq_try_rows(odq_handle($db), 'SELECT SUM(n) FROM BoardStamp');
+    $n = $rows ? array_values($rows[0])[0] : null;
+    return $n === null ? null : (int)$n;
 }
 
 /* What is kept in $file: [the change number it was worked out at, the value], or null when there is none or it is not one. */
@@ -118,19 +150,12 @@ function odq_board_kept(string $file): ?array
 }
 
 /* A month's board as odq_month_board() returns it, worked out from the log now. */
-function odq_month_board_made(SQLite3 $db, int $since, int $until, ?array $patterns): array
+function odq_month_board_made(OdqDb $db, int $since, int $until, ?array $patterns): array
 {
-    $q = $db->prepare(odq_month_board_sql($patterns));
     // A database problem (or one older than the play log) ranks nobody rather than breaking the reply.
-    if (!$q) {
-        return [];
-    }
-    $q->bindValue(':since', $since, SQLITE3_INTEGER);
-    $q->bindValue(':until', $until, SQLITE3_INTEGER);
-    $q->bindValue(':check', OPENDMTQ_CHECK_UDID, SQLITE3_TEXT);
-    $r = $q->execute();
+    $rows = odq_try_rows($db, odq_month_board_sql($patterns), [':since' => $since, ':until' => $until, ':check' => OPENDMTQ_CHECK_UDID]) ?? [];
     $board = [];
-    while ($r && ($row = $r->fetchArray(SQLITE3_ASSOC))) {
+    foreach ($rows as $row) {
         $board[] = [(int)$row['guid'], (int)$row['score'], (int)$row['charts']];
     }
     return $board;
@@ -152,7 +177,8 @@ function odq_month_board_sql(?array $patterns): string
         // Only players who still have an account, without the server's own check account.
         . ' AND l.user_id IN (SELECT CAST(guid AS INTEGER) FROM Member WHERE udid IS NOT :check)'
         . $filter
-        . ' GROUP BY l.user_id, l.pattern_id)'
+        // The bests by name (MySQL, MariaDB and PostgreSQL 14 take no table in FROM without one: DESIGN 2.4.1).
+        . ' GROUP BY l.user_id, l.pattern_id) AS b'
         . ' GROUP BY guid ORDER BY score DESC, guid ASC';
 }
 
@@ -178,14 +204,14 @@ function odq_profiles(array $guids)
         . ' LEFT JOIN PlayerState s ON s.guid = CAST(m.guid AS INTEGER)'
         . ' WHERE CAST(m.guid AS INTEGER) IN (' . implode(',', $guids) . ')'
         . ' ORDER BY (m.id = CAST(m.guid AS INTEGER)) DESC, m.id ASC';
-    $r = @odq_db()->query($sql);
+    $rows = odq_try_rows(odq_db(), $sql);
     // A database from before the players' state was kept (restored, until the next start adds it): without the level.
-    if (!$r) {
-        $r = @odq_db()->query(str_replace([', s.exp', ' LEFT JOIN PlayerState s ON s.guid = CAST(m.guid AS INTEGER)'], [', NULL AS exp', ''], $sql));
+    if ($rows === null) {
+        $rows = odq_try_rows(odq_db(), str_replace([', s.exp', ' LEFT JOIN PlayerState s ON s.guid = CAST(m.guid AS INTEGER)'], [', NULL AS exp', ''], $sql));
     }
     $start = odq_level_exp(odq_game_settings()['start_level']);
     $out = [];
-    while ($r && ($row = $r->fetchArray(SQLITE3_ASSOC))) {
+    foreach ($rows ?? [] as $row) {
         $guid = (int)$row['guid'];
         // The first row per guid is the preferred one (see ORDER BY).
         if (isset($out[$guid])) {

@@ -71,15 +71,9 @@ function odq_chart_kinds()
 function odq_stored_achievements($guid)
 {
     $stored = [];
-    $db = odq_db();
-    // A missing table is no error here: nothing is stored yet.
-    $q = $db ? @$db->prepare('SELECT achievement_id, earned_at FROM AchievementDate WHERE user_id = :g') : false;
-    if ($q) {
-        $q->bindValue(':g', (int)$guid, SQLITE3_INTEGER);
-        $r = @$q->execute();
-        while ($r && ($row = $r->fetchArray(SQLITE3_ASSOC))) {
-            $stored[(int)$row['achievement_id']] = (int)$row['earned_at'];
-        }
+    // A missing table (or a database that cannot be read) is no error here: nothing is stored yet.
+    foreach (odq_try_rows(odq_db(), 'SELECT achievement_id, earned_at FROM AchievementDate WHERE user_id = :g', [':g' => (int)$guid]) ?? [] as $row) {
+        $stored[(int)$row['achievement_id']] = (int)$row['earned_at'];
     }
     return $stored;
 }
@@ -114,38 +108,29 @@ function odq_achievements_held($guid)
     $cleared_lines = $combo = $perfect = [];
     $total = 0;
     $db = odq_db();
-    $q = $db ? $db->prepare(odq_held_best_sql()) : false;
-    if ($q) {
-        $q->bindValue(':g', (int)$guid, SQLITE3_INTEGER);
-        $r = $q->execute();
-        while ($r && ($row = $r->fetchArray(SQLITE3_ASSOC))) {
-            $pattern = (int)$row['pattern_id'];
-            // The TOTAL SCORE: every chart's best, capped as the rankings cap it.
-            $total += (int)$row['score'];
-            // The charts with each flag, which the dates of those two achievements are worked out from.
-            if ($row['isAllCombo'] === 'Y') {
-                $combo[$pattern] = true;
-            }
-            if ($row['isPerfectPlay'] === 'Y') {
-                $perfect[$pattern] = true;
-            }
-            // A best above F is a clear of the chart's line.
-            if ($row['grade'] !== 'F' && isset($charts[$pattern])) {
-                $cleared_lines[$charts[$pattern][0]] = true;
-            }
+    // A database that cannot be read gives none of these.
+    foreach (odq_try_rows($db, odq_held_best_sql(), [':g' => (int)$guid]) ?? [] as $row) {
+        $pattern = (int)$row['pattern_id'];
+        // The TOTAL SCORE: every chart's best, capped as the rankings cap it.
+        $total += (int)$row['score'];
+        // The charts with each flag, which the dates of those two achievements are worked out from.
+        if ($row['isAllCombo'] === 'Y') {
+            $combo[$pattern] = true;
+        }
+        if ($row['isPerfectPlay'] === 'Y') {
+            $perfect[$pattern] = true;
+        }
+        // A best above F is a clear of the chart's line.
+        if ($row['grade'] !== 'F' && isset($charts[$pattern])) {
+            $cleared_lines[$charts[$pattern][0]] = true;
         }
     }
     // Their clears by difficulty, from every play the log has.
     $clears = [];
-    $q = $db ? $db->prepare(odq_held_clears_sql()) : false;
-    if ($q) {
-        $q->bindValue(':g', (int)$guid, SQLITE3_INTEGER);
-        $r = @$q->execute();
-        while ($r && ($row = $r->fetchArray(SQLITE3_ASSOC))) {
-            // The chart's difficulty; a chart the list does not know counts as none.
-            $signature = $charts[(int)$row['pattern_id']][1] ?? -1;
-            $clears[$signature] = ($clears[$signature] ?? 0) + (int)$row['n'];
-        }
+    foreach (odq_try_rows($db, odq_held_clears_sql(), [':g' => (int)$guid]) ?? [] as $row) {
+        // The chart's difficulty; a chart the list does not know counts as none.
+        $signature = $charts[(int)$row['pattern_id']][1] ?? -1;
+        $clears[$signature] = ($clears[$signature] ?? 0) + (int)$row['n'];
     }
     // Their level and what they hold of MAX POINT, as getUserAsset tells the game.
     $state = odq_player_state((int)$guid);
@@ -206,13 +191,12 @@ function odq_achievement_estimates($guid, array $ids, array $held)
     $first = $perfect_first = 0;
     $line_first = $clears = $count_at = $chart_first = $step_at = $best = [];
     $sum = 0;
-    $db = odq_db();
-    // Their log in the order it was played; two plays in one second keep the order they were saved in.
-    $q = $db ? $db->prepare('SELECT pattern_id, ' . odq_sql_score('score') . ' AS score, grade, judgement, played_at FROM PlayLog WHERE user_id = :g ORDER BY played_at, id') : false;
-    if ($q) {
-        $q->bindValue(':g', (int)$guid, SQLITE3_INTEGER);
-        $r = @$q->execute();
-        while ($r && ($row = $r->fetchArray(SQLITE3_ASSOC))) {
+    // Their log in the order it was played; two plays in one second keep the order they were saved in. A database that
+    // cannot be read gives none.
+    $log = odq_try_rows(odq_db(), 'SELECT pattern_id, ' . odq_sql_score('score') . ' AS score, grade, judgement, played_at FROM PlayLog WHERE user_id = :g ORDER BY played_at, id',
+        [':g' => (int)$guid]);
+    if ($log !== null) {
+        foreach ($log as $row) {
             $pattern = (int)$row['pattern_id'];
             $when = (int)$row['played_at'];
             // The first play of all, and of this chart.
@@ -300,28 +284,24 @@ function odq_achievement_times($guid, array $ids, array $held)
  */
 function odq_store_achievements($guid, array $times)
 {
-    $db = odq_db();
-    if (!$db || !$times) {
+    if (!$times) {
         return;
     }
-    // One commit for every row, not one per row. Without the write lock (another writer kept it past the wait) nothing
-    // is tried: each row on its own would wait as long again, and the player's next save stores them.
-    if (!@$db->exec('BEGIN IMMEDIATE')) {
-        return;
+    try {
+        // One commit for every row, not one per row, behind the player's guard. One try only: without the write lock (another
+        // writer kept it past the wait) nothing is tried again, as each try would wait as long again, and the player's next
+        // save stores them.
+        odq_db()->write('player:' . (int)$guid, function (OdqDb $db) use ($guid, $times) {
+            foreach ($times as $id => $when) {
+                // A row that fails stays missing and is stored at the player's next save; what went in is kept (a statement
+                // the transaction may lose: the layer's soft()).
+                $db->soft('INSERT OR IGNORE INTO AchievementDate (user_id, achievement_id, earned_at) VALUES (:g, :a, :t)',
+                    [':g' => (int)$guid, ':a' => (int)$id, ':t' => (int)$when]);
+            }
+        }, 1);
+    } catch (OdqDbError $e) {
+        // Not stored now (the lock past the wait, a full disk): the player's next save stores them.
     }
-    $q = @$db->prepare('INSERT OR IGNORE INTO AchievementDate (user_id, achievement_id, earned_at) VALUES (:g, :a, :t)');
-    if ($q) {
-        foreach ($times as $id => $when) {
-            $q->bindValue(':g', (int)$guid, SQLITE3_INTEGER);
-            $q->bindValue(':a', (int)$id, SQLITE3_INTEGER);
-            $q->bindValue(':t', (int)$when, SQLITE3_INTEGER);
-            @$q->execute();
-            // The same statement again for the next row; a row that failed reports its error here again.
-            @$q->reset();
-        }
-    }
-    // What went in is kept; a failed row stays missing and is stored at the player's next save.
-    @$db->exec('COMMIT');
 }
 
 /*

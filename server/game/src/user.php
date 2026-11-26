@@ -40,7 +40,7 @@ function odq_user_login(array $p)
     $key = odq_sign_in_key($access, odq_intval($guid));
     if ($key === null) {
         // The database did not take it: the code the client offers to retry, as for a save it did not take.
-        error_log('opendmtq: loginV2: ' . odq_db()->lastErrorMsg());
+        error_log('opendmtq: loginV2: ' . odq_db_said());
         return odq_error('SVC.05099', 'OpenDMTQ: the sign-in could not be kept; try again');
     }
     return [
@@ -75,15 +75,13 @@ function odq_user_transfer_code(array $p)
         $db = odq_db();
         $new = odq_new_code($db);
         // On the very row it was read from, and only while it still holds that code (another request may have replaced it).
-        $w = @$db->prepare('UPDATE Member SET code = :new WHERE rowid = (SELECT rowid FROM Member WHERE guid = :g AND code = :old ORDER BY rowid LIMIT 1)');
-        if ($w) {
-            $w->bindValue(':new', $new, SQLITE3_TEXT);
-            $w->bindValue(':g', $member['guid'], SQLITE3_TEXT);
-            $w->bindValue(':old', $code, SQLITE3_TEXT);
-        }
-        if (!$w || !@$w->execute()) {
+        // That row is found through a table of its own (r): MySQL and MariaDB take no UPDATE whose subquery reads the table
+        // it changes (DESIGN 2.4.3); SQLite reads it the same. The guid as the column holds it, text.
+        if (!odq_try_run($db, 'UPDATE Member SET code = :new WHERE rowid = (SELECT rowid FROM
+                               (SELECT rowid FROM Member WHERE guid = :guid AND code = :old ORDER BY rowid LIMIT 1) AS r)',
+            [':new' => $new, ':guid' => (string)$member['guid'], ':old' => $code])) {
             // Not kept (the disk full): the code the game offers to retry, never the old one.
-            error_log('opendmtq: getConnectUuid: ' . $db->lastErrorMsg());
+            error_log('opendmtq: getConnectUuid: ' . odq_db_said());
             return odq_error('SVC.05099', 'OpenDMTQ: the transfer code could not be kept; try again');
         }
         // The code the account holds now: this one, or the one another request wrote first.
@@ -112,12 +110,10 @@ function odq_user_by_puid(array $p)
    own game (signin.php). */
 function odq_user_set_nickname(array $p)
 {
-    $q = @odq_db()->prepare('UPDATE Member SET nickname = :n WHERE guid = :g');
-    if ($q) {
-        $q->bindValue(':n', $p[1] ?? null, odq_sqlite_type($p[1] ?? null));
-        $q->bindValue(':g', $p[0] ?? null, odq_sqlite_type($p[0] ?? null));
-        @$q->execute();
-    }
+    // The name as it was sent (odq_bound()); the guid compared as SQLite compares it with the text the column holds. A
+    // database that does not take it leaves the name as it was.
+    odq_try_run(odq_db(), 'UPDATE Member SET nickname = :n WHERE guid = :guid',
+        [':n' => odq_bound($p[1] ?? null), ':guid' => odq_compared($p[0] ?? null, 'text')]);
     return true;
 }
 
@@ -142,13 +138,10 @@ function odq_user_use_transfer_code(array $p)
     }
     // The name the player has: their first row's, as the rankings show it (odq_member_by() reads the first row).
     $name = odq_member_by('guid', $found)['nickname'] ?? $owner['nickname'];
-    $q = @odq_db()->prepare('UPDATE Member SET guid = :found, nickname = :name WHERE guid = :g');
-    if ($q) {
-        $q->bindValue(':found', $found, SQLITE3_TEXT);
-        $q->bindValue(':name', $name, odq_sqlite_type($name));
-        $q->bindValue(':g', $p[0] ?? null, odq_sqlite_type($p[0] ?? null));
-        @$q->execute();
-    }
+    // The phone's rows by its guid as it was sent, compared as SQLite compares it with the text the column holds; the
+    // name as the database holds it. A database that does not take it leaves the phone as it was.
+    odq_try_run(odq_db(), 'UPDATE Member SET guid = :player, nickname = :name WHERE guid = :guid',
+        [':player' => $found, ':name' => odq_bound($name), ':guid' => odq_compared($p[0] ?? null, 'text')]);
     return ['status' => 'SUCCESS', 'code' => 200, 'result_msg' => 'OK'];
 }
 

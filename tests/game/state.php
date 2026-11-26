@@ -25,6 +25,8 @@
 
 $app = getenv('OPENDMTQ_APP') ?: '/opt/opendmtq';
 require_once "$app/game/src/config.php";
+// The data layer, through which the checks read and write the server's own database (src/db.php).
+require_once "$app/game/src/db.php";
 [$_, $path, $base] = $argv;
 
 // One line per check, as protocol.py prints them; the count of failures decides the exit status.
@@ -38,12 +40,12 @@ function check(string $name, bool $ok, string $detail = ''): void
     echo ($ok ? 'PASS ' : 'FAIL ') . $name . ($detail !== '' && !$ok ? " | $detail" : '') . "\n";
 }
 
-$db = new SQLite3($path);
-// The server is running on the same database: wait for its writers rather than fail.
-$db->busyTimeout(5000);
+// The server's own database, as the server's settings name it (its SQLite file, or DATABASE_URL), through the data layer,
+// which waits for the running server's writers rather than fail.
+$db = OdqDb::main();
 // Players no other check uses, each with an account as the game's login makes one: numbers far above the others'.
 foreach ([9201 => 'Gina', 9202 => 'Hal', 9203 => 'Ike', 9204 => 'Jun'] as $id => $name) {
-    $db->exec("INSERT INTO Member (id, nickname, guid, puid, udid, code) VALUES ($id, '$name', '$id', '$id', 'protocol-state-$id', 'statecode$id')");
+    $db->run("INSERT INTO Member (id, nickname, guid, puid, udid, code) VALUES ($id, '$name', '$id', '$id', 'protocol-state-$id', 'statecode$id')");
 }
 
 // The key each player's game login gave, by player: the game signs every request after its login with it.
@@ -125,9 +127,9 @@ function save(string $base, int $guid, int $chart): ?array
 }
 
 /* A player's state as the admin pages keep it (game.py write_state): MAX, Q, experience, their own unlimited switch. */
-function keep(SQLite3 $db, int $guid, int $mpoint, int $qpoint, int $exp, int $unlimited = 0): void
+function keep(OdqDb $db, int $guid, int $mpoint, int $qpoint, int $exp, int $unlimited = 0): void
 {
-    $db->exec("INSERT INTO PlayerState (guid, mpoint, qpoint, exp, unlimited, changed_at) VALUES ($guid, $mpoint, $qpoint, $exp, $unlimited, " . time() . ")
+    $db->run("INSERT INTO PlayerState (guid, mpoint, qpoint, exp, unlimited, changed_at) VALUES ($guid, $mpoint, $qpoint, $exp, $unlimited, " . time() . ")
                ON CONFLICT (guid) DO UPDATE SET mpoint = excluded.mpoint, qpoint = excluded.qpoint, exp = excluded.exp, unlimited = excluded.unlimited");
 }
 
@@ -205,7 +207,7 @@ check("GAME-88 a free pack of MAX POINT (a gift of the publisher's) gives nothin
 $other = call($base, 'shop.buyProductByQPoint', [9202, '90001', '']);
 check('GAME-88 a MAX POINT product sent through the call for Q takes its MAX POINT price all the same',
     is_null_at($other, 'error') && asset($base, 9202) === [12, 644, 1000, '5'], json_encode([$other, asset($base, 9202)]));
-$kept = $db->querySingle('SELECT COUNT(*) || \' \' || SUM(paid) FROM PlayerPurchase WHERE guid = 9202');
+$kept = $db->value('SELECT COUNT(*) || \' \' || SUM(paid) FROM PlayerPurchase WHERE guid = 9202');
 check('GAME-88 each purchase is kept with what was paid', $kept === '4 4010', (string)$kept);
 
 // ------------------------------------------------------------------ GAME-87: unlimited, the player's own and the server's
@@ -214,16 +216,16 @@ keep($db, 9203, 100, 7, 0, 1);
 check("GAME-87 a player's own unlimited switch: the game is told 99,999,999 of each", asset($base, 9203) === [1, 0, 99999999, '99999999'],
     json_encode(asset($base, 9203)));
 $free = call($base, 'shop.buyFreeProduct', [9203, 90003]);
-$row = $db->querySingle('SELECT mpoint || \' \' || qpoint FROM PlayerState WHERE guid = 9203');
+$row = $db->value('SELECT mpoint || \' \' || qpoint FROM PlayerState WHERE guid = 9203');
 check('GAME-87 unlimited: a purchase takes nothing and is kept as usual, the item theirs, the price noted with nothing paid',
     is_null_at($free, 'error') && $row === '100 7' && in_array(90003, items($base, 9203), true)
-    && $db->querySingle('SELECT price || \' \' || paid FROM PlayerPurchase WHERE guid = 9203') === '2000 0', json_encode([$free, $row]));
-$db->exec("UPDATE PlayerState SET unlimited = 0 WHERE guid = 9203");
+    && $db->value('SELECT price || \' \' || paid FROM PlayerPurchase WHERE guid = 9203') === '2000 0', json_encode([$free, $row]));
+$db->run("UPDATE PlayerState SET unlimited = 0 WHERE guid = 9203");
 check('GAME-87 unlimited off again: their own balance as it was before', asset($base, 9203) === [1, 0, 100, '7'], json_encode(asset($base, 9203)));
-$db->exec("INSERT INTO GameSetting (name, value) VALUES ('unlimited', '1') ON CONFLICT (name) DO UPDATE SET value = excluded.value");
+$db->run("INSERT INTO GameSetting (name, value) VALUES ('unlimited', '1') ON CONFLICT (name) DO UPDATE SET value = excluded.value");
 check("GAME-87 the server's unlimited switch: every player told 99,999,999 of each, whatever their own switch",
     asset($base, 9203)[2] === 99999999 && asset($base, 9201)[3] === '99999999', json_encode([asset($base, 9203), asset($base, 9201)]));
-$db->exec("UPDATE GameSetting SET value = '0' WHERE name = 'unlimited'");
+$db->run("UPDATE GameSetting SET value = '0' WHERE name = 'unlimited'");
 
 // ------------------------------------------------------------------ GAME-89: what a save earns
 
@@ -248,11 +250,11 @@ call($base, 'game.getPreviewPlayInfo', [9203, 61]);
 check('GAME-90 never below 0: a balance lowered meanwhile goes to 0, and the play starts', asset($base, 9203)[2] === 0, json_encode(asset($base, 9203)));
 keep($db, 9203, 1000, 7, 750, 1);
 call($base, 'game.getPreviewPlayInfo', [9203, 61]);
-check('GAME-90 unlimited: the chart takes nothing', (int)$db->querySingle('SELECT mpoint FROM PlayerState WHERE guid = 9203') === 1000);
+check('GAME-90 unlimited: the chart takes nothing', (int)$db->value('SELECT mpoint FROM PlayerState WHERE guid = 9203') === 1000);
 
 // ------------------------------------------------------------------ GAME-91: items given and taken
 
-$db->exec("INSERT INTO PlayerItem (guid, item_id, owned, how, at) VALUES (9204, 90001, 1, 'given', " . time() . "), (9204, 30001, 0, 'taken', " . time() . ")");
+$db->run("INSERT INTO PlayerItem (guid, item_id, owned, how, at) VALUES (9204, 90001, 1, 'given', " . time() . "), (9204, 30001, 0, 'taken', " . time() . ")");
 $have = items($base, 9204);
 check("GAME-91 an item given is listed as the player's, one taken is not, the rest as everyone has them",
     in_array(90001, $have, true) && !in_array(30001, $have, true) && in_array(30002, $have, true) && in_array(30001, items($base, 9201), true),
@@ -275,8 +277,8 @@ check('GAME-94 the level and MAX POINT achievements follow what the player has: 
 
 // Hal's account by the platform's login, as the game signs in: the token it hands his phone, naming his puid.
 $token = platform_token($base, 'protocol-state-9202');
-$db->exec("INSERT INTO PlayerBan (guid, reason, since, until, by) VALUES (9202, 'Made-up scores', " . time() . ', ' . (time() + 86400) . ", 'admin')");
-$id_before = (int)$db->querySingle('SELECT COALESCE(MAX(toast_id), 0) FROM LiveSwitch WHERE guid = 9202');
+$db->run("INSERT INTO PlayerBan (guid, reason, since, until, by) VALUES (9202, 'Made-up scores', " . time() . ', ' . (time() + 86400) . ", 'admin')");
+$id_before = (int)$db->value('SELECT COALESCE(MAX(toast_id), 0) FROM LiveSwitch WHERE guid = 9202');
 $login = call($base, 'user.loginV2', [$token, ' ', '', '1.3.4', 'ANDROID', 'KR']);
 check("GAME-92 a banned player's sign-in is refused with a code the game does not know: its own popup, whose CLOSE quits",
     is_null_at($login, 'result') && ($login['error']['code'] ?? null) === 'SVC.05403', json_encode($login));
@@ -285,11 +287,11 @@ check("GAME-92 every call of the banned player's is refused the same way; a call
     ($r[0]['error']['code'] ?? null) === 'SVC.05403' && ($r[1]['error']['code'] ?? null) === 'SVC.05403' && is_null_at($r[2], 'error'),
     json_encode([$r[0]['error'] ?? null, $r[1]['error'] ?? null, $r[2]['error'] ?? null]));
 $saved = save($base, 9202, 57);
-check("GAME-92 a banned player's save is not kept", $saved === null && (int)$db->querySingle('SELECT COUNT(*) FROM PlayLog WHERE user_id = 9202 AND pattern_id = 57') === 0);
+check("GAME-92 a banned player's save is not kept", $saved === null && (int)$db->value('SELECT COUNT(*) FROM PlayLog WHERE user_id = 9202 AND pattern_id = 57') === 0);
 // The notice the overlay and the phones show, once for that refused sign-in, in the player's language, and no broadcast:
 // broadcasts on for the server and the player's own switch on, with its key, as the Broadcasts and Players pages leave them.
-$db->exec("INSERT INTO LiveSetting (name, value) VALUES ('on', '1') ON CONFLICT (name) DO UPDATE SET value = '1'");
-$db->exec("INSERT INTO LiveSwitch (guid, live, token) VALUES (9202, 1, 'stalekey') ON CONFLICT (guid) DO UPDATE SET live = 1, token = 'stalekey'");
+$db->run("INSERT INTO LiveSetting (name, value) VALUES ('on', '1') ON CONFLICT (name) DO UPDATE SET value = '1'");
+$db->run("INSERT INTO LiveSwitch (guid, live, token) VALUES (9202, 1, 'stalekey') ON CONFLICT (guid) DO UPDATE SET live = 1, token = 'stalekey'");
 [, $state] = get("$base/live/state?ids=protocol-state-9202&lang=en");
 $s = json_decode($state, true) ?: [];
 check('GAME-92 the refused sign-in leaves a notice with the reason and the end, and the player is not on air though switched on',
@@ -303,16 +305,16 @@ call($base, 'user.loginV2', [$token, ' ', '', '1.3.4', 'ANDROID', 'KR']);
 check('GAME-92 a second refused sign-in: a new notice', strpos(json_decode($ko, true)['toast'] ?? '', "이 서버에서 플레이할 수 없어요\nMade-up scores · ") === 0, $ko);
 // Its key is right (set as the state hands one out, after the state was asked: a server that put the player on air would
 // have made a new one) and its switch on: only the ban refuses it (403, which stops the phone), before anything is read.
-$db->exec("INSERT INTO LiveSwitch (guid, live, token) VALUES (9202, 1, 'stalekey') ON CONFLICT (guid) DO UPDATE SET live = 1, token = 'stalekey'");
+$db->run("INSERT INTO LiveSwitch (guid, live, token) VALUES (9202, 1, 'stalekey') ON CONFLICT (guid) DO UPDATE SET live = 1, token = 'stalekey'");
 $up = post_raw("$base/live/upload?ids=protocol-state-9202&seq=0&dur=2000", "\x47" . str_repeat("\0", 187), ['X-Live-Token: stalekey']);
 check("GAME-92 a banned player's upload is refused, which stops the phone", $up === 403, (string)$up);
 
 // ------------------------------------------------------------------ GAME-120..122: the ban told in the game, and kept up
 
 /* The player's notice as it waits in the live view's table: [kind, number]. */
-function waiting(SQLite3 $db, int $guid): array
+function waiting(OdqDb $db, int $guid): array
 {
-    $r = $db->querySingle("SELECT toast, toast_id FROM LiveSwitch WHERE guid = $guid", true) ?: [];
+    $r = ($db->row("SELECT toast, toast_id FROM LiveSwitch WHERE guid = $guid") ?? []) ?: [];
     return [(string)($r['toast'] ?? ''), (int)($r['toast_id'] ?? 0)];
 }
 // Nothing waiting now (the notice of the second sign-in was handed out above).
@@ -326,12 +328,12 @@ $second = waiting($db, 9202);
 check("GAME-120 a refused call other than the sign-in leaves the ban's notice, once for a request, none while one waits (main left none)",
     $first === ['ban', $number + 1] && $second === $first, json_encode([$number, $first, $second]));
 // The ban's notice comes in a song too: the game's next request is refused whatever it plays (main held it to the song's end).
-$db->exec('UPDATE LiveSwitch SET playing = 1, play_at = ' . time() . ' WHERE guid = 9202');
+$db->run('UPDATE LiveSwitch SET playing = 1, play_at = ' . time() . ' WHERE guid = 9202');
 [, $in_song] = get("$base/live/state?ids=protocol-state-9202&lang=en");
 $s = json_decode($in_song, true) ?: [];
 check("GAME-121 the ban's notice is handed out in a song, the game's request refused meanwhile",
     ($s['toast_kind'] ?? null) === 'ban' && strpos($s['toast'] ?? '', "You cannot play on this server\nMade-up scores · until ") === 0, $in_song);
-$db->exec('UPDATE LiveSwitch SET playing = 0 WHERE guid = 9202');
+$db->run('UPDATE LiveSwitch SET playing = 0 WHERE guid = 9202');
 // Every answer while the ban lasts carries its words (the PC player's card stays up by them), the notice handed out or
 // not, in the player's language; a player who is not banned gets "" (the PC's card goes), and ids that name nobody no key.
 [, $en] = get("$base/live/state?ids=protocol-state-9202&lang=en");
@@ -347,7 +349,7 @@ check('GAME-122 every answer to a banned player carries the ban\'s two lines, in
     json_encode([$en, $ko, $free, $nobody], JSON_UNESCAPED_UNICODE));
 // A notice of the broadcast left for the banned player (the owner flips their switch, or the server's) waits: it would say
 // they are on air, which a banned player never is. It is there for after the ban (the end of the ban below hands it out).
-$db->exec("UPDATE LiveSwitch SET toast = 'on', toast_id = toast_id + 1 WHERE guid = 9202");
+$db->run("UPDATE LiveSwitch SET toast = 'on', toast_id = toast_id + 1 WHERE guid = 9202");
 [, $held] = get("$base/live/state?ids=protocol-state-9202&lang=en");
 check("GAME-122 a notice of the broadcast waits while the player is banned (main said they were on air)",
     (json_decode($held, true)['toast'] ?? 'x') === '' && waiting($db, 9202)[0] === 'on', $held);
@@ -359,7 +361,7 @@ check("GAME-122 a notice of the broadcast waits while the player is banned (main
 // out of a song (a start above left them in one), where notices of the broadcast are handed out.
 $texts = [];
 foreach (['en', 'ko'] as $lang) {
-    $db->exec("INSERT INTO LiveSwitch (guid, live, toast, toast_id) VALUES (9203, 0, 'off_unrecorded', 1)
+    $db->run("INSERT INTO LiveSwitch (guid, live, toast, toast_id) VALUES (9203, 0, 'off_unrecorded', 1)
                ON CONFLICT (guid) DO UPDATE SET toast = 'off_unrecorded', toast_id = toast_id + 1, playing = 0");
     [, $off] = get("$base/live/state?ids=protocol-state-9203&lang=$lang");
     $texts[$lang] = json_decode($off, true) ?: [];
@@ -372,17 +374,13 @@ check('GAME-123 a broadcast switched off with no recording of it says so in both
 
 // An account linked to Hal, as the Accounts page makes one, with its password as the site keeps it: the table with the
 // player's column the admin pages add (auth.py account_table()).
-if (!in_array('guid', array_column(iterator_to_array((function () use ($db) {
-    $r = $db->query('PRAGMA table_info(SiteUser)');
-    while ($row = $r->fetchArray(SQLITE3_ASSOC)) {
-        yield $row;
-    }
-})(), false), 'name'), true)) {
-    $db->exec('ALTER TABLE SiteUser ADD COLUMN guid INTEGER');
+// (SQLite's alone: every other database has the column from the schema.)
+if ($db->dialect() === 'sqlite' && !in_array('guid', array_column($db->rows('PRAGMA table_info(SiteUser)'), 'name'), true)) {
+    $db->run('ALTER TABLE SiteUser ADD COLUMN guid INTEGER');
 }
 $salt = bin2hex(random_bytes(16));
 $hash = 'pbkdf2_sha256$1000$' . $salt . '$' . hash_pbkdf2('sha256', 'statepass', (string)hex2bin($salt), 1000, 64);
-$db->exec("INSERT OR REPLACE INTO SiteUser (name, pass, note, admin, created_at, off, guid) VALUES ('halsite', '$hash', '', 0, " . time() . ", 0, 9202)");
+$db->run("INSERT OR REPLACE INTO SiteUser (name, pass, note, admin, created_at, off, guid) VALUES ('halsite', '$hash', '', 0, " . time() . ", 0, 9202)");
 [$status, $page] = post("$base/opendmtq/login.php", ['user' => 'halsite', 'password' => 'statepass']);
 check("GAME-93 the site's sign-in refuses a banned player's account with the owner's reason",
     $status === 200 && strpos($page, 'This account cannot sign in until') !== false && strpos($page, 'Made-up scores') !== false, "$status");
@@ -393,7 +391,7 @@ check("GAME-93 the PC client's sign-in refuses it too, with the reason and the e
 
 // ------------------------------------------------------------------ GAME-92: a ban that has ended
 
-$db->exec('UPDATE PlayerBan SET until = ' . (time() - 1) . ' WHERE guid = 9202');
+$db->run('UPDATE PlayerBan SET until = ' . (time() - 1) . ' WHERE guid = 9202');
 $login = call($base, 'user.loginV2', [$token, ' ', '', '1.3.4', 'ANDROID', 'KR']);
 check('GAME-92 a ban whose end has passed lets the player in again', is_null_at($login, 'error') && ($login['result']['guid'] ?? null) === '9202',
     json_encode($login));
@@ -405,6 +403,6 @@ check('GAME-93 and their account signs in again', $status === 200, (string)$stat
 $a = json_decode($after, true) ?: [];
 check('GAME-122 once the ban is over, the notice of the broadcast that waited comes, and the answer carries no ban',
     ($a['toast_kind'] ?? null) === 'on' && ($a['on'] ?? null) === true && ($a['ban'] ?? null) === '', $after);
-$db->exec("UPDATE LiveSetting SET value = '0' WHERE name = 'on'");
+$db->run("UPDATE LiveSetting SET value = '0' WHERE name = 'on'");
 
 exit($failures ? 1 : 0);

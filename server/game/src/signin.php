@@ -25,17 +25,21 @@ require_once __DIR__ . '/db.php';
 // The sign-ins an account keeps, its newest: more phones of one player, and a game left open while others start.
 const OPENDMTQ_SIGN_INS = 8;
 
-// The table of the sign-ins, as the start step makes it (bin/setup-db.php) and the platform's login makes it where it is not
-// (a database from before it, restored while the server runs). access: the SHA-256 of the access token, in hex; key: the key
-// the game login handed out for it (null before); guid: the player that login gave; play_*: the play the game started last.
+// The table of the sign-ins, as SQLite's start step made it before the schema (bin/setup-db.php, which runs it on every
+// SQLite database at its start: odq_sign_in_table()). Every other database has it from the schema (server/schema), and no
+// request makes a table (DESIGN 2.4.9). access: the SHA-256 of the access token, in hex; key: the key the game login handed
+// out for it (null before); guid: the player that login gave; play_*: the play the game started last.
 const OPENDMTQ_SIGN_IN_TABLE = [
+    // odq:sqlite: SQLite's start step alone.
     'CREATE TABLE IF NOT EXISTS SignIn (access TEXT PRIMARY KEY, puid TEXT NOT NULL, at INTEGER NOT NULL, key TEXT, guid INTEGER,
      play_token TEXT, play_pattern INTEGER, play_at INTEGER)',
+    // odq:sqlite: its indexes, by the account and by the player.
     'CREATE INDEX IF NOT EXISTS SignIn_puid ON SignIn (puid, at)',
+    // odq:sqlite
     'CREATE INDEX IF NOT EXISTS SignIn_guid ON SignIn (guid)',
 ];
 
-/* Makes the sign-ins' table where it is not: true when it is there. */
+/* Makes the sign-ins' table where it is not, on SQLite's start step's own handle: true when it is there. */
 function odq_sign_in_table(SQLite3 $db): bool
 {
     foreach (OPENDMTQ_SIGN_IN_TABLE as $sql) {
@@ -48,43 +52,27 @@ function odq_sign_in_table(SQLite3 $db): bool
 
 /*
  * Notes the access token the platform's login hands out for the account $puid, in the caller's transaction on $db; the
- * account's sign-ins before its newest OPENDMTQ_SIGN_INS go. Throws when the database does not take it: no token is handed
- * out that the game's login would refuse.
+ * account's sign-ins before its newest OPENDMTQ_SIGN_INS go. Throws (OdqDbError) when the database does not take it: no
+ * token is handed out that the game's login would refuse.
  */
-function odq_sign_in_note(SQLite3 $db, string $puid, string $access): void
+function odq_sign_in_note(OdqDb $db, string $puid, string $access): void
 {
-    if (!odq_sign_in_table($db)) {
-        throw new RuntimeException($db->lastErrorMsg());
-    }
-    $w = $db->prepare('INSERT INTO SignIn (access, puid, at) VALUES (:a, :p, :now)');
     // Kept as its SHA-256: the database never holds a token that signs in.
-    $w->bindValue(':a', hash('sha256', $access), SQLITE3_TEXT);
-    $w->bindValue(':p', $puid, SQLITE3_TEXT);
-    $w->bindValue(':now', time(), SQLITE3_INTEGER);
-    if (!@$w->execute()) {
-        throw new RuntimeException($db->lastErrorMsg());
-    }
-    // The account's older sign-ins, past its newest ones (this one among them).
-    $d = $db->prepare('DELETE FROM SignIn WHERE puid = :p AND access NOT IN
-                       (SELECT access FROM SignIn WHERE puid = :p ORDER BY at DESC, rowid DESC LIMIT ' . OPENDMTQ_SIGN_INS . ')');
-    $d->bindValue(':p', $puid, SQLITE3_TEXT);
-    if (!@$d->execute()) {
-        throw new RuntimeException($db->lastErrorMsg());
-    }
+    $db->run('INSERT INTO SignIn (access, puid, at) VALUES (:a, :p, :now)', [':a' => hash('sha256', $access), ':p' => $puid, ':now' => time()]);
+    // The account's older sign-ins, past its newest ones (this one among them). The newest are read through a table of
+    // their own (keep): MySQL and MariaDB take no LIMIT inside IN, nor a DELETE whose subquery reads the table it deletes
+    // from (DESIGN 2.4.3); SQLite reads it the same.
+    $db->run('DELETE FROM SignIn WHERE puid = :p AND access NOT IN (SELECT access FROM
+              (SELECT access FROM SignIn WHERE puid = :p ORDER BY at DESC, rowid DESC LIMIT ' . OPENDMTQ_SIGN_INS . ') AS keep)', [':p' => $puid]);
 }
 
 /* True when the platform's login handed out the access token $access for the account $puid (the game's login takes no
    other). */
 function odq_sign_in_known(string $access, string $puid): bool
 {
-    $q = @odq_db()->prepare('SELECT 1 FROM SignIn WHERE access = :a AND puid = :p');
-    if (!$q) {
-        return false;
-    }
-    $q->bindValue(':a', hash('sha256', $access), SQLITE3_TEXT);
-    $q->bindValue(':p', $puid, SQLITE3_TEXT);
-    $r = @$q->execute();
-    return $r !== false && $r->fetchArray(SQLITE3_NUM) !== false;
+    // A database that cannot say knows no sign-in.
+    $rows = odq_try_rows(odq_db(), 'SELECT 1 FROM SignIn WHERE access = :a AND puid = :p', [':a' => hash('sha256', $access), ':p' => $puid]);
+    return (bool)$rows;
 }
 
 /*
@@ -101,30 +89,17 @@ function odq_sign_in_key(string $access, int $guid): ?string
     // one counts as none), in the same statement that looks, so that no other login can write between the look and the
     // write. No read comes before it: a read still open holds this handle's view of the database from its start, and the
     // write then fails at once ("database is locked") whenever another phone's sign-in wrote meanwhile, where it would
-    // wait its turn (eight phones signing in at once lost some of their sign-ins).
-    $w = @$db->prepare("UPDATE SignIn SET key = COALESCE(NULLIF(key, ''), :k), guid = :g WHERE access = :a");
-    if (!$w) {
-        return null;
-    }
-    $w->bindValue(':k', bin2hex(random_bytes(16)), SQLITE3_TEXT);
-    $w->bindValue(':g', $guid, SQLITE3_INTEGER);
-    $w->bindValue(':a', hash('sha256', $access), SQLITE3_TEXT);
+    // wait its turn (eight phones signing in at once lost some of their sign-ins). On the network databases a write of its
+    // own transaction (the layer's), counted as SQLite counts it: the row it matched.
+    $written = odq_try_run($db, "UPDATE SignIn SET key = COALESCE(NULLIF(key, ''), :k), guid = :g WHERE access = :a",
+        [':k' => bin2hex(random_bytes(16)), ':g' => $guid, ':a' => hash('sha256', $access)]);
     // Not taken, or no such sign-in (gone since the look the login made: the account's newest ones are kept).
-    if (!@$w->execute() || $db->changes() !== 1) {
+    if (!$written || $db->changes() !== 1) {
         return null;
     }
-    // The key the sign-in holds now: this login's, or the one another login wrote first.
-    $q = @$db->prepare('SELECT key FROM SignIn WHERE access = :a');
-    if (!$q) {
-        return null;
-    }
-    $q->bindValue(':a', hash('sha256', $access), SQLITE3_TEXT);
-    $r = @$q->execute();
-    $row = $r ? $r->fetchArray(SQLITE3_ASSOC) : false;
-    // Ended at once, as the rule above has it for every read of this handle before the request's next write.
-    if ($r) {
-        $r->finalize();
-    }
+    // The key the sign-in holds now: this login's, or the one another login wrote first. All of it read at once (the
+    // layer's rows()), so that no read stays open before the request's next write, as the rule above has it.
+    $row = (odq_try_rows($db, 'SELECT key FROM SignIn WHERE access = :a', [':a' => hash('sha256', $access)]) ?? [])[0] ?? null;
     return $row && is_string($row['key']) && $row['key'] !== '' ? $row['key'] : null;
 }
 
@@ -163,23 +138,14 @@ function odq_signing_sign_in(int $guid, string $body, string $given): ?string
     if ($guid <= 0 || $given === '') {
         return null;
     }
-    // At most the account's newest eight, by the index on the player (SignIn_guid).
-    $q = @odq_db()->prepare('SELECT access, key FROM SignIn WHERE guid = :g AND key IS NOT NULL');
-    if (!$q) {
-        return null;
-    }
-    $q->bindValue(':g', $guid, SQLITE3_INTEGER);
-    $r = @$q->execute();
+    // At most the account's newest eight, by the index on the player (SignIn_guid), read whole before the request's writes
+    // (a read left open holds this handle's view of the database). A database that cannot say signs for nobody.
     $found = null;
-    while ($found === null && $r && ($row = $r->fetchArray(SQLITE3_ASSOC))) {
-        // Compared in constant time.
-        if (hash_equals(md5($row['key'] . $body), $given)) {
+    foreach (odq_try_rows(odq_db(), 'SELECT access, key FROM SignIn WHERE guid = :g AND key IS NOT NULL', [':g' => $guid]) ?? [] as $row) {
+        // Compared in constant time; the first that signed it.
+        if ($found === null && hash_equals(md5($row['key'] . $body), $given)) {
             $found = (string)$row['access'];
         }
-    }
-    // Ended before the request's writes (a read left open holds this handle's view of the database).
-    if ($r) {
-        $r->finalize();
     }
     return $found;
 }
@@ -268,14 +234,9 @@ function odq_play_start(int $guid, int $pattern): string
     $token = bin2hex(random_bytes(18));
     $sign_in = odq_request_sign_in();
     if ($sign_in !== null && $sign_in['guid'] === $guid) {
-        $w = @odq_db()->prepare('UPDATE SignIn SET play_token = :t, play_pattern = :p, play_at = :now WHERE access = :a');
-        if ($w) {
-            $w->bindValue(':t', $token, SQLITE3_TEXT);
-            $w->bindValue(':p', $pattern, SQLITE3_INTEGER);
-            $w->bindValue(':now', time(), SQLITE3_INTEGER);
-            $w->bindValue(':a', $sign_in['access'], SQLITE3_TEXT);
-            @$w->execute();
-        }
+        // A start the database did not take leaves its save earning nothing, never the reply refused.
+        odq_try_run(odq_db(), 'UPDATE SignIn SET play_token = :t, play_pattern = :p, play_at = :now WHERE access = :a',
+            [':t' => $token, ':p' => $pattern, ':now' => time(), ':a' => $sign_in['access']]);
     }
     return $token;
 }
@@ -285,18 +246,15 @@ function odq_play_start(int $guid, int $pattern): string
  * play this request's sign-in started last, and that play is not paid for yet; it is paid then (its token taken), so a
  * second save of it earns nothing.
  */
-function odq_play_take(SQLite3 $db, int $guid, int $pattern, $token): bool
+function odq_play_take(OdqDb $db, int $guid, int $pattern, $token): bool
 {
     $sign_in = odq_request_sign_in();
     if ($sign_in === null || $sign_in['guid'] !== $guid || !is_string($token) || $token === '') {
         return false;
     }
-    $w = $db->prepare('UPDATE SignIn SET play_token = NULL WHERE access = :a AND play_token = :t AND play_pattern = :p');
-    $w->bindValue(':a', $sign_in['access'], SQLITE3_TEXT);
-    $w->bindValue(':t', $token, SQLITE3_TEXT);
-    $w->bindValue(':p', $pattern, SQLITE3_INTEGER);
-    if (!@$w->execute()) {
-        throw new RuntimeException($db->lastErrorMsg());
-    }
+    // A database that does not take it throws (OdqDbError): the save's transaction keeps nothing then, and is offered again.
+    $db->run('UPDATE SignIn SET play_token = NULL WHERE access = :a AND play_token = :t AND play_pattern = :p',
+        [':a' => $sign_in['access'], ':t' => $token, ':p' => $pattern]);
+    // The one save that took the token; another of the same play finds none (MySQL counts the rows matched, as SQLite).
     return $db->changes() === 1;
 }
