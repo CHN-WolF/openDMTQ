@@ -659,6 +659,10 @@ def start_move(form, files):
                         source=shown(source)))
     if checked.get("has_data") and target.dialect != "sqlite" and str(form.get("replace") or "") not in ("yes", "true", "1"):
         raise Refused(409, "db_not_empty", t("db.move_replace"))
+    # A "MySQL or MariaDB" server named by what it said it is: .env and the words then say mariadb:// for a MariaDB, and its
+    # starts need not ask again.
+    if target.dialect in ("mysql", "mariadb") and checked.get("dialect") in ("mysql", "mariadb"):
+        target.dialect = checked["dialect"]
     # The answer of the test, and what the page said of it, before the job starts its log.
     tested = core.plain(checked["words"])
 

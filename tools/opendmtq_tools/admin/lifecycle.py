@@ -17,6 +17,7 @@ import socket
 import time
 
 from flask import abort, flash, redirect, render_template, request, session, url_for
+from markupsafe import Markup
 
 from .. import repair as repairing, server_data
 from . import apps, assets, auth, backups, core, jobs, setup, status
@@ -707,9 +708,11 @@ def back_to(anchor):
     return redirect(url_for("server_page") + "#" + anchor)
 
 
-def restarting_page():
+def restarting_page(said):
     """The page that waits for the server to start again with the new settings (the Server page's Restart's), then goes
-    back to the Settings card with what the change said."""
+    back to the Settings card, which says what the change did (said, kept in the session for the first look after the
+    restart: a message flashed now would be shown, and gone, on the waiting page itself)."""
+    session["settings_said"] = [str(said)]
     return render_template("server_restart.html", instance=setup.STARTED, ping=url_for("setup_ping"),
                            back=url_for("server_page") + "#settings")
 
@@ -748,11 +751,11 @@ def settings_db_test():
 def settings_db_change():
     """The Database group's Change: the same database reached another way, tested first; the server restarts with it."""
     try:
-        flash(settings_card().database_card.apply_change(request.form, request.files), "ok")
+        said = settings_card().database_card.apply_change(request.form, request.files)
     except Refused as e:
         flash(e.words, e.tone)
         return back_to("set-db")
-    return restarting_page()
+    return restarting_page(said)
 
 
 @app.route(BASE + "/server/settings/db/move", methods=["POST"])
@@ -784,22 +787,22 @@ def settings_cache_test():
 def settings_cache_use():
     """The Cache group's Use (or Change): the store tested first; the server restarts with it."""
     try:
-        flash(settings_card().cache_card.use(request.form, request.files), "ok")
+        said = settings_card().cache_card.use(request.form, request.files)
     except Refused as e:
         flash(e.words, e.tone)
         return back_to("set-cache")
-    return restarting_page()
+    return restarting_page(said)
 
 
 @app.route(BASE + "/server/settings/cache/off", methods=["POST"])
 def settings_cache_off():
     """The Cache group's Stop: no cache from the server's restart on."""
     try:
-        flash(settings_card().cache_card.stop(), "ok")
+        said = settings_card().cache_card.stop()
     except Refused as e:
         flash(e.words, e.tone)
         return back_to("set-cache")
-    return restarting_page()
+    return restarting_page(said)
 
 
 @app.route(BASE + "/server/settings/cache/empty", methods=["POST"])
@@ -844,9 +847,14 @@ def server_page():
     job = jobs._jobs.get(wanted) if wanted else None
     # The Settings card: its groups as they are now, and once after a move to another database, where the data is now.
     card = settings_card()
-    for words in card.database_card.landing():
-        flash(words, "ok")
     groups = card.card()
+    # The landing asks the database only where the look found it answering: one that is away costs one wait, not two.
+    if groups["db"]["look"].get("state") in ("ok", "read_only", "preparing"):
+        for words in card.database_card.landing():
+            flash(words, "ok")
+    # What a change said before the restart it asked for (restarting_page), once, on the first look after it.
+    for words in session.pop("settings_said", []):
+        flash(Markup(words), "ok")
     parts = data_parts()
     # Since when this service has run: the server's own start, as these pages start with it.
     started = int(setup.STARTED.rsplit("-", 1)[1]) if "-" in setup.STARTED else 0

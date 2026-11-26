@@ -504,6 +504,11 @@ class TheCard(unittest.TestCase):
                 self.assertEqual(f.read(), "n3w pass\n")
             self.assertNotIn("n3w pass", place.read(".env"))
             self.assertTrue(os.path.exists(place.path("run/restart.request")))
+            # What the change did is said on the first look at the Server page after the restart, once (the waiting page
+            # does not take it).
+            after = place.page()
+            self.assertIn("The server reaches postgres://odq@192.168.1.20:5432/odq with the new settings.", after)
+            self.assertNotIn("with the new settings.", place.page())
             # Settings with which the database does not answer: nothing changes, and the page says why.
             os.remove(place.path("run/restart.request"))
             before = place.read(".env")
