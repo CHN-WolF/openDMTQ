@@ -1,6 +1,6 @@
 """Tests for the server's HTTPS certificate commands (cli/opendmtq_cli/https.py, DB-MSA decision 16): what `https` says
 of the certificate in use, how `https check`, `https use` and `https own` take the owner's files, hold them to the
-server's own check and start the edge again. The check itself
+server's own check and start the edge again, how up checks them again, and what doctor says of them. The check itself
 (server/edge/check.php, PHP's openssl) and the edge's start (server/edge/start.sh) are stood in for by the sandbox, from
 their answers on made-up certificates; tests/https/compose.sh runs both for real."""
 
@@ -9,17 +9,21 @@ import contextlib
 import io
 import json
 import os
+import socket
 import ssl
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
 from opendmtq_cli import app, checks, db, https
 
 from .sandbox import REPO, Sandbox, check_answer
+from .test_checks import install
 
 # The address the made-up certificates are for, as .env names it with its port.
 HOST = "play.example.org:8791"
@@ -372,6 +376,170 @@ class OwnTest(unittest.TestCase):
             self.assertEqual(run(sb, "https-own"), 0)
             self.assertIn("HTTPS answers with the server's own certificate already.", sb.output())
             self.assertEqual((sb.compose_calls, sb.tool_calls), ([], []))
+
+
+def game_data(sb):
+    """The files up needs before it starts anything (test_commands' own)."""
+    sb.write("data/content/web/patch/phone_new/1.003.005/android/patch_new.csv.lz4", b"")
+    sb.write("data/apk/base/client.apk", b"apk")
+
+
+class UpTest(unittest.TestCase):
+    def up(self, sb):
+        with mock.patch.object(app.time, "sleep"):
+            return sb.call(app.cmd_up, no_firewall=True)
+
+    def test_up_holds_the_owners_certificate_to_its_check_again(self):
+        # CLI-229: up with the owner's certificate in use, which has ended since: its check again (marked), refused, its
+        # mark gone, said, and the edge started again on the server's own (main never looked at it again: the edge
+        # would have kept answering with an ended certificate, and with one changed by hand never again).
+        with Sandbox(ENV + "ADMIN_PASSWORD=x\n") as sb:
+            game_data(sb)
+            own_certificates(sb)
+            sb.state = "running"
+            chain, key, ca = given(sb)
+            self.assertEqual(run(sb, "https-use", chain=chain, key=key, ca=ca), 0, sb.output())
+            starts = sb.edge_starts
+            sb.edge_check = lambda files, host: dict(REFUSED["expired"])
+            self.assertEqual(self.up(sb), 0, sb.output())
+            self.assertEqual(sb.edge_checks[-1]["mark"], sb.path("data/https/serve/owner"))
+            self.assertIn(f"the owner's certificate in {sb.path('data/https/serve/owner')} cannot be used: it has ended: "
+                          "the certificate ended at 2026-11-26 05:57 UTC; HTTPS answers with the server's own", sb.output())
+            self.assertNotIn("owner.ok", owner_files(sb))
+            self.assertEqual(sb.edge_starts, starts + 1)
+            self.assertEqual(https.state_of(sb.data)["state"], "own")
+
+    def test_up_leaves_an_edge_that_answers_as_it_should(self):
+        # CLI-229: the same certificate passing again: the edge not started again for it; the HTTPS line names it.
+        with Sandbox(ENV + "ADMIN_PASSWORD=x\n") as sb:
+            game_data(sb)
+            own_certificates(sb)
+            sb.state = "running"
+            chain, key, ca = given(sb)
+            self.assertEqual(run(sb, "https-use", chain=chain, key=key, ca=ca), 0, sb.output())
+            starts = sb.edge_starts
+            self.assertEqual(self.up(sb), 0, sb.output())
+            self.assertEqual(sb.edge_starts, starts)
+            self.assertIn("owner.ok", owner_files(sb))
+            self.assertRegex(sb.output(), r"HTTPS on the same port: https://play\.example\.org:8791/ \(the owner's "
+                                          r"certificate: CN=play\.example\.org, O=Made Up, valid until \d{4}-\d{2}-\d{2}\)")
+
+    def test_files_changed_since_their_check_are_checked_before_the_edge_answers_with_them(self):
+        # CLI-229: the owner's chain put there by hand after its check: the edge goes by the mark (start.sh), so up checks
+        # them again and the edge starts again with them.
+        with Sandbox(ENV + "ADMIN_PASSWORD=x\n") as sb:
+            game_data(sb)
+            own_certificates(sb)
+            sb.state = "running"
+            chain, key, ca = given(sb)
+            self.assertEqual(run(sb, "https-use", chain=chain, key=key, ca=ca), 0, sb.output())
+            renewed, renewed_key, _ = given(sb, name="renewed", authority="play")
+            sb.write("data/https/serve/owner/server.crt", Sandbox.read_file(renewed))
+            sb.write("data/https/serve/owner/server.key", Sandbox.read_file(renewed_key))
+            starts = sb.edge_starts
+            self.assertEqual(self.up(sb), 0, sb.output())
+            self.assertEqual(sb.edge_starts, starts + 1)
+            self.assertEqual(https.edge_owner(sb.data)["fingerprint"],
+                             db.certificate(renewed)["fingerprint"])
+
+    def test_a_restart_checks_it_for_the_address_as_it_is_now(self):
+        # CLI-229: restart_server (a new address, a new name) checks it again before every part starts again.
+        with Sandbox(ENV + "ADMIN_PASSWORD=x\n") as sb:
+            game_data(sb)
+            own_certificates(sb)
+            sb.state = "running"
+            chain, key, ca = given(sb)
+            self.assertEqual(run(sb, "https-use", chain=chain, key=key, ca=ca), 0, sb.output())
+            sb.edge_check = lambda files, host: dict(REFUSED["names"])
+            checks_before = len(sb.edge_checks)
+            with mock.patch.object(app.time, "sleep"):
+                app.restart_server()
+            self.assertEqual(len(sb.edge_checks), checks_before + 1)
+            self.assertEqual(https.state_of(sb.data)["state"], "own")
+            self.assertIn("its names do not cover the server's address", sb.output())
+
+
+class Door(threading.Thread):
+    """An HTTPS door on this PC's loopback with a made-up certificate, answering the health page as the edge does."""
+
+    def __init__(self, chain, key):
+        super().__init__(daemon=True)
+        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.context.load_cert_chain(chain, key)
+        self.listener = socket.socket()
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(4)
+        self.port = self.listener.getsockname()[1]
+
+    def run(self):
+        while True:
+            try:
+                raw, _ = self.listener.accept()
+            except OSError:
+                return
+            try:
+                with self.context.wrap_socket(raw, server_side=True) as tls:
+                    tls.recv(1024)
+                    tls.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            except (OSError, ssl.SSLError):
+                # A client that refused the certificate: the next one.
+                continue
+
+    def close(self):
+        self.listener.close()
+
+
+class DoctorTest(unittest.TestCase):
+    def door(self, chain, key):
+        door = Door(chain, key)
+        door.start()
+        self.addCleanup(door.close)
+        return door
+
+    def test_the_owners_certificate_is_held_to_the_owners_authority(self):
+        # CLI-230: doctor's HTTPS check while the edge answers with the owner's certificate: verified by the owner's
+        # authority (the one /ca.crt hands out then), not the server's own (main: "no HTTPS certificate yet", or a
+        # certificate that does not fit, for an owner's that works); one that does not fit said as the owner's.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        data = os.path.join(tmp.name, "data")
+        os.makedirs(os.path.join(data, "https", "public"))
+        chain, key, ca = made(tmp.name)
+        door = self.door(chain, key)
+        env_file = os.path.join(tmp.name, ".env")
+        with open(env_file, "w") as f:
+            f.write(f"PUBLIC_HOST={HOST}\nLISTEN_PORT={door.port}\n")
+        with open(os.path.join(data, "https", "public", "edge-owner"), "w") as f:
+            json.dump(check_answer({"cert": chain, "key": key, "ca": ca}), f)
+        with open(os.path.join(data, "https", "public", "owner-ca.crt"), "wb") as f:
+            f.write(Sandbox.read_file(ca))
+        with mock.patch.multiple(checks, DATA=data, ENV_FILE=env_file):
+            self.assertIsNone(checks.https_problem(HOST))
+            # Another authority's in its place: the owner's certificate does not fit, and its own way out is named.
+            other = made(tmp.name, name="stranger")[2]
+            with open(os.path.join(data, "https", "public", "owner-ca.crt"), "wb") as f:
+                f.write(Sandbox.read_file(other))
+            problem = checks.https_problem(HOST)
+            self.assertIn("HTTPS presents the owner's certificate, which does not fit play.example.org", problem)
+            self.assertIn("./opendmtq https use takes another, ./opendmtq https own goes back to the server's own", problem)
+
+    def test_doctor_says_the_owners_certificate_and_its_end_ahead(self):
+        # CLI-230: doctor's lines for the owner's certificate: what it is, what /ca.crt hands out with its fingerprint,
+        # and its end within 30 days (said, not a failure: its renewal is the owner's).
+        with Sandbox("PUBLIC_HOST=192.168.0.10:8791\nLISTEN_PORT=8791\n") as sb:
+            install(sb)
+            chain, key, ca = given(sb, days=12, names="DNS:play.example.org,IP:192.168.0.10")
+            sb.write("data/https/public/edge-owner", json.dumps(check_answer({"cert": chain, "key": key, "ca": ca})))
+            sb.write("data/https/public/owner-ca.crt", Sandbox.read_file(ca))
+            self.assertEqual(checks.doctor(), 0, sb.output())
+            said = sb.output()
+            self.assertIn("HTTPS on the same port: https://192.168.0.10:8791/ (the owner's certificate: "
+                          "CN=play.example.org, O=Made Up", said)
+            self.assertRegex(said, r"/ca\.crt hands out the owner's authority; its SHA-256 fingerprint: "
+                                   r"([0-9A-F]{2}:){31}[0-9A-F]{2}")
+            self.assertRegex(said, r"the owner's certificate the server answers HTTPS with ends on \d{4}-\d{2}-\d{2}, in "
+                                   r"1[12] days: \./opendmtq https use takes the new one")
+            self.assertNotIn("own certificate; a phone", said)
 
 
 class HostProgramTest(unittest.TestCase):

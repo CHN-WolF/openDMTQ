@@ -73,7 +73,8 @@ passed on to the server's HTTPS door, everything else goes to its plain door, ea
 edge holds the certificate's key, never the server and its PHP code. Nothing else needs to be forwarded on the router.
 
 The certificate comes from an authority the server makes for itself (`data/https`, made and renewed by `./opendmtq up`):
-public authorities such as Let's Encrypt only vouch for a server that answers on port 80 or 443. Browsers therefore warn
+public authorities such as Let's Encrypt vouch for a server that answers on port 80 or 443, or for a name whose DNS its
+owner proves (a certificate of the owner's, below). Browsers therefore warn
 on the first visit ("Your connection is not private"); the visit can continue from there (Advanced, then Proceed). To
 make a phone trust the server without the warning:
 
@@ -90,6 +91,29 @@ else, even if its key ever leaked. Every change of address makes a new authority
 `expose --off`, `./opendmtq host` on the local network), which phones that installed the old one install again. `up`
 renews the server certificate before it runs out (it lasts 825 days) and restarts the edge to use it; `doctor` warns 30
 days ahead.
+
+### A certificate of the owner's
+
+The edge can answer HTTPS with a certificate of the owner's instead: one from an organisation's own authority, or one
+from a public authority got by a DNS challenge, which needs no port 80 or 443.
+
+```sh
+./opendmtq https use chain.pem key.pem --ca ca.pem    # an authority of the owner's; a public one's chain without --ca
+./opendmtq https                                      # the certificate in use and what /ca.crt hands out
+./opendmtq https own                                  # the server's own certificate again
+```
+
+`chain.pem` is the certificate, then the authorities between it and the root, in one PEM file; `key.pem` its key,
+without a password (the edge starts with nobody to type one). The server's own check (`server/edge/check.php`) runs on
+them first: the key is the certificate's, the chain is whole and ends at that authority (or at one the system trusts),
+the names cover the server's address (`PUBLIC_HOST` without its port) and every date is good. Otherwise it says why
+and nothing changes. The files go to `data/https/serve/owner`, the edge starts again with them, and `/ca.crt` then
+hands out the owner's authority, or nothing for a public one, which phones trust already. `./opendmtq https check
+chain.pem key.pem` runs the same check and keeps nothing; `./opendmtq https` says the certificate's subject, issuer,
+names, SHA-256 fingerprint and end. Every `up` checks it again before the edge starts, and the edge answers with the
+server's own when it has ended, no longer covers the address or changed since its check. Renewing it is the owner's:
+`doctor` says its end 30 days ahead, and `https use` takes the new one. A host install and the Windows bundle answer
+on plain HTTP alone, and their `https` says so.
 
 The containers run unprivileged with a read-only root filesystem, and only the edge holds the certificate's key. The
 game's protocol stays open as described above.

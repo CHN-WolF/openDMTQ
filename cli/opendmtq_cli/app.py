@@ -212,6 +212,8 @@ def restart_server():
     if system.tool("songs").returncode != 0:
         die("could not prepare data/custom (see above)")
     ensure_https(env.load(ENV_FILE).get("PUBLIC_HOST", ""))
+    # The owner's certificate held to its check again, for the address as it is now (DB-MSA decision 16).
+    https_commands().recheck()
     # The edge too: it reads the certificate when it starts.
     system.compose("up", "-d", "--force-recreate", "server", "admin", "edge")
     if not wait_healthy():
@@ -387,6 +389,9 @@ def cmd_up(args):
     if system.tool("songs").returncode != 0:
         die("could not prepare data/custom (see above)")
     renewed = ensure_https(host)
+    # The owner's certificate held to its check again before the edge starts with it (DB-MSA decision 16): one that
+    # ended or changed since its check is never answered with.
+    owners = https_commands().recheck()
     # An admin password, created once.
     if not env.load(ENV_FILE).get("ADMIN_PASSWORD"):
         import secrets
@@ -397,14 +402,23 @@ def cmd_up(args):
     if renewed:
         # A running edge keeps the certificate it started with; the server offers the new authority.
         system.compose("up", "-d", "--force-recreate", "server", "edge")
+    elif owners:
+        # The edge answers with another certificate than it should now: its start picks the one it should.
+        system.compose("up", "-d", "--no-deps", "--force-recreate", "edge")
     h = wait_healthy()
     if not h:
         not_healthy()
     ok(f"server up: http://{host}/  ({h['songs']} songs, {h['players']} players)")
-    https = not checks.https_problem(host)
-    if https:
-        ok(f"HTTPS on the same port: https://{env.https_address(host)}/  (own certificate: browsers warn "
-           f"once; a phone that installs http://{host}/ca.crt does not; its fingerprint: ./opendmtq doctor)")
+    if not checks.https_problem(host):
+        address = f"https://{env.https_address(host)}/"
+        # The owner's certificate, said as it is (and its end ahead of time); else the server's own.
+        lines = https.owner_door_lines(DATA, address)
+        if lines:
+            for kind, line in lines:
+                (ok if kind == "ok" else warn)(line)
+        else:
+            ok(f"HTTPS on the same port: {address}  (own certificate: browsers warn once; a phone that installs "
+               f"http://{host}/ca.crt does not; its fingerprint: ./opendmtq doctor)")
     values = env.load(ENV_FILE)
     # The admin service starts a few seconds after the server; wait so the link works at once (at this PC's door to
     # them on its loopback, or the service itself where the port is published on another address alone: BIND_ADDRESS).
@@ -884,6 +898,8 @@ def cmd_repair(args):
     system.build("server", "builder", "admin")
     ok("images built from this folder")
     ensure_https(host)
+    # The owner's certificate held to its check again before the edge starts with it (DB-MSA decision 16).
+    https_commands().recheck()
     # The steps that look at the data, in the tools container as the admin pages run them.
     values = env.load(ENV_FILE)
     extra = tools_env(ADMIN_USER=values.get("ADMIN_USER", ""), ADMIN_PASSWORD=values.get("ADMIN_PASSWORD", ""))

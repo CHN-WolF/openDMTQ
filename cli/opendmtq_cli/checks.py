@@ -16,7 +16,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import env, system
+from . import env, https, system
 from .system import DATA, ENV_FILE, fail, ok, warn
 
 def local_address(values):
@@ -92,12 +92,22 @@ def ca_fingerprint():
 
 
 def https_problem(host):
-    """None when the server's HTTPS door answers on this machine with a certificate that the
-    server's own authority (data/https/ca.crt) vouches for under the address phones use, and that
-    does not run out within 30 days; else what is wrong."""
-    ca = os.path.join(DATA, "https", "ca.crt")
-    if not os.path.isfile(ca):
-        return "no HTTPS certificate yet (data/https); run ./opendmtq up"
+    """None when the server's HTTPS door answers on this machine with a certificate that vouches for the address phones
+    use: the server's own, by its authority (data/https/ca.crt), and not running out within 30 days; or the owner's
+    (DB-MSA decision 16), as the edge says it answers with one, by the owner's authority (the one /ca.crt hands out then)
+    or by one this PC trusts, for a public one (its end ahead of time is https.owner_door_lines'). Else what is wrong."""
+    owner = https.state_of(DATA)
+    if owner["state"] == "owner":
+        given = os.path.join(https.public_dir(DATA), "owner-ca.crt")
+        # The owner's authority when it is one of theirs; a public one's chain ends at an authority this PC trusts.
+        ca = given if owner["authority"] == "owner" else None
+        if ca and not os.path.isfile(ca):
+            return ("the edge answers with the owner's certificate, but its authority is not in data/https/public; "
+                    "run ./opendmtq up")
+    else:
+        ca = os.path.join(DATA, "https", "ca.crt")
+        if not os.path.isfile(ca):
+            return "no HTTPS certificate yet (data/https); run ./opendmtq up"
     name = env.split(host)[0]
     values = env.load(ENV_FILE)
     port = env.listen_port(values)
@@ -109,11 +119,18 @@ def https_problem(host):
                 tls.sendall(f"GET /opendmtq/health.php HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode())
                 head = tls.recv(64).decode("latin-1")
     except ssl.SSLCertVerificationError as e:
+        if owner["state"] == "owner":
+            # The owner's own to renew or take out: up holds it to its check again, and goes back to the server's own.
+            return (f"HTTPS presents the owner's certificate, which does not fit {name} ({e.verify_message}); "
+                    "./opendmtq https use takes another, ./opendmtq https own goes back to the server's own")
         return f"HTTPS presents a certificate that does not fit {name} ({e.verify_message}); run ./opendmtq up"
     except (OSError, ssl.SSLError) as e:
         return f"HTTPS does not answer on port {port} ({e}); see ./opendmtq logs edge"
     if not head.startswith("HTTP/1.1 200"):
         return f"HTTPS answers, but the health page says {head.splitlines()[0] if head else 'nothing'}"
+    if owner["state"] == "owner":
+        # Its renewal is the owner's: its end is said ahead of time beside the door's line, never as a failure here.
+        return None
     # What the edge presents, which may be older than the file if it was not restarted.
     days = (ssl.cert_time_to_seconds(cert["notAfter"]) - time.time()) / 86400
     if days < 30:
@@ -319,9 +336,15 @@ def doctor():
                 failures += 1
             # The same port also takes HTTPS, for browsers.
             tls_problem = https_problem(host)
+            # The owner's certificate, when the edge answers with one (DB-MSA decision 16): what it is, what /ca.crt
+            # hands out, its end within 30 days.
+            owners = None if tls_problem else https.owner_door_lines(DATA, f"https://{env.https_address(host)}/")
             if tls_problem:
                 fail(tls_problem)
                 failures += 1
+            elif owners:
+                for kind, line in owners:
+                    (ok if kind == "ok" else warn)(line)
             else:
                 ok(f"HTTPS on the same port: https://{env.https_address(host)}/ (own certificate; a phone "
                    f"that installs http://{host}/ca.crt skips the browser warning)")
