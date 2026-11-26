@@ -3,7 +3,7 @@
  * The site's sign-in for the owner, a banned player's one-time link and an account switched off: tests/game/protocol.sh
  * runs this inside the throwaway server, after the contract, on its database and state folder, at its own address.
  *
- *   - the owner's ID, of every length the server takes for it (1 to 40 of A-Z, a-z, 0-9, . _ -, as owner.pass keeps it):
+ *   - the owner's ID, of every length the server takes for it (1 to 40 of A-Z, a-z, 0-9, . _ -, as the owner key keeps it):
  *     the sign-in form's cookie signs the owner in on the next page;
  *   - a one-time link of an account whose player is banned now signs nobody in, and the sign-in page says why, with the
  *     owner's reason, as the form does;
@@ -57,17 +57,17 @@ function signin_cookie(array $headers): string
     return '';
 }
 
-/* The owner's sign-in as the admin pages write it beside the database (owner.pass): the ID, then the password as kept. */
+/* The owner's sign-in as the admin pages write it into the database (the server's owner key: the ID and the password as
+   kept). */
 function write_owner(string $id, string $password): void
 {
     $salt = random_bytes(16);
-    file_put_contents(odq_state_dir() . '/owner.pass', $id . "\npbkdf2_sha256\$1000\$" . bin2hex($salt) . '$'
-        . hash_pbkdf2('sha256', $password, $salt, 1000, 64) . "\n");
+    server_key_set('owner', json_encode(['name' => $id, 'pass' => 'pbkdf2_sha256$1000$' . bin2hex($salt) . '$'
+        . hash_pbkdf2('sha256', $password, $salt, 1000, 64)]));
 }
 
-$state = odq_state_dir();
 // What the server had of the owner's sign-in before, put back at the end: this server's other checks may read it.
-$had = @file_get_contents("$state/owner.pass");
+$had = server_key('owner');
 
 // ------------------------------------------------------------------ SRV-80: the owner's ID of every length it may have
 
@@ -84,24 +84,17 @@ foreach (['j', 'jg', 'own', 'admin', str_repeat('o', 20), 'the-owner-of-this-ser
 
 // ------------------------------------------------------------------ SRV-81: a one-time link of a banned player's account
 
-$db = new SQLite3($path);
-// The server is running on the same database: wait for its writers rather than fail.
-$db->busyTimeout(5000);
+// The server's database through the site's own handle (the data layer, on whichever database the server uses).
+$db = site_db();
 // A player no other check uses, banned with a reason and an end, and an account linked to them as the Accounts page makes
-// one: the table with the player's column the admin pages add (auth.py account_table()).
-$db->exec("INSERT INTO Member (id, nickname, guid, puid, udid, code) VALUES (9411, 'Eve', '9411', '9411', 'signin-9411', 'signincode1')");
-$db->exec("INSERT INTO PlayerBan (guid, reason, since, until, by) VALUES (9411, 'Made-up scores', " . time() . ', ' . (time() + 86400) . ", 'admin')");
-$columns = [];
-$r = $db->query('PRAGMA table_info(SiteUser)');
-while ($row = $r->fetchArray(SQLITE3_ASSOC)) {
-    $columns[] = $row['name'];
-}
-if (!in_array('guid', $columns, true)) {
-    $db->exec('ALTER TABLE SiteUser ADD COLUMN guid INTEGER');
-}
+// one.
+$db->run("INSERT INTO Member (id, nickname, guid, puid, udid, code) VALUES (9411, 'Eve', '9411', '9411', 'signin-9411', 'signincode1')");
+$db->run("INSERT INTO PlayerBan (guid, reason, since, until, by) VALUES (9411, 'Made-up scores', :since, :until, 'admin')",
+    [':since' => time(), ':until' => time() + 86400]);
 $salt = bin2hex(random_bytes(16));
 $hash = 'pbkdf2_sha256$1000$' . $salt . '$' . hash_pbkdf2('sha256', 'evepass', (string)hex2bin($salt), 1000, 64);
-$db->exec("INSERT OR REPLACE INTO SiteUser (name, pass, note, admin, created_at, off, guid) VALUES ('evesite', '$hash', '', 0, " . time() . ", 0, 9411)");
+$db->run("INSERT OR REPLACE INTO SiteUser (name, pass, note, admin, created_at, off, guid) VALUES ('evesite', :p, '', 0, :t, 0, 9411)",
+    [':p' => $hash, ':t' => time()]);
 // A link as the PC client's My page on the site asks for one, opened in a browser signed in to nothing.
 $token = once_issue('evesite', '/opendmtq/me.php');
 [$status, $headers, $page] = visit('GET', "$base/opendmtq/login.php?once=" . rawurlencode((string)$token));
@@ -116,10 +109,10 @@ $zone = getenv('TZ');
 if ($zone && in_array($zone, timezone_identifiers_list(), true)) {
     date_default_timezone_set($zone);
 }
-$ends = date('Y-m-d H:i', (int)$db->querySingle('SELECT until FROM PlayerBan WHERE guid = 9411'));
+$ends = date('Y-m-d H:i', (int)$db->value('SELECT until FROM PlayerBan WHERE guid = 9411'));
 check("SRV-110 and the end is written as the site writes every date, $ends", strpos($page, "until $ends:") !== false, substr(strip_tags($page), 0, 300));
 // The same link of the account once the ban has ended: signed in, on to its page.
-$db->exec('UPDATE PlayerBan SET until = ' . (time() - 1) . ' WHERE guid = 9411');
+$db->run('UPDATE PlayerBan SET until = :t WHERE guid = 9411', [':t' => time() - 1]);
 $token = once_issue('evesite', '/opendmtq/me.php');
 [$status, $headers] = visit('GET', "$base/opendmtq/login.php?once=" . rawurlencode((string)$token));
 check('SRV-81 once the ban has ended, a link signs the browser in and goes on to its page',
@@ -130,7 +123,7 @@ check('SRV-81 once the ban has ended, a link signs the browser in and goes on to
 // An account as the Accounts page leaves one it switched off (off 1), with its password as the site keeps it.
 $salt = bin2hex(random_bytes(16));
 $hash = 'pbkdf2_sha256$1000$' . $salt . '$' . hash_pbkdf2('sha256', 'offpass', (string)hex2bin($salt), 1000, 64);
-$db->exec("INSERT OR REPLACE INTO SiteUser (name, pass, note, admin, created_at, off) VALUES ('offsite', '$hash', '', 0, " . time() . ', 1)');
+$db->run("INSERT OR REPLACE INTO SiteUser (name, pass, note, admin, created_at, off) VALUES ('offsite', :p, '', 0, :t, 1)", [':p' => $hash, ':t' => time()]);
 // More tries with the right password than the sign-in lets one address fail in ten minutes (DL_PER_ADDRESS): none of
 // them is a failure, so the last is answered as the first.
 $said = [];
@@ -180,9 +173,9 @@ check("WIN-288 the PC client's sign-in with a wrong password is answered only th
     $status === 401 && ((json_decode($body, true) ?: [])['error'] ?? '') === 'wrong', "$status $body");
 
 // The owner's sign-in as it was.
-if ($had === false) {
-    @unlink("$state/owner.pass");
+if ($had === null) {
+    $db->run("DELETE FROM ServerKey WHERE name = 'owner'");
 } else {
-    file_put_contents("$state/owner.pass", $had);
+    server_key_set('owner', $had);
 }
 exit($failures ? 1 : 0);

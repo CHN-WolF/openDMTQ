@@ -381,14 +381,21 @@ function maintenance_notice(): ?string
     return $notice;
 }
 
-/* The owner's notice while it is up (the admin pages' Notices page writes notice.json beside the database, notice.py):
-   ['text' => one line, 'id' => twelve hex digits of its words], or null when there is none or its end has come. The id
-   is the words' own: a visitor who closed it sees it again when the words change. */
+/* The owner's notice while it is up, as the admin pages' Notices page keeps it in the database (the server's notice:
+   {"text", "until", "at", "by"}, notice.json's form, which the migrations took in; notice.py): ['text' => one line, 'id' =>
+   twelve hex digits of its words], or null when there is none or its end has come. The id is the words' own: a visitor who
+   closed it sees it again when the words change. Read once per request, the same on every copy of the site. */
 function site_notice(): ?array
 {
-    // The game server's settings' reader (config.php), so that the site and the server read one notice the same way.
-    $text = odq_owner_notice();
-    return $text === null ? null : ['text' => $text, 'id' => substr(hash('sha256', $text), 0, 12)];
+    static $notice = false;
+    if ($notice === false) {
+        $kept = server_state('notice');
+        // Its words, one line as the admin pages keep them, and its end when it has one (a whole number): past it, none.
+        $text = is_array($kept) && is_string($kept['text'] ?? null) ? trim($kept['text']) : '';
+        $until = is_array($kept) && is_int($kept['until'] ?? null) ? $kept['until'] : null;
+        $notice = $text !== '' && ($until === null || $until > time()) ? ['text' => $text, 'id' => substr(hash('sha256', $text), 0, 12)] : null;
+    }
+    return $notice;
 }
 
 /* The site's state as the bar and the sentence under it show it (page_header()): ok, down (no database), or maint-<a sign of

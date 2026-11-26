@@ -44,8 +44,8 @@ function dl_key(): string
    pressed Sign out everywhere else on MY PAGE (null before), sign-ins made before which no longer count. */
 function site_account(string $name): ?array
 {
-    // The owner's account, from .env (the admin pages write its ID and password, as this table keeps one, beside the
-    // database: owner.pass). Whatever the table holds: no account may have the owner's ID.
+    // The owner's account, from .env (the admin pages write its ID and password, as this table keeps one, into the
+    // database: the server's owner key). Whatever the table holds: no account may have the owner's ID.
     $owner = site_owner();
     if ($owner !== null && strcasecmp($owner['name'], $name) === 0) {
         return $owner;
@@ -67,29 +67,32 @@ function site_account(string $name): ?array
     }
 }
 
-/* The owner's account as the admin pages wrote it (owner.pass: the ID, then the password as account_hash() keeps one),
-   with admin rights and on; null when there is none. Read once per request. */
+/* The owner's account as the admin pages wrote it into the database (the server's owner key: {"name", "pass"}, the ID and
+   the password as account_hash() keeps one; owner.pass beside the database before 0.12.0, which the migrations took in),
+   with admin rights and on; null when there is none. Read once per request, the same on every copy of the site: a new
+   password the Server page gives the owner signs in everywhere at once, and the old one nowhere. */
 function site_owner(): ?array
 {
     static $owner = false;
     if ($owner === false) {
         $owner = null;
-        $lines = @file(odq_state_dir() . '/owner.pass', FILE_IGNORE_NEW_LINES);
-        if (is_array($lines) && count($lines) >= 2 && preg_match('/^[A-Za-z0-9._-]{1,40}$/', $lines[0]) && strpos($lines[1], 'pbkdf2_sha256$') === 0) {
-            $owner = ['name' => $lines[0], 'pass' => $lines[1], 'off' => 0, 'admin' => 1, 'guid' => null, 'signed_out_at' => owner_signed_out_at()];
+        $kept = json_decode((string)server_key('owner'), true);
+        if (is_array($kept) && is_string($kept['name'] ?? null) && is_string($kept['pass'] ?? null)
+                && preg_match('/^[A-Za-z0-9._-]{1,40}$/', $kept['name']) && strpos($kept['pass'], 'pbkdf2_sha256$') === 0) {
+            $owner = ['name' => $kept['name'], 'pass' => $kept['pass'], 'off' => 0, 'admin' => 1, 'guid' => null,
+                      'signed_out_at' => owner_signed_out_at()];
         }
     }
     return $owner;
 }
 
-// Where the moment the owner pressed Sign out everywhere else on MY PAGE is kept: the owner's account has no row in the
-// accounts' table to keep it in (it lives in .env), so a small file beside the database holds it.
-const OWNER_SIGNED_OUT = 'owner-signed-out';
-
-/* The moment the owner's sign-ins count from (Sign out everywhere else), or null when the owner never pressed it. */
+/* The moment the owner's sign-ins count from (Sign out everywhere else), or null when the owner never pressed it: the
+   owner's account has no row in the accounts' table to keep it in (it lives in .env), so it is a key of the server's own
+   (owner_signed_out_at: the Unix time), which the admin pages read too, for the owner's sign-ins there. Read afresh each
+   time: this request may have just written it. */
 function owner_signed_out_at(): ?int
 {
-    $at = trim((string)@file_get_contents(odq_state_dir() . '/' . OWNER_SIGNED_OUT));
+    $at = trim((string)server_key('owner_signed_out_at'));
     return ctype_digit($at) ? (int)$at : null;
 }
 
@@ -228,7 +231,7 @@ function dl_cookie(string $name, ?int $made = null): bool
     if (!$row) {
         return false;
     }
-    // The server's own account keeps its moment in a file, read afresh: this request may have just written it.
+    // The server's own account keeps its moment as a key of the server's, read afresh: this request may have just written it.
     $owner = site_owner();
     $cut = $owner !== null && strcasecmp($owner['name'], (string)$row['name']) === 0 ? owner_signed_out_at() : $row['signed_out_at'];
     $expires = (string)(($made ?? max(time(), (int)$cut)) + DL_DAYS * 86400);

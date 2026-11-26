@@ -30,15 +30,15 @@ function site_run(string $file, array $env): string
     return $out;
 }
 
-/* Fresh folders for one run of the site (its state folder, its run folder): no run sees another's files, kept boards
-   among them. */
+/* Fresh folders for one run of the site (its state folder, its run folder, the admin pages' overlay): no run sees
+   another's files, kept boards among them. */
 function site_folders(string $name): array
 {
     $base = odq_test_dir() . "/$name";
-    foreach (['state', 'run'] as $f) {
+    foreach (['state', 'run', 'custom'] as $f) {
         @mkdir("$base/$f", 0777, true);
     }
-    return ['OPENDMTQ_STATE' => "$base/state", 'OPENDMTQ_RUN' => "$base/run"];
+    return ['OPENDMTQ_STATE' => "$base/state", 'OPENDMTQ_RUN' => "$base/run", 'OPENDMTQ_CUSTOM' => "$base/custom"];
 }
 
 /* Seeds the database of $env (DATABASE_URL and the rest), unless $seed is false (the same rows read again), and returns

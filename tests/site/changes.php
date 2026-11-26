@@ -15,6 +15,12 @@
  *             every stream ended at the live view's start, and how long a broadcast has been on air from its recording
  *   PAGE-314  the one-time links (the PC client's My page, the admin API's), kept in the database: taken once, on any
  *             copy of the site; of two takings at once one gets it; run out, none; one the admin pages wrote, taken
+ *   PAGE-316  the owner's site account as the admin pages keep it in the database: signs in, has its ID for itself, a new
+ *             password taken by every copy of the site at once, and the owner's Sign out everywhere else kept there too
+ *   PAGE-317  the owner's notice as the admin pages keep it in the database: on every copy of the site, gone at its end
+ *   PAGE-318  MY PAGE's changes and the launcher's claims in the server's record of changes, in the database
+ *   LIVE-201  the recordings' limits as the Broadcasts page keeps them among the broadcasts' settings
+ *   LIVE-202  the in-game maintenance's last change, as the admin pages keep it in the database
  *   PAGE-315  the cookie's key, made once in the database: two copies of the site asking for it at once take the one that
  *             stayed, and a cookie one of them made signs the browser in on the other; a key the migrations took in from
  *             download.key signs as that file did
@@ -221,5 +227,91 @@ $expires = (string)(time() + 86400);
 $then = $expires . '.' . bin2hex($ann['name']) . '.' . hash_hmac('sha256', "$expires|{$ann['name']}|{$ann['pass']}",
     hash_hmac('sha256', 'opendmtq-site', str_repeat('ab', 32), true));
 check_same('PAGE-315 a cookie signed with the key of before signs in', ['Ann'], at_once(1, fn($i) => ['who', $then]));
+
+// ---------------------------------------------------------------------------------------------- PAGE-316 the owner
+// The owner's account as the admin pages write it (at their start, from .env, and on the Server page's new password).
+$ownerPass = function (string $password): string {
+    $salt = random_bytes(16);
+    return 'pbkdf2_sha256$1000$' . bin2hex($salt) . '$' . hash_pbkdf2('sha256', $password, $salt, 1000, 64);
+};
+// (Each look in a request of its own, as a page is: a request reads the owner once.)
+$one = fn(array $args) => at_once(1, fn($i) => $args)[0];
+server_key_set('owner', json_encode(['name' => 'boss', 'pass' => $ownerPass('owner-pass-1')]));
+check_same('PAGE-316 the owner signs in with the password the admin pages keep', 'boss', $one(['check', 'boss', 'owner-pass-1']));
+$found = json_decode($one(['account', 'BOSS']), true);
+check_same('PAGE-316 by its ID in any letter case, with admin rights, on, linked to no player', ['boss', 1, 0, null],
+    [$found['name'] ?? null, $found['admin'] ?? null, $found['off'] ?? null, array_key_exists('guid', (array)$found) ? $found['guid'] : 'x']);
+account($db, 'Boss2');
+check_same('PAGE-316 an account of the table never has the owner\'s ID', 'boss', json_decode($one(['account', 'Boss']), true)['name'] ?? null);
+$ownerCookie = at_once(1, fn($i) => ['cookie', 'boss'])[0];
+check_same('PAGE-316 its cookie signs it in on another copy of the site', 'boss',
+    at_once(1, fn($i) => ['who', $ownerCookie], fn($i) => ['OPENDMTQ_STATE' => odq_test_dir() . '/state-elsewhere'])[0]);
+// A new password on the Server page: every copy takes it at once, the old cookie (signed with the old one) nowhere.
+server_key_set('owner', json_encode(['name' => 'boss', 'pass' => $ownerPass('owner-pass-2')]));
+check_same('PAGE-316 a new password: the old one signs in nowhere', ['nobody', 'nobody'],
+    at_once(2, fn($i) => ['who', $ownerCookie], fn($i) => ['OPENDMTQ_STATE' => $states[$i]]));
+check('PAGE-316 and the new one signs in', at_once(1, fn($i) => ['cookie', 'boss'])[0] !== '');
+// The owner's Sign out everywhere else (MY PAGE): the moment kept in the database, every cookie of before ended.
+$before = $one(['cookie', 'boss']);
+[$said, $after] = explode(' ', $one(['signout', $before]), 2) + [1 => ''];
+check_same('PAGE-316 the owner signs out everywhere else', '""', $said);
+check('PAGE-316 its moment kept in the database', (int)$db->value("SELECT secret FROM ServerKey WHERE name = 'owner_signed_out_at'") > time() - 3);
+check_same('PAGE-316 a cookie of before signs in nowhere', 'nobody', $one(['who', $before]));
+check_same('PAGE-316 this browser\'s own, made again, still signs in', 'boss', $one(['who', $after]));
+check('PAGE-316 no file beside the database holds the owner', !is_file(odq_state_dir() . '/owner.pass') && !is_file(odq_state_dir() . '/owner-signed-out'));
+
+// ---------------------------------------------------------------------------------------------- PAGE-317 the notice
+// A notice file beside the database is no notice (0.12.0 reads it no more); the row the admin pages write is.
+file_put_contents(odq_state_dir() . '/notice.json', json_encode(['text' => 'From a file', 'until' => null, 'at' => time(), 'by' => 'owner']));
+$db->run("DELETE FROM ServerState WHERE name = 'notice'");
+check_same('PAGE-317 no notice kept: none shown (a file beside the database is not read)', 'null', $one(['notice']));
+$db->run('INSERT INTO ServerState (name, value, changed_at) VALUES (:n, :v, :t)', [':n' => 'notice', ':t' => time(),
+    ':v' => json_encode(['text' => '  Back at nine, 아홉 시에 돌아옵니다  ', 'until' => time() + 3600, 'at' => time(), 'by' => 'owner'], JSON_UNESCAPED_UNICODE)]);
+$shown = at_once(2, fn($i) => ['notice'], fn($i) => ['OPENDMTQ_STATE' => $states[$i]]);
+check_same('PAGE-317 the notice on two copies of the site, its words as one line', array_fill(0, 2,
+    json_encode(['text' => 'Back at nine, 아홉 시에 돌아옵니다', 'id' => substr(hash('sha256', 'Back at nine, 아홉 시에 돌아옵니다'), 0, 12)])),
+    array_map(fn($j) => json_encode(json_decode($j, true)), $shown));
+$db->run("UPDATE ServerState SET value = :v WHERE name = 'notice'", [':v' => json_encode(['text' => 'Ended', 'until' => time() - 1])]);
+check_same('PAGE-317 past its end: none', 'null', $one(['notice']));
+$db->run("UPDATE ServerState SET value = :v WHERE name = 'notice'", [':v' => json_encode(['text' => 'No end', 'until' => null])]);
+check_same('PAGE-317 one without an end stays', 'No end', json_decode($one(['notice']), true)['text'] ?? null);
+
+// ---------------------------------------------------------------------------------------------- PAGE-318 the record
+$noted = (int)$db->value('SELECT COUNT(*) FROM AuditLog');
+$annCookie = $one(['cookie', 'Ann']);
+[$said] = explode(' ', $one(['signout', $annCookie]), 2);
+$row = $db->row("SELECT what, target, named, who FROM AuditLog WHERE what = 'site:signout' ORDER BY id DESC LIMIT 1");
+check_same('PAGE-318 MY PAGE\'s change in the record of changes, by the account', ['""', ['what' => 'site:signout', 'target' => 'Ann', 'named' => 1, 'who' => 'Ann']], [$said, $row]);
+$claims = (int)$db->value("SELECT COUNT(*) FROM AuditLog WHERE what = 'site:claim'");
+check('PAGE-318 the launcher\'s claims are there too', $claims >= 4, "$claims");
+check('PAGE-318 one row a change, in the database alone', (int)$db->value('SELECT COUNT(*) FROM AuditLog') === $noted + 1
+    && !is_file(odq_state_dir() . '/changes.log'));
+
+// ---------------------------------------------------------------------------------------------- LIVE-201 the limits
+// Three closed recordings of 40, 20 and 1 days ago; the owner's limit of 10 days (a limits.json saying 100 is not read).
+foreach ([40, 20, 1] as $days) {
+    $id = time() - $days * 86400;
+    @mkdir(LIVE_REC_DIR . "/7/$id", 0777, true);
+    file_put_contents(LIVE_REC_DIR . "/7/$id/meta.json", json_encode(['guid' => 7, 'id' => $id, 'started' => $id, 'ended' => $id + 60,
+        'duration_ms' => 60000, 'size' => 1000, 'segments' => 30, 'songs' => []]));
+}
+file_put_contents(LIVE_REC_DIR . '/limits.json', json_encode(['cap_gb' => 20, 'days' => 100]));
+$db->run("INSERT OR REPLACE INTO LiveSetting (name, value) VALUES ('rec_days', '10')");
+// (Player 7's alone: the other recordings above are a broadcast's still open, which no limit cuts.)
+$left = array_column(array_filter(json_decode($one(['enforce']), true) ?: [], fn($r) => $r[0] === 7), 1);
+check_same('LIVE-201 the owner\'s limit in days, as the broadcasts\' settings keep it: the recording of a day ago stays', 1,
+    count(array_filter($left, fn($id) => $id > time() - 2 * 86400)));
+check_same('LIVE-201 and those of 20 and 40 days ago go', [], array_values(array_filter($left, fn($id) => $id < time() - 10 * 86400)));
+
+// ---------------------------------------------------------------------------------------------- LIVE-202 maintenance
+// A maintenance.json in the overlay is not read; the row the admin pages write is.
+@mkdir(odq_custom_dir(), 0777, true);
+@file_put_contents(odq_custom_dir() . '/maintenance.json', json_encode(['id' => 5, 'kind' => 'on', 'on' => true, 'message' => 'file', 'at' => 1]));
+$db->run("DELETE FROM ServerState WHERE name = 'maintenance'");
+check_same('LIVE-202 no change kept: none', 'null', $one(['maintenance']));
+$stamp = ['id' => 1795400000, 'kind' => 'on', 'on' => true, 'message' => '점검 중', 'at' => time(), 'since' => 1795400000];
+$db->run('INSERT INTO ServerState (name, value, changed_at) VALUES (:n, :v, :t)',
+    [':n' => 'maintenance', ':v' => json_encode($stamp, JSON_UNESCAPED_UNICODE), ':t' => time()]);
+check_same('LIVE-202 the change the admin pages keep, as the live view reads it', $stamp, json_decode($one(['maintenance']), true));
 
 finish();

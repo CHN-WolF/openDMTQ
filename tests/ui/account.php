@@ -14,8 +14,9 @@
  * - Two changes in one second (Sign out everywhere else, then a new password): this browser stays signed in.
  * - A new password the admin gives the account between the check and the write stands.
  * - Sign out everywhere else: every sign-in made before it ends, one made in that same second too, this browser's stays.
- * - The server's own account: no password changed here (the Server page does), its Sign out everywhere else kept in its file.
- * - Each change in the log of changes, by the account, with no password in it.
+ * - The server's own account: no password changed here (the Server page does), its Sign out everywhere else kept as a
+ *   key of the server's in the database.
+ * - Each change in the record of changes (the database's AuditLog), by the account, with no password in it.
  *
  * Usage: docker exec -i <server container> php < account.php        (exit status 0 when every check passed)
  */
@@ -39,15 +40,10 @@ function check(string $name, bool $ok, string $detail = ''): void
     fwrite(STDOUT, ($ok ? 'PASS ' : 'FAIL ') . "account: $name" . ($ok || $detail === '' ? '' : " | $detail") . "\n");
 }
 
-/* The sign-in's limit's failures from one address, as its file holds them. */
+/* The sign-in's limit's failures from one address, as the database's record of sign-in tries holds them (the site's door). */
 function fails_from(string $ip): int
 {
-    $n = 0;
-    dl_attempts(function (array $fails) use ($ip, &$n): array {
-        $n = count(array_filter($fails, fn($f) => ($f[1] ?? '') === $ip));
-        return $fails;
-    });
-    return $n;
+    return (int)site_db()->value('SELECT COUNT(*) FROM SignInTry WHERE door = :door AND address = :ip', [':door' => DL_DOOR, ':ip' => $ip]);
 }
 
 /* This browser signed in as $name now (the cookie made as the sign-in makes it), and the signed-in account worked out anew. */
@@ -65,25 +61,19 @@ function signs_in_as(string $cookie): ?string
     return site_user(true);
 }
 
-$db = new SQLite3(DB);
-$db->busyTimeout(5000);
+// The server's database through the site's own handle (the data layer, on whichever database the server uses).
+$db = site_db();
 $now = time();
 // Its two accounts afresh (an earlier run may have stopped half way), each with the columns the server's start keeps.
-$db->exec("DELETE FROM SiteUser WHERE name IN ('acct-check', 'acct-moved', 'acct-other', 'acct-away')");
-$db->exec("DELETE FROM ApiToken WHERE id IN ('acctcheck001', 'acctcheck002')");
-$add = $db->prepare('INSERT INTO SiteUser (name, pass, note, admin, created_at, guid) VALUES (:name, :pass, :note, :admin, :at, :guid)');
+$db->run("DELETE FROM SiteUser WHERE name IN ('acct-check', 'acct-moved', 'acct-other', 'acct-away')");
+$db->run("DELETE FROM ApiToken WHERE id IN ('acctcheck001', 'acctcheck002')");
 foreach ([['acct-check', 'first-pass-1', 'account check', 1, 2], ['acct-other', 'other-pass-1', '', 0, null]] as [$name, $pass, $note, $admin, $guid]) {
-    $add->bindValue(':name', $name);
-    $add->bindValue(':pass', me_hash($pass));
-    $add->bindValue(':note', $note);
-    $add->bindValue(':admin', $admin, SQLITE3_INTEGER);
-    $add->bindValue(':at', $now - 3600, SQLITE3_INTEGER);
-    $add->bindValue(':guid', $guid, $guid === null ? SQLITE3_NULL : SQLITE3_INTEGER);
-    $add->execute();
-    $add->reset();
+    $db->run('INSERT INTO SiteUser (name, pass, note, admin, created_at, guid) VALUES (:name, :pass, :note, :admin, :at, :guid)',
+        [':name' => $name, ':pass' => me_hash($pass), ':note' => $note, ':admin' => $admin, ':at' => $now - 3600, ':guid' => $guid]);
 }
 // An API token of the account, as the admin pages keep one under their admin's ID.
-$db->exec("INSERT INTO ApiToken (id, name, scope, hash, admin, owner, admin_since, created_at) VALUES ('acctcheck001', 'check', 'read', 'h', 'acct-check', 0, " . ($now - 3600) . ", $now)");
+$db->run('INSERT INTO ApiToken (id, name, scope, hash, admin, owner, admin_since, created_at) VALUES (:id, :n, :s, :h, :a, 0, :since, :at)',
+    [':id' => 'acctcheck001', ':n' => 'check', ':s' => 'read', ':h' => 'h', ':a' => 'acct-check', ':since' => $now - 3600, ':at' => $now]);
 check('a password the site keeps as the admin pages do', site_check('acct-check', 'first-pass-1') === 'acct-check');
 
 // ---------------------------------------------------------------------- the password
@@ -132,7 +122,7 @@ check('a wrong current password changes no ID', $said === ['current', 'me.wrong_
 $said = me_change_id('acct-moved', 'second-pass-2');
 $moved = site_account('acct-moved');
 check('the ID changed, its game player with it', $said === '' && $moved !== null && (int)$moved['guid'] === 2 && site_account('acct-check') === null, json_encode($said));
-check('its API tokens follow it', $db->querySingle("SELECT admin FROM ApiToken WHERE id = 'acctcheck001'") === 'acct-moved');
+check('its API tokens follow it', $db->value("SELECT admin FROM ApiToken WHERE id = 'acctcheck001'") === 'acct-moved');
 check('this browser signs in as the new ID', signs_in_as((string)$_COOKIE[DL_COOKIE]) === 'acct-moved');
 check('a sign-in that names the old ID ends', signs_in_as($mine) === null);
 check('the new ID and the password sign in', site_check('acct-moved', 'second-pass-2') === 'acct-moved');
@@ -200,7 +190,7 @@ check('and this browser still signs in', signs_in_as($mine) === 'acct-moved');
 // the admin's stands, and nothing is written.
 $checked = (string)(site_account('acct-moved')['pass'] ?? '');
 $reset = me_hash('reset-pass-9');
-$db->exec("UPDATE SiteUser SET pass = '$reset' WHERE name = 'acct-moved'");
+$db->run("UPDATE SiteUser SET pass = :p WHERE name = 'acct-moved'", [':p' => $reset]);
 $written = me_write_password('acct-moved', $checked, me_hash('mine-pass-5'));
 check("a new password the admin gave in between stands", $written === false && site_check('acct-moved', 'reset-pass-9') === 'acct-moved'
     && site_check('acct-moved', 'mine-pass-5') === null);
@@ -211,22 +201,21 @@ if ($owner !== null) {
     $said = me_change_password('anything', 'second-pass-2', 'second-pass-2');
     check("the server's own account changes its password on the Server page, not here", $said === ['', 'me.owner_pw'], json_encode($said));
     $said = me_sign_out_others();
-    check('and signs out everywhere else, kept in a file of its own', $said === '' && owner_signed_out_at() !== null, json_encode($said));
+    check('and signs out everywhere else, kept as a key of the server\'s', $said === '' && owner_signed_out_at() !== null, json_encode($said));
 }
 
-// ---------------------------------------------------------------------- the log of changes
-$lines = array_map(fn($l) => json_decode($l, true), @file(odq_state_dir() . '/changes.log', FILE_IGNORE_NEW_LINES) ?: []);
-// This run's lines alone: an earlier run on the same data wrote its own.
-$mine_lines = array_values(array_filter($lines, fn($l) => is_array($l) && (int)($l['at'] ?? 0) >= $now && in_array($l['who'] ?? '', ['acct-check', 'acct-moved'], true)));
+// ---------------------------------------------------------------------- the record of changes
+// This run's rows alone, in their order: an earlier run on the same data wrote its own.
+$mine_lines = $db->rows("SELECT what, target, who FROM AuditLog WHERE at >= :now AND who IN ('acct-check', 'acct-moved') ORDER BY id", [':now' => $now]);
 $whats = array_column($mine_lines, 'what');
-check('each change in the log of changes, by the account', array_slice($whats, 0, 3) === ['site:password', 'site:id', 'site:signout'], json_encode($whats));
+check('each change in the record of changes, by the account', array_slice($whats, 0, 3) === ['site:password', 'site:id', 'site:signout'], json_encode($whats));
 check("with the ID's change from the old to the new", ($mine_lines[1]['target'] ?? '') === 'acct-check > acct-moved', json_encode($mine_lines[1] ?? null));
-check('and no password in it', strpos((string)@file_get_contents(odq_state_dir() . '/changes.log'), 'second-pass-2') === false);
+check('and no password in it', (int)$db->value("SELECT COUNT(*) FROM AuditLog WHERE target LIKE '%second-pass-2%' OR extra LIKE '%second-pass-2%'") === 0);
 
 // What it made goes: its accounts, its token, its failures, and the owner's moment (the pages' tests sign in as the owner).
-$db->exec("DELETE FROM SiteUser WHERE name IN ('acct-check', 'acct-moved', 'acct-other', 'acct-away')");
-$db->exec("DELETE FROM ApiToken WHERE id IN ('acctcheck001', 'acctcheck002')");
-dl_attempts(fn(array $fails): array => array_filter($fails, fn($f) => !in_array($f[1] ?? '', ['203.0.113.71', '203.0.113.72'], true)));
-@unlink(odq_state_dir() . '/' . OWNER_SIGNED_OUT);
+$db->run("DELETE FROM SiteUser WHERE name IN ('acct-check', 'acct-moved', 'acct-other', 'acct-away')");
+$db->run("DELETE FROM ApiToken WHERE id IN ('acctcheck001', 'acctcheck002')");
+$db->run("DELETE FROM SignInTry WHERE door = :door AND address IN ('203.0.113.71', '203.0.113.72')", [':door' => DL_DOOR]);
+$db->run("DELETE FROM ServerKey WHERE name = 'owner_signed_out_at'");
 ob_end_clean();
 exit($failures ? 1 : 0);

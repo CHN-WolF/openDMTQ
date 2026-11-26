@@ -16,7 +16,7 @@
  */
 
 $app = getenv('OPENDMTQ_APP') ?: '/opt/opendmtq';
-// The site's own sign-in code: the owner's file beside the database (odq_state_dir()).
+// The site's own sign-in code: its database handle, and the owner's key in the database (server_key()).
 require_once "$app/portal/auth.php";
 [$_, $path, $base] = $argv;
 
@@ -66,39 +66,28 @@ function claim(string $base, string $cookie, string $device, string $method = 'P
 }
 
 /* The account's player as the accounts' table keeps it (null for none). */
-function linked_to(SQLite3 $db, string $name): ?int
+function linked_to(OdqDb $db, string $name): ?int
 {
-    $q = $db->prepare('SELECT guid FROM SiteUser WHERE name = :name');
-    $q->bindValue(':name', $name, SQLITE3_TEXT);
-    $row = $q->execute()->fetchArray(SQLITE3_ASSOC);
-    return $row && $row['guid'] !== null ? (int)$row['guid'] : null;
+    $guid = $db->value('SELECT guid FROM SiteUser WHERE name = :name', [':name' => $name]);
+    return $guid !== null ? (int)$guid : null;
 }
 
-$db = new SQLite3($path);
-// The server is running on the same database: wait for its writers rather than fail.
-$db->busyTimeout(5000);
-$columns = [];
-$r = $db->query('PRAGMA table_info(SiteUser)');
-while ($row = $r->fetchArray(SQLITE3_ASSOC)) {
-    $columns[] = $row['name'];
-}
-if (!in_array('guid', $columns, true)) {
-    $db->exec('ALTER TABLE SiteUser ADD COLUMN guid INTEGER');
-}
+// The server's database through the site's own handle (the data layer, on whichever database the server uses).
+$db = site_db();
 // Players no other check uses, as the platform login makes them (a new player's blank nickname), each with the id its
 // game signs in by, the form the PC's game keeps (sixteen hex digits): one to link, one banned.
-$db->exec("INSERT INTO Member (id, nickname, guid, puid, udid, code) VALUES (9611, ' ', '9611', '9611', '0a1b2c3d4e5f6071', 'claimcode1')");
-$db->exec("INSERT INTO Member (id, nickname, guid, puid, udid, code) VALUES (9612, 'Banned PC', '9612', '9612', '0a1b2c3d4e5f6072', 'claimcode2')");
-$db->exec("INSERT INTO PlayerBan (guid, reason, since, until, by) VALUES (9612, 'Made-up scores', " . time() . ', NULL, ' . "'admin')");
+$db->run("INSERT INTO Member (id, nickname, guid, puid, udid, code) VALUES (9611, ' ', '9611', '9611', '0a1b2c3d4e5f6071', 'claimcode1')");
+$db->run("INSERT INTO Member (id, nickname, guid, puid, udid, code) VALUES (9612, 'Banned PC', '9612', '9612', '0a1b2c3d4e5f6072', 'claimcode2')");
+$db->run("INSERT INTO PlayerBan (guid, reason, since, until, by) VALUES (9612, 'Made-up scores', :t, NULL, 'admin')", [':t' => time()]);
 // Accounts linked to no player, as the setup's Players step and the Accounts page make them.
 foreach (['claimer', 'second', 'third'] as $name) {
     $salt = bin2hex(random_bytes(16));
     $hash = 'pbkdf2_sha256$1000$' . $salt . '$' . hash_pbkdf2('sha256', 'claimpass', (string)hex2bin($salt), 1000, 64);
-    $db->exec("INSERT OR REPLACE INTO SiteUser (name, pass, note, admin, created_at, off) VALUES ('$name', '$hash', '', 0, " . time() . ', 0)');
+    $db->run("INSERT OR REPLACE INTO SiteUser (name, pass, note, admin, created_at, off) VALUES (:n, :p, '', 0, :t, 0)",
+        [':n' => $name, ':p' => $hash, ':t' => time()]);
 }
-$state = odq_state_dir();
-$log = "$state/changes.log";
-$before = is_file($log) ? count(file($log)) : 0;
+// The record of changes from here on (the database's AuditLog): its newest row's number now.
+$before = (int)$db->value('SELECT COALESCE(MAX(id), 0) FROM AuditLog');
 
 // ------------------------------------------------------------------ WIN-440: an account with no player and its PC's player
 
@@ -109,8 +98,7 @@ check("WIN-440 the PC client's first PLAY links an account with no player to its
     && linked_to($db, 'claimer') === 9611, "$status " . json_encode($answer));
 check('WIN-440 a new player, its nickname blank, is named as the site names one', ($answer['player']['name'] ?? '') === 'Player 9611',
     json_encode($answer));
-$lines = is_file($log) ? array_slice(file($log, FILE_IGNORE_NEW_LINES), $before) : [];
-$noted = array_values(array_filter(array_map(fn($l) => json_decode($l, true), $lines), fn($e) => ($e['what'] ?? '') === 'site:claim'));
+$noted = $db->rows("SELECT what, target, who FROM AuditLog WHERE id > :before AND what = 'site:claim' ORDER BY id", [':before' => $before]);
 check("WIN-440 and the link goes in the admin pages' log of changes, by the account, naming its player",
     count($noted) === 1 && $noted[0]['who'] === 'claimer' && $noted[0]['target'] === 'claimer > Player 9611', json_encode($noted));
 [$status, $answer] = claim($base, $cookie, '0a1b2c3d4e5f6071');
@@ -139,18 +127,20 @@ $third = sign_in($base, 'third', 'claimpass');
 [$status, $answer] = claim($base, $third, '0a1b2c3d4e5f6072');
 check("WIN-441 a banned player is never linked to an account by the PC client",
     $status === 200 && ($answer['why'] ?? '') === 'banned' && linked_to($db, 'third') === null, "$status " . json_encode($answer));
-// The owner's account, as the admin pages write it beside the database (owner.pass): the ID, then the password as kept.
-$had = @file_get_contents("$state/owner.pass");
+// The owner's account, as the admin pages write it into the database (the server's owner key: the ID and the password as
+// kept).
+$had = server_key('owner');
 $salt = random_bytes(16);
-file_put_contents("$state/owner.pass", "claimowner\npbkdf2_sha256\$1000\$" . bin2hex($salt) . '$' . hash_pbkdf2('sha256', 'owner-pass', $salt, 1000, 64) . "\n");
+server_key_set('owner', json_encode(['name' => 'claimowner', 'pass' => 'pbkdf2_sha256$1000$' . bin2hex($salt) . '$'
+    . hash_pbkdf2('sha256', 'owner-pass', $salt, 1000, 64)]));
 $owner = sign_in($base, 'claimowner', 'owner-pass');
 [$status, $answer] = claim($base, $owner, '0a1b2c3d4e5f6079');
 check("WIN-441 the owner's account, kept in .env and linked to no player, is never linked",
     $owner !== '' && $status === 200 && ($answer['why'] ?? '') === 'owner', ($owner !== '' ? 'signed in ' : 'not signed in ') . "$status " . json_encode($answer));
-if ($had === false) {
-    @unlink("$state/owner.pass");
+if ($had === null) {
+    $db->run("DELETE FROM ServerKey WHERE name = 'owner'");
 } else {
-    file_put_contents("$state/owner.pass", $had);
+    server_key_set('owner', $had);
 }
 [$status, $answer] = claim($base, '', '0a1b2c3d4e5f6071');
 [$get] = claim($base, $cookie, '0a1b2c3d4e5f6071', 'GET');

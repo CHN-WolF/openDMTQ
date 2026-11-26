@@ -94,14 +94,18 @@ function me_change(string $name, callable $work, string ...$also)
     }
 }
 
-/* A line in the admin pages' log of changes (their Logs page, Changes tab), as insights.audit_note() writes one there:
-   when, what (the page and action, which the Logs page turns into words: logs.py CHANGE_WORDS), on what, by whom. Under
-   a lock, so that a line never goes in half; a folder that cannot be written does not stop the change itself. */
+/* A row in the server's record of changes (the admin pages' Logs page, Changes tab), as insights.audit_note() writes one
+   there: when, what (the page and action, which the Logs page turns into words: logs.py CHANGE_WORDS), on what, named (it
+   names an account), by whom. One insert: every copy of the site and the admin pages write into one record, which the
+   start and the worker keep to its newest 5,000. A database that cannot take it now does not stop the change itself. */
 function me_note(string $what, string $target, string $who): void
 {
-    $line = json_encode(['at' => time(), 'what' => $what, 'target' => mb_substr($target, 0, 100), 'named' => true, 'who' => $who],
-        JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-    @file_put_contents(odq_state_dir() . '/changes.log', $line . "\n", FILE_APPEND | LOCK_EX);
+    try {
+        site_db()?->run('INSERT INTO AuditLog (at, what, target, named, who) VALUES (:at, :what, :target, 1, :who)',
+            [':at' => time(), ':what' => $what, ':target' => mb_substr($target, 0, 100), ':who' => $who]);
+    } catch (OdqDbError $e) {
+        error_log('opendmtq: MY PAGE cannot note a change in the record of changes: ' . $e->getMessage());
+    }
 }
 
 /* The current password checked as the sign-in checks one: under the sign-in's own limit on wrong passwords (the attempt
@@ -288,8 +292,8 @@ function me_rename(string $old, string $checked, string $new): string
 
 /* Every sign-in of the signed-in account but this browser's ended: the moment from which its sign-ins count is the next
    second, and this browser's cookie is made again as from that second. Every other sign-in was made before it, one made
-   in this very second too (a cookie tells its time to the second only). The server's own account keeps that moment in a
-   file of its own beside the database (auth.php, OWNER_SIGNED_OUT). Returns '' when done, else ['', key]. */
+   in this very second too (a cookie tells its time to the second only). The server's own account keeps that moment as a
+   key of the server's (auth.php owner_signed_out_at()), which the admin pages read too. Returns '' when done, else ['', key]. */
 function me_sign_out_others()
 {
     $account = me_account();
@@ -299,9 +303,8 @@ function me_sign_out_others()
     // The moment first, then the cookie as made from it: this browser's counts, and no other made up to now does.
     $now = time() + 1;
     if ($account['owner']) {
-        $path = odq_state_dir() . '/' . OWNER_SIGNED_OUT;
-        // A new file moved over the old one: the sign-in never reads half of one.
-        if (@file_put_contents("$path.new", (string)$now) === false || !@rename("$path.new", $path)) {
+        // One row, written whole (an upsert): the sign-in reads the old moment or the new one.
+        if (!server_key_set('owner_signed_out_at', (string)$now)) {
             return ['', 'me.failed'];
         }
     } else {

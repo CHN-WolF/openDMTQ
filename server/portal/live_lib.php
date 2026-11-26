@@ -73,7 +73,7 @@ const LIVE_SWEEP_EVERY = 60;
 // A play older than this counts as over whatever the game said: no song lasts this long, and a phone
 // that died in a song sends nothing more.
 const LIVE_SONG_MAX = 1200;
-// The recordings, and limits.json with the owner's limits (the admin pages write it).
+// The recordings (the owner's limits on them are broadcast settings: LiveSetting rec_cap_gb and rec_days).
 define('LIVE_REC_DIR', odq_state_dir() . '/live-rec');
 // Seconds of silence after which a recording is closed: the next upload starts a new one.
 const LIVE_REC_GAP = 300;
@@ -191,17 +191,17 @@ function live_ids(string $raw): array
 }
 
 /*
- * The last change of the in-game maintenance notice, as the admin pages write it with every change (custom/maintenance.json,
- * songs.py maintenance_stamp()): ['id', 'kind' (on, changed or off), 'on', 'message', 'at', 'since' (the number of the
- * change that turned it on; none in an older server's stamp)], or null before the first one.
- * Read once per request.
+ * The last change of the in-game maintenance notice, as the admin pages keep it with every change in the database (the
+ * server's maintenance: custom/maintenance.json's form, songs.py maintenance_stamp()): ['id', 'kind' (on, changed or off),
+ * 'on', 'message', 'at', 'since' (the number of the change that turned it on; none in an older server's stamp)], or null
+ * before the first one. One row for every copy of the live view, in the database the players' marks of what they were
+ * told (LiveSwitch.maint_seen) are in. Read once per request.
  */
 function live_maintenance(): ?array
 {
     static $stamp = false;
     if ($stamp === false) {
-        $raw = @file_get_contents(odq_custom_dir() . '/maintenance.json');
-        $data = $raw === false ? null : json_decode($raw, true);
+        $data = server_state('maintenance');
         $stamp = is_array($data) && is_int($data['id'] ?? null) && in_array($data['kind'] ?? '', ['on', 'changed', 'off'], true) ? $data : null;
     }
     return $stamp;
@@ -752,9 +752,11 @@ function live_rec_enforce(?array $recs = null): void
     if (!$pass || !flock($pass, LOCK_EX | LOCK_NB)) {
         return;
     }
-    $limits = json_decode((string)@file_get_contents(LIVE_REC_DIR . '/limits.json'), true);
-    $cap = (float)($limits['cap_gb'] ?? LIVE_REC_CAP_GB) * 1073741824;
-    $days = (float)($limits['days'] ?? LIVE_REC_DAYS);
+    // The owner's limits, as the Broadcasts page keeps them among the broadcasts' settings (rec_cap_gb, rec_days; the
+    // recordings' limits.json before 0.12.0, which the migrations took in): the defaults until the owner sets others.
+    $limits = live_setting_rows();
+    $cap = (float)($limits['rec_cap_gb'] ?? LIVE_REC_CAP_GB) * 1073741824;
+    $days = (float)($limits['rec_days'] ?? LIVE_REC_DAYS);
     $total = 0;
     $closed = [];
     $open = [];

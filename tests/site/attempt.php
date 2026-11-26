@@ -12,6 +12,13 @@
  *   cookie NAME              the site's sign-in cookie for the account (dl_cookie()), as a browser would keep it
  *   who COOKIE               the account a browser with that cookie is signed in as (site_user()), or "nobody"
  *   onair                    who is on air as the site says it (live_on_air()), as JSON
+ *   check NAME PASSWORD      the account the sign-in form signs in as (site_check()), or "nobody"
+ *   account NAME             the account the site finds by an ID (site_account()), as JSON
+ *   signout COOKIE           MY PAGE's Sign out everywhere else for that browser: its answer, then the browser's new cookie
+ *   notice                   the owner's notice as the site shows it (site_notice()), as JSON
+ *   maintenance              the in-game maintenance's last change as the live view reads it (live_maintenance()), as JSON
+ *   enforce                  the recordings' limits applied (live_rec_enforce()), then the recordings left ([player, id]
+ *                            each), as JSON
  */
 
 // The site's library, as a page has it, MY PAGE's (the rename) and the PC client's (the claim).
@@ -49,5 +56,25 @@ switch ($what) {
         break;
     case 'onair':
         echo json_encode(array_keys(live_on_air(site_db()))), "\n";
+        break;
+    case 'check':
+        echo site_check($argv[3], $argv[4]) ?? 'nobody', "\n";
+        break;
+    case 'account':
+        echo json_encode(site_account($argv[3])), "\n";
+        break;
+    case 'signout':
+        $_COOKIE[DL_COOKIE] = $argv[3];
+        echo json_encode(me_sign_out_others()), ' ', $_COOKIE[DL_COOKIE] ?? '', "\n";
+        break;
+    case 'notice':
+        echo json_encode(site_notice()), "\n";
+        break;
+    case 'maintenance':
+        echo json_encode(live_maintenance()), "\n";
+        break;
+    case 'enforce':
+        live_rec_enforce();
+        echo json_encode(array_map(fn($r) => [$r[1], $r[2]], live_rec_folders())), "\n";
         break;
 }
