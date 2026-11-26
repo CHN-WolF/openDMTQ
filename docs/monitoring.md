@@ -157,9 +157,12 @@ As JSON each line has `time` (UTC, to the millisecond), `level`, `part`, `logger
 its `part` and `route` as the figures name them; Apache's own lines (`apache`, `apache.<module>`) the visitor's
 `address` where Apache names one; PHP's (`php`) a stack trace's lines in their `message`; the admin pages' and the
 worker's (`part` `admin`, `worker`) an `error` for an exception. With Docker Compose each container's lines are
-`./opendmtq logs` and `docker compose logs`. A host install and the Windows bundle keep their files in `data/state/logs`
-as before: Apache's and PHP's lines in `server.log` and `access.log` whatever `LOG_FORMAT` says, the admin pages' in
-`programs.log` as it says.
+`./opendmtq logs` and `docker compose logs`. A host install and the Windows bundle keep their files in
+`data/state/logs`: `access.log` and `server.log` in their lines as always, which the Logs page reads, and with `json`
+the same as JSON lines beside them, `access.jsonl` (the requests) and `server.jsonl` (Apache's and PHP's own lines),
+each kept to as few files as the others; `LOG_LEVEL` sets what Apache and PHP say and which requests the JSON lines
+have. The running server reads both every ten seconds, from `.env` or the admin pages, and restarts Apache gracefully
+when they change; the admin pages' own lines in `programs.log` follow them too.
 
 ## The Grafana dashboard
 
