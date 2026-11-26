@@ -1,178 +1,76 @@
-{# The Settings card (admin/settings.py and the groups' modules): one sheet of four groups (the database, the cache,
-   monitoring, HTTPS), each a heading with its lamp and its line of state, rows of label, value and where the value comes
-   from, a line of plain buttons, and the fields a button opens in place under that line (DESIGN 10.1). The heading and the
-   rows are parts the page changes in place (data-region: a Test, an Empty, a Save, a Check answer there, with the server's
-   words at the foot or top of the screen); the forms are not, so that what was typed stays. A change asks first what
-   restarts; where these pages do not change a group, its command on the server PC instead. The page's main (lime)
-   button is the repair's; while a panel is open its own action (data-main: Apply, Move, Save, Check) is the main one and
-   the repair's plain meanwhile, one lime button on the page either way (admin.js). A button that opens a panel is a link
-   to it: admin.js opens it in place, and without scripts the link shows it (:target). #}
-{% macro head(id, title, g) %}<div class="set-head" id="{{ id }}-head" data-region><h3 id="{{ id }}-title">{{ title }}</h3><p class="set-state"><span class="lamp {{ g.lamp }}"></span><span>{{ g.state }}</span></p></div>{% endmacro %}
-{% macro rows(id, list) %}{% if list %}<table class="kv set-rows" id="{{ id }}-rows" data-region>
+{# The Settings card (admin/settings.py and the groups' modules), the overview of the server's four settings: one tile
+   each (the database, the cache, monitoring, HTTPS) with its drawn mark, its name and lamp, one sentence of what is in use,
+   at most two facts that matter, and the one button that changes it, which opens that change's steps in a sheet at the
+   window's right edge (settings_sheets.html). Where each value comes from, the tests, the cache's Empty and the commands
+   wait behind Details, under the tile's row across the card. A tile and its details are parts the page changes in place
+   (data-region: a Test, an Empty, a Save answer there, with the server's words at the foot of the screen); the details'
+   open or closed is the page's own, kept on their wrapper, which stays. #}
+{% macro icon(name, cls='ico') %}<svg class="{{ cls }}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#set-ico-{{ name }}"></use></svg>{% endmacro %}
+{% macro rows(list) %}<table class="kv set-rows">
   {% for r in list %}<tr{% if r.bad %} class="bad"{% endif %}><td>{{ r.label }}</td><td>{% if r.code %}<code>{{ r.value }}</code>{% else %}{{ r.value }}{% endif %}{% if r.note %}<span class="set-note">{{ r.note }}</span>{% endif %}</td><td class="set-from">{{ r.source or '' }}</td></tr>
-  {% endfor %}</table>{% else %}<div id="{{ id }}-rows" data-region></div>{% endif %}{% endmacro %}
-{# A button that opens a panel of the group's: a link to it, which says whether the panel is open. #}
-{% macro opens(panel, words) %}<a class="btn set-open" href="#{{ panel }}" role="button" aria-controls="{{ panel }}" aria-expanded="false">{{ words }}</a>{% endmacro %}
-{# A certificate's or a key's field: the path the server reads it at, or a file sent from this browser. #}
-{% macro pem(id, name, label, value) %}<div class="field pem"><label for="{{ id }}">{{ label }}</label><span class="pem-row"><input class="input" id="{{ id }}" name="{{ name }}_path" value="{{ value }}" placeholder="{{ t('set.pem_path') }}" autocomplete="off" spellcheck="false"><label class="btn btn-sm pem-pick" data-change="{{ tp('drop.change') }}">{{ t('drop.choose') }}<input type="file" name="{{ name }}_file" accept=".pem,.crt,.cer,.key,application/x-pem-file,application/x-x509-ca-cert"></label></span></div>{% endmacro %}
-{# The encryption's modes, each named in full, in the order a person reads them (none, when the server offers it, on, on
-   with its certificate checked), the default marked, one chosen: the product's own form for one choice among a few. #}
-{% macro tls(name, choices, chosen, default, legend='db.field_tls') %}<fieldset class="choices set-tls"><legend>{{ t(legend) }}</legend>{% for v, w in choices %}<label class="choice"><input type="radio" name="{{ name }}" value="{{ v }}"{% if v == chosen %} checked{% endif %}><b>{{ w }}</b>{% if v == default %}<span>{{ t('set.src_default') }}</span>{% endif %}</label>{% endfor %}</fieldset>{% endmacro %}
-{% macro by(g) %}{% if g.commands %}<div class="set-by"><p class="meta">{{ g.by_words }}</p><pre class="log cmd">{{ g.commands|join('\n') }}</pre></div>{% endif %}{% endmacro %}
+  {% endfor %}</table>{% endmacro %}
+{# A tile: id, its mark, its name, its group's view (state, lamp, tile), the words of its one button and the sheet it opens. #}
+{% macro tile(id, mark, title, g, go, sheet, more=True) %}<article class="set-tile" id="{{ id }}" aria-labelledby="{{ id }}-title" data-region>
+  <div class="tile-head"><span class="tile-ico">{{ icon(mark) }}</span><div class="tile-name"><h3 id="{{ id }}-title">{{ title }}</h3><p class="set-state"><span class="lamp {{ g.lamp }}"></span><span>{{ g.state }}</span></p></div></div>
+  {% if g.tile.sentence %}<p class="tile-sum">{{ g.tile.sentence }}</p>{% endif %}
+  {% if g.tile.facts %}<ul class="tile-facts">{% for f in g.tile.facts %}<li>{{ f }}</li>{% endfor %}</ul>{% endif %}
+  <div class="tile-foot">{% if go %}<a class="btn" href="#{{ sheet }}" role="button" data-sheet="{{ sheet }}" aria-haspopup="dialog">{{ go }}</a>{% else %}<span></span>{% endif %}{% if more %}<button type="button" class="tile-more" aria-expanded="false" aria-controls="{{ id }}-more-wrap">{{ t('set.details') }}{{ icon('down') }}</button>{% endif %}</div>
+</article>{% endmacro %}
 <section class="card settings" id="settings">
   <h2>{{ t('set.title') }}</h2>
   <p class="lead">{{ t('set.lead') }}</p>
+  {# The marks, drawn once: angular strokes with cut corners, in the text's colour (the lamps carry the states'). #}
+  <svg class="set-sprite" aria-hidden="true" focusable="false">
+    <symbol id="set-ico-db" viewBox="0 0 24 24"><path d="M4 6.5 8 4h8l4 2.5L16 9H8z"/><path d="M4 6.5v11L8 20h8l4-2.5v-11"/><path d="M4 12l4 2.5h8l4-2.5"/></symbol>
+    <symbol id="set-ico-cache" viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5z"/><path d="M13 6.5 9 13h3.2l-1 4.5L15 11h-3.2z"/></symbol>
+    <symbol id="set-ico-mon" viewBox="0 0 24 24"><path d="M3 5h14l4 4v10H3z"/><path d="M6 14h3l2-4.5 3 7 2-2.5h3"/></symbol>
+    <symbol id="set-ico-https" viewBox="0 0 24 24"><path d="M5 11h14v10H5z"/><path d="M8 11V8l2-3h4l2 3v3"/><path d="M12 14.5v3"/></symbol>
+    <symbol id="set-ico-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12.5h6M9 16h6"/></symbol>
+    <symbol id="set-ico-server" viewBox="0 0 24 24"><path d="M4 4h14l2 2v5H4z"/><path d="M4 13h16v7H4z"/><path d="M7 7.5h3M7 16.5h3M15 16.5h1"/></symbol>
+    <symbol id="set-ico-off" viewBox="0 0 24 24"><path d="M5 5h14v14H5z"/><path d="M5 19 19 5"/></symbol>
+    <symbol id="set-ico-swap" viewBox="0 0 24 24"><path d="M4 8h13M13 4l4 4-4 4"/><path d="M20 16H7M11 12l-4 4 4 4"/></symbol>
+    <symbol id="set-ico-key" viewBox="0 0 24 24"><path d="M4 14l3-3h4l3 3-3 3H7z"/><path d="M14 14h7M18 14v3"/></symbol>
+    <symbol id="set-ico-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+    <symbol id="set-ico-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="set-ico-copy" viewBox="0 0 24 24"><path d="M9 9h11v11H9z"/><path d="M5 15H4V4h11v1"/></symbol>
+    <symbol id="set-ico-upload" viewBox="0 0 24 24"><path d="M5 15v5h14v-5"/><path d="M12 15V4M8 8l4-4 4 4"/></symbol>
+  </svg>
+  <div class="set-tiles">
+    {# The database: where the server keeps its data. #}
+    {% set g = card.db %}
+    {{ tile('set-db', 'db', t('db.title'), g, t('db.see_moving') if job_kind == 'db-move' else t('db.go'), 'sheet-db') }}
+    <div class="set-more" id="set-db-more-wrap" hidden><p class="set-more-title">{{ icon('db') }}{{ t('db.title') }}</p><div id="set-db-more" data-region>
+      {{ rows(g.rows) }}
+      <div class="set-acts"><form method="post" action="{{ url_for('settings_db_test') }}" data-inplace><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-sm">{{ t('db.test') }}</button></form></div>
+    </div></div>
 
-  {# The database: where the server keeps its data. #}
-  {% set g = card.db %}
-  <div class="set-group" id="set-db" aria-labelledby="set-db-title">
-    {{ head('set-db', t('db.title'), g) }}
-    {{ rows('set-db', g.rows) }}
-    <div class="btn-line set-actions">
-      <form method="post" action="{{ url_for('settings_db_test') }}" data-inplace><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn">{{ t('db.test') }}</button></form>
-      {% if g.can_change %}{{ opens('set-db-change', t('set.change')) }}{% endif %}
-      {% if g.here %}{{ opens('set-db-move', t('db.move')) }}{% endif %}
-    </div>
-    {% if g.can_change %}
-    {# The same database, reached another way: tested first, then .env and the restart. #}
-    <div class="set-panel" id="set-db-change">
-      <form method="post" action="{{ url_for('settings_db_change') }}" enctype="multipart/form-data" novalidate>
-        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="which" value="change">
-        <p class="meta set-panel-lead">{{ t('db.change_lead') }}</p>
-        <div class="set-fields">
-          <div class="field"><label for="db-c-password">{{ t('db.field_password') }}</label><input class="input" id="db-c-password" name="password" type="password" autocomplete="new-password" placeholder="{{ t('set.secret_keep') }}"></div>
-          <div class="field"><label for="db-c-kpw">{{ t('db.field_key_password') }}</label><input class="input" id="db-c-kpw" name="key_password" type="password" autocomplete="new-password" placeholder="{{ t('set.secret_keep') }}"></div>
-          {{ tls('tls', g.tls_choices, g.form.tls, g.tls_default) }}
-          {{ pem('db-c-ca', 'ca', t('db.field_ca'), g.form.ca) }}
-          {{ pem('db-c-cert', 'cert', t('db.field_cert'), g.form.cert) }}
-          {{ pem('db-c-key', 'key', t('db.field_key'), g.form.key) }}
-          <div class="field"><label for="db-c-connect">{{ t('db.field_connect') }}</label><input class="input" id="db-c-connect" name="connect_timeout" type="number" min="1" max="3600" inputmode="numeric" value="{{ g.form.connect }}" data-bad="{{ tp('db.bad_seconds') }}"></div>
-          <div class="field"><label for="db-c-lock">{{ t('db.field_lock') }}</label><input class="input" id="db-c-lock" name="lock_timeout" type="number" min="1" max="3600" inputmode="numeric" value="{{ g.form.lock }}" data-bad="{{ tp('db.bad_seconds') }}"></div>
-          <div class="field"><label for="db-c-statement">{{ t('db.field_statement') }}</label><input class="input" id="db-c-statement" name="statement_timeout" type="number" min="0" max="3600" inputmode="numeric" value="{{ g.form.statement }}" data-bad="{{ tp('db.bad_statement') }}"></div>
-          <div class="field"><label for="db-c-persistent">{{ t('db.persistent') }}</label><select class="input" id="db-c-persistent" name="persistent"><option value="no"{% if g.form.persistent == 'no' %} selected{% endif %}>{{ t('db.persistent_no') }}</option><option value="yes"{% if g.form.persistent == 'yes' %} selected{% endif %}>{{ t('db.persistent_yes') }}</option></select></div>
-        </div>
-        <div class="btn-line"><button class="btn" formaction="{{ url_for('settings_db_test') }}" data-inplace>{{ t('set.test') }}</button><button class="btn" data-main data-ask="{{ tp('db.apply_confirm') }}" data-yes="{{ tp('set.apply') }}">{{ t('set.apply') }}</button></div>
-      </form>
-    </div>
-    {% endif %}
-    {% if g.here %}
-    {# Another database: the move copies everything there, checks it, and restarts the server on it. #}
-    <div class="set-panel" id="set-db-move">
-      <form method="post" action="{{ url_for('settings_db_move') }}" enctype="multipart/form-data" novalidate>
-        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="which" value="move">
-        <p class="meta set-panel-lead">{{ t('db.move_lead') }}</p>
-        <div class="set-fields">
-          <div class="field"><label for="db-m-kind">{{ t('db.field_kind') }}</label><select class="input" id="db-m-kind" name="kind" data-kinds><option value="mysql">{{ t('db.field_kind_mysql') }}</option><option value="pgsql">{{ t('db.field_kind_pg') }}</option><option value="sqlite">{{ t('db.field_kind_sqlite') }}</option></select></div>
-          {# The address and its port side by side, the port's field as wide as a port. #}
-          <div class="set-pair" data-for="mysql pgsql"><div class="field grow"><label for="db-m-host">{{ t('db.field_host') }}</label><input class="input" id="db-m-host" name="host" autocomplete="off" spellcheck="false" placeholder="192.168.1.20"></div><div class="field set-port"><label for="db-m-port">{{ t('db.field_port') }}</label><input class="input" id="db-m-port" name="port" type="number" min="1" max="65535" inputmode="numeric" placeholder="3306" data-ports="3306 5432" data-bad="{{ tp('port.bad') }}"></div></div>
-          <div class="field" data-for="mysql pgsql"><label for="db-m-name">{{ t('db.field_name') }}</label><input class="input" id="db-m-name" name="name" autocomplete="off" spellcheck="false" placeholder="opendmtq"></div>
-          <div class="field" data-for="mysql pgsql"><label for="db-m-user">{{ t('db.field_user') }}</label><input class="input" id="db-m-user" name="user" autocomplete="off" spellcheck="false" placeholder="opendmtq"></div>
-          <div class="field" data-for="mysql pgsql"><label for="db-m-password">{{ t('db.field_password') }}</label><input class="input" id="db-m-password" name="password" type="password" autocomplete="new-password"></div>
-          <div class="field" data-for="sqlite"><label for="db-m-file">{{ t('db.field_file') }}</label><input class="input" id="db-m-file" name="file" autocomplete="off" spellcheck="false"></div>
-          <div data-for="mysql pgsql" class="set-fields-in">
-            {{ tls('tls', g.tls_choices, g.tls_default, g.tls_default) }}
-            {{ pem('db-m-ca', 'ca', t('db.field_ca'), '') }}
-            {{ pem('db-m-cert', 'cert', t('db.field_cert'), '') }}
-            {{ pem('db-m-key', 'key', t('db.field_key'), '') }}
-            <div class="field"><label for="db-m-kpw">{{ t('db.field_key_password') }}</label><input class="input" id="db-m-kpw" name="key_password" type="password" autocomplete="new-password"></div>
-          </div>
-          <div class="field set-wide" data-for="mysql pgsql"><label for="db-m-url">{{ t('db.field_url') }}</label><input class="input" id="db-m-url" name="url" autocomplete="off" spellcheck="false" placeholder="mariadb://user@host/name" data-examples="mariadb://user@host/name postgres://user@host/name"></div>
-        </div>
-        <label class="check set-replace"><input type="checkbox" name="replace" value="yes"><span>{{ t('db.field_replace') }}</span></label>
-        <div class="btn-line"><button class="btn" formaction="{{ url_for('settings_db_test') }}" data-inplace>{{ t('set.test') }}</button><button class="btn" data-main data-ask="{{ tp('db.move_confirm', time=g.move_time) }}" data-yes="{{ tp('db.move_go') }}">{{ t('db.move_go') }}</button></div>
-      </form>
-    </div>
-    {% endif %}
-    {% if not g.here %}{{ by(g) }}{% endif %}
-  </div>
+    {# The cache: none, or a store the server's parts share. #}
+    {% set g = card.cache %}
+    {{ tile('set-cache', 'cache', t('cache.title'), g, t('cache.go_change') if g.set else t('cache.go_on'), 'sheet-cache', more=g.set) }}
+    <div class="set-more" id="set-cache-more-wrap" hidden><p class="set-more-title">{{ icon('cache') }}{{ t('cache.title') }}</p><div id="set-cache-more" data-region>
+      {% if g.rows %}{{ rows(g.rows) }}{% else %}<p class="meta">{{ t('cache.tile_none') }}</p>{% endif %}
+      {% if g.set %}<div class="set-acts">
+        <form method="post" action="{{ url_for('settings_cache_test') }}" data-inplace><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-sm">{{ t('cache.test') }}</button></form>
+        <form method="post" action="{{ url_for('settings_cache_empty') }}" data-inplace><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-sm" data-ask="{{ tp('cache.empty_confirm') }}" data-yes="{{ tp('cache.empty') }}">{{ t('cache.empty') }}</button></form>
+      </div>{% endif %}
+    </div></div>
 
-  {# The cache: none, or a store the server's parts share. #}
-  {% set g = card.cache %}
-  <div class="set-group" id="set-cache" aria-labelledby="set-cache-title">
-    {{ head('set-cache', t('cache.title'), g) }}
-    {{ rows('set-cache', g.rows) }}
-    {% if g.set or g.here %}
-    <div class="btn-line set-actions">
-      {% if g.set %}<form method="post" action="{{ url_for('settings_cache_test') }}" data-inplace><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn">{{ t('cache.test') }}</button></form>
-      <form method="post" action="{{ url_for('settings_cache_empty') }}" data-inplace><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" data-ask="{{ tp('cache.empty_confirm') }}" data-yes="{{ tp('cache.empty') }}">{{ t('cache.empty') }}</button></form>{% endif %}
-      {% if g.here %}{{ opens('set-cache-use', t('set.change') if g.set else t('cache.use')) }}
-      {% if g.set %}<form method="post" action="{{ url_for('settings_cache_off') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" data-ask="{{ tp('cache.off_confirm') }}" data-yes="{{ tp('cache.off') }}">{{ t('cache.off') }}</button></form>{% endif %}{% endif %}
-    </div>
-    {% endif %}
-    {% if g.here %}
-    <div class="set-panel" id="set-cache-use">
-      <form method="post" action="{{ url_for('settings_cache_use') }}" enctype="multipart/form-data" novalidate>
-        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="which" value="use">
-        <div class="set-fields">
-          {# The address and its port side by side, the database's number beside the key prefix: each number's field as
-             wide as its number. #}
-          <div class="set-pair"><div class="field grow"><label for="cache-host">{{ t('cache.field_host') }}</label><input class="input" id="cache-host" name="host" value="{{ g.form.host }}" autocomplete="off" spellcheck="false" placeholder="192.168.1.30"></div><div class="field set-port"><label for="cache-port">{{ t('cache.field_port') }}</label><input class="input" id="cache-port" name="port" type="number" min="1" max="65535" inputmode="numeric" value="{{ g.form.port }}" data-bad="{{ tp('port.bad') }}"></div></div>
-          <div class="set-pair"><div class="field set-port"><label for="cache-db">{{ t('cache.field_db') }}</label><input class="input" id="cache-db" name="db" type="number" min="0" max="99999" inputmode="numeric" value="{{ g.form.db }}" data-bad="{{ tp('cache.bad_db') }}"></div><div class="field grow"><label for="cache-prefix">{{ t('cache.field_prefix') }}</label><input class="input" id="cache-prefix" name="prefix" value="{{ g.form.prefix }}" autocomplete="off" spellcheck="false" maxlength="64"></div></div>
-          <div class="field"><label for="cache-user">{{ t('cache.field_user') }}</label><input class="input" id="cache-user" name="user" value="{{ g.form.user }}" autocomplete="off" spellcheck="false"></div>
-          <div class="field"><label for="cache-password">{{ t('cache.field_password') }}</label><input class="input" id="cache-password" name="password" type="password" autocomplete="new-password"{% if g.set %} placeholder="{{ t('set.secret_keep') }}"{% endif %}></div>
-          {{ tls('tls', g.tls_choices, g.form.tls, g.tls_default, 'cache.field_tls') }}
-          {{ pem('cache-ca', 'ca', t('cache.field_ca'), g.form.ca) }}
-          {{ pem('cache-cert', 'cert', t('cache.field_cert'), g.form.cert) }}
-          {{ pem('cache-key', 'key', t('cache.field_key'), g.form.key) }}
-          <div class="field"><label for="cache-kpw">{{ t('cache.field_key_password') }}</label><input class="input" id="cache-kpw" name="key_password" type="password" autocomplete="new-password"{% if g.set %} placeholder="{{ t('set.secret_keep') }}"{% endif %}></div>
-          <div class="field set-wide"><label for="cache-url">{{ t('db.field_url') }}</label><input class="input" id="cache-url" name="url" autocomplete="off" spellcheck="false" placeholder="rediss://host:6379/0"></div>
-        </div>
-        <div class="btn-line"><button class="btn" formaction="{{ url_for('settings_cache_test') }}" data-inplace>{{ t('set.test') }}</button><button class="btn" data-main data-ask="{{ tp('cache.use_confirm', address=g.look.shown or '') }}" data-ask-template="{{ tp('cache.use_confirm', address='{address}') }}" data-yes="{{ tp('set.apply') if g.set else tp('cache.use_go') }}">{{ t('set.apply') if g.set else t('cache.use_go') }}</button></div>
-      </form>
-    </div>
-    {% else %}{{ by(g) }}{% endif %}
-  </div>
+    {# Monitoring: the figures other programs read, and the logs. #}
+    {% set g = card.mon %}
+    {{ tile('set-mon', 'mon', t('mon.title'), {'lamp': 'on' if g.on else 'off', 'state': g.state, 'tile': g.tile}, t('mon.go'), 'sheet-mon') }}
+    <div class="set-more" id="set-mon-more-wrap" hidden><p class="set-more-title">{{ icon('mon') }}{{ t('mon.title') }}</p><div id="set-mon-more" data-region>
+      <table class="kv set-rows">
+        {% for key, label in [('METRICS', 'mon.metrics'), ('METRICS_FROM', 'mon.from'), ('LOG_FORMAT', 'mon.format'), ('LOG_LEVEL', 'mon.level')] %}{% set r = g.rows[key] %}<tr><td>{{ t(label) }}</td><td>{{ r.words }}</td><td class="set-from">{{ r.source_cell }}</td></tr>
+        {% endfor %}<tr><td>{{ t('mon.groups') }}</td><td>{{ t('mon.groups_value') }}</td><td class="set-from"></td></tr>
+      </table>
+    </div></div>
 
-  {# Monitoring: the figures other programs read, and the logs. #}
-  {% set g = card.mon %}
-  <div class="set-group" id="set-mon" aria-labelledby="set-mon-title">
-    {{ head('set-mon', t('mon.title'), {'lamp': 'on' if g.on else 'off', 'state': g.state}) }}
-    <p class="meta set-group-lead">{{ t('mon.lead') }}</p>
-    <table class="kv set-rows" id="set-mon-rows" data-region>
-      {% for key, label in [('METRICS', 'mon.metrics'), ('METRICS_FROM', 'mon.from')] %}{% set r = g.rows[key] %}<tr><td>{{ t(label) }}</td><td>{{ r.words }}</td><td class="set-from">{{ r.source_cell }}</td></tr>
-      {% endfor %}<tr><td>{{ t('mon.address') }}</td><td><code>{{ g.address }}</code></td><td class="set-from"></td></tr>
-      <tr><td>{{ t('mon.scrape') }}</td><td><pre class="set-scrape">{{ g.scrape }}</pre></td><td class="set-from"></td></tr>
-      <tr><td>{{ t('mon.groups') }}</td><td>{{ t('mon.groups_value') }}</td><td class="set-from"></td></tr>
-      {% for key, label in [('LOG_FORMAT', 'mon.format'), ('LOG_LEVEL', 'mon.level')] %}{% set r = g.rows[key] %}<tr><td>{{ t(label) }}</td><td>{{ r.words }}</td><td class="set-from">{{ r.source_cell }}</td></tr>
-      {% endfor %}
-    </table>
-    {% if g.any_change %}
-    <div class="btn-line set-actions">{{ opens('set-mon-change', t('set.change')) }}</div>
-    <div class="set-panel" id="set-mon-change">
-      <form method="post" action="{{ url_for('settings_monitoring') }}" data-inplace novalidate>
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <div class="set-fields">
-          {% for key, name, label in [('METRICS', 'metrics', 'mon.metrics'), ('METRICS_FROM', 'metrics_from', 'mon.from'), ('LOG_FORMAT', 'log_format', 'mon.format'), ('LOG_LEVEL', 'log_level', 'mon.level')] %}{% set r = g.rows[key] %}
-          <div class="field"><label for="mon-{{ name }}">{{ t(label) }}</label>{% if r.may_change %}<select class="input" id="mon-{{ name }}" name="{{ name }}">{% for v, w in r.choices %}<option value="{{ v }}"{% if v == r.value %} selected{% endif %}>{{ w }}</option>{% endfor %}</select>{% else %}<p class="set-fixed" id="mon-{{ name }}">{{ r.words }} <span class="meta">{{ t('mon.fixed', where=r.source_words) }}</span></p>{% endif %}</div>
-          {% endfor %}
-        </div>
-        <div class="btn-line"><button class="btn" data-main>{{ t('mon.save') }}</button></div>
-      </form>
-    </div>
-    {% endif %}
-  </div>
-
-  {# HTTPS: the certificate the server answers with, as the edge says it uses it; a certificate of the owner's checked as
-     the server takes one, and the commands that put it in use. #}
-  {% set g = card.https %}
-  <div class="set-group" id="set-https" aria-labelledby="set-https-title">
-    {{ head('set-https', t('https.title'), g) }}
-    {{ rows('set-https', g.rows) }}
-    {% if g.can_check %}
-    <div class="btn-line set-actions">{{ opens('set-https-check', t('https.check')) }}</div>
-    <div class="set-panel" id="set-https-check">
-      <form method="post" action="{{ url_for('settings_https_check') }}" enctype="multipart/form-data" data-inplace novalidate>
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <p class="meta set-panel-lead">{{ t('https.check_lead') }}</p>
-        <div class="set-fields">
-          {{ pem('https-cert', 'cert', t('https.field_chain'), '') }}
-          {{ pem('https-key', 'key', t('https.field_key'), '') }}
-          {{ pem('https-ca', 'ca', t('https.field_ca'), '') }}
-        </div>
-        <div class="btn-line"><button class="btn" data-main>{{ t('https.check_button') }}</button></div>
-      </form>
-    </div>
-    {% endif %}
-    {{ by(g) }}
+    {# HTTPS: the certificate the server answers with, as the edge says it uses it. #}
+    {% set g = card.https %}
+    {{ tile('set-https', 'https', t('https.title'), g, t('https.go') if (g.can_check or g.commands) else '', 'sheet-https', more=(g.card or g.rows)) }}
+    <div class="set-more" id="set-https-more-wrap" hidden><p class="set-more-title">{{ icon('https') }}{{ t('https.title') }}</p><div id="set-https-more" data-region>
+      {% if g.card %}{% include "settings_cert.html" %}{% elif g.rows %}{{ rows(g.rows) }}{% else %}<p class="meta">{{ g.state }}</p>{% endif %}
+    </div></div>
   </div>
 </section>
+{% include "settings_sheets.html" %}

@@ -209,6 +209,93 @@ def move_minutes(look_):
     return tp("db.time_one") if minutes <= 1 else tp("db.time_n", n=minutes)
 
 
+# ------------------------------------------------------------------------------------------------ the overview and the flow
+
+# The form's kinds (the move's kind cards) by the dialect a database answers as: MySQL and MariaDB are one kind there.
+FORM_KINDS = {"sqlite": "sqlite", "mysql": "mysql", "mariadb": "mysql", "pgsql": "pgsql"}
+# The connection check's items in the order a connection goes through them, each with the reasons that stop it there
+# (data.move.check_target's and the connection's own): the flow shows each passed, stopped there with why, or not reached.
+CHECK_STEPS = (("reach", ("refused", "name", "timeout", "driver", "other", "same", "another")),
+               ("tls", ("certificate", "tls_needed", "no_tls", "ca")),
+               ("login", ("login", "no_database", "client_cert", "client_cert_refused", "client_cert_needed",
+                          "password_file", "key_password_file")),
+               ("version", ("old",)),
+               ("data", ("privileges", "public", "read_only", "other_data", "newer", "no_schema")))
+
+
+def tile(look_):
+    """The Database tile on the overview: one sentence of what is in use, and at most two facts that matter (its plays
+    and players; its encryption where it is reached over the network)."""
+    dialect = look_.get("dialect")
+    size = core.human(look_["size"]) if look_.get("size") is not None else ""
+    if dialect == "sqlite":
+        sentence = t("db.tile_sqlite", size=size) if size else t("db.kind_sqlite")
+    elif dialect:
+        sentence = t("db.tile_server", kind=kind_words(look_) if look_.get("version") else KINDS.get(dialect, ""),
+                     host=look_.get("host") or look_.get("shown", ""))
+    else:
+        sentence = look_.get("shown", "")
+    facts = []
+    if look_.get("plays") is not None and look_.get("players") is not None:
+        facts.append(t("db.fact_plays", plays=f"{look_['plays']:,}", players=f"{look_['players']:,}"))
+    if dialect not in (None, "", "sqlite"):
+        facts.append(t("db.fact_tls", mode=t(TLS_WORDS.get(look_.get("tls"), "db.tls_prefer"))))
+    return {"sentence": sentence, "facts": facts[:2]}
+
+
+def current_of(look_):
+    """What the flows start from: the database's kind as the form names it, its address, name and user (never its
+    password), so that the move's fields start where the database is and the change knows the same one."""
+    return {"kind": FORM_KINDS.get(look_.get("dialect"), "mysql"), "host": look_.get("host") or "",
+            "port": look_.get("port") or "", "name": look_.get("name") or "", "user": look_.get("user") or "",
+            "file": look_.get("path") or "", "size": core.human(look_["size"]) if look_.get("size") is not None else ""}
+
+
+def checklist(out, target_look, own=False):
+    """A test's answer as the flow's check shows it, item by item: [{"key", "label", "state": ok | ask | bad | skip,
+    "note"}]. Each item before the one the reason stops at passed; that one says why in the page's words; the rest were
+    not reached. A SQLite file has its version and what is there alone. own: the server's own database reached another
+    way (the change), whose data is this server's; elsewhere another server's data there is asked about (ask) before a
+    move replaces it."""
+    why = out.get("why")
+    sqlite = (out.get("dialect") or target_look.get("dialect")) == "sqlite"
+    steps = [s for s in CHECK_STEPS if not sqlite or s[0] in ("version", "data")]
+    if out.get("ok"):
+        stop = None
+    else:
+        stop = next((i for i, (_, reasons) in enumerate(steps) if why in reasons), None)
+        if stop is None:
+            # A reason the steps do not name (an address the layer refuses, say): the first item says it.
+            stop = 0
+    facts = {
+        "reach": t("db.check_ms", ms=out.get("ms")) if out.get("ms") is not None else "",
+        "tls": t(TLS_WORDS.get(target_look.get("tls"), "db.tls_prefer")),
+        "login": t("db.check_as", user=target_look.get("user")) if target_look.get("user") else "",
+        "version": " ".join(x for x in (KINDS.get(out.get("dialect"), ""), out.get("version") or "") if x),
+        "data": (t("db.check_own") if own else t("db.check_file_kept") if sqlite and out.get("has_data")
+                 else t("db.check_file") if sqlite else t("db.check_has_data") if out.get("has_data")
+                 else t("db.check_empty")),
+    }
+    items = []
+    for i, (key, _) in enumerate(steps):
+        if stop is None or i < stop:
+            # Another server's data where a move goes: passed, and asked about before the move replaces it.
+            asked = key == "data" and out.get("has_data") and not own and not sqlite
+            state, note = "ask" if asked else "ok", facts[key]
+        elif i == stop:
+            state, note = "bad", why_words(why, out.get("detail", ""), where_of(dict(target_look, **{
+                k: v for k, v in out.items() if k in ("version", "dialect")})))
+        else:
+            state, note = "skip", ""
+        items.append({"key": key, "label": t(CHECK_LABELS[key]), "state": state, "note": str(note)})
+    return items
+
+
+# The check items' names (db.check_*), shared with the cache's.
+CHECK_LABELS = {"reach": "db.check_reach", "tls": "db.check_tls", "login": "db.check_login", "version": "db.check_version",
+                "data": "db.check_data"}
+
+
 # ------------------------------------------------------------------------------------------------ the group
 
 def commands():
@@ -275,7 +362,10 @@ def view():
             "by_words": t("db.by_helm") if settings.install_kind() == "kubernetes" else t("db.by_command", where=where),
             "commands": commands(), "move_time": move_minutes(look_),
             "tls_choices": [(k, t(w)) for k, w in TLS_WORDS.items()], "tls_default": TLS_DEFAULT,
-            "form": form_values(look_)}
+            "form": form_values(look_), "tile": tile(look_), "current": current_of(look_),
+            # On Kubernetes a helm upgrade to another database starts the release on it with no data: the way that keeps
+            # it is a backup, the upgrade, and the restore of that backup (docs/kubernetes.md), in the sheet's steps.
+            "by_backup": settings.install_kind() == "kubernetes"}
 
 
 def form_values(look_):

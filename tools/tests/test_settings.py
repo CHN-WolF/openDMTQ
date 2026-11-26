@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -59,6 +60,16 @@ def rows_of(path, statement, params=()):
         return [tuple(r) for r in db.rows(statement, params)]
     finally:
         db.close()
+
+
+@contextlib.contextmanager
+def own_handle(place):
+    """The pages' own handle on the test's SQLite file, whatever DATABASE_URL names (as tools/tests/test_api.py's
+    a_network_database keeps it): only the Settings card is told of a network database there."""
+    real_pool = admin.core.pool
+    own = data_settings.parse("sqlite:" + place.db)
+    with mock.patch.object(admin.core, "pool", lambda settings=None: real_pool(settings or own)):
+        yield
 
 
 def place_words(lang, key):
@@ -443,15 +454,17 @@ class TheCard(unittest.TestCase):
             for words in ("Settings", "Database", "Connected", "SQLite, a file on this PC", "Cache", "Not used", "Monitoring",
                           "On: This PC and the local network", f"http://{HOST}/opendmtq/metrics", f'targets: [&#34;{HOST}&#34;]',
                           '<td class="set-from">Default</td>', "HTTPS", "This install answers on plain HTTP alone",
-                          "Move to another database", "Use a cache"):
+                          "Change the database", "Turn on a cache", "Set the figures"):
                 self.assertIn(words, html)
-            self.assertEqual(len(re.findall(r'class="set-group"', html)), 4)
+            self.assertEqual(len(re.findall(r'class="set-tile"', html)), 4)
             ko = place.page("ko")
             for words in ("설정", "데이터베이스", "연결됨", "SQLite, 이 PC의 파일", "캐시", "쓰지 않음", "모니터링",
-                          "켜짐: 이 PC와 로컬 네트워크", '<td class="set-from">기본값</td>', "이 설치는 일반 HTTP로만 응답합니다"):
+                          "켜짐: 이 PC와 로컬 네트워크", '<td class="set-from">기본값</td>', "이 설치는 일반 HTTP로만 응답합니다",
+                          "데이터베이스 바꾸기", "캐시 켜기", "지표 설정"):
                 self.assertIn(words, ko)
-            # One primary button on the page: the repair's (a panel's own action is the main one while it is open: admin.js).
-            self.assertEqual(html.count("btn-primary"), 1)
+            # One primary button on the page as it shows: the repair's; each sheet's main button shows only with its sheet.
+            outside = re.sub(r'<dialog class="sheet".*?</dialog>', "", html, flags=re.S)
+            self.assertEqual(outside.count("btn-primary"), 1)
 
     def test_each_line_says_one_thing_in_the_products_words(self):
         # ADM-460: the card's lead holds what the card holds and no more; each row's source one quiet word; the cache's
@@ -471,9 +484,9 @@ class TheCard(unittest.TestCase):
             self.assertIn('<p class="set-state"><span class="lamp off"></span><span>쓰지 않음</span></p>', ko)
             self.assertNotIn("replica", html)
             self.assertNotIn("복제본", ko)
-            for page, names in ((html, ("<td>Scrape example</td>", "<td>Log format</td><td>Text</td>",
+            for page, names in ((html, ("<span>Scrape example</span>", "<td>Log format</td><td>Text</td>",
                                         "<td>Log level</td><td>Info</td>")),
-                                (ko, ("<td>수집 설정 예시</td>", "<td>로그 형식</td><td>텍스트</td>", "<td>로그 수준</td><td>정보</td>"))):
+                                (ko, ("<span>수집 설정 예시</span>", "<td>로그 형식</td><td>텍스트</td>", "<td>로그 수준</td><td>정보</td>"))):
                 for name in names:
                     self.assertIn(name, page)
             # No name made of two (the logs' "Logs · Form" was): the card's rows each name one thing.
@@ -494,29 +507,98 @@ class TheCard(unittest.TestCase):
         # ADM-461: the move's own button says what it does (Move), not the words of the button that opened it; the address
         # and its port side by side, the port's field its own; the whole address's example the kind's (mariadb:// first, as
         # MySQL or MariaDB comes first; admin.js swaps it); the encryption's modes from none to the most, the default
-        # marked; the cache's Use the same way. Each panel's action is its main one (data-main), none lime before it opens.
+        # marked; the cache's Use the same way. Each step's own action is its sheet's main button, shown with it.
         with Place() as place:
             place.sign_in()
-            for lang, opener, go, default in (("en", "Move to another database", "Move", "Default"),
-                                              ("ko", "다른 데이터베이스로 옮기기", "옮기기", "기본값")):
+            for lang, opener, go, default in (("en", "Change the database", "Move", "Default"),
+                                              ("ko", "데이터베이스 바꾸기", "옮기기", "기본값")):
                 page = place.page(lang)
-                move = page[page.index('id="set-db-move"'):page.index('id="set-cache"')]
-                self.assertIn(f'aria-controls="set-db-move" aria-expanded="false">{opener}</a>', page)
-                self.assertIn(f'data-yes="{go}">{go}</button>', move)
+                move = page[page.index('id="db-move-form"'):page.index('id="sheet-cache"')]
+                self.assertIn(f'data-sheet="sheet-db" aria-haspopup="dialog">{opener}</a>', page)
+                self.assertIn(f'data-go="{go}"', move)
+                self.assertIn(f'<div class="go-inline"><button class="btn btn-primary">{go}</button></div>', move)
                 self.assertNotIn(f">{opener}</button>", move)
-                self.assertRegex(move, r'<div class="set-pair" data-for="mysql pgsql"><div class="field grow">'
-                                       r'<label for="db-m-host">.*?</div><div class="field set-port"><label for="db-m-port">')
+                self.assertRegex(move, r'<div class="pair"><div class="field grow"><label for="db-m-host">.*?</div>'
+                                       r'<div class="field port"><label for="db-m-port">')
                 self.assertIn('placeholder="mariadb://user@host/name" data-examples="mariadb://user@host/name '
                               'postgres://user@host/name"', move)
+                self.assertEqual(re.findall(r'name="kind" value="(\w+)"', move), ["mysql", "pgsql", "sqlite"])
                 self.assertEqual(re.findall(r'name="tls" value="(\w+)"', move), ["off", "prefer", "on", "verify"])
-                self.assertIn(f'value="prefer" checked><b>{place_words(lang, "db.tls_prefer")}</b><span>{default}</span>', move)
-                self.assertEqual(move.count(f"<span>{default}</span>"), 1)
-                cache = page[page.index('id="set-cache-use"'):page.index('id="set-mon"')]
+                self.assertIn(f'value="prefer" checked data-fact="{place_words(lang, "db.tls_prefer")}"><span>'
+                              f'{place_words(lang, "db.tls_pill_prefer")} <small>{default}</small></span>', move)
+                self.assertEqual(move.count(f"<small>{default}</small>"), 1)
+                cache = page[page.index('id="cache-use-form"'):page.index('id="sheet-mon"')]
                 self.assertEqual(re.findall(r'name="tls" value="(\w+)"', cache), ["off", "on", "verify"])
-                self.assertIn(f'value="off" checked><b>{place_words(lang, "db.tls_off")}</b><span>{default}</span>', cache)
-                self.assertIn(f'>{place_words(lang, "cache.use_go")}</button>', cache)
-                self.assertNotIn(f'>{place_words(lang, "cache.use")}</button>', cache)
-                self.assertEqual(len(re.findall(r'<button class="btn" data-main', page)), 3)
+                self.assertIn(f'value="off" checked data-fact="{place_words(lang, "db.tls_off")}"><span>'
+                              f'{place_words(lang, "db.tls_pill_off")} <small>{default}</small></span>', cache)
+                self.assertIn(f'<button class="btn btn-primary">{place_words(lang, "cache.use_go")}</button>', cache)
+
+    def test_the_overview_says_what_is_in_use_and_opens_each_change(self):
+        # ADM-465: four tiles, each its drawn mark, its name and lamp, one sentence of what is in use, at most two facts and
+        # the one button that opens its change in a sheet docked to the window's right edge; Details only where they add
+        # something (the cache with none set has none; HTTPS on a host install neither). Before: rows of every setting and
+        # panels of fields under each group.
+        with Place() as place:
+            place.sign_in()
+            for lang, sentence, facts, goes in (
+                    ("en", "A file on this PC (SQLite), ", "0 plays, 0 players",
+                     ("Change the database", "Turn on a cache", "Set the figures")),
+                    ("ko", "이 PC의 파일(SQLite), ", "플레이 0회, 플레이어 0명", ("데이터베이스 바꾸기", "캐시 켜기", "지표 설정"))):
+                page = place.page(lang)
+                tiles = re.findall(r'<article class="set-tile" id="(set-\w+)".*?</article>', page, re.S)
+                self.assertEqual(tiles, ["set-db", "set-cache", "set-mon", "set-https"])
+                db_tile = re.search(r'<article class="set-tile" id="set-db".*?</article>', page, re.S).group(0)
+                self.assertIn('<use href="#set-ico-db"></use>', db_tile)
+                self.assertIn(f'<p class="tile-sum">{sentence}', db_tile)
+                self.assertIn(f"<li>{facts}</li>", db_tile)
+                for sheet, words in zip(("sheet-db", "sheet-cache", "sheet-mon"), goes):
+                    self.assertIn(f'data-sheet="{sheet}" aria-haspopup="dialog">{words}</a>', page)
+                    self.assertIn(f'<dialog class="sheet" id="{sheet}"', page)
+                self.assertEqual(re.findall(r'aria-controls="(set-\w+)-more-wrap"', page), ["set-db", "set-mon"])
+                for tile in re.findall(r'<article class="set-tile".*?</article>', page, re.S):
+                    self.assertLessEqual(len(re.findall(r'<li>', tile)), 2)
+
+    def test_a_check_asked_by_a_step_comes_back_as_its_checklist(self):
+        # ADM-466: the check a flow's step runs (step=check) says nothing at the foot of the screen; the page's next look
+        # draws it in that step's checklist, item by item along the connection's path: passed, stopped there with why in
+        # plain words, not reached. Before: one sentence at the foot of the screen.
+        with Place() as place:
+            csrf = place.sign_in()
+            fields = {"csrf": csrf, "which": "move", "kind": "pgsql", "host": "127.0.0.1", "port": "9", "name": "odq",
+                      "user": "odq", "step": "check"}
+            for lang, reach, why in (("en", "Reaches the server", "nothing answers at 127.0.0.1:9"),
+                                     ("ko", "서버에 연결", "127.0.0.1:9에서 응답하는 곳이 없습니다")):
+                place.client.set_cookie("opendmtq_lang", lang, path="/")
+                page = place.client.post("/opendmtq/admin/server/settings/db/test", data=fields,
+                                         follow_redirects=True).get_data(as_text=True)
+                self.assertNotIn('class="flash', page)
+                region = re.search(r'<div class="check-wrap" id="db-move-check".*?</div>', page, re.S).group(0)
+                self.assertIn('data-ok="0"', region)
+                self.assertEqual(re.findall(r'<li class="c-(\w+)">', region), ["bad", "skip", "skip", "skip", "skip"])
+                self.assertIn(f'<span class="what">{reach}</span><span class="note">{why}</span>', region)
+                # Drawn once: the next look shows the step's items waiting again.
+                again = place.page(lang)
+                self.assertNotIn('data-ok="0"', re.search(r'<div class="check-wrap" id="db-move-check".*?</div>', again, re.S).group(0))
+            # A file on this PC: its version and what is there, passed.
+            place.client.set_cookie("opendmtq_lang", "en", path="/")
+            page = place.client.post("/opendmtq/admin/server/settings/db/test", follow_redirects=True, data={
+                "csrf": csrf, "which": "move", "kind": "sqlite", "file": place.path("data/state/other.db3"),
+                "step": "check"}).get_data(as_text=True)
+            region = re.search(r'<div class="check-wrap" id="db-move-check".*?</div>', page, re.S).group(0)
+            self.assertIn('data-ok="1"', region)
+            self.assertEqual(re.findall(r'<li class="c-(\w+)">', region), ["ok", "ok"])
+            # The checklist's items in the connection's order, each reason stopping at its own.
+            for why, stop in (("refused", 0), ("certificate", 1), ("login", 2), ("client_cert_needed", 2), ("old", 3),
+                              ("privileges", 4), ("other_data", 4)):
+                with admin.app.test_request_context():
+                    items = database_card.checklist({"ok": False, "why": why, "dialect": "pgsql"}, {"dialect": "pgsql"})
+                self.assertEqual([i["state"] for i in items], ["ok"] * stop + ["bad"] + ["skip"] * (4 - stop), why)
+            with admin.app.test_request_context():
+                items = database_card.checklist({"ok": True, "dialect": "mysql", "version": "12.3.3", "ms": 4, "has_data": True},
+                                                {"dialect": "mysql", "user": "odq", "tls": "verify"})
+            self.assertEqual([(i["state"], i["note"]) for i in items],
+                             [("ok", "4 ms"), ("ok", "On, its certificate checked"), ("ok", "As odq"), ("ok", "MySQL 12.3.3"),
+                              ("ask", "Holds another OpenDMTQ server's data")])
 
     def test_monitoring_save_says_what_changed(self):
         # ADM-447: kept, said in the page's words, nothing changed said so too; a setting the environment sets shows its
@@ -529,8 +611,9 @@ class TheCard(unittest.TestCase):
             self.assertIn("Who may read the figures now: Anywhere, with an API token that reads figures.", html)
             self.assertIn("From now on the log format is JSON and the log level Debug.", html)
             self.assertEqual(settings.value_of("METRICS_FROM"), ("token", "db"))
-            self.assertIn('<p class="set-fixed" id="mon-log_level">Debug', html)
-            self.assertNotIn('name="log_level"', html)
+            # The level the environment sets: its choice shown, held, with where it is set.
+            self.assertIn('name="log_level" value="debug" checked disabled', html)
+            self.assertIn("<p class=\"meta\">Set in the environment.</p>", html)
             r = place.client.post("/opendmtq/admin/server/settings/monitoring", follow_redirects=True,
                                   data={"csrf": csrf, "metrics": "on", "metrics_from": "token", "log_format": "json"})
             self.assertIn("Nothing changed.", r.get_data(as_text=True))
@@ -556,7 +639,7 @@ class TheCard(unittest.TestCase):
             html = place.page()
             self.assertIn("./opendmtq db move &lt;address&gt;", html)
             self.assertIn("./opendmtq cache use &lt;redis://address:6379/0&gt;", html)
-            self.assertNotIn('id="set-db-move"', html)
+            self.assertNotIn('id="db-move-form"', html)
             r = place.client.post("/opendmtq/admin/server/settings/db/move", data={"csrf": csrf, "url": "sqlite:/x.db3"},
                                   follow_redirects=True)
             self.assertIn("This server's database is set in .env. To move it, run on the server PC:", r.get_data(as_text=True))
@@ -564,13 +647,22 @@ class TheCard(unittest.TestCase):
             place.sign_in()
             html = place.page()
             self.assertIn("database.driver=", html)
+            # The way that keeps the data (docs/kubernetes.md): a backup, the upgrade, the restore of that backup (before:
+            # the upgrade alone, which starts the release on an empty database).
+            sheet = html[html.index('<dialog class="sheet" id="sheet-db"'):html.index('<dialog class="sheet" id="sheet-cache"')]
+            self.assertRegex(sheet, r'<ol class="happens">\s*<li><a href="/opendmtq/admin/backups">Back up now, on the Backups '
+                                    r'page\.</a></li>\s*<li>Change the release\'s database:.*?helm upgrade.*?</li>\s*<li>Restore '
+                                    r'that backup, on the Backups page of the release on its new database\.</li>')
             self.assertIn("Set by the Helm chart's values", html)
 
     def test_change_writes_env_with_the_password_in_a_file_and_restarts(self):
         # ADM-450: the same database reached another way: tested, .env written (DATABASE_URL with the new options, the
         # password in data/secrets that DATABASE_PASSWORD_FILE names, never in .env), the restart asked for.
-        with Place(env={"DATABASE_URL": "postgres://odq@192.168.1.20:5432/odq", "DATABASE_PASSWORD": "old"}) as place:
-            place.write(".env", place.read(".env") + "DATABASE_URL=postgres://odq@192.168.1.20:5432/odq\nDATABASE_PASSWORD=old\n")
+        # A documentation address (192.0.2.0/24, never anyone's), which only the Settings card is told of: the pages' own
+        # handle stays on the test's file (they reach the database DATABASE_URL names since 0.12.0).
+        with Place(env={"DATABASE_URL": "postgres://odq@192.0.2.20:5432/odq", "DATABASE_PASSWORD": "old"}) as place, \
+                own_handle(place):
+            place.write(".env", place.read(".env") + "DATABASE_URL=postgres://odq@192.0.2.20:5432/odq\nDATABASE_PASSWORD=old\n")
             csrf = place.sign_in()
             answered = {"ok": True, "words": "answered", "dialect": "pgsql", "has_data": True}
             with mock.patch.object(database_card, "look", return_value={"state": "ok", "dialect": "pgsql", "timeouts": [5, 5, 30]}), \
@@ -583,7 +675,7 @@ class TheCard(unittest.TestCase):
                 self.assertIn("restart-wait", r.get_data(as_text=True))
                 time.sleep(0.3)
             env = place.env_file()
-            self.assertEqual(env["DATABASE_URL"], "postgres://odq@192.168.1.20:5432/odq?tls=verify&connect_timeout=9")
+            self.assertEqual(env["DATABASE_URL"], "postgres://odq@192.0.2.20:5432/odq?tls=verify&connect_timeout=9")
             self.assertEqual(env["DATABASE_PASSWORD"], "")
             self.assertEqual(env["DATABASE_PERSISTENT"], "yes")
             with open(env["DATABASE_PASSWORD_FILE"], encoding="utf-8") as f:
@@ -593,7 +685,7 @@ class TheCard(unittest.TestCase):
             # What the change did is said on the first look at the Server page after the restart, once (the waiting page
             # does not take it).
             after = place.page()
-            self.assertIn("The server reaches postgres://odq@192.168.1.20:5432/odq with the new settings.", after)
+            self.assertIn("The server reaches postgres://odq@192.0.2.20:5432/odq with the new settings.", after)
             self.assertNotIn("with the new settings.", place.page())
             # Settings with which the database does not answer: nothing changes, and the page says why.
             os.remove(place.path("run/restart.request"))
@@ -639,6 +731,7 @@ class MoveOnSqlite(unittest.TestCase):
                 said = admin.jobs._jobs[job]
                 self.assertEqual(said["state"], "done", said["log"])
                 time.sleep(0.2)
+
             log = "\n".join(said["log"])
             for step in ("Testing the new database", "Checking this server's data", "Maintenance on", "Preparing the new database",
                          "Copying", "Comparing the two databases", "Switching to the new database and restarting"):
@@ -659,6 +752,30 @@ class MoveOnSqlite(unittest.TestCase):
                 self.assertIn(f"The server now keeps its data in {target}. The data in {place.db} stays as it was.", first)
                 self.assertNotIn("now keeps its data", place.page())
             self.assertFalse(admin.songs.maintenance()[0])
+
+    def test_a_move_is_followed_in_its_sheet(self):
+        # ADM-467: a move under way is followed in the Database sheet, which opens at its stages (the page has no card of
+        # its own for it at its top): each stage its log names, in the job's language, the log, and the restart's wait
+        # once it is done. Before: a log box at the page's top.
+        with Place() as place:
+            place.sign_in()
+            going = threading.Event()
+            with admin.app.test_request_context():
+                job = admin.jobs.start_page_task("db-move", lambda say: (going.wait(10) and [], True))
+            try:
+                for lang, copying in (("en", "Copying {n} rows"), ("ko", "행 {n}개를 복사합니다")):
+                    place.client.set_cookie("opendmtq_lang", lang, path="/")
+                    page = place.client.get(f"/opendmtq/admin/server?job={job}").get_data(as_text=True)
+                    sheet = page[page.index('<dialog class="sheet" id="sheet-db"'):]
+                    self.assertIn('data-open-at="moving"', sheet[:200])
+                    stages = sheet[sheet.index('<ol class="moving"'):]
+                    self.assertEqual(len(re.findall(r'<li data-line="', stages[:stages.index("</ol>")])), 7)
+                    self.assertIn(f'data-line="{copying}"', sheet)
+                    self.assertIn(f'data-job="/opendmtq/admin/jobs/{job}"', sheet)
+                    self.assertIn("/opendmtq/admin/server/restarting?instance=", sheet)
+                    self.assertNotIn('<section class="card" aria-live="polite">', page)
+            finally:
+                going.set()
 
 
 @unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
@@ -695,6 +812,12 @@ class CacheAndHttps(unittest.TestCase):
                     "csrf": csrf, "which": "use", "host": "cache.example.test", "port": "6379", "db": "0", "prefix": "odq2:",
                     "tls": "off", "password": "", "ca_path": "", "cert_path": "", "key_path": ""})
                 self.assertIn("restart-wait", r.get_data(as_text=True))
+                self.assertEqual(tested[-1].password, "kept-pass")
+                # The flow's check of the same store with no password typed tries it with the one set now too, as its Use
+                # will (before: without, and the check stopped at signing in).
+                place.client.post("/opendmtq/admin/server/settings/cache/test", data={
+                    "csrf": csrf, "which": "use", "step": "check", "host": "cache.example.test", "port": "6379", "db": "0",
+                    "prefix": "odq2:", "tls": "off", "password": "", "ca_path": "", "cert_path": "", "key_path": ""})
                 self.assertEqual(tested[-1].password, "kept-pass")
                 after = place.env_file()
                 self.assertEqual(after["CACHE_URL"], "redis://cache.example.test:6379/0?prefix=odq2:")

@@ -369,9 +369,13 @@ def monitoring_view(kept=None):
                      "may_change": may_change(key, source),
                      "choices": [(v, t(w)) for v, w in CHOICE_WORDS[key].items()]}
     on = rows["METRICS"]["value"] != "off"
-    return {"on": on, "rows": rows, "address": metrics_address(), "scrape": scrape_example(rows["METRICS_FROM"]["value"]),
+    address = metrics_address()
+    # The tile: where the figures are read (or that there are none), and the logs' format and level.
+    tile = {"sentence": t("mon.tile_on", address=address) if on else t("mon.tile_off"),
+            "facts": [t("mon.fact_logs", form=rows["LOG_FORMAT"]["words"], level=rows["LOG_LEVEL"]["words"])]}
+    return {"on": on, "rows": rows, "address": address, "scrape": scrape_example(rows["METRICS_FROM"]["value"]),
             "state": t("mon.state_on", who=rows["METRICS_FROM"]["words"]) if on else t("mon.off"),
-            "any_change": any(r["may_change"] for r in rows.values())}
+            "any_change": any(r["may_change"] for r in rows.values()), "tile": tile}
 
 
 def save_monitoring(form):

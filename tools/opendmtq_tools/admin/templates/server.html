@@ -2,9 +2,8 @@
 {% block body %}
 {# A repair or a deletion that took longer than its form waited: its log until it ends, then this page again with what it
    said (followJob in admin.js); gone with a restart of this service, the page as it is now. #}
-{% if job %}
-{# A move to another database ends in the server's restart: once done, the restart's wait (server_restarting), which comes
-   back here on the new database. #}
+{# A move to another database is followed in the Database sheet instead (settings_sheets.html), stage by stage. #}
+{% if job and job_kind != 'db-move' %}
 <section class="card" aria-live="polite">
   <h2>{{ t('repair.working') if job_kind == 'repair' else t('db.moving') if job_kind == 'db-move' else t('data.working') }}</h2>
   <pre class="log" id="log" data-job="{{ url_for('job_status', job_id=job) }}" data-done="{{ url_for('server_restarting', instance=instance) if job_kind == 'db-move' else url_for('server_page', job=job) }}" data-failed="{{ url_for('server_page', job=job) }}" data-gone="{{ url_for('server_page') }}">{{ t('app.starting') }}</pre>

@@ -708,6 +708,17 @@ def back_to(anchor):
     return redirect(url_for("server_page") + "#" + anchor)
 
 
+def keep_check(region, ok, items, **more):
+    """A check asked by a flow's check step (step=check): kept for the Server page's next look, which draws it in that
+    step's checklist (region) instead of saying it at the foot of the screen, where the open sheet would hide it."""
+    session["settings_check"] = dict({"region": region, "ok": bool(ok), "items": items}, **more)
+
+
+def checking():
+    """Whether this form was sent by a flow's check step."""
+    return request.form.get("step") == "check"
+
+
 def restarting_page(said):
     """The page that waits for the server to start again with the new settings (the Server page's Restart's), then goes
     back to the Settings card, which says what the change did (said, kept in the session for the first look after the
@@ -731,18 +742,30 @@ def settings_db_test():
     of it, in place."""
     db = settings_card().database_card
     which = request.form.get("which", "")
+    region = f"db-{which}-check"
     try:
+        target = None
         if which == "change":
-            out = db.test(db.changed_settings(request.form, request.files)[0])
+            target = db.changed_settings(request.form, request.files)[0]
         elif which == "move":
-            out = db.test(db.target_from_form(request.form, request.files, prefix="target")[0])
-        else:
-            out = db.test(None)
+            target = db.target_from_form(request.form, request.files, prefix="target")[0]
+        out = db.test(target)
+        if checking():
+            # The flow's checklist: each item passed, stopped there with why, or not reached.
+            keep_check(region, out.get("ok"), db.checklist(out, db.described(target) if target else db.look(),
+                                                           own=which == "change"),
+                       has_data=bool(out.get("has_data")) and which == "move" and out.get("dialect") != "sqlite")
+            return back_to("set-db")
         flash(out["words"], "ok" if out.get("ok") else "bad")
         # Another server's data there: the move asks before it replaces it.
         if which == "move" and out.get("ok") and out.get("has_data") and out.get("dialect") != "sqlite":
             flash(t("db.move_replace"), "bad")
     except Refused as e:
+        if checking():
+            # What the fields name cannot be tried at all (an address the server cannot use): the first item says why.
+            keep_check(region, False, [{"key": "reach", "label": str(t("db.check_reach")), "state": "bad",
+                                        "note": str(e.words or e.sentence())}])
+            return back_to("set-db")
         flash(e.words, e.tone)
     return back_to("set-db")
 
@@ -775,10 +798,18 @@ def settings_cache_test():
     """The Cache group's Test (the server's own), or the Use form's (the store typed there): what came of it, in place."""
     cache = settings_card().cache_card
     try:
-        out = cache.test(cache.target_from_form(request.form, request.files)[0] if request.form.get("which") == "use"
-                         else None)
+        # The store typed, with the passwords set now where it is the same store and none is typed (its Use keeps them).
+        target = cache.typed_store(request.form, request.files)[0] if request.form.get("which") == "use" else None
+        out = cache.test(target)
+        if checking():
+            keep_check("cache-use-check", out.get("ok"), cache.checklist(out, target or cache.current()[0]))
+            return back_to("set-cache")
         flash(out["words"], "ok" if out.get("ok") else "bad")
     except Refused as e:
+        if checking():
+            keep_check("cache-use-check", False, [{"key": "reach", "label": str(t("db.check_reach")), "state": "bad",
+                                                   "note": str(e.words or e.sentence())}])
+            return back_to("set-cache")
         flash(e.words, e.tone)
     return back_to("set-cache")
 
@@ -816,10 +847,20 @@ def settings_cache_empty():
 @app.route(BASE + "/server/settings/https/check", methods=["POST"])
 def settings_https_check():
     """The HTTPS group's Check: a certificate of the owner's held to what the server's HTTPS takes, said in place."""
+    https = settings_card().https_card
     try:
-        out = settings_card().https_card.check(request.form, request.files)
+        out = https.check(request.form, request.files)
+        if checking():
+            keep_check("https-check", out["ok"], https.checklist(out),
+                       files=[getattr(request.files.get(f + "_file"), "filename", "") or request.form.get(f + "_path", "")
+                              for f in ("cert", "key", "ca")])
+            return back_to("set-https")
         flash(out["words"], "ok" if out["ok"] else "bad")
     except Refused as e:
+        if checking():
+            keep_check("https-check", False, [{"key": "cert", "label": str(t("https.check_cert")), "state": "bad",
+                                               "note": str(e.words or e.sentence())}])
+            return back_to("set-https")
         flash(e.words, e.tone)
     return back_to("set-https")
 
@@ -855,6 +896,8 @@ def server_page():
     # What a change said before the restart it asked for (restarting_page), once, on the first look after it.
     for words in session.pop("settings_said", []):
         flash(Markup(words), "ok")
+    # A flow's check (keep_check), drawn once in its step's checklist.
+    check = session.pop("settings_check", None)
     parts = data_parts()
     # Since when this service has run: the server's own start, as these pages start with it.
     started = int(setup.STARTED.rsplit("-", 1)[1]) if "-" in setup.STARTED else 0
@@ -879,7 +922,7 @@ def server_page():
                            kind_words=KIND_WORDS, command_leads=COMMAND_LEADS, part_words=PART_WORDS,
                            remove_leads=REMOVE_LEADS, remove_words=REMOVE_WORDS,
                            # The Settings card's four groups (settings_card.html).
-                           card=groups,
+                           card=groups, check=check,
                            # This process, for a move's job: the restart's wait after it waits for another one.
                            instance=setup.STARTED,
                            job=wanted or None, job_kind=job["kind"] if job else None)

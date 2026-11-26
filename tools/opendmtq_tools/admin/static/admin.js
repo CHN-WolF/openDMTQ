@@ -36,6 +36,11 @@ document.addEventListener('submit', e => {
   e.preventDefault();
   // Nothing else hears of this press: no question opens, no button says it is busy.
   e.stopPropagation();
+  sayWrong(form, wrong);
+}, true);
+// What is wrong with a field, said in the page's look under it (or above its form), the field marked and focused: for a
+// form sent, and for a step of a sheet's change before its Next (settings_sheets.html).
+function sayWrong(form, wrong) {
   for (const f of form.querySelectorAll('[aria-invalid]')) unmark(f);
   // The field's own box: its labelled field, or the drop box a file field is in.
   const holder = wrong.closest('.field, .drop');
@@ -90,7 +95,7 @@ document.addEventListener('submit', e => {
   wrong.setAttribute('aria-invalid', 'true');
   wrong.setAttribute('aria-describedby', says.id);
   wrong.focus();
-}, true);
+}
 // A field's mark gone, and its own words with it (wherever they were put: the field names them).
 function unmark(field) {
   field.removeAttribute('aria-invalid');
@@ -1134,6 +1139,8 @@ function bandOnTop(stack = document.querySelector('.bar > .said-stack')) {
     say(doc, pressed);
     // How many changes the page has made in place: the pages' tests wait for the next one.
     window.odqChanges = (window.odqChanges || 0) + 1;
+    // The page's own parts that follow what changed (the Settings card's sheets) hear of it, with the form that was sent.
+    document.dispatchEvent(new CustomEvent('odq:swapped', { detail: { form } }));
   });
 })();
 
@@ -1182,120 +1189,451 @@ function bandOnTop(stack = document.querySelector('.bar > .said-stack')) {
   }
 })();
 
-// The Server page's Settings card (settings_card.html). Each group's Change, Move, Use or Check opens its fields in place
-// under the group's line of buttons (a disclosure: the button says whether its panel is open, aria-expanded), one panel of
-// a group at a time; the same button, or Esc, closes it again, the keyboard's place back on that button. A panel's form is
-// no part the page changes in place, so what was typed stays through a Test (which answers in place). The button is a link
-// to its panel: without scripts following it shows the panel (:target); here it opens in place, the address as it was.
+// The Server page's Settings card (settings_card.html) and its changes (settings_sheets.html). A tile's Details opens its
+// part under the tile's row (its wrapper keeps it open while the part itself comes anew with each change in place). A
+// tile's button opens its change in a sheet at the window's right edge: a dialog over the page darkened behind it, which
+// goes through the change's steps one page at a time. Its head says where it is among them (the steps on its path: the
+// change chosen on its first page, the kind of database chosen, the certificates' step where it was asked for); its foot
+// has Back and the page's one main button: Next, or the step's own action (Move, Apply, Save), which sends its form through
+// the form's own checks. A step's check runs by itself as it is reached (again only after its fields changed), and its
+// list comes back from the server in place; Next waits for it to pass. Esc or Close closes the sheet, the keyboard's place
+// back on the button that opened it; what was typed stays for the next time it opens.
 (() => {
-  const buttons = [...document.querySelectorAll('.set-open[aria-controls]')];
-  if (!buttons.length) return;
-  const panelOf = b => document.getElementById(b.getAttribute('aria-controls'));
-  // The page's one main (lime) button: while a panel is open its own action (data-main: Apply, Move, Save, Check) is it,
-  // the last opened panel's where two groups' are open, and the page's own main button (the Server page's repair) is
-  // plain meanwhile; once every panel is closed the page's own is the main one again.
-  let opened = [];
-  const mains = () => {
-    opened = opened.filter(p => p.isConnected && p.classList.contains('open'));
-    const top = opened[opened.length - 1];
-    for (const m of document.querySelectorAll('.set-panel [data-main]')) m.classList.toggle('btn-primary', !!top && top.contains(m));
-    if (top) {
-      for (const x of document.querySelectorAll('.btn-primary')) {
-        if (!x.closest('.set-panel')) { x.classList.remove('btn-primary'); x.dataset.wasMain = ''; }
-      }
-    } else {
-      for (const x of document.querySelectorAll('[data-was-main]')) { x.classList.add('btn-primary'); delete x.dataset.wasMain; }
+  const sheets = [...document.querySelectorAll('dialog.sheet')];
+  // Details: open or closed, said on its button; said again once the tiles come anew from a change made in place.
+  const syncMore = () => {
+    for (const b of document.querySelectorAll('.tile-more[aria-controls]')) {
+      const wrap = document.getElementById(b.getAttribute('aria-controls'));
+      if (wrap) b.setAttribute('aria-expanded', wrap.hidden ? 'false' : 'true');
     }
   };
-  const show = (b, open) => {
-    const panel = panelOf(b);
-    if (!panel) return;
-    panel.classList.toggle('open', open);
-    b.setAttribute('aria-expanded', open ? 'true' : 'false');
-    // Opened: the last one, whose action is the main one now.
-    opened = opened.filter(p => p !== panel).concat(open ? [panel] : []);
-    mains();
-    // Closed while the address still names it (:target would keep it shown): the address without it.
-    if (!open && location.hash === `#${panel.id}`) history.replaceState(null, '', location.pathname + location.search);
-  };
-  for (const b of buttons) {
-    // A link that acts as a button: Space presses it too, as it presses a button.
-    b.addEventListener('keydown', e => { if (e.key === ' ') { e.preventDefault(); b.click(); } });
-    b.addEventListener('click', e => {
-      e.preventDefault();
-      const open = b.getAttribute('aria-expanded') !== 'true';
-      // One panel of a group open at a time: its other buttons' panels close.
-      const group = b.closest('.set-group');
-      for (const other of buttons) if (other !== b && other.closest('.set-group') === group) show(other, false);
-      show(b, open);
-      // Opened: its first field in sight under the button, the page moved only where the panel's top would be hidden.
-      const panel = panelOf(b);
-      if (open && panel) {
-        const at = panel.getBoundingClientRect();
-        if (at.top > innerHeight - 80) panel.scrollIntoView({ block: 'nearest' });
-      }
-    });
-  }
-  // A panel the address names (its link followed before this script ran, or a page sent with it) is open, and says so.
-  const named = location.hash.length > 1 && buttons.find(x => `#${x.getAttribute('aria-controls')}` === location.hash);
-  if (named) show(named, true);
-  // Esc closes the open panel the keyboard is in (or the only open one), the place back on its button; the question a
-  // panel's button asks closes first, by itself.
-  document.addEventListener('keydown', e => {
-    if (e.key !== 'Escape' || document.getElementById('ask').open) return;
-    const inside = document.activeElement && document.activeElement.closest('.set-panel.open');
-    const open = inside || (document.querySelectorAll('.set-panel.open').length === 1 ? document.querySelector('.set-panel.open') : null);
-    if (!open) return;
-    const b = buttons.find(x => x.getAttribute('aria-controls') === open.id);
+  document.addEventListener('click', e => {
+    const b = e.target.closest('.tile-more[aria-controls]');
     if (!b) return;
-    e.preventDefault();
-    show(b, false);
-    b.focus();
+    const wrap = document.getElementById(b.getAttribute('aria-controls'));
+    if (!wrap) return;
+    const opening = wrap.hidden;
+    // One part open at a time: the one asked for, under its tile's row.
+    for (const other of document.querySelectorAll('.set-more')) other.hidden = true;
+    wrap.hidden = !opening;
+    syncMore();
   });
-  // The move's kind of database: the fields of the others hidden (a SQLite file has no address), and the port's and the
-  // whole address's examples the kind's own (3306 and mariadb://, the scheme the server names a MySQL or MariaDB by;
-  // 5432 and postgres://).
-  for (const kinds of document.querySelectorAll('select[data-kinds]')) {
-    const form = kinds.form;
-    const port = form.querySelector('input[data-ports]');
-    const url = form.querySelector('input[data-examples]');
-    const apply = () => {
-      for (const f of form.querySelectorAll('[data-for]')) f.hidden = !f.dataset.for.split(' ').includes(kinds.value);
-      const which = kinds.value === 'pgsql' ? 1 : 0;
-      if (port) port.placeholder = port.dataset.ports.split(' ')[which];
-      if (url) url.placeholder = url.dataset.examples.split(' ')[which];
+  document.addEventListener('odq:swapped', syncMore);
+  // Code to copy: the clipboard where the page may write it (an address of this PC or HTTPS), else the text selected and
+  // copied the older way; the button says it was copied for a moment.
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('[data-copy]');
+    if (!b) return;
+    const code = b.parentElement.querySelector('pre, code');
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(code.textContent);
+      copied = true;
+    } catch (_) {
+      const range = document.createRange();
+      range.selectNodeContents(code);
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      try { copied = document.execCommand('copy'); } catch (__) { copied = false; }
+    }
+    if (!copied) return;
+    if (!b.dataset.words) b.dataset.words = b.textContent;
+    b.textContent = b.dataset.done;
+    clearTimeout(b.copiedFor);
+    b.copiedFor = setTimeout(() => { b.textContent = b.dataset.words; }, 1600);
+  });
+  if (!sheets.length) return;
+  let opener = null;
+  for (const sheet of sheets) setUp(sheet);
+  // A tile's button: its sheet, at the page it was left on (or its first). A sheet the address names (its link followed
+  // before this script ran) opens too, as does the database's while a move it started runs (its stages).
+  document.addEventListener('click', e => {
+    const a = e.target.closest('[data-sheet]');
+    if (!a) return;
+    const sheet = document.getElementById(a.dataset.sheet);
+    if (!sheet || !sheet.openSheet) return;
+    e.preventDefault();
+    opener = a;
+    sheet.openSheet();
+  });
+  const named = location.hash.length > 1 && sheets.find(s => `#${s.id}` === location.hash);
+  const moving = sheets.find(s => s.dataset.openAt);
+  if (moving) moving.openSheet();
+  else if (named) named.openSheet();
+
+  function setUp(sheet) {
+    const pages = [...sheet.querySelectorAll('[data-page]')];
+    const list = sheet.querySelector('.sheet-steps');
+    const body = sheet.querySelector('.sheet-body');
+    const back = sheet.querySelector('[data-back]');
+    const next = sheet.querySelector('[data-next]');
+    const nextWords = next.textContent;
+    const closeWords = sheet.querySelector('[data-close]').getAttribute('aria-label');
+    // The steps asked for on the way (the certificates'), and the forms' fields changed since their last check.
+    const added = new Set(pages.filter(p => p.hasAttribute('data-added')).map(p => p.dataset.page));
+    const dirty = new WeakMap();
+    let at = null;
+    let sending = null;
+    const formOf = page => page.closest('form');
+    // The change chosen on the first page, else the sheet's one form's.
+    const path = () => {
+      const chosen = sheet.querySelector('input[data-flow]:checked');
+      if (chosen) return chosen.value;
+      const form = sheet.querySelector('[data-flow-form]');
+      return form ? form.dataset.flowForm : '*';
     };
-    kinds.addEventListener('change', apply);
-    apply();
-  }
-  // A certificate's or a key's field: a file chosen from this browser stands in the path's place, named there (the path is
-  // then not sent: the file is), and the button says it changes it.
-  for (const pick of document.querySelectorAll('.pem-pick input[type=file]')) {
-    const row = pick.closest('.pem-row');
-    const path = row.querySelector('input:not([type=file])');
-    const label = pick.closest('.pem-pick');
-    const words = label.firstChild.textContent;
-    const kept = { value: path.value, placeholder: path.placeholder };
-    pick.addEventListener('change', () => {
-      const f = pick.files[0];
-      path.readOnly = !!f;
-      path.value = f ? f.name : kept.value;
-      path.classList.toggle('picked', !!f);
-      label.firstChild.textContent = f ? (label.dataset.change || words) : words;
+    // A step that is for one kind of what was chosen (data-when="kind=mysql,pgsql").
+    // Before anything is chosen, a step marked so counts as on the path (the network kinds' Where, which come first).
+    const when = page => {
+      if (!page.dataset.when) return true;
+      const [name, values] = page.dataset.when.split('=');
+      const form = formOf(page);
+      const field = form && form.elements[name];
+      const value = field ? field.value : '';
+      if (!value && page.hasAttribute('data-when-unset')) return true;
+      return values.split(',').includes(value);
+    };
+    const onPath = page => {
+      if (page.dataset.path === 'job') return !!sheet.dataset.openAt;
+      if (sheet.dataset.openAt) return false;
+      if (page.dataset.path !== '*' && page.dataset.path !== path()) return false;
+      if (!when(page)) return false;
+      return !page.hasAttribute('data-optional') || added.has(page.dataset.page);
+    };
+    const route = () => pages.filter(onPath);
+    const checkOf = page => page.querySelector('.check-wrap');
+    const passed = page => {
+      const wrap = checkOf(page);
+      return !wrap || wrap.dataset.ok === '1';
+    };
+    // The foot for the page: Back from the second page on; Next, the step's own action, or Close on the last page that
+    // has none; Next waits for the check to pass.
+    const foot = () => {
+      const steps = route();
+      const i = steps.indexOf(at);
+      // A step asked for on the way is offered only where it can be on the path (no certificates for a file on this PC).
+      for (const add of sheet.querySelectorAll('[data-add]')) {
+        const target = pages.find(p => p.dataset.page === add.dataset.add);
+        add.hidden = !target || !when(target) || (added.has(target.dataset.page) && at === target);
+      }
+      // An authority's file only for a certificate that is checked.
+      for (const part of sheet.querySelectorAll('[data-tls]')) {
+        const form = part.closest('form');
+        const mode = form && form.elements.tls ? form.elements.tls.value : '';
+        if (part.querySelector('input.path') && part.querySelector('input.path').value) part.hidden = false;
+        else part.hidden = mode !== part.dataset.tls;
+      }
+      back.hidden = i <= 0;
+      next.textContent = at.dataset.go || (i === steps.length - 1 ? (at.dataset.doneWords || closeWords) : nextWords);
+      next.disabled = at.hasAttribute('data-check') && !passed(at);
+      // Another server's data where the move goes: asked about before the move replaces it.
+      const wrap = sheet.querySelector('.check-wrap[data-has-data]');
+      const replace = sheet.querySelector('[data-replace]');
+      if (replace && wrap) replace.hidden = wrap.dataset.hasData !== '1';
+    };
+    const show = page => {
+      at = page;
+      const steps = route();
+      for (const p of pages) p.classList.toggle('on', p === page);
+      // A step off the path sends none of its fields and is not checked.
+      for (const step of sheet.querySelectorAll('fieldset.step')) step.disabled = !steps.includes(step);
+      if (list) {
+        let n = 0;
+        let before = null;
+        const now = steps.indexOf(page);
+        for (const li of list.children) {
+          const p = steps.find(x => x.dataset.page === li.dataset.for);
+          li.hidden = !p;
+          if (!p) continue;
+          n += 1;
+          li.querySelector('.n').textContent = n;
+          const k = steps.indexOf(p);
+          li.classList.toggle('is-done', k < now);
+          li.classList.toggle('is-now', k === now);
+          // The line into it filled where the step shown before it is done (hidden steps in between do not count).
+          li.classList.toggle('joined', !!before && before.classList.contains('is-done'));
+          before = li;
+          if (k === now) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
+        }
+        list.hidden = steps.length < 2;
+      }
+      foot();
+      body.scrollTop = 0;
+      // The keyboard's place at the step's title, which a screen reader says; the step's fields are the next Tab away.
+      const title = page.querySelector('.step-title');
+      if (title && sheet.open) {
+        title.tabIndex = -1;
+        title.focus({ preventScroll: true });
+      }
+      if (page.hasAttribute('data-check')) run(page, false);
+      // What was chosen, on the last page: the kind and the address (or the file), from the form's fields.
+      const recap = page.querySelector('[data-recap]');
+      if (recap) recap.textContent = chosen(formOf(page));
+    };
+    const chosen = form => {
+      const kind = form.querySelector('input[name=kind]:checked');
+      if (!kind) return '';
+      const label = kind.closest('.pick').querySelector('b').textContent;
+      if (kind.value === 'sqlite') return `${label} · ${form.elements.file.value || form.elements.file.placeholder || ''}`.replace(/ · $/, '');
+      const url = form.elements.url && form.elements.url.value.trim();
+      if (url) return `${label} · ${url.replace(/(:\/\/[^:@/]*):[^@]*@/, '$1@')}`;
+      const host = form.elements.host.value.trim(), port = form.elements.port.value, name = form.elements.name.value;
+      return `${label} · ${host}${port ? `:${port}` : ''}${name ? `/${name}` : ''}`;
+    };
+    // The check of a step, run where it has not run or its form's fields changed since.
+    const run = (page, again) => {
+      const wrap = checkOf(page);
+      const form = formOf(page);
+      if (!wrap || !form) return;
+      if (!again && wrap.dataset.ok !== '' && !dirty.get(form)) return;
+      dirty.set(form, false);
+      wrap.dataset.state = 'running';
+      next.disabled = true;
+      sending = form;
+      form.requestSubmit(page.querySelector('[data-run]'));
+    };
+    // A step's fields as its form's checks hold them, before Next: the first that breaks its rule is said under it.
+    const valid = page => {
+      const form = formOf(page);
+      if (!form || page.tagName !== 'FIELDSET') return true;
+      const mode = form.querySelector('input[name=by]:checked');
+      for (const f of page.querySelectorAll('[data-need]')) f.required = !!mode && f.dataset.need === mode.value;
+      const wrong = [...page.querySelectorAll('input, select, textarea')].find(f => f.willValidate && !f.validity.valid);
+      if (!wrong) return true;
+      sayWrong(form, wrong);
+      return false;
+    };
+    next.addEventListener('click', () => {
+      const steps = route();
+      const i = steps.indexOf(at);
+      if (at.dataset.go) {
+        const form = formOf(at);
+        const go = at.querySelector('.go-inline button');
+        if (!form || !go) return;
+        sending = form;
+        form.requestSubmit(go);
+        return;
+      }
+      if (i === steps.length - 1) { sheet.close(); return; }
+      if (!valid(at)) return;
+      show(steps[i + 1]);
     });
-  }
-  // The cache's question names the store typed in its form: the whole address (without a password), else the fields'.
-  for (const b of document.querySelectorAll('button[data-ask-template]')) {
-    const form = b.form;
-    const fill = () => {
-      const url = (form.elements.url && form.elements.url.value.trim()) || '';
-      const host = (form.elements.host && form.elements.host.value.trim()) || '';
-      const tls = form.elements.tls ? form.elements.tls.value : 'off';
-      const where = url ? url.replace(/(:\/\/[^:@/]*):[^@]*@/, '$1@')
-        : host ? `${tls === 'off' ? 'redis' : 'rediss'}://${host}:${form.elements.port.value || 6379}/${form.elements.db.value || 0}` : '';
-      if (where) b.dataset.ask = b.dataset.askTemplate.replace('{address}', where);
+    back.addEventListener('click', () => {
+      const steps = route();
+      const i = steps.indexOf(at);
+      if (i > 0) show(steps[i - 1]);
+    });
+    sheet.querySelector('[data-close]').addEventListener('click', () => sheet.close());
+    sheet.addEventListener('close', () => {
+      // The address without the sheet's name, and the keyboard's place back on the button that opened it.
+      if (location.hash === `#${sheet.id}`) history.replaceState(null, '', location.pathname + location.search);
+      if (opener && opener.isConnected) opener.focus();
+    });
+    // A step asked for on the way (Give certificates): on the path from now, and shown.
+    sheet.addEventListener('click', e => {
+      const add = e.target.closest('[data-add]');
+      if (!add) return;
+      added.add(add.dataset.add);
+      const page = pages.find(p => p.dataset.page === add.dataset.add);
+      if (page && onPath(page)) show(page);
+    });
+    // Back to a step of the path to change it (the last page's recap).
+    sheet.addEventListener('click', e => {
+      const to = e.target.closest('[data-goto]');
+      if (!to) return;
+      const page = route().find(p => p.dataset.page === to.dataset.goto);
+      if (page) show(page);
+    });
+    // The encryption's mode: the authority's file where the certificate is checked.
+    sheet.addEventListener('change', e => { if (e.target.name === 'tls') foot(); });
+    // Check again, pressed: the list turns while it runs.
+    sheet.addEventListener('click', e => {
+      const again = e.target.closest('[data-run]');
+      if (!again) return;
+      e.preventDefault();
+      run(again.closest('[data-page]'), true);
+    });
+    // What was typed since a check: the next time its step is reached it runs again.
+    sheet.addEventListener('input', e => { if (e.target.form && !e.target.matches('input[name=by]')) dirty.set(e.target.form, true); });
+    sheet.addEventListener('change', e => { if (e.target.form && e.target.type === 'file') dirty.set(e.target.form, true); });
+    // The check's answer came back in place: the foot follows it; a form whose step closes the sheet once sent (Save)
+    // closes it, so that the page's own words at the foot of the screen say what changed.
+    document.addEventListener('odq:swapped', e => {
+      if (!sheet.open || !at) return;
+      if (sending && e.detail && e.detail.form === sending && at.hasAttribute('data-close-after')) {
+        sending = null;
+        sheet.close();
+        return;
+      }
+      sending = null;
+      foot();
+    });
+    // A pick's fact on its own line under the pick (an encryption mode's, who may read the figures).
+    for (const field of sheet.querySelectorAll('.seg-field')) {
+      const fact = field.querySelector('.seg-fact');
+      if (!fact) continue;
+      field.addEventListener('change', e => { if (e.target.dataset.fact !== undefined) fact.textContent = e.target.dataset.fact; });
+    }
+    // The change chosen on the first page, or the kind chosen: the steps on the path follow it.
+    sheet.addEventListener('change', e => {
+      if (e.target.matches('input[data-flow], input[name=kind]')) foot();
+    });
+    // The kind: its own port (unless another was typed) and its own example of a whole address.
+    for (const kind of sheet.querySelectorAll('input[name=kind]')) {
+      kind.addEventListener('change', () => {
+        const form = kind.form;
+        const port = form.querySelector('[data-ports]');
+        const url = form.querySelector('[data-examples]');
+        const which = kind.value === 'pgsql' ? 1 : 0;
+        if (port) {
+          const ports = port.dataset.ports.split(' ');
+          if (!port.value || ports.includes(port.value)) port.value = ports[which];
+        }
+        if (url) url.placeholder = url.dataset.examples.split(' ')[which];
+      });
+    }
+    // Field by field or the whole address: the other's place hidden. A whole address pasted fills the fields for the
+    // way back (and is not sent once the fields are the way); the fields give the whole address its start.
+    for (const by of sheet.querySelectorAll('input[name=by]')) {
+      by.addEventListener('change', () => {
+        const form = by.form;
+        const step = by.closest('.step');
+        for (const part of step.querySelectorAll('[data-by]')) part.hidden = part.dataset.by !== by.value;
+        const url = form.elements.url;
+        const host = form.elements.host, port = form.elements.port, name = form.elements.name, user = form.elements.user;
+        if (by.value === 'fields' && url && url.value.trim()) {
+          try {
+            const u = new URL(url.value.trim());
+            if (host && u.hostname) host.value = u.hostname.replace(/^\[|\]$/g, '');
+            if (port && u.port) port.value = u.port;
+            if (name && u.pathname.length > 1 && form.elements.kind) name.value = decodeURIComponent(u.pathname.slice(1));
+            if (user && u.username) user.value = decodeURIComponent(u.username);
+          } catch (_) { /* not an address the fields can take: the fields stay as they were */ }
+          url.value = '';
+        } else if (by.value === 'url' && url && !url.value && host && host.value) {
+          const kind = form.elements.kind ? form.elements.kind.value : '';
+          const scheme = kind === 'pgsql' ? 'postgres' : kind ? 'mariadb' : (form.elements.tls && form.elements.tls.value !== 'off' ? 'rediss' : 'redis');
+          const who = user && user.value ? `${encodeURIComponent(user.value)}@` : '';
+          const rest = form.elements.kind ? (name && name.value ? `/${encodeURIComponent(name.value)}` : '') : `/${form.elements.db ? form.elements.db.value || 0 : 0}`;
+          url.value = `${scheme}://${who}${host.value}${port && port.value ? `:${port.value}` : ''}${rest}`;
+        }
+        dirty.set(form, true);
+      });
+    }
+    // A certificate's or a key's file: dropped or chosen, named in its box with its size; or a path typed instead.
+    for (const drop of sheet.querySelectorAll('[data-drop]')) {
+      const file = drop.querySelector('input[type=file]');
+      const path = drop.querySelector('input.path');
+      const box = drop.querySelector('.pem-box');
+      const way = drop.querySelector('[data-way]');
+      const name = drop.querySelector('[data-name]');
+      const act = drop.querySelector('.act');
+      const said = () => {
+        const f = file.files[0];
+        if (f) name.textContent = `${f.name} · ${f.size < 1024 ? `${f.size} B` : `${(f.size / 1024).toFixed(1)} KB`}`;
+        else if (!path.value) name.textContent = name.dataset.none;
+        drop.classList.toggle('picked', !!f || !!path.value);
+        act.textContent = f || path.value ? act.dataset.change : act.dataset.pick;
+      };
+      file.addEventListener('change', said);
+      for (const kind of ['dragenter', 'dragover']) box.addEventListener(kind, e => { e.preventDefault(); box.classList.add('over'); });
+      for (const kind of ['dragleave', 'drop']) box.addEventListener(kind, () => box.classList.remove('over'));
+      box.addEventListener('drop', e => {
+        e.preventDefault();
+        if (!e.dataTransfer || !e.dataTransfer.files.length) return;
+        file.files = e.dataTransfer.files;
+        file.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      way.addEventListener('click', () => {
+        const toPath = path.hidden;
+        path.hidden = !toPath;
+        box.hidden = toPath;
+        way.textContent = toPath ? way.dataset.toFile : way.dataset.toPath;
+        if (toPath) {
+          file.value = '';
+          path.focus();
+        }
+        said();
+      });
+    }
+    // The cache's last page names the store as typed: the whole address (without a password), else the fields'.
+    const line = sheet.querySelector('[data-address-line]');
+    if (line) {
+      const form = line.closest('form');
+      const fill = () => {
+        const url = (form.elements.url && form.elements.url.value.trim()) || '';
+        const host = (form.elements.host && form.elements.host.value.trim()) || '';
+        const tls = form.elements.tls ? form.elements.tls.value : 'off';
+        const where = url ? url.replace(/(:\/\/[^:@/]*):[^@]*@/, '$1@')
+          : host ? `${tls === 'off' ? 'redis' : 'rediss'}://${host}:${form.elements.port.value || 6379}/${form.elements.db.value || 0}` : '';
+        if (where) line.textContent = line.dataset.template.replace('{address}', where);
+      };
+      form.addEventListener('input', fill);
+      form.addEventListener('change', fill);
+    }
+    // A move under way: its stages as its log names them, the last one named under way, those before it done.
+    const stages = sheet.querySelector('[data-stages]');
+    const log = sheet.querySelector('.log[data-job]');
+    if (stages && log) {
+      const items = [...stages.children].map(li => {
+        const escaped = li.dataset.line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace('\\{n\\}', '[\\d,.\\s]+');
+        return { li, rule: new RegExp(`^${escaped}`) };
+      });
+      const follow = () => {
+        const lines = log.textContent.split('\n');
+        let last = -1;
+        items.forEach((it, i) => {
+          const line = lines.find(l => it.rule.test(l.trim()));
+          if (!line) return;
+          last = i;
+          // The stage says what its line says (the rows' count the copy has).
+          it.li.lastElementChild.textContent = line.trim();
+        });
+        const ended = log.classList.contains('done');
+        items.forEach((it, i) => {
+          it.li.classList.toggle('is-done', ended ? i <= last : i < last);
+          it.li.classList.toggle('is-now', !ended && i === last);
+        });
+      };
+      new MutationObserver(follow).observe(log, { childList: true, characterData: true, subtree: true, attributes: true });
+      follow();
+    }
+    sheet.openSheet = () => {
+      if (!sheet.open) sheet.showModal();
+      const steps = route();
+      show(at && steps.includes(at) ? at : steps[0]);
     };
-    form.addEventListener('input', fill);
-    fill();
   }
 })();
+
+// The first setup's other database (setup.html): its kind's list hides the fields the others have (a SQLite file has no
+// address) and gives the port's and the whole address's examples the kind's own (3306 and mariadb://, 5432 and
+// postgres://); a certificate's or a key's file chosen from this browser stands in its path's place, named there.
+for (const kinds of document.querySelectorAll('select[data-kinds]')) {
+  const form = kinds.form;
+  const port = form.querySelector('input[data-ports]');
+  const url = form.querySelector('input[data-examples]');
+  const apply = () => {
+    for (const f of form.querySelectorAll('[data-for]')) f.hidden = !f.dataset.for.split(' ').includes(kinds.value);
+    const which = kinds.value === 'pgsql' ? 1 : 0;
+    if (port) port.placeholder = port.dataset.ports.split(' ')[which];
+    if (url) url.placeholder = url.dataset.examples.split(' ')[which];
+  };
+  kinds.addEventListener('change', apply);
+  apply();
+}
+for (const pick of document.querySelectorAll('.pem-pick input[type=file]')) {
+  const row = pick.closest('.pem-row');
+  const path = row.querySelector('input:not([type=file])');
+  const label = pick.closest('.pem-pick');
+  const words = label.firstChild.textContent;
+  const kept = { value: path.value };
+  pick.addEventListener('change', () => {
+    const f = pick.files[0];
+    path.readOnly = !!f;
+    path.value = f ? f.name : kept.value;
+    path.classList.toggle('picked', !!f);
+    label.firstChild.textContent = f ? (label.dataset.change || words) : words;
+  });
+}

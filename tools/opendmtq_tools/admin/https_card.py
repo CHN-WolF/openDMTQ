@@ -9,6 +9,7 @@ alone; on Kubernetes the router's certificate is the chart's (router.tls).
 """
 
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -84,6 +85,73 @@ def commands():
             f"{cli} https own"]
 
 
+def certificate_card(look_):
+    """The certificate in use as its own card (the HTTPS flow's first page, the tile's details): its subject, issuer,
+    names, SHA-256 fingerprint, its days from begin to end with how much of them is left (the bar), and what /ca.crt
+    hands out. None where no certificate is in use."""
+    cert = look_.get("certificate") or {}
+    if not cert:
+        return None
+    begins, ends, now = cert.get("begins"), cert.get("ends"), time.time()
+    days = math.floor((ends - now) / 86400) if ends else None
+    # How much of its time is left, for the bar: all of it before it begins, none once it has ended.
+    left = (max(0.0, min(1.0, (ends - now) / (ends - begins))) if begins and ends and ends > begins else None)
+    authority = {"own": "https.authority_own", "owner": "https.authority_owner",
+                 "public": "https.authority_public"}.get(look_.get("authority"))
+    return {"subject": cert.get("subject") or "", "issuer": cert.get("issuer") or "",
+            "names": [plain_name(n) for n in cert.get("names") or []], "fingerprint": cert.get("fingerprint") or "",
+            "begins": settings.day(begins) if begins else "", "ends": settings.day(ends) if ends else "",
+            "days": days, "left": left, "ended": bool(ends and ends < now),
+            "ending": bool(ends and 0 <= ends - now < ENDING_DAYS * 86400),
+            "authority": t(authority) if authority else ""}
+
+
+def tile(look_):
+    """The HTTPS tile on the overview: one sentence of what answers HTTPS (the server's own certificate, or the owner's
+    names), and at most two facts (its end with the days left, its issuer or what /ca.crt hands out)."""
+    card = certificate_card(look_)
+    state = look_["state"]
+    if state not in ("own", "owner") or not card:
+        return {"sentence": "", "facts": []}
+    sentence = t("https.tile_own") if state == "own" else (", ".join(card["names"][:3]) or card["subject"])
+    facts = []
+    if card["ends"]:
+        facts.append(t("https.fact_ended", ends=card["ends"]) if card["ended"] else
+                     t("https.fact_ends", ends=card["ends"], days=f"{card['days']:,}"))
+    facts.append(t("https.fact_ca_own") if state == "own" else t("https.fact_issuer", issuer=card["issuer"]))
+    return {"sentence": sentence, "facts": facts[:2]}
+
+
+# The check's items in the order the server's check holds a certificate to them, each with check.php's reasons that stop it
+# there; a reason none of them names (no PHP, no openssl) stops the first.
+CHECK_STEPS = (("cert", ("not_certificate",)), ("key", ("no_key", "key_encrypted", "key_mismatch")),
+               ("chain", ("chain",)), ("names", ("names",)), ("dates", ("not_yet", "expired")))
+
+
+def checklist(out):
+    """A certificate's check as the flow shows it, item by item (database_card.checklist's form)."""
+    why = out.get("why")
+    stop = None if out.get("ok") else next((i for i, (_, reasons) in enumerate(CHECK_STEPS) if why in reasons), 0)
+    cert = out.get("certificate") or {}
+    facts = {"cert": cert.get("subject", ""), "key": "", "chain": cert.get("issuer", ""),
+             "names": ", ".join(cert.get("names") or []),
+             "dates": t("https.fact_ends", ends=settings.day(cert["ends"]), days=f"{math.floor((cert['ends'] - time.time()) / 86400):,}")
+             if cert.get("ends") else ""}
+    labels = {"cert": "https.check_cert", "key": "https.check_key", "chain": "https.check_chain", "names": "https.names",
+              "dates": "https.check_dates"}
+    items = []
+    for i, (key, _) in enumerate(CHECK_STEPS):
+        if stop is None or i < stop:
+            state, note = "ok", facts[key]
+        elif i == stop:
+            # The check's own words for its reason, without the sentence's head ("This certificate cannot be used:").
+            state, note = "bad", out.get("why_words") or out.get("words", "")
+        else:
+            state, note = "skip", ""
+        items.append({"key": key, "label": t(labels[key]), "state": state, "note": str(note)})
+    return items
+
+
 def view():
     """The HTTPS group as the card shows it: the heading's state and lamp, the certificate's rows, and the command."""
     look_ = look()
@@ -121,7 +189,8 @@ def view():
         if authority:
             rows.append({"label": t("https.authority"), "value": t(authority), "note": ""})
     shows_commands = state in ("owner", "own", "plain", "none", "helm")
-    return {"look": look_, "state": words, "lamp": lamp, "rows": rows,
+    return {"look": look_, "state": words, "lamp": lamp, "rows": rows, "tile": tile(look_),
+            "card": certificate_card(look_), "cli": settings.command_line(),
             "can_check": state in ("owner", "own", "plain", "none"),
             "by_words": (t("https.by_helm") if state == "helm" else t("https.by_command")) if shows_commands else "",
             "commands": commands() if shows_commands else []}
@@ -199,7 +268,7 @@ def check(form, files=None):
         why = answer.get("why") or "other"
         words = t("https.why_names", host=host) if why == "names" else \
             t(CHECK_WORDS[why]) if why in CHECK_WORDS else t("https.why_other", detail=str(answer.get("detail", ""))[:200])
-        return {"ok": False, "why": why, "words": t("https.not_checked", why=words), "certificate": None}
+        return {"ok": False, "why": why, "words": t("https.not_checked", why=words), "why_words": words, "certificate": None}
     names = [plain_name(n) for n in answer.get("names") or []]
     cert = {"subject": answer.get("subject", ""), "issuer": answer.get("issuer", ""), "names": names,
             "fingerprint": answer.get("fingerprint", ""), "begins": answer.get("begins"), "ends": answer.get("ends"),

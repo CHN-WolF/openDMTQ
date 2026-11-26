@@ -1,0 +1,14 @@
+{# The certificate in use as a card of its own (https_card.certificate_card): what it is for and who issued it, its names,
+   how much of its time is left as a bar with its dates, its fingerprint, and what /ca.crt hands out. Shown in the HTTPS
+   tile's details and as the first page of the HTTPS sheet. #}
+{% set c = g.card %}
+<div class="cert-card">
+  <div class="cert-top"><span class="tile-ico">{{ icon('https') }}</span><div><b>{{ c.subject }}</b>{% if c.issuer and c.issuer != c.subject %}<span>{{ t('https.fact_issuer', issuer=c.issuer) }}</span>{% endif %}</div></div>
+  {% if c.names %}<ul class="cert-names" aria-label="{{ t('https.names') }}">{% for n in c.names %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
+  {% if c.ends %}<div class="cert-life{% if c.ended %} ended{% elif c.ending %} ending{% endif %}">
+    <div class="cert-bar" role="img" aria-label="{{ t('https.fact_ended', ends=c.ends) if c.ended else t('https.fact_ends', ends=c.ends, days=c.days) }}"><i style="width: {{ ((c.left or 0) * 100) | round(1) }}%"></i></div>
+    <p><span>{{ c.begins }}</span><b>{{ t('https.fact_ended', ends=c.ends) if c.ended else t('https.days_left', n=c.days) }}</b><span>{{ c.ends }}</span></p>
+  </div>{% endif %}
+  <p class="cert-fp">{{ t('set.fingerprint', fp=c.fingerprint) }}</p>
+  {% if c.authority %}<p class="meta">{{ t('https.authority') }}: {{ c.authority }}</p>{% endif %}
+</div>

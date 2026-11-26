@@ -104,6 +104,51 @@ def state_words(look_):
     return t("cache.state_down", why=why_words(look_.get("why"), look_.get("detail", ""), current()[0])), "bad"
 
 
+# The store's check items in the order a connection goes through them, each with the reasons that stop it there.
+CHECK_STEPS = (("reach", ("refused", "name", "timeout", "redis", "other", "none")),
+               ("tls", ("tls", "certificate", "ca", "client_cert", "client_cert_refused", "client_cert_needed")),
+               ("login", ("login", "permission", "password_file", "key_password_file")),
+               ("version", ("busy", "full", "read_only")))
+
+
+def tile(look_):
+    """The Cache tile on the overview: one sentence of what is in use, at most two facts (the last hour's hit rate, its
+    memory)."""
+    if look_["state"] == "none":
+        return {"sentence": t("cache.tile_none"), "facts": []}
+    server = SERVERS.get(look_.get("server"), look_.get("server") or "Redis")
+    named = f"{server} {look_.get('version', '')}".strip() if look_.get("server") else server
+    facts = []
+    hour = looks_of_the_hour()
+    if hour is not None and hour[0] is not None:
+        facts.append(t("cache.fact_hits", rate=hour[0]))
+    info = look_.get("info") or {}
+    if info.get("memory") is not None:
+        facts.append(t("cache.fact_memory", used=core.human(info.get("memory") or 0)))
+    return {"sentence": t("cache.tile_server", server=named, address=look_.get("shown", "")), "facts": facts[:2]}
+
+
+def checklist(out, s):
+    """A store's test as the flow's check shows it, item by item (database_card.checklist's form): each item before the
+    one the reason stops at passed, that one says why, the rest were not reached."""
+    why = out.get("why")
+    stop = None if out.get("ok") else next((i for i, (_, reasons) in enumerate(CHECK_STEPS) if why in reasons), 0)
+    facts = {"reach": t("db.check_ms", ms=out.get("ms")) if out.get("ms") is not None else "",
+             "tls": t(TLS_WORDS.get(getattr(s, "tls", "off"), "db.tls_off")),
+             "login": t("db.check_as", user=s.user) if getattr(s, "user", "") else "",
+             "version": f"{SERVERS.get(out.get('server'), out.get('server') or '')} {out.get('version') or ''}".strip()}
+    items = []
+    for i, (key, _) in enumerate(CHECK_STEPS):
+        if stop is None or i < stop:
+            state, note = "ok", facts[key]
+        elif i == stop:
+            state, note = "bad", why_words(why, out.get("detail", ""), s)
+        else:
+            state, note = "skip", ""
+        items.append({"key": key, "label": t(database_card.CHECK_LABELS[key]), "state": state, "note": str(note)})
+    return items
+
+
 def commands():
     """The commands that change the cache where these pages do not: the install's command line, or the chart's values."""
     if settings.install_kind() == "kubernetes":
@@ -166,7 +211,8 @@ def view():
             "form": {"host": look_.get("host", ""), "port": look_.get("port") or PORT, "db": look_.get("db", 0),
                      "user": look_.get("user", ""), "prefix": look_.get("prefix") or data_cache.DEFAULT_PREFIX,
                      "tls": look_.get("tls") or "off", "ca": look_.get("ca", ""), "cert": look_.get("cert", ""),
-                     "key": look_.get("key", "")}}
+                     "key": look_.get("key", "")},
+            "tile": tile(look_)}
 
 
 # ------------------------------------------------------------------------------------------------ an address
@@ -262,14 +308,11 @@ def refuse_unless_here():
                       message="These pages do not change the cache on this install: " + " / ".join(v["commands"]))
 
 
-def use(form, files):
-    """Use (or Change) the cache: the store tested, then in .env (its password and its key's password each in a file of
-    data/secrets, never in .env), and the server started again. Refused where the command line does it, and when the
-    store does not answer (nothing changed). Returns the words of what it did."""
-    refuse_unless_here()
+def typed_store(form, files):
+    """The store a Use or Change form names (target_from_form), with the passwords set now where it is the same store
+    reached another way (its prefix, its encryption) and none is typed, as the database's Change keeps its own; another
+    store takes only what its form gives. Returns (settings, password, key_password, keep_password, keep_key_password)."""
     s, password, key_password = target_from_form(form, files)
-    # The same store changed another way (its prefix, its encryption) with no password typed: the one set now stays, as
-    # the database's Change keeps its own; another store takes only what its form gives.
     now, _ = current()
     same = now is not None and now.kind != "none" and (now.host, now.port) == (s.host, s.port)
     keep_password = same and not password and s.password_from != "url" and bool(now.password)
@@ -278,6 +321,15 @@ def use(form, files):
         s.password = now.password
     if keep_key_password:
         s.key_password = now.key_password
+    return s, password, key_password, keep_password, keep_key_password
+
+
+def use(form, files):
+    """Use (or Change) the cache: the store tested, then in .env (its password and its key's password each in a file of
+    data/secrets, never in .env), and the server started again. Refused where the command line does it, and when the
+    store does not answer (nothing changed). Returns the words of what it did."""
+    refuse_unless_here()
+    s, password, key_password, keep_password, keep_key_password = typed_store(form, files)
     out = test(s)
     if not out.get("ok"):
         raise Refused(409, "cache_unreachable", t("cache.not_used", why=why_words(out.get("why"), out.get("detail", ""), s)))
