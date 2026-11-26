@@ -641,7 +641,8 @@ class Job:
         docker("rm", "-f", self.container, check=False)
         left = docker("ps", "-aq", "--filter", f"name=^{self.prefix}-", check=False).stdout.split()
         if left:
-            docker("rm", "-f", *left, check=False)
+            # With the unnamed volumes their images keep data in (the database servers'): -v, so none is left behind.
+            docker("rm", "-f", "-v", *left, check=False)
         nets = docker("network", "ls", "-q", "--filter", f"name=^{self.prefix}-", check=False).stdout.split()
         if nets:
             docker("network", "rm", *nets, check=False)
@@ -730,7 +731,7 @@ def main():
         # Stopped: the jobs' runners and what their steps started go (their threads then end on their own).
         left = docker("ps", "-aq", "--filter", f"name=^{args.prefix}", check=False).stdout.split()
         if left:
-            docker("rm", "-f", *left, check=False)
+            docker("rm", "-f", "-v", *left, check=False)
         sys.exit("ci_local: stopped")
     failed = [i.name for i in run.instances if i.result == "failure"]
     run.say(f"ci_local: {len(run.instances) - len(failed)} of {len(run.instances)} jobs passed or were skipped in "

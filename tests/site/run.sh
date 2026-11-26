@@ -57,7 +57,7 @@ done <<<"$up"
 cleanup() {
   [ "${KEEP:-0}" = 1 ] && return 0
   for b in "${backends[@]}"; do
-    [ "$b" = sqlite ] || docker rm -f "$NAME_PREFIX-data-$b" >/dev/null 2>&1 || true
+    [ "$b" = sqlite ] || docker rm -f -v "$NAME_PREFIX-data-$b" >/dev/null 2>&1 || true
   done
   docker network rm "$NET" >/dev/null 2>&1 || true
   docker image rm "$IMAGE" >/dev/null 2>&1 || true

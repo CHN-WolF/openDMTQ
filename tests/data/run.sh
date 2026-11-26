@@ -99,7 +99,8 @@ TLS_DIR=${TMPDIR:-/tmp}/$NAME_PREFIX-data-tls
 made_tls=0
 cleanup() {
   [ "${KEEP:-0}" = 1 ] && return 0
-  for c in "${started[@]}"; do docker rm -f "$c" >/dev/null 2>&1 || true; done
+  # Each server with the unnamed volume its image keeps its data in (-v): nothing of the run is left on the machine.
+  for c in "${started[@]}"; do docker rm -f -v "$c" >/dev/null 2>&1 || true; done
   [ "$made_net" = 1 ] && docker network rm "$NET" >/dev/null 2>&1 || true
   [ "$made_tls" = 1 ] && rm -rf "$TLS_DIR" || true
   [ "${NO_BUILD:-0}" = 1 ] || [ "${PHP:-}" = local ] || docker image rm "$IMAGE" >/dev/null 2>&1 || true
@@ -126,7 +127,8 @@ start_server() {
   if [ "$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null || true)" = true ]; then
     return 0
   fi
-  docker rm -f "$c" >/dev/null 2>&1 || true
+  # A stopped one of an earlier run goes with its data's unnamed volume.
+  docker rm -f -v "$c" >/dev/null 2>&1 || true
   case "$b" in
     mariadb*)
       # The binary log on, as MySQL has it by default: an account without SUPER may then make no trigger.
@@ -212,7 +214,7 @@ start_tls_server() {
   if [ "$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null || true)" = true ]; then
     return 0
   fi
-  docker rm -f "$c" >/dev/null 2>&1 || true
+  docker rm -f -v "$c" >/dev/null 2>&1 || true
   local run=(docker run -d --name "$c" --network "$NET" --ip "$(tls_ip_of "$b")" -v "$TLS_DIR:/tls:ro")
   case "$b" in
     mariadb*)

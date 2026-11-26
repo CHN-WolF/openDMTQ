@@ -74,7 +74,7 @@ dump() { inside "opendmtq db dump /tmp/$1.jsonl >/dev/null"; }
 same() { inside "cmp -s /tmp/$1.jsonl /tmp/$2.jsonl"; }
 
 cleanup() {
-  docker rm -f "$PC" "$MARIADB" "$POSTGRES" >/dev/null 2>&1 || true
+  docker rm -f -v "$PC" "$MARIADB" "$POSTGRES" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
 }
 if [ -z "${KEEP:-}" ]; then
@@ -84,7 +84,7 @@ fi
 # 1. The network and the two database servers, each with the rights an owner's account has (DESIGN.md A.12): MariaDB's
 #    binary log on (an account without SUPER may then make no trigger), PostgreSQL's account the owner of its database.
 docker network inspect "$NET" >/dev/null 2>&1 || docker network create ${SUBNET:+--subnet "$SUBNET"} "$NET" >/dev/null
-docker rm -f "$MARIADB" "$POSTGRES" >/dev/null 2>&1 || true
+docker rm -f -v "$MARIADB" "$POSTGRES" >/dev/null 2>&1 || true
 docker run -d --name "$MARIADB" --network "$NET" -e MARIADB_ROOT_PASSWORD=$ROOT_PASSWORD -e MARIADB_DATABASE=opendmtq \
   -e MARIADB_USER=opendmtq -e MARIADB_PASSWORD=$PASSWORD "$MARIADB_IMAGE" --log-bin=odq-bin --server-id=1 \
   --innodb-use-native-aio=0 >/dev/null

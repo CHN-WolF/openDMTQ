@@ -67,14 +67,14 @@ cleanup() {
     echo "-- kept: ${containers[*]:-} on $NET, $OUT"
     return
   fi
-  [ ${#containers[@]} -gt 0 ] && docker rm -f "${containers[@]}" >/dev/null 2>&1 || true
+  [ ${#containers[@]} -gt 0 ] && docker rm -f -v "${containers[@]}" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
   if [ "$made_out" = 1 ]; then rm -rf "$OUT"; fi
 }
 trap cleanup EXIT
 
 # A clean start: this run's containers and network from an earlier kept run go first.
-for c in $(docker ps -aq --filter "name=^$NAME_PREFIX-cache-"); do docker rm -f "$c" >/dev/null; done
+for c in $(docker ps -aq --filter "name=^$NAME_PREFIX-cache-"); do docker rm -f -v "$c" >/dev/null; done
 docker network rm "$NET" >/dev/null 2>&1 || true
 if [ -n "${CACHE_SUBNET:-}" ]; then
   docker network create --subnet "$CACHE_SUBNET" "$NET" >/dev/null

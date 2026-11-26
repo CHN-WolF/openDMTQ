@@ -50,7 +50,7 @@ WATCH_PID=
 
 cleanup() {
   if [ -n "$WATCH_PID" ]; then kill "$WATCH_PID" 2>/dev/null || true; fi
-  docker rm -f "$ADMIN" "$MARIADB" "$POSTGRES" "$VALKEY" "$NAME_PREFIX-driver" "$NAME_PREFIX-browser" >/dev/null 2>&1 || true
+  docker rm -f -v "$ADMIN" "$MARIADB" "$POSTGRES" "$VALKEY" "$NAME_PREFIX-driver" "$NAME_PREFIX-browser" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
   # What the containers wrote is their users': removed from inside an image.
   docker run --rm -u 0 -v "$WORK:/w" --entrypoint sh "$TOOLS" -c 'rm -rf /w/* /w/.[!.]*' >/dev/null 2>&1 || true
