@@ -329,7 +329,11 @@ def a_network_database(inst):
     with open(inst.path(".env"), "a", encoding="utf-8") as f:
         f.write("DATABASE_URL=postgres://odq@192.168.1.20:5432/odq\n")
     card = admin.database_card
-    return patches + [mock.patch.dict(os.environ, {"DATABASE_URL": "postgres://odq@192.168.1.20:5432/odq"}),
+    # The pages' own handle stays on the test's file (the pages reach the database DATABASE_URL names since 0.12.0, and
+    # this one is made up): only the Settings card is told of the network database.
+    own, real_pool = admin.core.database_settings(), admin.core.pool
+    return patches + [mock.patch.object(admin.core, "pool", lambda settings=None: real_pool(settings or own)),
+                      mock.patch.dict(os.environ, {"DATABASE_URL": "postgres://odq@192.168.1.20:5432/odq"}),
                       mock.patch.object(card, "look", return_value={"state": "ok", "dialect": "pgsql", "timeouts": [5, 5, 30]}),
                       mock.patch.object(card, "test", return_value={"ok": True, "words": "answered", "dialect": "pgsql"}),
                       # The restart itself is the Server page's (test_settings.py follows it to its request file).
@@ -367,6 +371,12 @@ def server_state(inst):
     con.execute("CREATE TABLE IF NOT EXISTS ServerState (name TEXT PRIMARY KEY, value TEXT, changed_at INTEGER)")
     con.commit()
     con.close()
+    return []
+
+
+def a_database_behind(inst):
+    """A database the migrations have not brought to this release's schema (its version's row gone): no canonical dump."""
+    admin_db.run(inst.db, "DELETE FROM OdqSchema")
     return []
 
 
@@ -865,7 +875,7 @@ def CASES():
           check=lambda t, inst, r: t.assertEqual(r.get_json()["job"]["kind"], "db-migrate")),
         C("server_database_migrate", "POST", "/server/database/migrate", 403, "read_only", token="reader"),
         C("server_database_dump", "GET", "/server/database/dump", 200, setup=a_dump, check=lambda t, inst, r: t.assertTrue(r.data.startswith(b"{"))),
-        C("server_database_dump", "GET", "/server/database/dump", 409, "db_not_ready"),
+        C("server_database_dump", "GET", "/server/database/dump", 409, "db_not_ready", setup=a_database_behind),
         C("server_database_dump", "GET", "/server/database/dump", 403, "read_only", token="reader"),
         C("server_cache_get", "GET", "/server/cache", 200, check=lambda t, inst, r: t.assertEqual(r.get_json()["state"], "none")),
         C("server_cache_get", "GET", "/server/cache", 401, "no_token", token=None),
