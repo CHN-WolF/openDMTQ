@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import time
 
+from markupsafe import Markup, escape
 from . import api, core, lifecycle, settings
 from .core import Refused, t
 
@@ -100,6 +101,7 @@ def certificate_card(look_):
                  "public": "https.authority_public"}.get(look_.get("authority"))
     return {"subject": cert.get("subject") or "", "issuer": cert.get("issuer") or "",
             "names": [plain_name(n) for n in cert.get("names") or []], "fingerprint": cert.get("fingerprint") or "",
+            "fingerprint_words": settings.fingerprint_words(cert.get("fingerprint") or ""),
             "begins": settings.day(begins) if begins else "", "ends": settings.day(ends) if ends else "",
             "days": days, "left": left, "ended": bool(ends and ends < now),
             "ending": bool(ends and 0 <= ends - now < ENDING_DAYS * 86400),
@@ -180,7 +182,7 @@ def view():
             rows.append({"label": t("https.issuer"), "value": cert["issuer"], "note": ""})
         if cert.get("names"):
             rows.append({"label": t("https.names"), "value": ", ".join(cert["names"]), "note": ""})
-        rows.append({"label": t("https.fingerprint"), "value": t("set.fingerprint", fp=cert.get("fingerprint") or ""),
+        rows.append({"label": t("https.fingerprint"), "value": settings.fingerprint_words(cert.get("fingerprint") or ""),
                      "note": "", "code": True})
         if ends:
             rows.append({"label": t("https.ends"), "value": settings.day(ends), "note": "", "bad": ends < time.time()})
@@ -274,7 +276,8 @@ def check(form, files=None):
             "fingerprint": answer.get("fingerprint", ""), "begins": answer.get("begins"), "ends": answer.get("ends"),
             "authority": answer.get("authority")}
     words = t("https.checked", subject=cert["subject"], issuer=cert["issuer"], names=", ".join(names),
-              ends=settings.day(cert["ends"]) if cert["ends"] else "?", fp=cert["fingerprint"])
+              ends=settings.day(cert["ends"]) if cert["ends"] else "?",
+              fp=Markup(":<wbr>").join(escape(part) for part in str(cert["fingerprint"] or "").split(":")))
     return {"ok": True, "why": None, "words": words, "certificate": cert}
 
 

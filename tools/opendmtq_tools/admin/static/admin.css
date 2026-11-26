@@ -1488,8 +1488,12 @@ details.more-settings > .fields { margin-top: 14px; }
 .cert-life.ending .cert-bar i { background: var(--warn); }
 .cert-life.ended .cert-bar i { background: var(--bad); }
 .cert-life p { display: flex; justify-content: space-between; gap: 10px; margin: 0; font-size: var(--t-sm); color: var(--ash); }
-.cert-life p b { color: #fff; }
+/* A date is never split over two lines ("2026-11-" over "26"): each under its end of the bar. */
+.cert-life p span { white-space: nowrap; }
+.cert-left { font-size: var(--t-sm); color: #fff; }
 .cert-fp { margin: 0; font: var(--t-xs)/1.5 var(--mono); color: var(--ash); overflow-wrap: anywhere; }
+/* A fingerprint breaks only after a colon (its <wbr>), never inside a byte. */
+.fp { overflow-wrap: normal; word-break: normal; }
 /* A step's own button stands in its foot (Next's place) while the sheet is open; without scripts, under the step. */
 dialog.sheet[open] .go-inline { display: none; }
 .go-inline { display: flex; justify-content: flex-end; }

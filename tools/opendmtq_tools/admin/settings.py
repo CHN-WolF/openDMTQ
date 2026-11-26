@@ -27,6 +27,7 @@ import tempfile
 import threading
 import time
 
+from markupsafe import Markup, escape
 from ..data import db as dbm
 from ..data import schema as data_schema
 from ..data import settings as data_settings
@@ -517,6 +518,13 @@ def read_pem(path):
         return None
 
 
+def fingerprint_words(fp):
+    """A SHA-256 fingerprint as the pages show it ("SHA-256 AB:CD:..."), a line break allowed only after a colon (<wbr>),
+    never inside a byte, in a span that breaks nowhere else (.fp)."""
+    pieces = Markup(":<wbr>").join(escape(part) for part in str(fp or "").split(":"))
+    return Markup('<span class="fp">{}</span>').format(t("set.fingerprint", fp=pieces))
+
+
 def cert_line(path):
     """A certificate file's line on the card: "CN=x, valid until 2027-01-01" (or ended), its fingerprint, and whether it
     has ended; the words that it cannot be read otherwise. {"words", "fingerprint", "ended", "bad"}."""
@@ -530,7 +538,7 @@ def cert_line(path):
     subject = c["subject"] or os.path.basename(path)
     words = (t("set.cert_ended" if ended else "set.cert_value", subject=subject, ends=day(c["ends"])) if c["ends"]
              else subject)
-    return {"words": words, "fingerprint": t("set.fingerprint", fp=c["fingerprint"]), "ended": ended, "bad": ended}
+    return {"words": words, "fingerprint": fingerprint_words(c["fingerprint"]), "ended": ended, "bad": ended}
 
 
 def secrets_folder():

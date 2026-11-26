@@ -366,6 +366,11 @@ class Certificates(unittest.TestCase):
                 line = settings.cert_line(files["client.pem"])
                 self.assertIn("CN=odq_x509, valid until", str(line["words"]))
                 self.assertFalse(line["bad"])
+                # ADM-468: the fingerprint breaks only after a colon, never inside a byte (before: anywhere, "75:9" over "B").
+                pieces = c["fingerprint"].split(":")
+                self.assertEqual(str(line["fingerprint"]),
+                                 '<span class="fp">SHA-256 ' + ":<wbr>".join(pieces) + "</span>")
+                self.assertEqual(str(settings.fingerprint_words("AB:CD:E<F")), '<span class="fp">SHA-256 AB:<wbr>CD:<wbr>E&lt;F</span>')
                 ended = settings.cert_line(files["ended.pem"])
                 self.assertTrue(ended["bad"])
                 self.assertIn("ended on 2020-01-0", str(ended["words"]))
@@ -419,6 +424,10 @@ class HttpsCheck(unittest.TestCase):
                 self.assertEqual((good["certificate"]["subject"], good["certificate"]["names"], good["certificate"]["authority"]),
                                  ("CN=play.example.test", ["play.example.test", "192.168.1.10"], "owner"))
                 self.assertIn("This certificate can be used: CN=play.example.test, issued by CN=Settings Test CA", str(good["words"]))
+                # ADM-468: its fingerprint in the check's words breaks only after a colon (before: anywhere in a byte).
+                fp = good["certificate"]["fingerprint"]
+                self.assertRegex(fp, r"^([0-9A-F]{2}:){31}[0-9A-F]{2}$")
+                self.assertIn("SHA-256 " + ":<wbr>".join(fp.split(":")) + ".", str(good["words"]))
                 for given, why, words in (
                         ({"cert_path": files["client.pem"], "key_path": files["client.key"], "ca_path": files["ca.pem"]},
                          "names", "its names do not cover the server's address, 192.168.1.10"),
@@ -437,8 +446,14 @@ class HttpsCheck(unittest.TestCase):
                                   data={"csrf": place.csrf, "cert_path": path("srv.pem"), "key_path": path("srv.key"),
                                         "ca_path": files["ca.pem"]})
             self.assertIn("This certificate can be used:", r.get_data(as_text=True))
+            self.assertIn("SHA-256 " + ":<wbr>".join(fp.split(":")) + ".", r.get_data(as_text=True))
             r = place.ask("POST", "/server/https/check", place.token(), json={"cert": path("srv.pem"), "key": files["other.key"]})
             self.assertEqual((r.status_code, r.get_json()["ok"], r.get_json()["why"]), (200, False, "key_mismatch"))
+            # The API's words as plain text: the fingerprint whole, none of the page's breaks.
+            r = place.ask("POST", "/server/https/check", place.token(), json={"cert": path("srv.pem"), "key": path("srv.key"),
+                                                                            "ca": files["ca.pem"]})
+            self.assertIn(f"SHA-256 {fp}.", r.get_json()["message"])
+            self.assertNotIn("<wbr>", r.get_json()["message"])
 
 
 @unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
@@ -865,6 +880,9 @@ class CacheAndHttps(unittest.TestCase):
             self.assertEqual((v["look"]["state"], v["lamp"]), ("owner", "wait"))
             # ADM-464: its names as the command line shows them, without check.php's DNS: and IP Address:.
             self.assertEqual(v["look"]["certificate"]["names"], ["play.example.test", "192.168.1.10"])
+            # ADM-468: its fingerprint on the card and in the rows breaks only after a colon.
+            self.assertEqual(str(v["card"]["fingerprint_words"]), '<span class="fp">SHA-256 AB:<wbr>CD</span>')
+            self.assertIn('<span class="fp">SHA-256 AB:<wbr>CD</span>', [str(r["value"]) for r in v["rows"]])
             self.assertIn({"label": "Names", "value": "play.example.test, 192.168.1.10", "note": ""}, v["rows"])
             self.assertIn("which ends on", str(v["state"]))
             self.assertIn("./opendmtq https use <chain.pem> <key.pem> [--ca <ca.pem>]", v["commands"])

@@ -7,7 +7,8 @@
 //     line, the same width in both languages;
 //   - a sheet stands on top of the page (elementFromPoint at its middle) and its buttons answer real presses; one main
 //     button on the screen: the open sheet's own, else the page's own (the repair's);
-//   - the move's port field as wide as a port beside its address, and the whole address's example the chosen kind's.
+//   - the move's port field as wide as a port beside its address, and the whole address's example the chosen kind's;
+//   - a SHA-256 fingerprint breaks only after a colon (or the space after its name), never inside a byte.
 // The site's stylesheet and faces come from this tree (server/portal) as the site serves them: the admin service runs
 // here without the site, and the card is measured in the faces it is drawn with.
 //   node look.js NAME [widest] [database|cache]   reads ADMIN, PASSWORD, OUT (pictures), UI (tests/ui), PORTAL
@@ -69,6 +70,46 @@ const pause = ms => new Promise(done => setTimeout(done, ms));
       const rule = scope === 'sheet' ? /sheet|step|seg|pick|drop|pem|check|happens|copy|cert|field|btn|moving|linkish|recap|more-settings/ : /set-|settings|tile|cert/;
       const mine = found.filter(f => rule.test(`${f.at} ${f.detail}`));
       check(`${label}: the measurers find nothing`, mine.length === 0, mine.slice(0, 4).map(f => `${f.kind} ${f.at} ${f.detail}`).join(' ; '));
+    };
+    // Every SHA-256 fingerprint the page shows ("SHA-256 " and 32 bytes by colons, its innermost element): where its text
+    // goes on to the next line, the character before is a colon or the space after its name, never a byte's first digit
+    // (before: "…:75:9" over "B:17:…"). How many were seen, how many wrapped, and where one broke inside a byte.
+    const fingerprints = () => page.evaluate(() => {
+      const rule = /^SHA-256 ([0-9A-F]{2}:){31}[0-9A-F]{2}$/;
+      const all = [...document.querySelectorAll('body *')].filter(el => rule.test(el.textContent.trim()) && el.getClientRects().length
+        && ![...el.children].some(c => rule.test(c.textContent.trim())));
+      const out = { seen: all.length, wrapped: 0, bad: [] };
+      for (const el of all) {
+        // Each character's line, from its own box.
+        const chars = [];
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          for (let i = 0; i < node.data.length; i++) {
+            const r = document.createRange();
+            r.setStart(node, i);
+            r.setEnd(node, i + 1);
+            const box = r.getClientRects()[0];
+            if (box && box.width > 0) chars.push({ c: node.data[i], top: box.top, height: box.height });
+          }
+        }
+        let lines = 1;
+        for (let i = 1; i < chars.length; i++) {
+          if (chars[i].top <= chars[i - 1].top + chars[i - 1].height / 2) continue;
+          lines++;
+          if (chars[i - 1].c !== ':' && chars[i - 1].c !== ' ' && chars[i].c !== ' ') {
+            out.bad.push(chars.slice(Math.max(0, i - 5), i).map(x => x.c).join('') + '|' + chars.slice(i, i + 3).map(x => x.c).join(''));
+          }
+        }
+        if (lines > 1) out.wrapped++;
+      }
+      return out;
+    });
+    const prints = { seen: 0, wrapped: 0, bad: [] };
+    const fingerprinted = async label => {
+      const f = await fingerprints();
+      prints.seen += f.seen;
+      prints.wrapped += f.wrapped;
+      prints.bad.push(...f.bad.map(b => `${label}: ${b}`));
     };
     // One main button on the screen: the open sheet's own (the page behind it is darkened and does not take a press),
     // else the page's own.
@@ -145,6 +186,7 @@ const pause = ms => new Promise(done => setTimeout(done, ms));
           await page.click(`.tile-more[aria-controls="${more}"]`);
           await pause(150);
           await measure(`${tag} ${more}`, 'card');
+          await fingerprinted(`${tag} ${more}`);
           if (more === 'set-db-more-wrap' || more === 'set-cache-more-wrap') await shot(`${file}-${more.replace('-wrap', '')}`, '#settings');
         }
         if (v.table) {
@@ -259,6 +301,10 @@ const pause = ms => new Promise(done => setTimeout(done, ms));
         }
       }
     }
+    // Every fingerprint in the details (the database's: its authority's and its client certificate's) breaks only after a
+    // colon; on PostgreSQL with every certificate's row there are some, and on a phone they wrap.
+    check("every fingerprint breaks only after a colon, never inside a byte",
+      prints.bad.length === 0 && (WALK !== 'database' || (prints.seen > 0 && prints.wrapped > 0)), JSON.stringify({ ...prints, bad: prints.bad.slice(0, 4) }));
     // The names' column: the same in both languages, as wide as the widest name of either with the cell's room.
     const widest = Math.max(columns.en.widest[1], columns.ko.widest[1]);
     check("the names' column the same width in both languages", columns.en.width === columns.ko.width, JSON.stringify(columns));
