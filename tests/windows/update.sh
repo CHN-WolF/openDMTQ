@@ -110,6 +110,56 @@ host=$(setting PUBLIC_HOST)
 password=$(setting ADMIN_PASSWORD)
 old_admin=$(setting ADMIN_PORT)
 echo "INFO the release's .env: PUBLIC_HOST=$host LISTEN_PORT=$port ADMIN_PORT=${old_admin:-none} (the password not shown)"
+# A release from 0.11.0 on serves its one port already (8791, never 80): the update keeps it, and what its database holds
+# comes through this release's migrations whole (DB-150): made-up players, plays and bests in the release's own tables,
+# this tree's bundle over the folder, a start: the same rows, the schema's version, the owner's sign-in for the site taken
+# into the database, both doors open to the owner.
+if [ -n "$port" ] && [ "$port" != 80 ]; then
+  wineserver -k 2>/dev/null || true
+  sleep 3
+  # rows <statement>: what the bundle's SQLite file says to one statement (this container's python3: a file it reads).
+  rows() { python3 -c 'import sqlite3, sys
+print(sqlite3.connect("data/state/dmtq.db3").execute(sys.argv[1]).fetchall())' "$1"; }
+  python3 - <<'PY'
+import sqlite3
+con = sqlite3.connect("data/state/dmtq.db3")
+# Three made-up players, their plays and their bests, in the columns every release since 0.7 has.
+con.executemany("INSERT INTO Member (id, nickname, guid, puid, udid) VALUES (?, ?, ?, ?, ?)",
+                [(i, f"player {i}", str(i), f"acc-{i}", f"phone-{i}") for i in (1, 2, 3)])
+con.executemany("INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [(1 + i % 3, 11 + i % 2, 500000 + i, "A", 900, 1, 1790000000 + i) for i in range(9)])
+con.executemany("INSERT INTO Play (pattern_id, user_id, score, grade, isAllCombo, isPerfectPlay, judgement) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [(11, 1, 500006, "A", "N", "N", 900), (12, 2, 500007, "A", "N", "N", 900)])
+con.commit()
+PY
+  before="$(rows 'SELECT COUNT(*) FROM Member') $(rows 'SELECT COUNT(*) FROM PlayLog') $(rows 'SELECT COUNT(*) FROM Play')"
+  cp -r /new/. "/tmp/Open DMTQ/"
+  wine_ready
+  expect "after the update OpenDMTQ.exe starts the server again" start /tmp/new.log
+  expect "DB-150 it keeps its port ($(setting LISTEN_PORT))" test "$(setting LISTEN_PORT)" = "$port"
+  for _ in $(seq 1 30); do
+    is 200 "http://127.0.0.1:$port/opendmtq/admin/login" && break
+    sleep 2
+  done
+  expect "DB-150 the players' site and the admin pages answer there" is 200 "http://127.0.0.1:$port/opendmtq/admin/login"
+  expect "DB-150 the database is at this release's schema" test "$(rows 'SELECT MAX(version) FROM OdqSchema')" = "[(1,)]"
+  after="$(rows 'SELECT COUNT(*) FROM Member') $(rows 'SELECT COUNT(*) FROM PlayLog') $(rows 'SELECT COUNT(*) FROM Play')"
+  expect "DB-150 every player, play and best of the release's ($before)" test "$after" = "$before"
+  expect "DB-150 the owner's sign-in for the site taken into the database" test "$(rows "SELECT COUNT(*) FROM ServerKey WHERE name = 'owner'")" = "[(1,)]"
+  jar=$(mktemp)
+  curl -s -m 30 -c "$jar" -b "$jar" -o /dev/null "http://127.0.0.1:$port/opendmtq/admin/login"
+  signed=$(curl -s -m 30 -c "$jar" -b "$jar" -o /dev/null -w '%{http_code}' --data-urlencode name=admin --data-urlencode "password=$password" \
+    "http://127.0.0.1:$port/opendmtq/admin/login" || true)
+  expect "DB-150 the owner signs in to the admin pages ($signed)" test "$signed" = 302
+  jar=$(mktemp)
+  curl -s -m 30 -c "$jar" -b "$jar" -o /dev/null "http://127.0.0.1:$port/opendmtq/login.php"
+  signed=$(curl -s -m 30 -c "$jar" -b "$jar" -o /dev/null -w '%{http_code}' --data-urlencode user=admin --data-urlencode "password=$password" \
+    -d next=/opendmtq/ "http://127.0.0.1:$port/opendmtq/login.php" || true)
+  expect "DB-150 and to the players' site with the same ID and password ($signed)" test "$signed" = 303
+  wineserver -k 2>/dev/null || true
+  echo "$([ $failures = 0 ] && echo PASS || echo FAIL) the update of the Windows bundle from $FROM under Wine: $failures failure(s)"
+  exit $((failures > 0))
+fi
 expect "the release put its admin pages on a port of their own (ADMIN_PORT=${old_admin:-none})" test -n "$old_admin"
 expect "where they answered, as they did" is 200 "http://127.0.0.1:$old_admin/opendmtq/admin/login"
 # Its window closed, as the guide's update begins: everything it started ends with it.

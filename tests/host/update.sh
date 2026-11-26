@@ -49,8 +49,13 @@ fi
 
 # The computer: the system, sudo, and a user who may use it without a password, as tests/host/run.sh makes it. On a
 # network of its own: its ports, 80 and 8791 included, are the container's, never this computer's.
+# The system's packages from a mirror near the machine when one is named (APT_MIRROR, an Ubuntu archive's URL), as
+# tests/host/run.sh takes them: the public archive answers at times too slowly for the one command's time limit.
+APT_MIRROR=${APT_MIRROR:-}
 docker build -q -t "$IMAGE" - >/dev/null <<EOF
 FROM $DISTRO
+RUN if [ -n "$APT_MIRROR" ]; then sed -i -e 's|http://archive.ubuntu.com/ubuntu|$APT_MIRROR|g' \
+      -e 's|http://security.ubuntu.com/ubuntu|$APT_MIRROR|g' /etc/apt/sources.list.d/ubuntu.sources; fi
 RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq sudo ca-certificates curl >/dev/null \
     && useradd -m -s /bin/bash player && echo 'player ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/player
 EOF
@@ -91,6 +96,60 @@ password=$(setting ADMIN_PASSWORD)
 old_admin=$(setting ADMIN_PORT)
 echo "INFO the release's .env: PUBLIC_HOST=$host LISTEN_PORT=$port ADMIN_PORT=${old_admin:-none} (the password not shown)"
 expect "the release serves on the port its setup chose (${port:-none})" sh -c "case \$(docker exec -u player $NAME curl -s -o /dev/null -w '%{http_code}' -m 10 http://127.0.0.1:${port:-1}/opendmtq/health.php) in 200 | 503) exit 0 ;; esac; exit 1"
+
+# A release from 0.11.0 on serves its one port already (8791, never 80): the update keeps it, and what its database holds
+# comes through this release's migrations whole (DB-149). Made-up players, plays and bests in the release's own tables,
+# then the one command with the new code and a start: the same rows, the database at the schema's version, the files
+# beside it taken in (the owner's sign-in for the site among them), both doors open to the owner.
+if [ -n "$port" ] && [ "$port" != 80 ]; then
+  inside "cd OpenDMTQ && ./opendmtq stop" > "$WORK/old-stop.log" 2>&1 || true
+  # rows <statement>: what the install's SQLite file says to one statement (python3's sqlite3, as the install has it).
+  rows() { docker exec -i -u player -w /home/player "$NAME" python3 -c 'import sqlite3, sys
+print(sqlite3.connect("OpenDMTQ/data/state/dmtq.db3").execute(sys.argv[1]).fetchall())' "$1"; }
+  docker exec -i -u player -w /home/player "$NAME" python3 - <<'PY'
+import sqlite3
+con = sqlite3.connect("OpenDMTQ/data/state/dmtq.db3")
+# Three made-up players, their plays and their bests, in the columns every release since 0.7 has.
+con.executemany("INSERT INTO Member (id, nickname, guid, puid, udid) VALUES (?, ?, ?, ?, ?)",
+                [(i, f"player {i}", str(i), f"acc-{i}", f"phone-{i}") for i in (1, 2, 3)])
+con.executemany("INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [(1 + i % 3, 11 + i % 2, 500000 + i, "A", 900, 1, 1790000000 + i) for i in range(9)])
+con.executemany("INSERT INTO Play (pattern_id, user_id, score, grade, isAllCombo, isPerfectPlay, judgement) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [(11, 1, 500006, "A", "N", "N", 900), (12, 2, 500007, "A", "N", "N", 900)])
+con.commit()
+PY
+  before="$(rows 'SELECT COUNT(*) FROM Member') $(rows 'SELECT COUNT(*) FROM PlayLog') $(rows 'SELECT COUNT(*) FROM Play')"
+  if timeout 1200 docker exec -u player -w /home/player "$NAME" bash -lc \
+      "OPENDMTQ_TARBALL=file:///tmp/new.tar.gz OPENDMTQ_DIR=\$HOME/OpenDMTQ OPENDMTQ_NO_SETUP=1 sh /tmp/new-get.sh" \
+      > "$WORK/new-install.log" 2>&1; then
+    pass "the one command again updates the install"
+  else
+    tail -n 20 "$WORK/new-install.log"
+    fail "the one command again updates the install"
+  fi
+  inside "cd OpenDMTQ && ./opendmtq start" > "$WORK/start.log" 2>&1 || true
+  sed 's/^/    /' "$WORK/start.log" | tail -n 8
+  expect "DB-149 the updated server keeps its port ($(setting LISTEN_PORT))" test "$(setting LISTEN_PORT)" = "$port"
+  for _ in $(seq 1 30); do
+    is 200 "http://127.0.0.1:$port/opendmtq/admin/login" && break
+    sleep 2
+  done
+  # The site answers (503 while it has no game files yet, as the release's did), and the admin pages there.
+  expect "DB-149 the players' site answers there" sh -c "case \$(docker exec -u player $NAME curl -s -o /dev/null -w '%{http_code}' -m 10 http://127.0.0.1:$port/opendmtq/health.php) in 200 | 503) exit 0 ;; esac; exit 1"
+  expect "DB-149 and the admin pages" is 200 "http://127.0.0.1:$port/opendmtq/admin/login"
+  expect "DB-149 the database is at this release's schema" test "$(rows 'SELECT MAX(version) FROM OdqSchema')" = "[(1,)]"
+  after="$(rows 'SELECT COUNT(*) FROM Member') $(rows 'SELECT COUNT(*) FROM PlayLog') $(rows 'SELECT COUNT(*) FROM Play')"
+  expect "DB-149 every player, play and best of the release's ($before)" test "$after" = "$before"
+  expect "DB-149 the owner's sign-in for the site taken into the database" test "$(rows "SELECT COUNT(*) FROM ServerKey WHERE name = 'owner'")" = "[(1,)]"
+  signed=$(inside "j=\$(mktemp); curl -s -m 30 -c \$j -b \$j -o /dev/null http://127.0.0.1:$port/opendmtq/admin/login; curl -s -m 30 -c \$j -b \$j -o /dev/null -w '%{http_code}' --data-urlencode name=admin --data-urlencode 'password=$password' http://127.0.0.1:$port/opendmtq/admin/login" || true)
+  expect "DB-149 the owner signs in to the admin pages ($signed)" test "$signed" = 302
+  signed=$(inside "j=\$(mktemp); curl -s -m 30 -c \$j -b \$j -o /dev/null http://127.0.0.1:$port/opendmtq/login.php; curl -s -m 30 -c \$j -b \$j -o /dev/null -w '%{http_code}' --data-urlencode user=admin --data-urlencode 'password=$password' -d next=/opendmtq/ http://127.0.0.1:$port/opendmtq/login.php" || true)
+  expect "DB-149 and to the players' site with the same ID and password ($signed)" test "$signed" = 303
+  inside "cd OpenDMTQ && ./opendmtq status" > "$WORK/status.log" 2>&1 || true
+  expect "DB-149 status names the admin pages at the server's one address" grep -q "http://$host/opendmtq/admin/" "$WORK/status.log"
+  echo "$([ $failures = 0 ] && echo PASS || echo FAIL) the update of a host install from $FROM on $DISTRO: $failures failure(s)"
+  exit $((failures > 0))
+fi
 expect "and its admin pages on a port of their own (ADMIN_PORT=${old_admin:-none})" is 200 "http://127.0.0.1:${old_admin:-1}/opendmtq/admin/login"
 
 # 2. The one command again, with the new code: it stops the server, puts the new code over the old, keeps .env and data.
