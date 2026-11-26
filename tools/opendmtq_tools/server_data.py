@@ -39,7 +39,10 @@ PARTS = ("database", "recordings", "songs", "apps", "backups", "logs", "game")
 # the database never touched: the server's state and secrets, the sign-ins to these pages and the site, the throttles, the
 # one-time links and values, the record of changes (the logs' part empties it), the jobs and leases of the running server.
 KEPT_TABLES = ("BoardStamp", "ApiToken", "OdqSchema", "ServerState", "ServerKey", "AdminSession", "SignInTry",
-               "OneTimeLink", "ShownOnce", "AuditLog", "Job", "Lease", "OdqLock")
+               "OneTimeLink", "ShownOnce", "AuditLog", "Job", "Lease", "OdqLock",
+               # The highest player number ever handed out: emptied, the next new phone would take a deleted player's
+               # number, and the recordings kept under that number would show under the newcomer's name.
+               "MemberNumber")
 
 # The broadcasts' settings a deletion keeps: the recordings' limits (live-rec/limits.json before 0.12.0, which the
 # recordings' folder kept).
