@@ -62,6 +62,22 @@ chmod 0777 "$OUT/run"
 
 # Every container of this run, by name, for the clean-up.
 containers=()
+# Removes folders the test's containers wrote into. Their files belong to the containers' users, which an
+# unprivileged runner (CI's, and .github/ci_local.py's) cannot remove: what the plain rm leaves is removed
+# through a container, as root, in the image the run already has. True when nothing of them is left.
+wipe() {
+  rm -rf "$@" 2>/dev/null && return 0
+  local p
+  for p in "$@"; do
+    # Only what is still there: the plain rm took whatever the runner owns.
+    [ -e "$p" ] || continue
+    docker run --rm -v "$(dirname "$p"):/w" php:8.3-cli rm -rf "/w/$(basename "$p")" >/dev/null 2>&1 || true
+  done
+  for p in "$@"; do
+    # Something left after both is a real refusal: say so to the caller.
+    [ ! -e "$p" ] || return 1
+  done
+}
 cleanup() {
   if [ "${KEEP:-0}" = 1 ]; then
     echo "-- kept: ${containers[*]:-} on $NET, $OUT"
@@ -69,7 +85,7 @@ cleanup() {
   fi
   [ ${#containers[@]} -gt 0 ] && docker rm -f -v "${containers[@]}" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
-  if [ "$made_out" = 1 ]; then rm -rf "$OUT"; fi
+  if [ "$made_out" = 1 ]; then wipe "$OUT" || true; fi
 }
 trap cleanup EXIT
 
