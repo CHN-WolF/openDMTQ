@@ -196,9 +196,9 @@ function odq_item_owned(OdqDb $db, int $guid, int $item, string $how): void
  * A player's ban while it lasts: ['reason', 'since', 'until' (null: until it is lifted), 'by'], or null. A ban whose end
  * has passed is over by itself: null, its row left for the admin pages to tidy. Read once per request through the
  * request's own handle: rpc.php asks before each call of a player's, fourteen of one player in the batch after the game's
- * sign-in. Through another handle (the site's: odq_handle()) it is read each time.
+ * sign-in. Through a handle the caller passes (the site's and the live view's, the same OdqDb::main()) it is read each time.
  */
-function odq_ban_of(int $guid, $db = null): ?array
+function odq_ban_of(int $guid, ?OdqDb $db = null): ?array
 {
     // What this request read of each player, by guid.
     static $seen = [];
@@ -207,7 +207,7 @@ function odq_ban_of(int $guid, $db = null): ?array
     }
     $ban = null;
     // A database that cannot be read bans nobody, as it always did.
-    $row = (odq_try_rows(odq_handle($db), 'SELECT reason, since, until, by FROM PlayerBan WHERE guid = :g', [':g' => $guid]) ?? [])[0] ?? null;
+    $row = (odq_try_rows($db ?? odq_db(), 'SELECT reason, since, until, by FROM PlayerBan WHERE guid = :g', [':g' => $guid]) ?? [])[0] ?? null;
     // A ban that lasts: one without an end, or one whose end has not come.
     if ($row && ($row['until'] === null || (int)$row['until'] > time())) {
         $ban = ['reason' => (string)$row['reason'], 'since' => (int)$row['since'],

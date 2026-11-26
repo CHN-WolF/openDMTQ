@@ -31,16 +31,6 @@ function odq_db(): OdqDb
 }
 
 /*
- * The handle a caller passed, on the data layer: the layer's own as it is; anything else (the site's pages, which open the
- * SQLite file with their own SQLite3 handle until they read through the layer too) as the request's own handle, which
- * reads the same file; none as the request's own.
- */
-function odq_handle($db): OdqDb
-{
-    return $db instanceof OdqDb ? $db : odq_db();
-}
-
-/*
  * The words of the last error a read or a write the code lets fail met (odq_try_rows(), odq_try_run()), for the line the
  * server's log gets when a reply says so; '' when none failed. $said: what to keep (null: only read it).
  */

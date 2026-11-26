@@ -30,8 +30,8 @@ function odq_patterns($line, $songId = NULL)
 /*
  * One month's ranked players for a set of charts, from the plays from $since to before $until: [[guid, score, charts],
  * ...], best first. The one monthly board of the game and the site: the in-game rankings (odq_board(), this month) and
- * the site's This month tab and the months before (portal/ranking_lib.php), on the handle the caller passes (odq_handle():
- * the site's own is read as the request's). A player's score is the sum of their best scores that month on those charts, from the log of every
+ * the site's This month tab and the months before (portal/ranking_lib.php), on the handle the caller passes (the site's,
+ * the same OdqDb::main(); none: the request's). A player's score is the sum of their best scores that month on those charts, from the log of every
  * play (PlayLog), and charts is how many charts that is; for the total ranking ($patterns null) every chart counts.
  * Ties go to the older account. Players who did not play these charts that month are not ranked, nor players without
  * an account, nor the server's own check account. A player's own best (MAX SCORE, NEW RECORD) and the site's other
@@ -42,9 +42,9 @@ function odq_patterns($line, $songId = NULL)
  * with the time of the play in them: by the player (PlayLog_board, which holds all a board reads), or for a chart
  * of its own (PlayLog_chart).
  */
-function odq_month_board($db, int $since, int $until, ?array $patterns): array
+function odq_month_board(?OdqDb $db, int $since, int $until, ?array $patterns): array
 {
-    $db = odq_handle($db);
+    $db = $db ?? odq_db();
     // A line or song with no charts in the list has nobody ranked.
     if ($patterns !== NULL && !$patterns) {
         return [];
@@ -66,7 +66,7 @@ function odq_month_board($db, int $since, int $until, ?array $patterns): array
  * time, as before. The number is the one this request read from the database, never one the cache holds: a request after
  * a save always sees the save.
  */
-function odq_kept($db, string $name, callable $make)
+function odq_kept(?OdqDb $db, string $name, callable $make)
 {
     // The number through the handle the caller passed (odq_board_stamp()).
     $stamp = odq_board_stamp($db);
@@ -82,7 +82,7 @@ function odq_kept($db, string $name, callable $make)
  * works it out again; others asking meanwhile wait for it and take what it kept when that is as new as what they found.
  * $db: the caller's handle, as odq_kept() took it.
  */
-function odq_kept_here($db, string $name, callable $make, int $stamp)
+function odq_kept_here(?OdqDb $db, string $name, callable $make, int $stamp)
 {
     $file = odq_run_dir() . '/boards/' . md5($name) . '.kept';
     // Kept at this number or a later one: nothing in the log, the bests or the players has changed since.
@@ -121,18 +121,12 @@ function odq_kept_here($db, string $name, callable $make, int $stamp)
  * The rankings' change number, or null without it: BoardStamp's rows added up. SQLite raises its one row by triggers at
  * every change of the play log, the bests and the players (setup-db.php); the network databases have 16 rows, one of which
  * the data layer raises once per transaction that changed them (DESIGN 2.7): the sum goes up either way, which is all a
- * kept board asks of it. Through the request's handle unless another is passed (odq_handle()).
+ * kept board asks of it. Through the request's handle unless another is passed.
  */
-function odq_board_stamp($db = null): ?int
+function odq_board_stamp(?OdqDb $db = null): ?int
 {
-    // The site's own SQLite3 handle, until its pages read through the layer: the number through it, as the site read it.
-    if ($db instanceof SQLite3) {
-        // odq:sqlite: the site's SQLite3 handle reads SQLite's file alone.
-        $n = @$db->querySingle('SELECT SUM(n) FROM BoardStamp');
-        return ($n === null || $n === false) ? null : (int)$n;
-    }
     // No row (or no table, or a database that cannot be read): no number, every board worked out each time.
-    $rows = odq_try_rows(odq_handle($db), 'SELECT SUM(n) FROM BoardStamp');
+    $rows = odq_try_rows($db ?? odq_db(), 'SELECT SUM(n) FROM BoardStamp');
     $n = $rows ? array_values($rows[0])[0] : null;
     return $n === null ? null : (int)$n;
 }

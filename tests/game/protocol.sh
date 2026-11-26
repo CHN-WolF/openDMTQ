@@ -302,37 +302,61 @@ else
   echo "FAIL two game logins with one token at the same moment: $crossed"
   failed=1
 fi
-# The site's own reads below (its handle, its statements' plans) are SQLite's own today: its pages open the SQLite file
-# with a handle of their own.
-if [ -z "${DATABASE_URL:-}" ]; then
 # A page of the site opens the database once and works out the signed-in player's figures once, whoever asks: the header
 # (the name and place at the top of every page) and MY PAGE (its profile, its account, its places) asked three times each.
-# The reads SQLite makes of the best scores' table, as an authorizer sees each statement made, on the server's database.
+# The statements the request's handle runs for each ask (the layer's own count of them, OdqDb::$statements), on the
+# server's database, whichever it is.
 # shellcheck disable=SC2016  # PHP code: its $variables are PHP's, not the shell's.
 figures=$(docker exec "$NAME" php -r '
   require "/opt/opendmtq/portal/lib.php";
   $db = db();
-  $g = (int)$db->querySingle("SELECT user_id FROM Play ORDER BY rowid LIMIT 1");
+  $g = (int)$db->value("SELECT user_id FROM Play ORDER BY rowid LIMIT 1");
   // Everyone'"'"'s totals, kept in the run folder (the rank compares with them): worked out before the count.
   play_totals($db);
-  $made = 0;
-  $db->setAuthorizer(function (int $action, ...$what) use (&$made) {
-      if ($action === SQLite3::READ && $what[0] === "Play" && $what[1] === "score") {
-          $made++;
-      }
-      return SQLite3::OK;
-  });
+  // The statements the handle ran by each ask: the first works the figures out, the two after it run none.
   $seen = [];
+  $ran = [];
   foreach ([1, 2, 3] as $_) {
+      $before = $db->statements;
       $seen[] = player_figures(db(), $g);
+      $ran[] = $db->statements - $before;
   }
-  echo $g > 0 ? "" : "no player ", db() === $db ? "one handle" : "handles", " ", $seen[0] !== null && $seen[0] === $seen[2] ? "same" : "differ", " ", $made;' 2>&1) || true
+  echo $g > 0 ? "" : "no player ", db() === $db ? "one handle" : "handles", " ", $seen[0] !== null && $seen[0] === $seen[2] ? "same" : "differ",
+      " ", $ran[0] > 0 && $ran[1] === 0 && $ran[2] === 0 ? 1 : json_encode($ran);' 2>&1) || true
 if [ "$figures" = "one handle same 1" ]; then
   echo "PASS a page opens the database once and works out the signed-in player's figures once"
 else
   echo "FAIL a page opens the database again or works out a player's figures again: $figures"
   failed=1
 fi
+# A month nobody played with the keyboard costs that one look: the site's own count (month_keys()) reads the play log's
+# keyboard plays of the month once, and the statement that reads their scores is not even made. Counted by the
+# statements the handle runs: a month nobody played with the keyboard (January 2001), and this month after one keyboard
+# play of player 1 (written here and taken back), which runs one more, the scores' statement. The kept boards' reads of
+# the change number are the same in both, whatever odq_kept() reads.
+# shellcheck disable=SC2016  # PHP code: its $variables are PHP's, not the shell's.
+looked=$(docker exec "$NAME" php -r '
+  require "/opt/opendmtq/portal/lib.php";
+  $db = db();
+  $count = function (int $since, int $until) use ($db): array {
+      $before = $db->statements;
+      $counts = month_keys($db, $since, $until, [1, 2]);
+      return [$counts, $db->statements - $before];
+  };
+  [$none, $empty] = $count(gmmktime(0, 0, 0, 1, 1, 2001), gmmktime(0, 0, 0, 2, 1, 2001));
+  $db->run("INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at, keys) VALUES (1, 1, 1, :g, 1, 0, :t, 1)",
+      [":g" => "D", ":t" => time()]);
+  [, $some] = $count(odq_month_start(), PHP_INT_MAX);
+  $db->run("DELETE FROM PlayLog WHERE user_id = 1 AND keys = 1 AND score = 1");
+  echo json_encode($none), " ", $some - $empty === 1 ? "one look" : "$empty and $some";' 2>&1) || true
+if [ "$looked" = "[] one look" ]; then
+  echo "PASS a month nobody played with the keyboard costs one look at the keyboard's plays, none of its scores read"
+else
+  echo "FAIL a month nobody played with the keyboard reads more than one look: $looked"
+  failed=1
+fi
+# The plans of the site's statements below are SQLite's own (EXPLAIN QUERY PLAN, in SQLite's words).
+if [ -z "${DATABASE_URL:-}" ]; then
 # The home page's newest records come from the index of the record rows alone (PlayLog_records), in its order: never the
 # whole log read back from its newest play (2.4 s a page on a million plays that were seldom records).
 # shellcheck disable=SC2016  # PHP code: its $variables are PHP's, not the shell's.
@@ -370,31 +394,8 @@ else
   echo "$plan" | sed 's/^/  /'
   failed=1
 fi
-# A month nobody played with the keyboard costs that one look: the site's own count (month_keys(), on the site's read-only
-# handle) reads the mark and the time of the play log, and the statement that reads its scores is not even made. An
-# authorizer sees every column each statement reads as SQLite makes it.
-# shellcheck disable=SC2016  # PHP code: its $variables are PHP's, not the shell's.
-looked=$(docker exec "$NAME" php -r '
-  require "/opt/opendmtq/portal/lib.php";
-  $db = new SQLite3(DB, SQLITE3_OPEN_READONLY);
-  $read = [];
-  $db->setAuthorizer(function (int $action, ...$what) use (&$read) {
-      if ($action === SQLite3::READ) {
-          $read[$what[0] . "." . $what[1]] = true;
-      }
-      return SQLite3::OK;
-  });
-  $counts = month_keys($db, gmmktime(0, 0, 0, 1, 1, 2001), gmmktime(0, 0, 0, 2, 1, 2001), [1, 2]);
-  ksort($read);
-  echo json_encode($counts), " ", implode(" ", array_keys($read));' 2>&1) || true
-if [ "$looked" = "[] BoardStamp.n PlayLog.keys PlayLog.played_at" ]; then
-  echo "PASS a month nobody played with the keyboard costs one look at the keyboard's plays, none of its scores read"
 else
-  echo "FAIL a month nobody played with the keyboard reads more than one look: $looked"
-  failed=1
-fi
-else
-  echo "SKIP the site's handle and its reads' plans: its own SQLite file today"
+  echo "SKIP the plans of the site's newest records and keyboard counts: SQLite's own"
 fi
 # What saves and rankings need of the song list (every chart's line and difficulty, the charts of a line and of a song)
 # is kept as one PHP file in the run folder, named after the list file, so that no request decodes the list for it; a
