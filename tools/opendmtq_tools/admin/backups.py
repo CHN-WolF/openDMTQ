@@ -1,10 +1,18 @@
 """Backups: made by hand or every day, kept to a limit, downloaded, brought in and restored. Each form's work is a function
-(create, upload, delete, restore_backup, set_auto) that the API calls as well (api.py)."""
+(create, upload, delete, restore_backup, set_auto) that the API calls as well (api.py).
+
+A backup is the same archive from every database the server can use (DESIGN 5): dmtq.db3 is a SQLite snapshot of the
+backup's tables at the schema's version, made by the data layer (data/move.py snapshot()), with the signing key and the
+added songs. A restore brings an archive of any release to this one's schema with the server's own runner (setup-db.php
+--snapshot), then puts it in place: on SQLite by the online backup into the live file, as before; on MySQL, MariaDB and
+PostgreSQL by one transaction that every other writer waits for (move.restore_into). What a restore keeps of the live
+server is the data layer's rules (move.read_kept, put_kept), and the record of changes, which no restore takes back."""
 
 import contextlib
 import datetime
 import gzip
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -19,9 +27,12 @@ import zlib
 from flask import flash, redirect, render_template, request, send_file, url_for
 from werkzeug.exceptions import NotFound
 
-from .. import songs
+from .. import metrics, shared, songs
+from ..data import db as dbm
+from ..data import move
+from ..data import settings as db_settings
 from . import auth, core, insights, jobs, recordings, status, tokens, webhooks
-from .core import Refused, ago, app, BASE, changed, db, private_file, safe_name, t, tp, why
+from .core import DB_ERRORS, Refused, ago, app, BASE, changed, db, private_file, safe_name, t, tp, why
 
 # Backups made here are kept up to this many, like the CLI's.
 KEEP_BACKUPS = 30
@@ -32,174 +43,6 @@ STORE_ONLY_FROM = 64 * 1024 * 1024
 
 # The ones the server makes by itself each day: the latest few.
 KEEP_AUTO_BACKUPS = 7
-
-# What a database restored while the server runs needs that the server only does at its start
-# (server/game/bin/setup-db.php, the same statements): the play history, and one row per player and chart, the
-# best of each, with the indexes the rankings read. A backup from an older version has none of it. A merged row's
-# keyboard mark is the top score's, as the play that set that score marked it.
-PLAY_MERGE = """CREATE TEMP TABLE PlayMerged AS
-    SELECT p.pattern_id, p.user_id, MAX(p.score) AS score,
-           (SELECT q.grade FROM Play q WHERE q.pattern_id = p.pattern_id AND q.user_id = p.user_id
-             ORDER BY q.judgement DESC LIMIT 1) AS grade,
-           MAX(p.isAllCombo) AS isAllCombo, MAX(p.isPerfectPlay) AS isPerfectPlay, MAX(p.judgement) AS judgement,
-           (SELECT q.keys FROM Play q WHERE q.pattern_id = p.pattern_id AND q.user_id = p.user_id
-             ORDER BY q.score DESC LIMIT 1) AS keys
-      FROM Play p WHERE p.pattern_id IS NOT NULL AND p.user_id IS NOT NULL
-     GROUP BY p.pattern_id, p.user_id HAVING COUNT(*) > 1;
-DELETE FROM Play WHERE (pattern_id, user_id) IN (SELECT pattern_id, user_id FROM PlayMerged);
-INSERT INTO Play (pattern_id, user_id, score, grade, isAllCombo, isPerfectPlay, judgement, keys)
-    SELECT pattern_id, user_id, score, grade, isAllCombo, isPerfectPlay, judgement, keys FROM PlayMerged;
-DROP TABLE PlayMerged;"""
-
-# The tables that keep the keyboard's mark (a play made with the PC client's keys, which the game server's save stores:
-# server/game/src/game.php): the play's own row and the best it set.
-KEYS_TABLES = ("Play", "PlayLog")
-
-# When each player earned each achievement (MY PAGE): the game server's save stores one when a play earns it
-# (server/game/src/achievement.php), and it stays while the play log keeps only a year. The server creates the table
-# at its start (server/game/bin/setup-db.php, the same statement); a restored database gets it with SCHEMA. A player's
-# reset or deletion takes their rows.
-ACHIEVEMENT_TABLE = """CREATE TABLE IF NOT EXISTS AchievementDate (user_id INTEGER NOT NULL, achievement_id INTEGER NOT NULL,
-        earned_at INTEGER NOT NULL, PRIMARY KEY (user_id, achievement_id))"""
-
-# The rankings' change number and its triggers, as the server makes them at its start (server/game/bin/setup-db.php, the
-# same statements): a restored database gets them with SCHEMA, so that the boards the server keeps (src/ranking.php)
-# are worked out again after any change made to it.
-BOARD_STAMP = "CREATE TABLE IF NOT EXISTS BoardStamp (n INTEGER NOT NULL);\n" \
-    "INSERT INTO BoardStamp (n) SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM BoardStamp);\n" + "".join(
-        f"CREATE TRIGGER IF NOT EXISTS {table}_stamp_{change.lower()} AFTER {change} ON {table} "
-        "BEGIN UPDATE BoardStamp SET n = n + 1; END;\n"
-        for table in ("PlayLog", "Play", "Member") for change in ("INSERT", "UPDATE", "DELETE"))
-
-# A player's game state (game.py, server/game/src/player.php): their currencies, experience and own unlimited switch, the
-# items they bought or were given or had taken, the products a level unlock opened, their purchases, a ban, and the server's
-# game settings. The same statements as setup-db.php's: a restored database gets them with SCHEMA.
-GAME_TABLES = (
-    "CREATE TABLE IF NOT EXISTS PlayerState (guid INTEGER PRIMARY KEY, mpoint INTEGER NOT NULL, qpoint INTEGER NOT NULL, "
-    "exp INTEGER NOT NULL, unlimited INTEGER NOT NULL DEFAULT 0, changed_at INTEGER)",
-    "CREATE TABLE IF NOT EXISTS PlayerItem (guid INTEGER NOT NULL, item_id INTEGER NOT NULL, owned INTEGER NOT NULL, "
-    "how TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (guid, item_id))",
-    "CREATE TABLE IF NOT EXISTS PlayerUnlock (guid INTEGER NOT NULL, product_id INTEGER NOT NULL, at INTEGER NOT NULL, "
-    "PRIMARY KEY (guid, product_id))",
-    "CREATE TABLE IF NOT EXISTS PlayerPurchase (id INTEGER PRIMARY KEY, guid INTEGER NOT NULL, product_id INTEGER NOT NULL, "
-    "item_id INTEGER NOT NULL, currency TEXT NOT NULL, price INTEGER NOT NULL, paid INTEGER NOT NULL, at INTEGER NOT NULL)",
-    "CREATE INDEX IF NOT EXISTS PlayerPurchase_guid ON PlayerPurchase (guid, at)",
-    "CREATE TABLE IF NOT EXISTS PlayerBan (guid INTEGER PRIMARY KEY, reason TEXT NOT NULL, since INTEGER NOT NULL, "
-    "until INTEGER, by TEXT NOT NULL DEFAULT '')",
-    "CREATE TABLE IF NOT EXISTS GameSetting (name TEXT PRIMARY KEY, value TEXT NOT NULL)",
-)
-
-# The game's sign-ins (server/game/src/signin.php, the same statements): the access token each platform login handed out,
-# as its SHA-256, and the key the game's login gave for it, which a player's own game signs with. A restore keeps today's
-# of the players the restored database has (sign_ins_of), read at the swap's own lock (swap_in): every game of theirs
-# signed in goes on as it was, and none the backup held signs anything now.
-SIGN_IN_TABLE = (
-    "CREATE TABLE IF NOT EXISTS SignIn (access TEXT PRIMARY KEY, puid TEXT NOT NULL, at INTEGER NOT NULL, key TEXT, "
-    "guid INTEGER, play_token TEXT, play_pattern INTEGER, play_at INTEGER)",
-    "CREATE INDEX IF NOT EXISTS SignIn_puid ON SignIn (puid, at)",
-    "CREATE INDEX IF NOT EXISTS SignIn_guid ON SignIn (guid)",
-)
-# Its columns, in order: what a restore copies of each sign-in.
-SIGN_IN_COLUMNS = ("access", "puid", "at", "key", "guid", "play_token", "play_pattern", "play_at")
-
-
-def sign_ins(con):
-    """con's game sign-ins, as tuples of SIGN_IN_COLUMNS (none from a database from before them)."""
-    if not con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'SignIn'").fetchone():
-        return []
-    return [tuple(r) for r in con.execute(f"SELECT {', '.join(SIGN_IN_COLUMNS)} FROM SignIn")]
-
-
-def put_sign_ins(con, rows):
-    """con's game sign-ins made exactly rows (another database's): the table made where it is not, its own gone."""
-    for sql in SIGN_IN_TABLE:
-        con.execute(sql)
-    con.execute("DELETE FROM SignIn")
-    con.executemany(f"INSERT INTO SignIn ({', '.join(SIGN_IN_COLUMNS)}) VALUES ({', '.join('?' for _ in SIGN_IN_COLUMNS)})", rows)
-
-
-# The highest player number ever handed out (server/game/src/account.php: MemberNumber, one row), and the other numbers
-# a database shows were handed out (its players', and the players its game sign-ins and its site accounts name), as
-# account.php's odq_numbers_seen reads them: a restore keeps the larger of the live database's and the backup's.
-NUMBER_TABLE = "CREATE TABLE IF NOT EXISTS MemberNumber (last INTEGER NOT NULL)"
-NUMBERS_SEEN = ("SELECT MAX(last) FROM MemberNumber", "SELECT MAX(id) FROM Member", "SELECT MAX(guid) FROM SignIn",
-                "SELECT MAX(guid) FROM SiteUser")
-
-
-def numbers_handed_out(con):
-    """The highest player number con shows was handed out (NUMBERS_SEEN), 0 for none: a table or a column it does not
-    have counts as nothing."""
-    highest = 0
-    for sql in NUMBERS_SEEN:
-        try:
-            seen = con.execute(sql).fetchone()[0]
-        except sqlite3.OperationalError:
-            continue
-        # A number kept as text (Member's columns are text in older databases) counts as the number it is.
-        try:
-            highest = max(highest, int(seen or 0))
-        except (TypeError, ValueError):
-            pass
-    return highest
-
-
-def keep_numbers(con, live):
-    """con's highest number handed out (MemberNumber) made the larger of its own and live (the live database's), the
-    table made where it is not: a restore never takes it back, so a number handed out since the backup is never handed
-    out again, to a phone the old player's recordings and site account would then follow. As ./opendmtq restore keeps it
-    (cli/opendmtq_cli/keep_tokens.py, keep_numbers)."""
-    highest = max(numbers_handed_out(con), live)
-    con.execute(NUMBER_TABLE)
-    con.execute("DELETE FROM MemberNumber")
-    con.execute("INSERT INTO MemberNumber (last) VALUES (?)", (highest,))
-
-
-def players_in(con):
-    """con's game players as a sign-in names them: (account, player) pairs, Member's puid and guid as text. None of a
-    database whose table has no such columns (from long before them)."""
-    try:
-        return {(str(puid), str(guid)) for puid, guid in
-                con.execute("SELECT puid, guid FROM Member WHERE puid IS NOT NULL AND guid IS NOT NULL")}
-    except sqlite3.OperationalError:
-        return set()
-
-
-def sign_ins_of(rows, players):
-    """The sign-ins among rows (tuples of SIGN_IN_COLUMNS) whose player a database has (players_in()): its account there,
-    and once the game's login named the player, that account's player the same. Any other would sign for nobody, or for
-    whoever the server then gives that player's number (a restore of a backup from before the player), and a priced
-    start, a purchase and a save of theirs would count as the newcomer's. As ./opendmtq restore keeps them
-    (cli/opendmtq_cli/keep_tokens.py, sign_ins_of)."""
-    accounts = {puid for puid, _ in players}
-    kept = []
-    for row in rows:
-        puid, guid = str(row[1]), row[4]
-        # A sign-in the game's login has not taken yet names its account alone.
-        if puid in accounts and (guid is None or (puid, str(guid)) in players):
-            kept.append(tuple(row))
-    return kept
-
-SCHEMA = """CREATE TABLE IF NOT EXISTS PlayLog (id INTEGER PRIMARY KEY, user_id INTEGER, pattern_id INTEGER,
-        score INTEGER, grade TEXT, judgement INTEGER, is_record INTEGER, played_at INTEGER,
-        keys INTEGER NOT NULL DEFAULT 0);
-CREATE INDEX IF NOT EXISTS PlayLog_time ON PlayLog (played_at);
-CREATE INDEX IF NOT EXISTS PlayLog_board ON PlayLog (user_id, played_at, pattern_id, score);
-DROP INDEX IF EXISTS PlayLog_user;
-CREATE INDEX IF NOT EXISTS PlayLog_chart ON PlayLog (pattern_id, played_at);
-CREATE INDEX IF NOT EXISTS PlayLog_clears ON PlayLog (user_id, pattern_id, grade);
-CREATE INDEX IF NOT EXISTS PlayLog_records ON PlayLog (played_at, id) WHERE is_record = 1;
-CREATE INDEX IF NOT EXISTS Play_keys ON Play (user_id) WHERE keys = 1;
-CREATE INDEX IF NOT EXISTS PlayLog_keys ON PlayLog (played_at, user_id, pattern_id) WHERE keys = 1;
-CREATE INDEX IF NOT EXISTS Play_held ON Play (user_id, pattern_id, score, grade, isAllCombo, isPerfectPlay);
-CREATE INDEX IF NOT EXISTS Play_pattern ON Play (pattern_id, score);
-CREATE UNIQUE INDEX IF NOT EXISTS Play_one ON Play (pattern_id, user_id);
-CREATE INDEX IF NOT EXISTS Play_board ON Play (user_id, pattern_id, score);
-DROP INDEX IF EXISTS Play_user;
-CREATE INDEX IF NOT EXISTS Member_id ON Member (id);
-CREATE INDEX IF NOT EXISTS Member_udid ON Member (udid);
-CREATE INDEX IF NOT EXISTS Member_guid ON Member (guid);
-CREATE INDEX IF NOT EXISTS Member_puid ON Member (puid);
-""" + auth.ACCOUNT_TABLE + ";\n" + ACHIEVEMENT_TABLE + ";\n" + BOARD_STAMP + "".join(sql + ";\n" for sql in GAME_TABLES)
 
 
 def backup_files():
@@ -336,29 +179,67 @@ def read_whole(path, into=None):
     return has_db
 
 
+def tool_database():
+    """A handle on the server's database for a backup's or a restore's work, closed at the block's end: no time limit on
+    one statement (a snapshot of a large database reads for a while), the schema this process renders with."""
+    return contextlib.closing(dbm.connect(core.database_settings().for_tool(), "backup", timed=False, schema=core.schema()))
+
+
+def snapshot(path):
+    """The server's database as a backup's dmtq.db3 at path (move.snapshot: SQLite's online backup as before, or one
+    consistent read of a network database). A copy that SQLite's own check finds damaged raises sqlite3.DatabaseError, as
+    a damaged live file's copy did before: it never becomes a backup."""
+    with tool_database() as con:
+        try:
+            move.snapshot(con, path)
+        except move.MoveError as e:
+            if e.why == "damaged":
+                raise sqlite3.DatabaseError("database disk image is malformed") from e
+            raise
+
+
+def change_mark():
+    """What tells whether the server's data changed since a backup (DESIGN 5.1): the schema's version, the rankings' change
+    number, the newest change noted here, purchase made, play token handed out and player account; a network database
+    has no file whose time says it. None while the database cannot say."""
+    try:
+        with db() as con:
+            return [con.value(sql) for sql in (
+                "SELECT MAX(version) FROM OdqSchema", "SELECT SUM(n) FROM BoardStamp", "SELECT MAX(id) FROM AuditLog",
+                "SELECT MAX(id) FROM PlayerPurchase", "SELECT MAX(at) FROM SignIn", "SELECT MAX(id) FROM Member",
+                "SELECT MAX(changed_at) FROM PlayerState", "SELECT MAX(changed_at) FROM LiveSwitch")]
+    except DB_ERRORS:
+        return None
+
+
 def make_backup(reason, protect=None):
-    """Database (online snapshot) and signing key in one archive, like `opendmtq backup`. The
-    pruning never removes protect (the archive a restore is reading)."""
+    """Database (a snapshot of any backend) and signing key in one archive, like `opendmtq backup`. The pruning never
+    removes protect (the archive a restore is reading). Each one made, or failed, in the figures."""
+    try:
+        name = _make_backup(reason, protect)
+    except BaseException:
+        metrics.backup_done("failed")
+        raise
+    metrics.backup_done("made")
+    return name
+
+
+def _make_backup(reason, protect=None):
+    """make_backup()'s own work."""
     os.makedirs(core.BACKUPS, exist_ok=True)
     path = new_backup_path(reason)
     # Under another name until it is whole: a restart or a full disk must not leave half an archive that counts as the
     # newest backup, on the list with a Restore button.
     partial = path + ".part"
+    # What the data was when it was read, for the daily backup's next look (auto_backup_due): read before the snapshot,
+    # so that a change made while it is taken counts as one after it.
+    mark = change_mark()
     # The database's snapshot beside the archive it goes into, not in /tmp (WORK_PREFIXES).
     with work_folder(WORK_PREFIXES[0]) as tmp:
         snap = os.path.join(tmp, "dmtq.db3")
-        src, dst = sqlite3.connect(core.DB, timeout=5), sqlite3.connect(snap)
-        with dst:
-            src.backup(dst)
-        src.close()
-        dst.close()
-        # A damaged database copies without a word. As a backup it would push a good one out, so it does not become one.
-        check = sqlite3.connect(snap)
-        try:
-            if check.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok":
-                raise sqlite3.DatabaseError("database disk image is malformed")
-        finally:
-            check.close()
+        # A damaged database copies without a word. As a backup it would push a good one out, so it does not become one
+        # (snapshot() checks the copy).
+        snapshot(snap)
         try:
             level = 0 if insights.folder_size(os.path.join(songs.CUSTOM, "songs")) > STORE_ONLY_FROM else 6
             with private_file(partial) as out, tarfile.open(fileobj=out, mode="w:gz", compresslevel=level) as tar:
@@ -379,6 +260,13 @@ def make_backup(reason, protect=None):
                 os.remove(partial)
             raise
     os.replace(partial, path)
+    # The data as this newest backup has it: the daily backup's next look compares with it (every replica reads it).
+    if mark is not None:
+        try:
+            with db() as con:
+                shared.put_value(con, "backup_mark", {"mark": mark, "at": int(time.time()), "name": os.path.basename(path)})
+        except DB_ERRORS:
+            pass
     # The disk's picture on the status page counts again.
     status._disk_cache.clear()
     # One brought here by hand stays until it is deleted by hand: nothing else would make it again.
@@ -389,32 +277,16 @@ def make_backup(reason, protect=None):
     return os.path.basename(path)
 
 
-def keys_columns(con):
-    """The keyboard's mark (KEYS_TABLES' column keys) added to the tables of a database from before it, with 0 in every row
-    they have: every older play and best reads as one made by touch, and the server's next save can store the mark. As
-    the server's start adds it (server/game/bin/setup-db.php). A table the database does not have yet is left to SCHEMA,
-    which makes it with the column."""
-    for table in KEYS_TABLES:
-        # The table's columns: none when there is no such table.
-        columns = {row[1] for row in con.execute(f"PRAGMA table_info({table})")}
-        if columns and "keys" not in columns:
-            con.execute(f"ALTER TABLE {table} ADD COLUMN keys INTEGER NOT NULL DEFAULT 0")
-
-
-def bring_schema_up_to_date(con):
-    """A database restored while the server runs: what the server would do with it at its next start."""
-    # The keyboard's column first: the merge reads it, and SCHEMA's indexes of the keyboard's rows are made on it.
-    keys_columns(con)
-    con.executescript("BEGIN IMMEDIATE;" + PLAY_MERGE + "COMMIT;" + SCHEMA)
-    auth.account_table(con)
-    tokens.token_table(con)
-
-
 def database_is_damaged():
-    """True when the live file cannot be read as a database at all. A lock or a busy disk is not damage."""
+    """True when the live SQLite file cannot be read as a database at all. A lock or a busy disk is not damage, and a
+    network database is never damaged in this sense (its server keeps it whole, or answers nothing)."""
+    s = core.database_settings()
+    if s.dialect != "sqlite":
+        return False
     try:
-        con = sqlite3.connect(core.DB, timeout=5)
+        con = sqlite3.connect(s.path, timeout=5)
         try:
+            # odq:sqlite: SQLite's own quick check of its own file.
             return con.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok"
         finally:
             con.close()
@@ -425,44 +297,149 @@ def database_is_damaged():
 
 
 def set_damaged_aside():
-    """The damaged database out of the way but kept: the only way back there is. Its log and journal go with it,
+    """The damaged SQLite database out of the way but kept: the only way back there is. Its log and journal go with it,
     since SQLite would otherwise apply them to the restored file. The kept file's name."""
-    kept = f"{os.path.basename(core.DB)}.damaged-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    os.replace(core.DB, os.path.join(os.path.dirname(core.DB), kept))
+    path = core.database_settings().path
+    kept = f"{os.path.basename(path)}.damaged-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    os.replace(path, os.path.join(os.path.dirname(path), kept))
     for suffix in ("-wal", "-shm", "-journal"):
-        if os.path.exists(core.DB + suffix):
-            os.replace(core.DB + suffix, os.path.join(os.path.dirname(core.DB), kept + suffix))
+        if os.path.exists(path + suffix):
+            os.replace(path + suffix, os.path.join(os.path.dirname(path), kept + suffix))
     return kept
 
 
+# The columns of the game's two tables that every release's database has had, which the pages read (PLAYER_ROWS, the plays'
+# list).
+GAME_COLUMNS = {"Member": {"id", "nickname", "guid", "udid"},
+                "Play": {"pattern_id", "user_id", "score", "grade", "isAllCombo", "isPerfectPlay", "judgement"}}
+
+
 def check_restorable(path):
-    """Refuses a database that would break the server: read and migrated as a copy, the same statements as the live
-    one will see and what the pages read, before anything of the live one changes."""
-    with sqlite3.connect(path) as con:
+    """Refuses a database that would break the server: read and brought to this release's schema as a copy, by the
+    server's own runner (setup-db.php --snapshot: the upgrade every old SQLite database takes at the server's start),
+    then the same statements as the live one will see and what the pages read, before anything of the live one changes.
+    Raises ValueError with the page's words."""
+    # SQLite's own checks of a SQLite file (a backup's database is always one).
+    with contextlib.closing(sqlite3.connect(path)) as con:
+        # odq:sqlite: a backup's database is a SQLite file, checked as one.
         if con.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise ValueError(tp("bak.damaged"))
+        # odq:sqlite: its tables, as the file lists them.
         tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        if not {"Member", "Play"} <= tables:
-            raise ValueError(tp("bak.not_game"))
+        # odq:sqlite: the game's two tables' columns, as the file has them before the runner adds anything.
+        columns = {t: {r[1] for r in con.execute(f"PRAGMA table_info({t})")} for t in GAME_COLUMNS if t in tables}
+    if not {"Member", "Play"} <= tables:
+        raise ValueError(tp("bak.not_game"))
+    # The game's tables over other columns are no game's database: the runner would only add the missing columns to
+    # them, and the players' rows would be gone (every release has had these, and the game reads its data with them).
+    if any(not need <= columns[t] for t, need in GAME_COLUMNS.items()):
+        raise ValueError(tp("bak.not_game"))
+    code, said = core.setup_db("--snapshot", path)
+    if code is None:
+        # No runner here (PHP's command line or the program missing): the install is not whole; its log says what.
+        app.logger.warning("restore: the backup's database cannot be prepared: %s", said)
+        raise ValueError(tp("err.see_log"))
+    if code != 0:
+        # The runner's own words in the log; a newer release's database or one it cannot upgrade is no game's to restore.
+        app.logger.warning("restore: setup-db.php --snapshot: %s", said)
+        raise ValueError(tp("bak.not_game"))
+    with contextlib.closing(sqlite3.connect(path)) as con:
         try:
-            bring_schema_up_to_date(con)
-            con.execute(f"SELECT COUNT(*) FROM ({core.PLAYER_ROWS})", (core.CHECK_UDID,)).fetchone()
+            con.execute(f"SELECT COUNT(*) FROM ({core.PLAYER_ROWS}) AS p", (core.CHECK_UDID,)).fetchone()
             con.execute("SELECT pattern_id, user_id, score, grade, isAllCombo, isPerfectPlay, judgement FROM Play LIMIT 1").fetchone()
         except sqlite3.Error as e:
             raise ValueError(tp("bak.not_game")) from e
-    con.close()
 
-def has_players(con):
-    """True when the database holds a player of the game (the server's own check account aside); False for none, or for a
-    database without the game's tables (one set up a moment ago, before the game server made them)."""
-    try:
-        return con.execute(f"SELECT 1 FROM ({core.PLAYER_ROWS}) LIMIT 1", (core.CHECK_UDID,)).fetchone() is not None
-    except sqlite3.Error:
+
+class RestoreLease:
+    """One restore at a time, and no backup, repair or deletion of the data beside one, on every replica: this process's
+    lock and the restore's lease in the database (Lease restore), renewed while it is held (a restore takes minutes). Taken
+    and given back as a lock is (acquire, release, with), also from another thread than the one that took it (a page's job
+    gives back what its request took). A database that cannot be asked (a damaged one being restored) leaves this
+    process's lock alone, as before 0.12.0."""
+
+    NAME, SECONDS, RENEW = "restore", 60, 20
+
+    def __init__(self):
+        self._here = threading.Lock()
+        self._held = False
+        self._stop = threading.Event()
+
+    def _take(self):
+        """The lease taken (True), held by another (False), or no database to ask (None)."""
+        try:
+            with db() as con:
+                return shared.take_lease(con, self.NAME, self.SECONDS, note="restore")
+        except DB_ERRORS:
+            return None
+
+    def acquire(self, blocking=True, timeout=-1):
+        if not self._here.acquire(blocking, timeout):
+            return False
+        while True:
+            got = self._take()
+            if got is not False:
+                self._held = bool(got)
+                if self._held:
+                    # Renewed while held: a restore of a large database outlasts one lease.
+                    self._stop = threading.Event()
+                    threading.Thread(target=self._renew, args=(self._stop,), name="restore-lease", daemon=True).start()
+                return True
+            if not blocking:
+                self._here.release()
+                return False
+            # Another replica restores: a moment, then again.
+            time.sleep(0.2)
+
+    def _renew(self, stop):
+        while not stop.wait(self.RENEW):
+            self._take()
+
+    def release(self):
+        self._stop.set()
+        if self._held:
+            try:
+                with db() as con:
+                    shared.give_back(con, self.NAME)
+            except DB_ERRORS:
+                # Its time runs out by itself.
+                pass
+        self._held = False
+        self._here.release()
+
+    def locked(self):
+        """True while a restore (or the like) runs here or on another replica."""
+        if self._here.locked():
+            return True
+        try:
+            with db() as con:
+                return shared.lease_holder(con, self.NAME) is not None
+        except DB_ERRORS:
+            return False
+
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, *exc):
+        self.release()
         return False
 
 
-# One restore at a time: the page can be open in two tabs, and the service has one process.
-_restoring = threading.Lock()
+# One restore at a time: the page can be open in two tabs, and the service can have replicas.
+_restoring = RestoreLease()
+
+
+@contextlib.contextmanager
+def restoring(wait=False):
+    """_restoring held for a block: waited for (wait), or refused at once while a restore runs (Refused 409, the page's
+    words)."""
+    if not _restoring.acquire(blocking=wait):
+        raise Refused(409, "busy", t("bak.busy"))
+    try:
+        yield
+    finally:
+        _restoring.release()
 
 
 def key_digest_in(archive):
@@ -680,31 +657,6 @@ def delete(name):
     changed("backup_action:delete", name)
 
 
-# How far a restore moves the rankings' change number past the live database's: more saves than a server takes in the time
-# a restore takes, so that nothing the server kept before the restore, nor kept from the live database while the restore
-# ran, has a number as high as the restored database's.
-STAMP_MARGIN = 1_000_000
-
-
-def board_stamp(con):
-    """The rankings' change number in con (BoardStamp), 0 for a database without one."""
-    try:
-        row = con.execute("SELECT n FROM BoardStamp").fetchone()
-    except sqlite3.OperationalError:
-        # An older database, before the table: no number yet.
-        return 0
-    # The table without its row counts as 0, as the server's start makes the row with 0.
-    return int(row[0]) if row and row[0] is not None else 0
-
-
-def move_board_stamp(copy, live):
-    """The restored copy's change number set past every number the live database has used. The server keeps each
-    ranking with the number it was worked out at and takes it while the database's number is not higher
-    (server/game/src/ranking.php, odq_kept()): the backup's own number, lower, let it go on showing the boards of before
-    the restore. The copy has the table already: check_restorable() brought it up to date."""
-    copy.execute("UPDATE BoardStamp SET n = MAX(n, ?) + ?", (live, STAMP_MARGIN))
-
-
 # How many steps a swap takes to copy the restored database (at least a page a step): the first step takes the live
 # database's write lock and the copy holds it to its end, so a small first step leaves the last look (swap_in's at_lock)
 # all of it to come.
@@ -712,16 +664,23 @@ SWAP_STEPS = 256
 
 
 def swap_in(restored, at_lock=None):
-    """The restored database in the live one's place. SQLite's online backup copies it into the live one, so the server
-    keeps running and sees the restored data on its next request. at_lock(read_live): what goes into the restored copy at
-    the last moment, run once the copy holds the live database's write lock, which it keeps from its first step to its
-    end: what the server writes meanwhile waits, so nothing written after that look is lost with the database it
+    """The restored database in the live SQLite file's place. SQLite's online backup copies it into the live one, so the
+    server keeps running and sees the restored data on its next request. at_lock(read_live): what goes into the restored
+    copy at the last moment, run once the copy holds the live database's write lock, which it keeps from its first step to
+    its end: what the server writes meanwhile waits, so nothing written after that look is lost with the database it
     replaces. Its change to the copy starts the copy again from the first page, the lock still held. read_live(): a
     connection to the live database as it stands, for that look."""
+    live_path = core.database_settings().path
     # How the live database can be read while the copy holds its lock (live_reader).
-    with contextlib.closing(sqlite3.connect(core.DB, timeout=10)) as look:
+    with contextlib.closing(sqlite3.connect(live_path, timeout=10)) as look:
+        # odq:sqlite: how the live file keeps its journal.
         wal = str(look.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
-    src, dst = sqlite3.connect(restored), sqlite3.connect(core.DB, timeout=10)
+    # The copy in the live file's journal mode: the swap copies its header, which carries the mode, and the runner may have
+    # left the copy in write-ahead mode; the live file keeps the one it had.
+    with contextlib.closing(sqlite3.connect(restored, timeout=10)) as fix:
+        # odq:sqlite: the copy's journal as the live file's (the copy is this restore's alone).
+        fix.execute("PRAGMA journal_mode = " + ("WAL" if wal else "DELETE")).fetchone()
+    src, dst = sqlite3.connect(restored), sqlite3.connect(live_path, timeout=10)
     try:
         if at_lock is None:
             with dst:
@@ -733,8 +692,9 @@ def swap_in(restored, at_lock=None):
             # The first step that went through (a busy one waits and tries again): the lock is held from here on.
             if not looked and status == sqlite3.SQLITE_OK:
                 looked.append(remaining)
-                at_lock(lambda: live_reader(wal))
+                at_lock(lambda: live_reader(wal, live_path))
 
+        # odq:sqlite: the restored file's pages, for the swap's steps.
         pages = src.execute("PRAGMA page_count").fetchone()[0]
         with dst:
             src.backup(dst, pages=max(1, pages // SWAP_STEPS), progress=step)
@@ -748,17 +708,70 @@ def swap_in(restored, at_lock=None):
         dst.close()
 
 
-def live_reader(wal):
-    """A connection that reads the live database while a swap holds its write lock (swap_in): in write-ahead mode an
-    ordinary one, which reads what was last committed; in the rollback journal's mode the lock keeps every reader out,
-    and one that takes no lock reads the file, which holds what was last committed (the swap's own pages wait in its
+def live_reader(wal, path):
+    """A connection that reads the live SQLite database at path while a swap holds its write lock (swap_in): in write-ahead
+    mode an ordinary one, which reads what was last committed; in the rollback journal's mode the lock keeps every reader
+    out, and one that takes no lock reads the file, which holds what was last committed (the swap's own pages wait in its
     memory until its end)."""
     if wal:
-        con = sqlite3.connect(core.DB, timeout=5)
+        con = sqlite3.connect(path, timeout=5)
     else:
-        con = sqlite3.connect(f"file:{urllib.parse.quote(core.DB)}?immutable=1", uri=True)
+        con = sqlite3.connect(f"file:{urllib.parse.quote(path)}?immutable=1", uri=True)
     con.row_factory = sqlite3.Row
+    con.text_factory = core.read_text
     return con
+
+
+def layer_handle(path, raw=None):
+    """A data layer handle on the SQLite file at path (a restored copy), or on raw, a sqlite3 connection the caller opened
+    to it (the live file read under a swap's lock): what the data layer's keep rules (move.read_kept, put_kept) run on."""
+    s = db_settings.DbSettings("sqlite", path=path)
+    if raw is None:
+        return dbm.connect(s, "restore", timed=False, schema=core.schema())
+    handle = dbm.Database(s, "restore", False, core.schema())
+    handle.raw = raw
+    handle.server_version = sqlite3.sqlite_version
+    handle.version = dbm.version_tuple(handle.server_version)
+    return handle
+
+
+# The record of changes is the live server's whatever a restore brings back (changes.log beside the database was never
+# in a backup before 0.12.0): today's lines go into the restored data, the restore's own after them.
+def read_changes(con):
+    """Every line of the record of changes in con, oldest first, with their ids (none of a database that has no record:
+    one being set aside as damaged)."""
+    try:
+        return [tuple(r) for r in con.execute("SELECT id, at, what, target, named, who, extra FROM AuditLog ORDER BY id").fetchall()]
+    except DB_ERRORS:
+        return []
+
+
+def put_changes(con, rows):
+    """con's record of changes made exactly rows (read_changes()), in the caller's transaction."""
+    con.execute("DELETE FROM AuditLog")
+    con.executemany("INSERT INTO AuditLog (id, at, what, target, named, who, extra) VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
+
+
+def kept_of(live_path, read=None):
+    """What a SQLite restore keeps of the live database (move.read_kept) and its record of changes: from read (a sqlite3
+    connection to it the caller opened) or from the file. (kept, changes)."""
+    live = layer_handle(live_path, read)
+    try:
+        return move.read_kept(live), read_changes(live)
+    finally:
+        if read is None:
+            live.close()
+
+
+def put_all_kept(copy, kept, changes):
+    """The restored copy given what the live server keeps, in one transaction of the copy's (a SQLite file apart from the
+    server: nobody else writes to it)."""
+
+    def work(tx):
+        move.put_kept(tx, kept)
+        put_changes(tx, changes)
+
+    copy.write("restore", work)
 
 
 def restore_backup(name, path):
@@ -791,101 +804,21 @@ def restore_backup(name, path):
         saved = kept = None
         try:
             saved = make_backup("before-restore", protect=name)
-        except (sqlite3.Error, OSError, tarfile.TarError) as e:
+        except (*DB_ERRORS, OSError, tarfile.TarError) as e:
             if not (isinstance(e, sqlite3.DatabaseError) and database_is_damaged()):
                 # Nothing has changed yet, and nothing changes without the way back.
                 return [("bad", t("bak.not_saved", detail=why(e)))], False
             kept = set_damaged_aside()
         try:
-            # Who is shown live is today's decision, not the backup's: an old backup must not start
-            # broadcasting anyone. The switches and the broadcast settings as they are now go back in below. So are the
-            # API's tokens: an old backup must not bring back one that was revoked, nor end one made since (the one that
-            # asked for this restore). Tokens are made and revoked under tokens.LOCK: none comes or goes between this look
-            # and the swap. The site's accounts too: an old backup must not bring back an account deleted since, nor an
-            # old password, nor end an account made since. The chats' webhooks too, as they are now, under their own lock: an
-            # old backup must not bring back one deleted since (its chat would hear from this server again), and nothing
-            # the restored database's queue holds is sent again (webhooks.put).
-            with tokens.LOCK, webhooks.LOCK:
-                switches, settings, kept_tokens, kept_accounts, kept_hooks = [], [], [], [], []
-                # The live database's rankings' change number (0 when it is set aside as damaged and cannot be read).
-                live_stamp = 0
-                # Whether today's server has nothing of its own yet: no player and no account (a new PC), or its
-                # database set aside as damaged. It then keeps the backup's webhooks, as it keeps the backup's accounts.
-                empty = True
-                if not kept:
-                    with db() as con:
-                        # Today's game sign-ins are taken at the swap's own lock, below: the server notes new ones all
-                        # the while.
-                        live_stamp = board_stamp(con)
-                        recordings.live_table(con)
-                        switches = con.execute("SELECT * FROM LiveSwitch").fetchall()
-                        settings = sorted(recordings.setting_rows(con).items())
-                        tokens.token_table(con)
-                        kept_tokens = con.execute("SELECT * FROM ApiToken").fetchall()
-                        # The table as the pages keep it (its guid column added to an older one), then every account.
-                        auth.account_table(con)
-                        kept_accounts = con.execute(f"SELECT {', '.join(auth.ACCOUNT_COLUMNS)} FROM SiteUser").fetchall()
-                        kept_hooks = webhooks.kept(con)
-                        # A server with webhooks, accounts or players of its own is no new one: its webhooks as they are
-                        # now, none among them too (the owner deleted them, and their chats hear nothing more from here).
-                        empty = not kept_hooks and not kept_accounts and not has_players(con)
-                # Today's tokens and accounts go into the restored copy while it is still apart from the server: the
-                # database that takes the live one's place has them from its first moment (a damaged one set aside
-                # leaves no tokens).
-                copy = sqlite3.connect(restored)
-                try:
-                    with copy:
-                        tokens.put(copy, kept_tokens)
-                        # Today's webhooks, and the loop's memory and queue gone: its next look starts from the restored
-                        # data as it is, sending nothing of it. A server with nothing of its own yet keeps the backup's
-                        # webhooks instead (a move to a new PC keeps the chats the owner set), their queue gone all the
-                        # same.
-                        webhooks.put(copy, webhooks.kept(copy) if empty else kept_hooks)
-                        # A server with no account (a new PC, or a damaged database set aside) has none to keep: the
-                        # backup's accounts come with it then, or a move to a new PC would leave every player out.
-                        if kept_accounts:
-                            auth.put_accounts(copy, kept_accounts)
-                        # Past the live number before the copy goes live: from the server's first look at it, no board
-                        # it kept before is taken for the restored data's.
-                        move_board_stamp(copy, live_stamp)
-                finally:
-                    copy.close()
-
-                def last_look(read_live):
-                    """At the swap's lock, nothing more coming from the server meanwhile: today's game sign-ins of the
-                    players the restored database has (sign_ins_of: none of a damaged database set aside), so that every
-                    game signed in by then goes on signing as it did and none signs for a player the backup does not
-                    have; today's accounts as they are by then (a password changed on MY PAGE a moment ago stays); and
-                    the highest player number handed out by then, never taken back (keep_numbers)."""
-                    rows, accounts, number = [], None, 0
-                    if not kept:
-                        with contextlib.closing(read_live()) as live:
-                            rows = sign_ins(live)
-                            if kept_accounts:
-                                accounts = live.execute(f"SELECT {', '.join(auth.ACCOUNT_COLUMNS)} FROM SiteUser").fetchall()
-                            # The highest player number handed out by then (keep_numbers).
-                            number = numbers_handed_out(live)
-                    with contextlib.closing(sqlite3.connect(restored)) as last:
-                        with last:
-                            put_sign_ins(last, sign_ins_of(rows, players_in(last)))
-                            if accounts is not None:
-                                auth.put_accounts(last, accounts)
-                            keep_numbers(last, number)
-
-                swap_in(restored, at_lock=last_look)
-            with db() as con:
-                bring_schema_up_to_date(con)
-                recordings.live_table(con)
-                con.execute("DELETE FROM LiveSwitch")
-                con.executemany("INSERT INTO LiveSwitch (guid, live, token, toast, toast_id, maint_seen, changed_at, playing, "
-                                "pattern_id, play_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                                [(r["guid"], r["live"], r["token"], r["toast"], r["toast_id"], r["maint_seen"], r["changed_at"],
-                                  r["playing"], r["pattern_id"], r["play_at"]) for r in switches])
-                # The settings as they were today, the backup's gone: a restore never turns broadcasts on.
-                con.execute(recordings.SETTING_TABLE)
-                con.execute("DELETE FROM LiveSetting")
-                con.executemany("INSERT INTO LiveSetting (name, value) VALUES (?, ?)", settings)
-        except (sqlite3.Error, OSError) as e:
+            if core.database_settings().dialect == "sqlite":
+                swap_restored(restored, damaged=kept is not None)
+                if kept is not None:
+                    # The owner's sign-in to the site, which the damaged database held: made again from .env, as at a
+                    # start (owner.pass beside the database kept it before 0.12.0).
+                    auth.owner_file_write()
+            else:
+                load_restored(restored)
+        except (*DB_ERRORS, OSError, move.MoveError) as e:
             app.logger.exception("restore of %s failed", name)
             return [("bad", t("bak.restore_failed", detail=why(e), saved=saved or kept))], False
         restored_custom = os.path.join(tmp, "custom")
@@ -907,11 +840,101 @@ def restore_backup(name, path):
         said.append(("bad", t("bak.other_key_host" if setup.HOST_INSTALL else "bak.other_key", name=name)))
     return said, True
 
+
+def this_process_private():
+    """What this process knows of the tables a backup leaves out, for a damaged live database that tells nothing: the key
+    it signs the session cookie with and the sign-ins it holds as valid (the owner's who is restoring among them), as the
+    files apart from the database kept them before 0.12.0."""
+    return {"ServerKey": [{"name": "admin_cookie", "secret": core.this_runs_key().hex(), "made_at": int(time.time())}],
+            "AdminSession": auth.known_sessions()}
+
+
+def swap_restored(restored, damaged=False):
+    """A SQLite restore: the restored copy (brought to this release's schema) given what the live server keeps, then put
+    in the live file's place by the online backup (swap_in), the keep rules run again at the swap's lock with what the
+    live database holds by then. Who is shown live, the broadcasts' settings, the API's tokens, the site's accounts, the
+    chats' webhooks, the game's sign-ins, the highest player number, the server's own state and secrets and sign-ins
+    (move.read_kept's rules) and the record of changes stay today's: an old backup starts nobody broadcasting, brings back
+    no token or account deleted since nor an old password, sends nothing of its webhooks' queue again, and signs nobody out.
+    A damaged live database set aside has nothing to keep (move.KEPT_NOTHING: the backup's accounts and webhooks then stay)
+    but the copy's own state. Tokens and webhooks are made and changed under their locks, held from the first look to the
+    swap's end: none comes or goes in between."""
+    live_path = core.database_settings().path
+    with tokens.LOCK, webhooks.LOCK:
+        copy = layer_handle(restored)
+        try:
+            if damaged:
+                # The copy's own server state, and of a live server that cannot be read only what this process knows of
+                # what a backup leaves out: the owner restoring it stays signed in.
+                own = [r for r in move.table_rows(copy, "ServerState") if r["name"] not in move.BACKUP_STATE]
+                kept, changes = dict(move.KEPT_NOTHING, state=own, private=this_process_private()), read_changes(copy)
+            else:
+                kept, changes = kept_of(live_path)
+            # Into the copy while it is still apart from the server: the database that takes the live one's place has them
+            # from its first moment.
+            put_all_kept(copy, kept, changes)
+        finally:
+            copy.close()
+
+        def last_look(read_live):
+            """At the swap's lock, nothing more coming from the server meanwhile: the keep rules again with what the live
+            database holds by then (a game signed in a moment ago, a password changed on MY PAGE, the highest player
+            number handed out, a sign-in to these pages), so that nothing written after the first look is lost."""
+            if damaged:
+                return
+            with contextlib.closing(read_live()) as live:
+                fresh, fresh_changes = kept_of(live_path, live)
+            with contextlib.closing(layer_handle(restored)) as last:
+                put_all_kept(last, fresh, fresh_changes)
+
+        swap_in(restored, at_lock=last_look)
+
+
+def load_restored(restored):
+    """A network database's restore (MySQL, MariaDB, PostgreSQL): the restored copy loaded in one transaction under the
+    restore guard, every other writer waiting at its own (move.restore_into, the same keep rules), then the record of
+    changes as it was before it (no restore takes it back)."""
+    with tool_database() as con:
+        changes = read_changes(con)
+        move.restore_into(con, restored)
+
+        def work(tx):
+            # The lines noted while the restore ran (its own guard kept every writer out) are none: today's go back whole,
+            # and the next line's id comes after theirs (PostgreSQL's identity; MySQL's follows by itself).
+            put_changes(tx, changes)
+            move.set_identities(tx, [move.schema_of(tx).table("AuditLog")])
+
+        con.write("restore", work)
+
+
 # A backup a day, by itself, while the owner has that on: only when something changed since the last one, and at most the
-# latest few of these are kept. One thread, from the moment this service starts: nobody needs to open a page for it, as after
-# the PC restarted by itself.
-# Why the last look could not make one, for the status page; empty once one works.
-_auto_failure = ""
+# latest few of these are kept. The worker looks every half an hour (opendmtq_tools/worker.py, one for the whole server
+# by its lease; inside this service on one PC), from the moment it starts: nobody needs to open a page for it, as after
+# the PC restarted by itself. Why its last look could not make one is in the server's database (ServerState
+# auto_backup_failure), for the status page of any replica; empty once one works.
+FAILURE = "auto_backup_failure"
+
+
+def auto_failure():
+    """Why the daily backup's last look could not make one, in the page's words of when it failed ("" for none, also while
+    the database cannot say)."""
+    try:
+        with db() as con:
+            return str(shared.value(con, FAILURE, "") or "")
+    except DB_ERRORS:
+        return ""
+
+
+def note_failure(words):
+    """The daily backup's last look's failure (words, or "" when it worked), for the status page."""
+    try:
+        with db() as con:
+            if words:
+                shared.put_value(con, FAILURE, str(words))
+            else:
+                shared.drop_value(con, FAILURE)
+    except DB_ERRORS:
+        pass
 
 
 def auto_backup_due(now, newest, last_change):
@@ -919,15 +942,39 @@ def auto_backup_due(now, newest, last_change):
     return newest is None or (now - newest >= 86400 and last_change > newest)
 
 
+def changed_since_backup():
+    """When a network database changed last as far as a backup can tell (DESIGN 5.1): now when its data is not as the
+    newest backup made here read it (change_mark(), kept with that backup), else when that backup was made; None while the
+    database cannot say."""
+    now_mark = change_mark()
+    if now_mark is None:
+        return None
+    try:
+        with db() as con:
+            kept = shared.value(con, "backup_mark")
+    except DB_ERRORS:
+        return None
+    if not isinstance(kept, dict) or kept.get("mark") != now_mark:
+        return time.time()
+    return float(kept.get("at") or 0)
+
+
 def auto_backup_once():
     """One look: make the backup if it is due. Quietly: the page shows the result in its list."""
     if not core.settings().get("auto_backup"):
         return None
     made = [b for b in backup_files() if "-uploaded" not in b[0]]
-    try:
-        last_change = max(os.path.getmtime(core.DB + end) for end in ("", "-wal") if os.path.exists(core.DB + end))
-    except (OSError, ValueError):
-        return None
+    s = core.database_settings()
+    if s.dialect == "sqlite":
+        # The file's own time says when the database last changed, as before 0.12.0.
+        try:
+            last_change = max(os.path.getmtime(s.path + end) for end in ("", "-wal") if os.path.exists(s.path + end))
+        except (OSError, ValueError):
+            return None
+    else:
+        last_change = changed_since_backup()
+        if last_change is None:
+            return None
     if not auto_backup_due(time.time(), made[0][1] if made else None, last_change):
         return None
     # Not in the middle of a restore: that would be a backup of something half put back. The next look tries again.
@@ -941,6 +988,19 @@ def auto_backup_once():
     for old in autos[:-KEEP_AUTO_BACKUPS]:
         os.remove(os.path.join(core.BACKUPS, old))
     return name
+
+
+def daily_look():
+    """The worker's half-hourly look: auto_backup_once(), and what came of it for the status page. Never raises: the next
+    look tries again."""
+    try:
+        auto_backup_once()
+        note_failure("")
+    except Exception as e:  # pylint: disable=broad-except
+        # The next look tries again; the status page says so, and when the newest backup is getting old.
+        words = why(e)
+        note_failure(words)
+        app.logger.warning("automatic backup: %s", words)
 
 
 def clear_partial_backups():
@@ -959,19 +1019,3 @@ def clear_partial_backups():
                 shutil.rmtree(path, ignore_errors=True)
     except OSError:
         pass
-
-
-def _auto_loop():
-    global _auto_failure
-    clear_partial_backups()
-    while True:
-        time.sleep(1800)
-        try:
-            auto_backup_once()
-            _auto_failure = ""
-        except Exception as e:  # pylint: disable=broad-except
-            # The next look tries again; the status page says so, and when the newest backup is getting old.
-            _auto_failure = why(e)
-            app.logger.warning("automatic backup: %s", _auto_failure)
-
-threading.Thread(target=_auto_loop, name="daily-backup", daemon=True).start()

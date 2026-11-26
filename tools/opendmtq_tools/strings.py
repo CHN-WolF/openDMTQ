@@ -2603,6 +2603,11 @@ STRINGS = {
     },
 }
 
+# Each area's own lines, kept in a file of its own and merged here (DESIGN 14.1): the services' split's.
+from .strings_services import STRINGS as _SERVICES  # noqa: E402
+for _lang, _lines in _SERVICES.items():
+    STRINGS[_lang].update(_lines)
+
 
 def raw_text(lang, key, values):
     """The table's words for key in lang (English when that language lacks them), or None when nobody has them. A count

@@ -21,6 +21,8 @@ import tempfile
 import threading
 import time
 import unittest
+
+from tests import admin_db
 from unittest import mock
 
 from opendmtq_tools import manifest, owner, repair, server_data
@@ -50,21 +52,18 @@ def server_with_data(root):
     """A server's data with something in every part: players and plays, an account and a token, a closed recording and one
     still being made, an added song, an app, two backups, logs, the game's files and the signing key."""
     os.makedirs(os.path.join(root, "state"), exist_ok=True)
-    con = sqlite3.connect(os.path.join(root, "state", "dmtq.db3"))
-    con.executescript("""CREATE TABLE Member (id INTEGER PRIMARY KEY, nickname TEXT);
-        CREATE TABLE Play (user_id INTEGER, score INTEGER);
-        CREATE TABLE SiteUser (name TEXT PRIMARY KEY COLLATE NOCASE, pass TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
-                               admin INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0, signed_in_at INTEGER,
-                               off INTEGER NOT NULL DEFAULT 0, guid INTEGER);
-        CREATE TABLE ApiToken (id TEXT PRIMARY KEY, name TEXT NOT NULL, scope TEXT NOT NULL, hash TEXT NOT NULL,
-                               admin TEXT NOT NULL COLLATE NOCASE, owner INTEGER NOT NULL DEFAULT 0, admin_since INTEGER,
-                               created_at INTEGER NOT NULL, used_at INTEGER);
-        CREATE TABLE BoardStamp (n INTEGER NOT NULL);
-        INSERT INTO Member VALUES (1, 'one'), (2, 'two');
-        INSERT INTO Play VALUES (1, 900000), (2, 800000);
-        INSERT INTO SiteUser (name, pass) VALUES ('player1', 'x');
+    # The database as the server's start makes it (every table of the schema; an install of the tests' own has made it
+    # already), with rows in it.
+    path = os.path.join(root, "state", "dmtq.db3")
+    con = sqlite3.connect(path if os.path.exists(path) else admin_db.make(path))
+    con.executescript("""INSERT INTO Member (id, nickname) VALUES (1, 'one'), (2, 'two');
+        INSERT INTO Play (user_id, score) VALUES (1, 900000), (2, 800000);
+        INSERT INTO SiteUser (name, pass, created_at) VALUES ('player1', 'x', 0);
         INSERT INTO ApiToken (id, name, scope, hash, admin, created_at) VALUES ('000000000001', 'nightly', 'write', 'h', 'admin', 1);
-        INSERT INTO BoardStamp VALUES (7);""")
+        UPDATE BoardStamp SET n = 7;
+        INSERT INTO LiveSetting (name, value) VALUES ('rec_cap_gb', '20'), ('on', '1');
+        INSERT INTO ServerState (name, value, changed_at) VALUES ('notice', '{"text": "Up.", "until": null, "at": 1, "by": "admin"}', 1);
+        INSERT INTO AuditLog (at, what, target, named, who) VALUES (1, 'login:ok', '', 1, 'admin');""")
     con.commit()
     con.close()
     write(os.path.join(root, "state", "live-rec", "1", "1800000000", "0.ts"), b"r" * 1000)
@@ -124,6 +123,11 @@ class DataTest(unittest.TestCase):
         finally:
             con.close()
         self.assertEqual(counts, {"Member": 0, "Play": 0, "SiteUser": 0, "ApiToken": 1, "BoardStamp": 1})
+        # What lived in files beside the database before 0.12.0 stays as it did (ADM-402): the notice, the record of
+        # changes, the recordings' limits; the broadcasts' own settings go with the rest.
+        self.assertEqual(admin_db.state(self.layout.db, "notice")["text"], "Up.")
+        self.assertEqual(len(admin_db.changes(self.layout.db)), 1)
+        self.assertEqual(admin_db.rows(self.layout.db, "SELECT name, value FROM LiveSetting"), [("rec_cap_gb", "20")])
 
     def test_a_recording_being_made_stays_and_so_do_the_limits(self):
         server_data.delete(self.layout, ["recordings"], say=lambda line: None)
@@ -151,6 +155,8 @@ class DataTest(unittest.TestCase):
         self.assertEqual(os.path.getsize(self.path("state", "logs", "access.log")), 0)
         self.assertFalse(os.path.exists(self.path("state", "logs", "access.log.1")))
         self.assertEqual(os.path.getsize(self.path("state", "changes.log")), 0)
+        # The record of changes in the database, emptied with the logs (ADM-402).
+        self.assertEqual(admin_db.changes(self.layout.db), [])
 
     def test_the_game_files_go_and_their_folders_stay(self):
         server_data.delete(self.layout, ["game"], say=lambda line: None)
@@ -293,8 +299,9 @@ class RepairStepsTest(unittest.TestCase):
     def test_the_owner_sign_in_is_written_from_the_password(self):
         self.assertEqual(repair.owner_file(self.layout, "admin", "pw"), ("fixed", ""))
         self.assertEqual(repair.owner_file(self.layout, "admin", "pw"), ("ok", ""))
-        with open(os.path.join(self.root, "state", "owner.pass"), encoding="utf-8") as f:
-            name, stored = f.read().splitlines()
+        # In the server's database (ServerKey owner), where the site reads it.
+        kept = json.loads(admin_db.secret(self.layout.db, "owner"))
+        name, stored = kept["name"], kept["pass"]
         self.assertEqual(name, "admin")
         self.assertTrue(owner.password_ok(stored, "pw"))
         self.assertEqual(repair.owner_file(self.layout, "admin", ""), ("skip", ""))
@@ -788,7 +795,7 @@ class AppNameTest(unittest.TestCase):
             self.assertIn("From the next start: TECHNIKA Q (Living Room)", page)
             self.assertIn('value="Living Room"', page)
             # In the log of changes, in words.
-            log = admin.insights.audit_read(inst.path("state"))
+            log = admin_db.changes(inst.db)[::-1]
             self.assertEqual((log[0]["what"], log[0]["target"]), ("server:name", "TECHNIKA Q (192.168.0.10:8791) > TECHNIKA Q (Living Room)"))
             # The server started again with it: nothing waits any more.
             with mock.patch.dict(os.environ, {"SERVER_NAME": "Living Room"}):
@@ -910,11 +917,10 @@ class OwnerPasswordTest(unittest.TestCase):
             # In .env, the rest of it as it was; taken by this service now.
             self.assertEqual(self.env(inst), f"PUBLIC_HOST=192.168.0.10:8791\nLISTEN_PORT=8791\nADMIN_PASSWORD={self.NEW}\n")
             self.assertEqual(admin.core.PASSWORD, self.NEW)
-            # The owner's sign-in for the players' site, written again with the new one.
-            with open(inst.path("state/owner.pass"), encoding="utf-8") as f:
-                lines = f.read().splitlines()
-            self.assertTrue(admin.auth.account_pass_ok(lines[1], self.NEW))
-            self.assertFalse(admin.auth.account_pass_ok(lines[1], "pw"))
+            # The owner's sign-in for the players' site, written again with the new one (ServerKey owner).
+            stored = json.loads(admin_db.secret(inst.db, "owner"))["pass"]
+            self.assertTrue(admin.auth.account_pass_ok(stored, self.NEW))
+            self.assertFalse(admin.auth.account_pass_ok(stored, "pw"))
             # This sign-in goes on, with the words of what was done; the other one ended, and says why.
             page = inst.client.get("/opendmtq/admin/server").get_data(as_text=True)
             self.assertIn("The owner's password is changed: <code>admin</code> signs in with the new one", page)
@@ -927,10 +933,9 @@ class OwnerPasswordTest(unittest.TestCase):
             self.assertEqual(fresh.post("/opendmtq/admin/login", data={"name": "admin", "password": "pw"}).status_code, 200)
             self.assertEqual(fresh.post("/opendmtq/admin/login", data={"name": "admin", "password": self.NEW}).status_code, 302)
             # In the log of changes, without the password.
-            notes = [c for c in admin.insights.audit_read(inst.path("state")) if c["what"] == "server:password"]
+            notes = [c for c in admin_db.changes(inst.db) if c["what"] == "server:password"]
             self.assertEqual([c["target"] for c in notes], ["admin"])
-            with open(inst.path("state/changes.log"), encoding="utf-8") as f:
-                self.assertNotIn(self.NEW, f.read())
+            self.assertNotIn(self.NEW, json.dumps(admin_db.changes(inst.db)))
 
     def test_an_owners_sign_in_from_before_ends_too(self):
         # A sign-in an older version made keeps no stamp of the password: it ends with a change made after it began.
@@ -996,14 +1001,14 @@ class OwnerPasswordTest(unittest.TestCase):
             here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
             folders = {"OPENDMTQ_DB": inst.path("state/dmtq.db3"), "OPENDMTQ_LOGS": inst.path("logs"),
                        "OPENDMTQ_BACKUPS": inst.path("backups"), "OPENDMTQ_APK": inst.path("apk"), "OPENDMTQ_RUN": inst.path("run")}
+            # Its start's work (the database prepared, then the owner's account for the site written) waited for.
             start = ("import sys; sys.path.insert(0, sys.argv[1]); from opendmtq_tools import admin; "
-                     "print(admin.core.PASSWORD)")
+                     "admin.core._prepared.wait(60); print(admin.core.PASSWORD)")
             r = subprocess.run([sys.executable, "-I", "-B", "-c", start, here], env={**os.environ, **folders, **handed},
                                capture_output=True, text=True, timeout=120)
             self.assertEqual(r.stdout.strip().splitlines()[-1:], [self.NEW], r.stderr[-2000:])
-            # The site's copy written with the new one, not the old.
-            with open(inst.path("state/owner.pass"), encoding="utf-8") as f:
-                self.assertTrue(admin.auth.account_pass_ok(f.read().splitlines()[1], self.NEW))
+            # The site's copy written with the new one, not the old (ServerKey owner, which the site reads).
+            self.assertTrue(admin.auth.account_pass_ok(json.loads(admin_db.secret(inst.db, "owner"))["pass"], self.NEW))
             with mock.patch.dict(os.environ, handed):
                 self.assertEqual(admin.core.configured_password(), self.NEW)
             # .env as Notepad and a hand may leave it: a byte order mark, export, quotes; the last line that sets it.
@@ -1025,7 +1030,7 @@ class OwnerPasswordTest(unittest.TestCase):
                 self.post(inst, inst.client, self.NEW)
             self.assertIn("The password was not changed: .env could not be written", inst.client.get("/opendmtq/admin/server").get_data(as_text=True))
             self.assertEqual(admin.core.PASSWORD, "pw")
-            # The site's copy (owner.pass) cannot be written: refused in words, .env and these pages as they were.
+            # The site's copy (ServerKey owner) cannot be written: refused in words, .env and these pages as they were.
             with mock.patch.object(admin.auth, "owner_file_write", lambda: "failed"):
                 self.post(inst, inst.client, self.NEW)
             page = inst.client.get("/opendmtq/admin/server").get_data(as_text=True)
@@ -1073,7 +1078,8 @@ class OwnerPasswordTest(unittest.TestCase):
 
     def test_sign_out_everywhere_else_ends_the_admin_pages_sign_ins(self):
         # The site's MY PAGE writes the moment from which the account's sign-ins count (signed_out_at; the owner's in
-        # owner-signed-out): its sign-ins to these pages made before it end too.
+        # ServerKey owner_signed_out_at, owner-signed-out beside the database until 0.12.0): its sign-ins to these pages
+        # made before it end too.
         with Install() as inst, self.host(inst):
             server_with_data(inst.root)
             self.assertTrue(admin.auth.account_create("keeper", "keeper-password-1", "", True))
@@ -1085,9 +1091,9 @@ class OwnerPasswordTest(unittest.TestCase):
             with sqlite3.connect(inst.path("state/dmtq.db3")) as con:
                 con.execute("UPDATE SiteUser SET signed_out_at = ? WHERE name = 'keeper'", (int(time.time()) + 1,))
             self.assertEqual(keeper.get("/opendmtq/admin/").status_code, 302)
-            # The owner's own, from its file; a sign-in made after it goes on.
-            with open(inst.path("state/owner-signed-out"), "w", encoding="ascii") as f:
-                f.write(str(int(time.time()) + 1))
+            # The owner's own, as MY PAGE writes it (its row, the moment as text); a sign-in made after it goes on.
+            admin_db.run(inst.db, "INSERT INTO ServerKey (name, secret, made_at) VALUES ('owner_signed_out_at', ?, 1)",
+                         (str(int(time.time()) + 1),))
             self.assertEqual(inst.client.get("/opendmtq/admin/").status_code, 302)
             later = admin.app.test_client()
             with mock.patch("time.time", return_value=time.time() + 5):
@@ -1104,13 +1110,11 @@ class OwnerPasswordTest(unittest.TestCase):
                 # As an older version's sign-in: no stamp of the password, begun a minute ago.
                 s.pop("pw", None)
                 sid = s["sid"]
-            with admin.auth._sessions_lock:
-                admin.auth._sessions[sid] -= 60
+            admin_db.run(inst.db, "UPDATE AdminSession SET until = until - 60 WHERE id_hash = ?", (admin.auth.session_hash(sid),))
             self.assertEqual(inst.client.get("/opendmtq/admin/").status_code, 200)
-            # The first start writes the file anew: nothing to note. The same password at the next start keeps it.
+            # The first start writes the account anew: nothing to note. The same password at the next start keeps it.
             admin.core.save_settings(owner_password_at=None)
-            with contextlib.suppress(FileNotFoundError):
-                os.remove(admin.auth.owner_file())
+            admin_db.run(inst.db, "DELETE FROM ServerKey WHERE name = 'owner'")
             self.assertEqual(admin.auth.owner_file_at_start(), "written")
             self.assertFalse(admin.core.settings().get("owner_password_at"))
             self.assertEqual(admin.auth.owner_file_at_start(), "kept")
@@ -1225,8 +1229,7 @@ class DeleteAndRepairTest(unittest.TestCase):
             self.assertEqual(con.execute("SELECT COUNT(*) FROM Member").fetchone()[0], 0)
         finally:
             con.close()
-        with open(self.inst.path("state/changes.log"), encoding="utf-8") as f:
-            self.assertIn("server:delete-data", f.read())
+        self.assertIn("server:delete-data", [c["what"] for c in admin_db.changes(self.inst.db)])
 
     def test_the_api_deletes_with_the_word_and_counts_the_parts(self):
         with admin.app.test_request_context():
@@ -1301,7 +1304,8 @@ class DeleteAndRepairTest(unittest.TestCase):
         said = " ".join(words for _, words in job["said"])
         self.assertIn("made again", said)
         self.assertTrue(os.path.isdir(self.inst.path("state/live-rec")))
-        self.assertTrue(os.path.exists(self.inst.path("state/owner.pass")))
+        # The owner's sign-in to the site in the server's database (ServerKey owner, owner.pass until 0.12.0).
+        self.assertEqual(json.loads(admin_db.secret(self.inst.db, "owner"))["name"], "admin")
         # latest.json names no app: built again, as the App page builds it.
         build.assert_called_once()
 

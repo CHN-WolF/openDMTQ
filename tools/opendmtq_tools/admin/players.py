@@ -7,13 +7,12 @@ import hashlib
 import io
 import os
 import shutil
-import sqlite3
 import tarfile
 
 from flask import flash, redirect, render_template, request, url_for
 
 from . import backups, charts, core, insights, recordings, webhooks
-from .core import Refused, ago, app, BASE, changed, db, same_text, t, tp, why
+from .core import DB_ERRORS, Refused, ago, app, BASE, changed, db, same_text, t, tp, why
 
 # What a row's forms do, by their action.
 ACTIONS = ("rename", "reset", "delete", "live-on", "live-off")
@@ -21,7 +20,7 @@ ACTIONS = ("rename", "reset", "delete", "live-on", "live-off")
 
 def player_label(con, guid):
     """A player's name as the pages show it: "Player <n>" until one is set."""
-    row = con.execute(f"SELECT nickname FROM ({core.PLAYER_ROWS}) WHERE guid = ?", (core.CHECK_UDID, guid)).fetchone()
+    row = con.execute(f"SELECT nickname FROM ({core.PLAYER_ROWS}) AS p WHERE guid = ?", (core.CHECK_UDID, guid)).fetchone()
     return (row["nickname"] or "").strip() if row and (row["nickname"] or "").strip() else tp("player.fallback", id=guid)
 
 
@@ -56,12 +55,14 @@ def player_rows(only=None):
     one = only is not None
     with db() as con:
         # The player number is the guid (the Profile links and the actions use it). Scores are
-        # summed capped, so rows saved before the server capped them cannot overflow the sum.
+        # summed capped, so rows saved before the server capped them cannot overflow the sum. Grouped by the name too,
+        # which the players' rows give one of per player: MySQL and PostgreSQL take no column that is neither grouped nor
+        # counted (DESIGN 2.4 rule 4).
         rows = con.execute(
             f"""SELECT m.guid AS id, COALESCE(m.nickname, '') AS nickname, COUNT(p.pattern_id) AS charts,
                        COALESCE(SUM(MIN(MAX(p.score, 0), 2147483647)), 0) AS total
                   FROM ({core.PLAYER_ROWS}) m LEFT JOIN Play p ON p.user_id = m.guid
-                 {"WHERE m.guid = ?" if one else ""} GROUP BY m.guid ORDER BY m.guid""",
+                 {"WHERE m.guid = ?" if one else ""} GROUP BY m.guid, m.nickname ORDER BY m.guid""",
             (core.CHECK_UDID, only) if one else (core.CHECK_UDID,)).fetchall()
         # Who is switched on, and whose video is coming in now.
         live = recordings.live_rows(con)
@@ -73,9 +74,10 @@ def player_rows(only=None):
             seen = players_seen(con)
         # How each has been playing, for the list's last played column and its small line.
         activity = insights.player_activity(con, only=only)
-        phones = dict(con.execute("SELECT CAST(guid AS INTEGER), COUNT(*) FROM Member WHERE udid IS NOT ? AND guid IS NOT NULL"
-                                  + (" AND CAST(guid AS INTEGER) = ?" if one else "") + " GROUP BY CAST(guid AS INTEGER)",
-                                  (core.CHECK_UDID, only) if one else (core.CHECK_UDID,)).fetchall())
+        phones = {r[0]: r[1] for r in con.execute(
+            "SELECT CAST(guid AS INTEGER), COUNT(*) FROM Member WHERE udid IS NOT ? AND guid IS NOT NULL"
+            + (" AND CAST(guid AS INTEGER) = ?" if one else "") + " GROUP BY CAST(guid AS INTEGER)",
+            (core.CHECK_UDID, only) if one else (core.CHECK_UDID,)).fetchall()}
     return rows, live, seen, activity, phones
 
 
@@ -200,55 +202,18 @@ def act(pid, action, seen, name=""):
             after = name or player_label(con, pid)
             changed("player_action:rename", f"{who} → {after}", player=pid, before=who, after=after)
         elif action in ("reset", "delete"):
-            # What cannot be undone leaves a way back. No copy, no change.
+            # What cannot be undone leaves a way back. No copy, no change. No restore meanwhile, on any replica.
             try:
-                with backups._restoring:
+                with backups.restoring(wait=True):
                     backup = backups.make_backup("before-player-" + action)
-            except (sqlite3.Error, OSError, tarfile.TarError) as e:
+            except (*DB_ERRORS, OSError, tarfile.TarError) as e:
                 raise Refused(500, "backup_failed", t("bak.failed", detail=why(e)))
-            con.execute("DELETE FROM Play WHERE user_id = ?", (pid,))
-            try:
-                con.execute("DELETE FROM PlayLog WHERE user_id = ?", (pid,))
-            except sqlite3.OperationalError:
-                pass
-            # Their achievements go with the records that earned them (a database from before the table has none).
-            try:
-                con.execute("DELETE FROM AchievementDate WHERE user_id = ?", (pid,))
-            except sqlite3.OperationalError:
-                pass
+            # Every row of theirs in one transaction under the player's guard: a save of theirs meanwhile waits for it, and
+            # nothing is left half gone.
+            con.write(f"player:{pid}", lambda tx: forget_player(tx, pid, action))
             if action == "delete":
-                # The accounts of the player's phones (a transfer code leaves more than one), read before their rows go; a
-                # table without the column (a database older than the platform's accounts) has none to read.
-                try:
-                    puids = [str(r[0]) for r in con.execute("SELECT puid FROM Member WHERE CAST(guid AS INTEGER) = ? AND puid IS NOT NULL", (pid,))]
-                except sqlite3.OperationalError:
-                    puids = []
-                con.execute("DELETE FROM Member WHERE CAST(guid AS INTEGER) = ?", (pid,))
-                # Their game's sign-ins go with them, by the player and by each phone's account: no key of theirs signs for
-                # anyone, nor a sign-in of theirs makes a game login (a database from before the table has none).
-                try:
-                    con.execute(f"DELETE FROM SignIn WHERE guid = ? OR puid IN ({', '.join('?' for _ in puids)})", (pid, *puids))
-                except sqlite3.OperationalError:
-                    pass
-                # Their number stays taken: the server hands out none it handed out before (MemberNumber, the game
-                # server's server/game/src/account.php; a database from before the table gets it at the server's start).
-                try:
-                    con.execute("UPDATE MemberNumber SET last = MAX(last, ?)", (pid,))
-                except sqlite3.OperationalError:
-                    pass
-                # Their game state and a ban go with them.
-                from . import game
-                game.forget(con, pid)
-            # The charts whose #1 the Discord and Slack messages knew as theirs: held by the next now.
-            webhooks.refresh_tops(con, pid)
-            if action == "delete":
-                # No switch or video left behind for a player who is gone.
-                try:
-                    con.execute("DELETE FROM LiveSwitch WHERE guid = ?", (pid,))
-                except sqlite3.OperationalError:
-                    pass
+                # No video left behind for a player who is gone, nor recordings of them.
                 shutil.rmtree(recordings.live_folder(pid), ignore_errors=True)
-                # Nor recordings of them.
                 shutil.rmtree(os.path.join(recordings.rec_root(), str(int(pid))), ignore_errors=True)
             changed("player_action:" + action, who, player=pid)
         elif action in ("live-on", "live-off"):
@@ -258,3 +223,35 @@ def act(pid, action, seen, name=""):
     if action == "live-off":
         recordings.rec_sweep_now()
     return {"who": who, "name": after, "backup": backup}
+
+
+def forget_player(tx, pid, action):
+    """A player's records gone (reset), or the player with them (delete), in the caller's transaction: every table is the
+    schema's, so each statement is there to run (DESIGN 2.4 rule 9)."""
+    tx.execute("DELETE FROM Play WHERE user_id = ?", (pid,))
+    tx.execute("DELETE FROM PlayLog WHERE user_id = ?", (pid,))
+    # Their achievements go with the records that earned them.
+    tx.execute("DELETE FROM AchievementDate WHERE user_id = ?", (pid,))
+    if action == "delete":
+        # The accounts of the player's phones (a transfer code leaves more than one), read before their rows go.
+        puids = [str(r[0]) for r in tx.execute("SELECT puid FROM Member WHERE CAST(guid AS INTEGER) = ? AND puid IS NOT NULL",
+                                               (pid,)).fetchall()]
+        tx.execute("DELETE FROM Member WHERE CAST(guid AS INTEGER) = ?", (pid,))
+        # Their game's sign-ins go with them, by the player and by each phone's account: no key of theirs signs for
+        # anyone, nor a sign-in of theirs makes a game login.
+        # (No phone account: the player's alone. An empty IN () is SQLite's only: MySQL and PostgreSQL refuse it.)
+        if puids:
+            tx.execute(f"DELETE FROM SignIn WHERE guid = ? OR puid IN ({', '.join('?' for _ in puids)})", (pid, *puids))
+        else:
+            tx.execute("DELETE FROM SignIn WHERE guid = ?", (pid,))
+        # Their number stays taken: the server hands out none it handed out before (MemberNumber, the game server's
+        # server/game/src/account.php).
+        tx.execute("UPDATE MemberNumber SET last = MAX(last, ?)", (pid,))
+        # Their game state and a ban go with them.
+        from . import game
+        game.forget(tx, pid)
+    # The charts whose #1 the Discord and Slack messages knew as theirs: held by the next now.
+    webhooks.refresh_tops(tx, pid)
+    if action == "delete":
+        # No switch left behind for a player who is gone.
+        tx.execute("DELETE FROM LiveSwitch WHERE guid = ?", (pid,))

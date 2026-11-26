@@ -4,7 +4,6 @@ import collections
 import json
 import os
 import shutil
-import sqlite3
 import threading
 import time
 
@@ -12,7 +11,7 @@ from flask import render_template, request, url_for
 
 from .. import songs, windows_client
 from . import apps, auth, backups, charts, core, insights, recordings, song_pages, webhooks
-from .core import ago, app, BASE, db, human, t, tp
+from .core import DB_ERRORS, ago, app, BASE, db, human, t, tp
 
 
 def recent_plays(con, limit=6):
@@ -24,7 +23,7 @@ def recent_plays(con, limit=6):
         rows = con.execute(f"""SELECT l.*, m.nickname
                                 FROM PlayLog l JOIN ({core.PLAYER_ROWS}) m ON m.guid = l.user_id
                                ORDER BY l.played_at DESC, l.id DESC LIMIT ?""", (core.CHECK_UDID, limit)).fetchall()
-    except sqlite3.OperationalError:
+    except DB_ERRORS:
         return []
     # The moment as well as how long ago: the API gives the time.
     return [{"id": r["user_id"], "who": (r["nickname"] or "").strip() or tp("player.fallback", id=r["user_id"]),
@@ -64,8 +63,9 @@ def attention(health, counts, saved, backup_age, on, build, failed, usage):
         out.append(("warn", t("alert.app_other"), url_for("app_page"), t("nav.app")))
     if usage.free < 5 * 1024 ** 3 or usage.free / usage.total < 0.05:
         out.append(("bad", t("alert.disk", free=human(usage.free)), url_for("recordings_page"), t("nav.recordings")))
-    if backups._auto_failure:
-        out.append(("bad", t("alert.auto_failed", detail=backups._auto_failure), url_for("backups_page"), t("nav.backups")))
+    failure = backups.auto_failure()
+    if failure:
+        out.append(("bad", t("alert.auto_failed", detail=failure), url_for("backups_page"), t("nav.backups")))
     if not saved:
         # Nothing worth a backup before the setup is done.
         if not setting_up:
@@ -376,16 +376,16 @@ def counts_of(con):
     """The status page's numbers: players, records (best results), plays in the last 24 hours and 7 days, players who
     played in the last 7 days, players on air now."""
     counts = {}
-    counts["players"] = con.execute(f"SELECT COUNT(*) FROM ({core.PLAYER_ROWS})", (core.CHECK_UDID,)).fetchone()[0]
+    counts["players"] = con.execute(f"SELECT COUNT(*) FROM ({core.PLAYER_ROWS}) AS p", (core.CHECK_UDID,)).fetchone()[0]
     counts["records"] = con.execute("SELECT COUNT(*) FROM Play").fetchone()[0]
+    # The clock is this program's (DESIGN 2.4 rule 8): the same second SQLite's strftime('%s', 'now') gave, on every backend.
+    now = int(time.time())
     try:
-        counts["plays_today"] = con.execute(
-            "SELECT COUNT(*) FROM PlayLog WHERE played_at > strftime('%s','now') - 86400").fetchone()[0]
-        counts["plays_week"] = con.execute(
-            "SELECT COUNT(*) FROM PlayLog WHERE played_at > strftime('%s','now') - 604800").fetchone()[0]
-        counts["active_week"] = con.execute(
-            "SELECT COUNT(DISTINCT user_id) FROM PlayLog WHERE played_at > strftime('%s','now') - 604800").fetchone()[0]
-    except sqlite3.OperationalError:
+        counts["plays_today"] = con.execute("SELECT COUNT(*) FROM PlayLog WHERE played_at > ?", (now - 86400,)).fetchone()[0]
+        counts["plays_week"] = con.execute("SELECT COUNT(*) FROM PlayLog WHERE played_at > ?", (now - 604800,)).fetchone()[0]
+        counts["active_week"] = con.execute("SELECT COUNT(DISTINCT user_id) FROM PlayLog WHERE played_at > ?",
+                                            (now - 604800,)).fetchone()[0]
+    except DB_ERRORS:
         counts["plays_today"] = counts["plays_week"] = counts["active_week"] = 0
     # On air now, and whether broadcasts are on at all: nobody is on air while they are off.
     counts["broadcasts"] = recordings.live_settings()["on"]
@@ -411,7 +411,7 @@ def facts():
             counts = counts_of(con)
             recent = recent_plays(con)
             figures = activity(con)
-    except sqlite3.Error:
+    except DB_ERRORS:
         counts, recent, figures = None, [], None
     usage = shutil.disk_usage(os.path.dirname(core.DB))
     # When the newest was made; older than a week reads as a warning. An uploaded archive backs up nothing of

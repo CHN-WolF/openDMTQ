@@ -12,6 +12,7 @@ import sqlite3
 import time
 import unittest
 
+from tests import admin_db
 from tests.test_admin import HAVE_FLASK, Install, member_rows, old_game_database
 
 if HAVE_FLASK:
@@ -26,9 +27,8 @@ CATALOG = {"items": [30001, 30002, 100001], "point_charts": [], "unlock_product"
 
 
 def changes(inst):
-    """The lines of the log of changes, oldest first, as the admin pages wrote them."""
-    with open(inst.path("state/changes.log"), encoding="utf-8") as f:
-        return [json.loads(line) for line in f]
+    """The lines of the log of changes, oldest first, as the admin pages wrote them (AuditLog)."""
+    return admin_db.changes(inst.db)
 
 
 @unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
@@ -167,7 +167,6 @@ class PlayerGamePageTest(unittest.TestCase):
         with Install() as inst:
             csrf, seen = self.server(inst)
             with sqlite3.connect(admin.core.DB) as con:
-                admin.recordings.live_table(con)
                 con.execute("INSERT INTO LiveSwitch (guid, live, toast, toast_id) VALUES (7, 1, 'on', 4)")
 
             def notice():

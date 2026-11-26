@@ -152,32 +152,45 @@ class RequestLogTest(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
 class ChangesTest(unittest.TestCase):
-    def test_newest_first_and_a_broken_line_is_skipped(self):
-        with tempfile.TemporaryDirectory() as folder:
-            insights.audit_note(folder, "first:x", "a")
-            with open(os.path.join(folder, "changes.log"), "a", encoding="utf-8") as f:
-                f.write("not json\n")
-            insights.audit_note(folder, "second:y", "b")
-            self.assertEqual([c["what"] for c in insights.audit_read(folder)], ["second:y", "first:x"])
+    """The record of changes in the server's database (AuditLog; ADM-401: two files beside the database until 0.12.0)."""
+
+    def setUp(self):
+        from opendmtq_tools.data import db as dbm
+        from opendmtq_tools.data import settings as st
+        from tests import admin_db
+        self.folder = tempfile.mkdtemp()
+        path = admin_db.make(os.path.join(self.folder, "dmtq.db3"))
+        self.con = dbm.connect(st.DbSettings("sqlite", path=path), "test", timed=False)
+
+    def tearDown(self):
+        import shutil
+        self.con.close()
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+    def test_newest_first_and_a_broken_extra_is_left_out(self):
+        insights.audit_note(self.con, "first:x", "a", extra={"player": 7})
+        # A line another program wrote, its extra no JSON: its own fields stay.
+        self.con.execute("INSERT INTO AuditLog (at, what, target, named, who, extra) VALUES (1, 'odd:z', 'c', 1, '', 'not json')")
+        insights.audit_note(self.con, "second:y", "b", named=False, who="admin")
+        read = insights.audit_read(self.con)
+        self.assertEqual([c["what"] for c in read], ["second:y", "odd:z", "first:x"])
+        self.assertEqual((read[0]["named"], read[0]["who"], read[2]["player"]), (False, "admin", 7))
 
     def test_the_record_stays_small_however_long_it_runs(self):
-        with tempfile.TemporaryDirectory() as folder:
-            target = "x" * 1000
-            for i in range(int(3 * insights.AUDIT_MAX / 1000)):
-                insights.audit_note(folder, f"change:{i}", target)
-            size = sum(os.path.getsize(os.path.join(folder, name)) for name in os.listdir(folder))
-            self.assertEqual(sorted(os.listdir(folder)), ["changes.log", "changes.log.1"])
-            self.assertLess(size, 2 * insights.AUDIT_MAX + 4000)
-            # The latest is there, and the list asked for stays its length.
-            latest = insights.audit_read(folder, limit=5)
-            self.assertEqual(len(latest), 5)
-            self.assertEqual(latest[0]["what"], f"change:{int(3 * insights.AUDIT_MAX / 1000) - 1}")
+        with mock.patch.object(insights, "AUDIT_KEEP", 150):
+            for i in range(320):
+                insights.audit_note(self.con, f"change:{i}", "x" * 100)
+        # At most the newest it keeps and the hundred before the next clean-up, the latest among them.
+        self.assertLessEqual(self.con.value("SELECT COUNT(*) FROM AuditLog"), 150 + 100)
+        latest = insights.audit_read(self.con, limit=5)
+        self.assertEqual(len(latest), 5)
+        self.assertEqual(latest[0]["what"], "change:319")
 
-    def test_a_disk_problem_does_not_stop_the_change(self):
-        with tempfile.NamedTemporaryFile() as a_file:
-            # A folder that cannot exist, under a file.
-            insights.audit_note(os.path.join(a_file.name, "sub"), "change:x")
-            self.assertEqual(insights.audit_read(os.path.join(a_file.name, "sub")), [])
+    def test_a_database_that_cannot_take_it_does_not_stop_the_change(self):
+        from opendmtq_tools import admin
+        # A database that is not there: the line is lost, the change goes on (core.note_change).
+        with mock.patch.object(admin.core, "DB", os.path.join(self.folder, "none", "dmtq.db3")):
+            admin.core.note_change("change:x", "", "", {})
 
 
 @unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")

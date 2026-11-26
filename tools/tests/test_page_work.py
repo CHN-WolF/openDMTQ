@@ -27,9 +27,9 @@ def players_with_plays(path, count, plays_of=lambda guid: 0):
     con = sqlite3.connect(path)
     # A second phone of player 2's, under the same player number.
     con.execute("INSERT INTO Member (id, nickname, guid, udid) VALUES (?, 'Player2', '2', 'phone-2b')", (count + 1,))
-    con.execute("CREATE TABLE PlayLog (id INTEGER PRIMARY KEY, user_id INTEGER, pattern_id INTEGER, score INTEGER, grade TEXT, "
+    con.execute("CREATE TABLE IF NOT EXISTS PlayLog (id INTEGER PRIMARY KEY, user_id INTEGER, pattern_id INTEGER, score INTEGER, grade TEXT, "
                 "judgement INTEGER, is_record INTEGER, played_at INTEGER, keys INTEGER NOT NULL DEFAULT 0)")
-    con.execute("CREATE TABLE LiveSwitch (guid INTEGER PRIMARY KEY, live INTEGER NOT NULL DEFAULT 0, token TEXT, toast TEXT, "
+    con.execute("CREATE TABLE IF NOT EXISTS LiveSwitch (guid INTEGER PRIMARY KEY, live INTEGER NOT NULL DEFAULT 0, token TEXT, toast TEXT, "
                 "changed_at INTEGER, playing INTEGER NOT NULL DEFAULT 0, pattern_id INTEGER, play_at INTEGER, "
                 "toast_id INTEGER NOT NULL DEFAULT 0, maint_seen INTEGER NOT NULL DEFAULT 0)")
     con.execute("INSERT INTO LiveSwitch (guid, live) VALUES (3, 1)")
@@ -40,7 +40,8 @@ def players_with_plays(path, count, plays_of=lambda guid: 0):
             con.execute("INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at) VALUES (?, ?, ?, 'A', 950, 0, ?)",
                         (g, 100 + k % 3, 500000 + 1000 * k, now - 3600 * (5 * k + g)))
         if plays_of(g):
-            con.execute("INSERT INTO Play SELECT pattern_id, user_id, MAX(score), 'A', 'N', 'N', 950 FROM PlayLog WHERE user_id = ? GROUP BY pattern_id", (g,))
+            con.execute("INSERT INTO Play (pattern_id, user_id, score, grade, isAllCombo, isPerfectPlay, judgement) "
+                        "SELECT pattern_id, user_id, MAX(score), 'A', 'N', 'N', 950 FROM PlayLog WHERE user_id = ? GROUP BY pattern_id", (g,))
     con.commit()
     con.close()
 

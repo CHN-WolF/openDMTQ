@@ -19,8 +19,6 @@ if HAVE_FLASK:
 def broadcasts_on(guid):
     """Broadcasts on for the server and a player's switch on, their phone sending nothing: on the list, not on air."""
     con = sqlite3.connect(admin.core.DB)
-    admin.recordings.live_table(con)
-    con.execute(admin.recordings.SETTING_TABLE)
     con.execute("INSERT OR REPLACE INTO LiveSetting (name, value) VALUES ('on', '1')")
     con.execute("INSERT OR REPLACE INTO LiveSwitch (guid, live) VALUES (?, 1)", (guid,))
     con.commit()
@@ -35,9 +33,19 @@ class Traced:
         self._real = admin.core.db
 
     def db(self):
-        con = self._real()
-        con.set_trace_callback(self.statements.append)
-        return con
+        """A handle as core.db() gives one (for a with block), its SQLite connection traced."""
+        lease, statements = self._real(), self.statements
+
+        class Lease:
+            def __enter__(self):
+                con = lease.__enter__()
+                con.raw.set_trace_callback(statements.append)
+                return con
+
+            def __exit__(self, *exc):
+                return lease.__exit__(*exc)
+
+        return Lease()
 
     def writes(self):
         """The statements that write or take the write lock."""
@@ -96,8 +104,8 @@ class IdleLoopTest(unittest.TestCase):
                 reads.append(1)
                 return real()
 
-            with mock.patch.object(admin.site, "song_list", counted):
-                on_air = admin.site.live_now(admin.core.db())
+            with mock.patch.object(admin.site, "song_list", counted), admin.core.db() as con:
+                on_air = admin.site.live_now(con)
             # The song and the chart it is in, from one read of the list.
             self.assertEqual([(p["player"], p["song"]) for p in on_air], [(8, "Paper Planes")])
             self.assertEqual(len(reads), 1)

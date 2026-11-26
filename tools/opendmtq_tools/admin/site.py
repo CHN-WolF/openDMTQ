@@ -11,25 +11,38 @@ import hashlib
 import json
 import math
 import os
-import sqlite3
 import time
 import urllib.parse
 
 from .. import songs
 from . import core, recordings, song_pages
+from .core import DB_ERRORS
 
 # A stored score as the rankings sum it (SCORE_SQL in ranking_lib.php, the game's odq_sql_score()): rows saved before the
 # game capped them, or restored from an old backup, can be forged and huge, and their sum would overflow.
 SCORE_SQL = "MIN(MAX(p.score, 0), 2147483647)"
 
-# One player's figures in Play, as columns of a query on Play p (PLAYER_FIGURES in ranking_lib.php).
-PLAYER_FIGURES = f"""COUNT(p.pattern_id) AS charts, SUM({SCORE_SQL}) AS total, SUM(p.grade = 'S') AS s_count,
-                     SUM(p.isAllCombo = 'Y') AS ac, SUM(p.isPerfectPlay = 'Y') AS perfect,
+# One player's figures in Play, as columns of a query on Play p (PLAYER_FIGURES in ranking_lib.php). A comparison counted
+# as SQLite sums one, 1 when it holds, 0 when it does not and nothing when it is unknown (a NULL mark): PostgreSQL has no
+# sum of a comparison, so each is that CASE, which gives the same on every database.
+PLAYER_FIGURES = f"""COUNT(p.pattern_id) AS charts, SUM({SCORE_SQL}) AS total,
+                     SUM(CASE WHEN p.grade = 'S' THEN 1 WHEN p.grade <> 'S' THEN 0 END) AS s_count,
+                     SUM(CASE WHEN p.isAllCombo = 'Y' THEN 1 WHEN p.isAllCombo <> 'Y' THEN 0 END) AS ac,
+                     SUM(CASE WHEN p.isPerfectPlay = 'Y' THEN 1 WHEN p.isPerfectPlay <> 'Y' THEN 0 END) AS perfect,
                      AVG(MIN(MAX(p.judgement, 0), 1000)) AS avg_judgement"""
 
 # Each player's total, from the index alone, only of players who have an account (PLAYER_TOTALS in ranking_lib.php).
 PLAYER_TOTALS = f"""SELECT p.user_id, SUM({SCORE_SQL}) AS total FROM Play p
-                     WHERE p.user_id IN (SELECT guid FROM ({core.PLAYER_ROWS})) GROUP BY p.user_id"""
+                     WHERE p.user_id IN (SELECT guid FROM ({core.PLAYER_ROWS}) AS r) GROUP BY p.user_id"""
+
+# A best's columns, named: a network database's Play has a row number of its own (SQLite's is hidden), which no list
+# wants (play_columns() in ranking_lib.php).
+PLAY_COLUMNS = "pattern_id, user_id, score, grade, isAllCombo, isPerfectPlay, judgement, keys"
+
+
+def play_columns(alias=""):
+    """PLAY_COLUMNS of the table named alias in a statement ("" for none)."""
+    return ", ".join(f"{alias}.{c}" if alias else c for c in PLAY_COLUMNS.split(", "))
 
 # How many of each player's bests a keyboard play set (KEYS_BESTS in ranking_lib.php): from the index of the keyboard's bests
 # alone (Play_keys, server/game/bin/setup-db.php).
@@ -43,7 +56,8 @@ KEYS_IN_MONTH = "SELECT EXISTS (SELECT 1 FROM PlayLog l WHERE l.keys = 1 AND l.p
 # For one month's board and the players asked for (a JSON list of guids, then the month from the second ? to before the
 # third), how many of the charts it counts had a keyboard play as each one's best that month: the month's top score on the
 # chart, the play that got there first (MONTH_KEYS in ranking_lib.php, which binds :players, :since and :until by name).
-# One read of those players' plays of that month, from the index the board reads (PlayLog_board).
+# One read of those players' plays of that month, from the index the board reads (PlayLog_board). odq:sqlite: json_each is
+# SQLite's; month_keys() gives the other databases the guids in its place.
 MONTH_KEYS = """SELECT best.user_id, COUNT(*) AS n FROM (
         SELECT l.user_id, l.keys, ROW_NUMBER() OVER (PARTITION BY l.user_id, l.pattern_id
                                                   ORDER BY MIN(MAX(l.score, 0), 2147483647) DESC, l.played_at, l.id) AS place
@@ -80,12 +94,13 @@ LIVE_STOPPED = 30
 
 
 def live_stopped(guid):
-    """True when a stream that never said it ended has had no video for LIVE_STOPPED seconds (the phone went silent)."""
+    """True when a stream that never said it ended has had no video for LIVE_STOPPED seconds (the phone went silent), as the
+    live view notes its streams in the server's database (LiveSwitch.stream_at, stream_ended)."""
     try:
-        with open(os.path.join(recordings.live_folder(guid), "stream.json"), encoding="utf-8") as f:
-            stream = json.load(f)
-        return not stream["ended"] and time.time() - int(stream["updated"]) >= LIVE_STOPPED
-    except (OSError, ValueError, KeyError, TypeError):
+        with core.db() as con:
+            return con.value("SELECT 1 FROM LiveSwitch WHERE guid = ? AND stream_ended IS NULL AND stream_at IS NOT NULL "
+                             "AND stream_at <= ?", (int(guid), int(time.time()) - LIVE_STOPPED)) is not None
+    except DB_ERRORS:
         return False
 
 
@@ -155,8 +170,9 @@ def chart_info(pattern, charts=None, by_id=None):
 
 
 def has_playlog(con):
-    """True when the play log is there (the server makes it at start)."""
-    return bool(con.execute("SELECT 1 FROM sqlite_master WHERE name = 'PlayLog'").fetchone())
+    """True when the play log is there (the migrations make it before any part starts): the layer's catalogue on every
+    backend (has_playlog() in lib.php)."""
+    return con.table_exists("PlayLog")
 
 
 def keys_counts(con, sql, args=()):
@@ -164,8 +180,8 @@ def keys_counts(con, sql, args=()):
     server has not brought up to date (the admin service can be up first after an upgrade): it has no keyboard's column, and
     every play there is one by touch."""
     try:
-        return {int(r[0]): int(r[1]) for r in con.execute(sql, args)}
-    except sqlite3.OperationalError:
+        return {int(r[0]): int(r[1]) for r in con.execute(sql, args).fetchall()}
+    except DB_ERRORS:
         return {}
 
 
@@ -185,11 +201,17 @@ def month_keys(con, since, until, players):
         # A month nobody played with the keyboard: that one look, and nothing more is read.
         if not con.execute(KEYS_IN_MONTH, (since, until)).fetchone()[0]:
             return {}
-    except sqlite3.OperationalError:
-        # A database the game server has not brought up to date has no keyboard's column: every play there is by touch.
+    except DB_ERRORS:
+        # A database that cannot say: every play counts as one by touch.
         return {}
-    # Each player's count from their plays of the month alone, the players as a JSON list of their guids.
-    return keys_counts(con, MONTH_KEYS, (json.dumps([int(p) for p in players]), since, until))
+    # Each player's count from their plays of the month alone: on SQLite the players as a JSON list of their guids
+    # (json_each), elsewhere, which has no json_each, the guids in the statement in its place, whole numbers only
+    # (month_keys_sql() in ranking_lib.php).
+    if con.dialect == "sqlite":
+        # odq:sqlite: the players as json_each reads them.
+        return keys_counts(con, MONTH_KEYS, (json.dumps([int(p) for p in players]), since, until))
+    listed = ", ".join(str(int(p)) for p in players)
+    return keys_counts(con, MONTH_KEYS.replace("SELECT value FROM json_each(?)", listed), (since, until))
 
 
 def _figures(row, keys=0):
@@ -206,11 +228,11 @@ def _figures(row, keys=0):
 def players(con):
     """Every player with the rankings' figures, best total first, the older account first on a tie; rank among those
     who played (players() in lib.php), and how many of their bests a keyboard play set."""
-    figures = {int(r["user_id"]): r for r in con.execute(f"SELECT p.user_id, {PLAYER_FIGURES} FROM Play p GROUP BY p.user_id")
+    figures = {int(r["user_id"]): r for r in con.execute(f"SELECT p.user_id, {PLAYER_FIGURES} FROM Play p GROUP BY p.user_id").fetchall()
                if r["user_id"] is not None}
     keys = keys_bests(con)
     rows = []
-    for r in con.execute(core.PLAYER_ROWS, (core.CHECK_UDID,)):
+    for r in con.execute(core.PLAYER_ROWS, (core.CHECK_UDID,)).fetchall():
         f = figures.get(int(r["guid"]))
         rows.append(_figures({"id": r["guid"], "nickname": r["nickname"], "charts": f["charts"] if f else 0, "total": f["total"] if f else 0,
                               "s_count": f["s_count"] if f else 0, "ac": f["ac"] if f else 0, "perfect": f["perfect"] if f else 0,
@@ -247,7 +269,7 @@ def month_players(con, since, until, shown=None):
         f"""SELECT m.guid AS id, m.nickname, b.score, b.charts FROM (
                 SELECT guid, SUM(best) AS score, COUNT(*) AS charts FROM (
                     SELECT l.user_id AS guid, MAX(MIN(MAX(l.score, 0), 2147483647)) AS best FROM PlayLog l
-                     WHERE l.played_at >= ? AND l.played_at < ? GROUP BY l.user_id, l.pattern_id)
+                     WHERE l.played_at >= ? AND l.played_at < ? GROUP BY l.user_id, l.pattern_id) AS chart_best
                  GROUP BY guid) b
               JOIN ({core.PLAYER_ROWS}) m ON m.guid = b.guid
              ORDER BY b.score DESC, m.guid ASC""", (since, until, core.CHECK_UDID)).fetchall()
@@ -303,7 +325,7 @@ def player_figures(con, guid):
     out["rank"] = None
     if out["charts"] > 0:
         # Those ahead of them: a higher total, or the same total and a lower id.
-        ahead = con.execute(f"SELECT COUNT(*) FROM ({PLAYER_TOTALS}) WHERE total > ? OR (total = ? AND user_id < ?)",
+        ahead = con.execute(f"SELECT COUNT(*) FROM ({PLAYER_TOTALS}) AS t WHERE total > ? OR (total = ? AND user_id < ?)",
                             (core.CHECK_UDID, out["total"], out["total"], guid)).fetchone()[0]
         out["rank"] = int(ahead) + 1
     return out
@@ -323,10 +345,11 @@ def player_page(con, guid):
     if not me:
         return None
     charts, by_id = chart_map(), songs_by_id()
-    best = con.execute("SELECT * FROM Play WHERE user_id = ? ORDER BY score DESC", (guid,)).fetchall()
+    # Equal scores in SQLite's order, by chart, on every backend (player.php).
+    best = con.execute(f"SELECT {PLAY_COLUMNS} FROM Play WHERE user_id = ? ORDER BY score DESC, pattern_id ASC", (guid,)).fetchall()
     playlog = has_playlog(con)
     recent = [_play(r, charts, by_id) for r in con.execute(
-        "SELECT * FROM PlayLog WHERE user_id = ? ORDER BY played_at DESC, id DESC LIMIT ?", (guid, RECENT_SHOWN))] if playlog else []
+        "SELECT * FROM PlayLog WHERE user_id = ? ORDER BY played_at DESC, id DESC LIMIT ?", (guid, RECENT_SHOWN)).fetchall()] if playlog else []
     grades = {}
     for r in best:
         grades[r["grade"]] = grades.get(r["grade"], 0) + 1
@@ -336,7 +359,7 @@ def player_page(con, guid):
     since = int(time.mktime(first.timetuple()))
     days = {}
     if playlog:
-        for (at,) in con.execute("SELECT played_at FROM PlayLog WHERE user_id = ? AND played_at >= ?", (guid, since)):
+        for (at,) in con.execute("SELECT played_at FROM PlayLog WHERE user_id = ? AND played_at >= ?", (guid, since)).fetchall():
             day = datetime.date.fromtimestamp(int(at)).isoformat()
             days[day] = days.get(day, 0) + 1
     # Their records by the chart's level, out of all the charts of that level the server's songs have. Only the songs
@@ -367,19 +390,21 @@ def player_records(con, guid):
     set_at = {}
     if has_playlog(con):
         set_at = {int(r[0]): int(r[1]) for r in con.execute(
-            "SELECT pattern_id, MAX(played_at) FROM PlayLog WHERE user_id = ? AND is_record = 1 GROUP BY pattern_id", (guid,))}
+            "SELECT pattern_id, MAX(played_at) FROM PlayLog WHERE user_id = ? AND is_record = 1 GROUP BY pattern_id", (guid,)).fetchall()}
+    # Equal scores in SQLite's order, by chart, on every backend (me_lib.php).
     return [dict(chart_info(r["pattern_id"], charts, by_id), score=int(r["score"] or 0), grade=r["grade"],
                  all_combo=r["isAllCombo"] == "Y", perfect_play=r["isPerfectPlay"] == "Y", accuracy=accuracy(r["judgement"]),
                  keys=core.by_keys(r), set_at=set_at.get(int(r["pattern_id"] or 0)))
-            for r in con.execute("SELECT * FROM Play WHERE user_id = ? ORDER BY score DESC", (guid,))]
+            for r in con.execute(f"SELECT {PLAY_COLUMNS} FROM Play WHERE user_id = ? ORDER BY score DESC, pattern_id ASC",
+                                 (guid,)).fetchall()]
 
 
 def song_records(con):
     """Records per song (players with a record on its charts, counted by player as the site counts them)."""
     charts = chart_map()
     out = {}
-    for pattern, n in con.execute(f"SELECT p.pattern_id, COUNT(*) FROM Play p WHERE p.user_id IN (SELECT guid FROM ({core.PLAYER_ROWS})) GROUP BY p.pattern_id",
-                                  (core.CHECK_UDID,)):
+    for pattern, n in con.execute(f"SELECT p.pattern_id, COUNT(*) FROM Play p WHERE p.user_id IN (SELECT guid FROM ({core.PLAYER_ROWS}) AS r) GROUP BY p.pattern_id",
+                                  (core.CHECK_UDID,)).fetchall():
         sid = charts.get(int(pattern or 0), (0,))[0]
         out[sid] = out.get(sid, 0) + int(n)
     return out
@@ -417,7 +442,7 @@ def song_page(con, song_id):
         marks = ",".join("?" * len(ids))
         counts = {int(r[0]): int(r[1]) for r in con.execute(
             f"SELECT p.pattern_id, COUNT(*) FROM Play p JOIN ({core.PLAYER_ROWS}) m ON m.guid = p.user_id WHERE p.pattern_id IN ({marks}) GROUP BY p.pattern_id",
-            [core.CHECK_UDID] + ids)}
+            [core.CHECK_UDID] + ids).fetchall()}
     return {"song": _song(song), "credits": {k: song.get(k, "") for k in ("composed_by", "singer", "feat_by", "arranged_by", "visualized_by")},
             "charts": [{"chart": int(p["pattern_id"]), "line": int(p["line"]) - 1, "difficulty": difficulty_name(int(p["signature"])),
                         "level": int(p["difficulty"]), "chart_name": chart_label(p["line"], p["difficulty"], p["signature"]),
@@ -431,7 +456,7 @@ def board(con, pattern):
     if info["song"] is None:
         return None
     rows = con.execute(
-        f"""SELECT p.*, m.nickname, m.guid AS mid FROM Play p JOIN ({core.PLAYER_ROWS}) m ON m.guid = p.user_id
+        f"""SELECT {play_columns('p')}, m.nickname, m.guid AS mid FROM Play p JOIN ({core.PLAYER_ROWS}) m ON m.guid = p.user_id
              WHERE p.pattern_id = ? ORDER BY p.score DESC, p.judgement DESC, p.user_id ASC LIMIT ?""",
         (core.CHECK_UDID, pattern, BOARD_SHOWN)).fetchall()
     items = [{"place": i, "player": int(r["mid"]), "name": player_name(r["nickname"], r["mid"]), "score": int(r["score"] or 0),
@@ -479,11 +504,13 @@ def live_now(con):
     if not recordings.live_settings()["on"]:
         return []
     try:
-        rows = con.execute(f"""SELECT l.guid, l.playing, l.pattern_id, l.play_at, m.nickname
+        # Whose video is coming in, in the same look (recordings.ON_AIR, as the live view notes it in the database).
+        rows = con.execute(f"""SELECT l.guid, l.playing, l.pattern_id, l.play_at, m.nickname,
+                                      CASE WHEN {recordings.on_air_sql('l')} THEN 1 ELSE 0 END AS on_air
                                  FROM LiveSwitch l JOIN ({core.PLAYER_ROWS}) m ON m.guid = l.guid
-                                WHERE l.live = 1 ORDER BY l.guid""", (core.CHECK_UDID,)).fetchall()
-    except sqlite3.OperationalError:
-        # A database from before the live view: nobody is on air.
+                                WHERE l.live = 1 ORDER BY l.guid""", (recordings.on_air_since(), core.CHECK_UDID)).fetchall()
+    except DB_ERRORS:
+        # A database that cannot be read: nobody is on air.
         return []
     # The song list read once, and only for a player on air in a song: a look with nobody in one (the webhooks' loop, every
     # few seconds) reads no file.
@@ -491,7 +518,7 @@ def live_now(con):
     out = []
     for r in rows:
         guid = int(r["guid"])
-        if not recordings.live_streaming(guid):
+        if not r["on_air"]:
             continue
         song = chart = None
         if r["playing"] and time.time() - int(r["play_at"] or 0) < SONG_MAX:
@@ -500,14 +527,20 @@ def live_now(con):
                 charts, by_id = chart_map(songs), songs_by_id(songs)
             info = chart_info(r["pattern_id"] or 0, charts, by_id)
             song, chart = info["title"], info["chart_name"]
-        try:
-            with open(os.path.join(recordings.live_folder(guid), "stream.json"), encoding="utf-8") as f:
-                began = int(json.load(f).get("rec") or 0)
-        except (OSError, ValueError, TypeError, AttributeError):
-            began = 0
+        # How long it has run: from the recording it goes into (live_rec_current() in live_lib.php), none of the live view's
+        # own files.
+        began = live_rec_current(guid)
         out.append({"player": guid, "name": player_name(r["nickname"], guid), "song": song, "chart": chart,
                     "seconds": max(1, int(time.time()) - began) if began else 0})
     return out
+
+
+def live_rec_current(guid):
+    """The recording a player's broadcast goes into now, by its id (the moment it began; the newest of theirs still open),
+    or 0 for none: from the recordings' folders, which the live view and the admin pages share (live_rec_current() in
+    live_lib.php)."""
+    ids = [rec["id"] for rec in recordings.rec_player(guid) if rec["open"]]
+    return max(ids) if ids else 0
 
 
 def live_past(con):
@@ -516,7 +549,7 @@ def live_past(con):
     did not note it). None while broadcasts are off for the server, as the site shows none."""
     if not recordings.live_settings()["on"]:
         return []
-    names = {int(r["guid"]): r["nickname"] for r in con.execute(core.PLAYER_ROWS, (core.CHECK_UDID,))}
+    names = {int(r["guid"]): r["nickname"] for r in con.execute(core.PLAYER_ROWS, (core.CHECK_UDID,)).fetchall()}
     jackets = {song_title(s): jacket(s) for s in song_list()}
     out = []
     for r in [r for r in recordings.rec_all() if not r["open"] and not r["hidden"]][:PAST_SHOWN]:

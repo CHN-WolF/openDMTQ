@@ -19,6 +19,7 @@ import time
 import unittest
 from unittest import mock
 
+from tests import admin_db
 from tests.test_admin import HAVE_FLASK, HOST, Install, member_rows, old_game_database, page_token
 
 if HAVE_FLASK:
@@ -109,7 +110,6 @@ class Server(Install):
         old_game_database(db, [(11, 7, 900000, "S", "Y", "N", 950), (12, 7, 800000, "A", "N", "N", 900)])
         member_rows(db, [(7, "Sena", "phone-a"), (8, "Yuna", "phone-b"), (9, "Riku", "phone-c")])
         con = sqlite3.connect(db)
-        admin.backups.bring_schema_up_to_date(con)
         con.execute("INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at) VALUES (7, 11, 900000, 'S', 950, 1, ?)",
                     (int(time.time()) - 3600,))
         con.commit()
@@ -155,8 +155,6 @@ class Server(Install):
     def on_air(self, guid, rec, on=True):
         """A player on air as the server keeps it: broadcasts on, their switch on, and their phone's upload fresh."""
         con = sqlite3.connect(admin.core.DB)
-        admin.recordings.live_table(con)
-        con.execute(admin.recordings.SETTING_TABLE)
         con.execute("INSERT OR REPLACE INTO LiveSetting (name, value) VALUES ('on', '1')")
         con.execute("INSERT OR REPLACE INTO LiveSwitch (guid, live) VALUES (?, 1)", (guid,))
         con.commit()
@@ -165,6 +163,12 @@ class Server(Install):
         os.makedirs(folder, exist_ok=True)
         with open(os.path.join(folder, "stream.json"), "w", encoding="utf-8") as f:
             json.dump({"rec": rec, "updated": int(time.time()), "ended": not on}, f)
+        # As the live view notes the stream in the database (on air, or ended), and the recording it goes into.
+        admin_db.stream_note(admin.core.DB, guid, int(time.time()), None if on else int(time.time()))
+        if rec:
+            os.makedirs(admin.recordings.rec_folder(guid, rec), exist_ok=True)
+            if on:
+                open(os.path.join(admin.recordings.rec_folder(guid, rec), ".open"), "w").close()
 
 
 @unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
@@ -575,12 +579,9 @@ class RulesTest(unittest.TestCase):
     def test_nothing_is_followed_without_a_webhook(self):
         with Server():
             self.assertEqual(webhooks.detect(), 0)
-            con = sqlite3.connect(admin.core.DB)
-            try:
-                # Not even its tables: a server nobody added a webhook to is left as it was.
-                self.assertIsNone(con.execute("SELECT 1 FROM sqlite_master WHERE name = 'WebhookState'").fetchone())
-            finally:
-                con.close()
+            # Not a row of its state: a server nobody added a webhook to is left as it was (its tables are the schema's).
+            for table in ("WebhookState", "WebhookTop", "WebhookMessage"):
+                self.assertEqual(admin_db.rows(admin.core.DB, f"SELECT COUNT(*) FROM {table}"), [(0,)], table)
 
 
 def _turns(db, content, custom, start, done):
@@ -650,8 +651,8 @@ class OnceTest(unittest.TestCase):
             webhooks.detect(now)
             inst.on_air(7, 0)
             looks = []
-            con1, con2 = webhooks.connect(), webhooks.connect()
-            try:
+            # Two handles at once, as two replicas' loops have them.
+            with webhooks.connect() as con1, webhooks.connect() as con2:
                 state = webhooks.read_state(con1)
                 for con, at in ((con1, now + 5), (con2, now + 7)):
                     events, new, tops = webhooks.look(con, state, at)
@@ -659,9 +660,6 @@ class OnceTest(unittest.TestCase):
                     looks.append((con, events, new, tops, at))
                 self.assertEqual({e[1] for _, events, _, _, _ in looks for e in events}, {f"live_on:7:{int(now + 5)}", f"live_on:7:{int(now + 7)}"})
                 written = [webhooks.write(con, state, events, new, tops, at) for con, events, new, tops, at in looks]
-            finally:
-                con1.close()
-                con2.close()
             self.assertEqual((written, [k for _, k, _, _ in inst.queued()]), ([1, 0], ["live_on"]))
 
     def test_a_look_begun_before_the_loop_forgot_writes_nothing(self):
@@ -895,7 +893,6 @@ class SendingTest(unittest.TestCase):
         with Server() as inst:
             url = f"http://discord.com.:{inst.chat.port}/api/webhooks/1234/secret-part-9876"
             con = sqlite3.connect(admin.core.DB)
-            webhooks.tables(con)
             con.execute("INSERT INTO Webhook (url, kind, lang, events, made_at) VALUES (?, 'slack', 'en', 'maint_on', 1)", (url,))
             con.commit()
             con.close()
@@ -966,7 +963,8 @@ class RestoreTest(unittest.TestCase):
         for suffix in ("", "-wal", "-shm"):
             if os.path.exists(admin.core.DB + suffix):
                 os.remove(admin.core.DB + suffix)
-        old_game_database(admin.core.DB, [])
+        # A new PC's database, as its server's start makes it: every table, no rows.
+        admin_db.make(admin.core.DB)
         member_rows(admin.core.DB, list(players))
         for n in range(hooks):
             inst.hook(path=f"/new{n}")
@@ -1041,13 +1039,12 @@ class CardTest(unittest.TestCase):
             self.form(inst, "/opendmtq/admin/webhooks/1", action="delete")
             self.assertEqual(webhooks.listing(), [])
             # Every change in the log of changes, the address masked.
-            log = admin.insights.audit_read(inst.path("state"))
+            log = admin_db.changes(inst.db)[::-1]
             notes = [(c["what"], c["target"]) for c in log if c["what"].startswith("webhook")]
             masked = webhooks.masked(inst.chat.url + "/api/webhooks/1234/secret-part-9876")
             self.assertEqual(notes[::-1], [("webhook_new:", masked), ("webhook_action:test", masked), ("webhook_action:test", masked),
                                            ("webhook_action:save", masked), ("webhook_action:delete", masked)])
-            with open(inst.path("state/changes.log"), encoding="utf-8") as f:
-                self.assertNotIn("secret-part-9876", f.read())
+            self.assertNotIn("secret-part-9876", json.dumps(admin_db.changes(inst.db)))
 
     def test_a_refused_address_comes_back_with_what_was_typed_and_why(self):
         with Server() as inst:
@@ -1101,43 +1098,12 @@ class CardTest(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
 class LoopTest(unittest.TestCase):
-    """The loop's own thread: kept out of the tests, and a turn that fails does not end it."""
+    """The loop is the worker's (tests/test_worker.py: its turns, its failures said once, its lease), kept out of the
+    tests."""
 
     def test_not_started_in_the_tests(self):
         self.assertEqual(os.environ.get("OPENDMTQ_WEBHOOK_LOOP"), "off")
-        self.assertNotIn("webhooks", [th.name for th in threading.enumerate()])
-
-    def test_a_failing_turn_is_tried_again(self):
-        turns = []
-
-        def turn():
-            turns.append(1)
-            if len(turns) == 1:
-                raise sqlite3.OperationalError("database is locked")
-            if len(turns) == 3:
-                raise SystemExit
-
-        with mock.patch.object(webhooks, "run_once", turn), mock.patch.object(webhooks, "EVERY", 0), \
-                mock.patch.object(webhooks.app.logger, "warning") as warned:
-            with self.assertRaises(SystemExit):
-                webhooks._loop()
-        self.assertEqual(len(turns), 3)
-        self.assertIn("database is locked", str(warned.call_args_list[0]))
-
-    def test_a_lasting_failure_is_said_once(self):
-        turns = []
-
-        def turn():
-            turns.append(1)
-            if len(turns) == 5:
-                raise SystemExit
-            raise sqlite3.OperationalError("no such table: Play")
-
-        with mock.patch.object(webhooks, "run_once", turn), mock.patch.object(webhooks, "EVERY", 0), \
-                mock.patch.object(webhooks.app.logger, "warning") as warned:
-            with self.assertRaises(SystemExit):
-                webhooks._loop()
-        self.assertEqual(warned.call_count, 1)
+        self.assertNotIn("worker", [th.name for th in threading.enumerate()])
 
 
 if __name__ == "__main__":

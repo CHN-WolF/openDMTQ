@@ -2,22 +2,24 @@
 players' site to whoever has signed in. The game does not show it: client 1.3.4 draws no news anywhere (docs/test-cases.md
 GAME-80).
 
-It is kept beside the database as notice.json ({"text", "until", "at", "by"}), written to a new file and moved into
-place, so that the site never reads half of one. Without the file there is none. The site reads it on every page
-(server/game/src/config.php odq_owner_notice(), portal/lib.php site_notice()). Each function is what the card's form and
-the API both call (api.py): the page and the API cannot differ. Times are the server's own, as on every admin page, and
-the card names its zone."""
+It is kept in the server's database as ServerState's notice row ({"text", "until", "at", "by"} as JSON; notice.json beside
+the database until 0.12.0, which the migrations copied in), written in one statement, so that the site never reads half of
+one. Without the row there is none. The site reads it on every page (portal/lib.php site_notice()), and a restore takes the
+backup's. Each function is what the card's form and the API both call (api.py): the page and the API cannot differ. Times
+are the server's own, as on every admin page, and the card names its zone."""
 
 import datetime
-import json
-import os
 import threading
 import time
 
 from flask import flash, redirect, request, url_for
 
+from .. import shared
 from . import accounts, core, notices
-from .core import Refused, app, BASE, changed, t
+from .core import DB_ERRORS, Refused, app, BASE, changed, db, t
+
+# Its row in ServerState, which the site reads.
+ROW = "notice"
 
 # The longest notice, in characters: one line above every page, on a phone too.
 MOST = 200
@@ -31,14 +33,9 @@ FURTHEST = 10 * 365 * 86400
 # their range (check()). Joiners and the like stay: a family emoji is made of them.
 DIRECTION_MARKS = {0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A)}
 
-# One write at a time in this process: two at once writing the same ".new" file could interleave, and a take-down must not
-# remove a notice put up after it looked.
+# One write at a time in this process: a take-down must not remove a notice put up after it looked (another replica's
+# meanwhile is the owner's own later change, as two tabs' were).
 _writing = threading.Lock()
-
-
-def path():
-    """Where the notice is kept: notice.json beside the database, which the site reads too."""
-    return os.path.join(os.path.dirname(core.DB), "notice.json")
 
 
 def clean(text):
@@ -57,12 +54,12 @@ def check(text):
 
 
 def read():
-    """The notice as kept ({"text", "until", "at", "by"}), or None: no file, an empty one, or one that cannot be read (the
-    page then shows none rather than fail)."""
+    """The notice as kept ({"text", "until", "at", "by"}), or None: no row, an empty one, or a database that cannot be read
+    (the page then shows none rather than fail)."""
     try:
-        with open(path(), encoding="utf-8") as f:
-            kept = json.load(f)
-    except (OSError, ValueError):
+        with db() as con:
+            kept = shared.value(con, ROW)
+    except DB_ERRORS:
         return None
     if not isinstance(kept, dict) or not isinstance(kept.get("text"), str) or not kept["text"]:
         return None
@@ -94,25 +91,22 @@ def put(text, until=None, who=""):
         raise Refused(400, "notice_end_far", t("notice.end_far"))
     kept = {"text": text, "until": until, "at": int(now), "by": who}
     with _writing:
-        # A new file moved over the old one: readers see the old notice or the new one, never half of either.
-        os.makedirs(os.path.dirname(path()), exist_ok=True)
-        with open(path() + ".new", "w", encoding="utf-8") as f:
-            json.dump(kept, f, ensure_ascii=False)
-        os.replace(path() + ".new", path())
+        # One statement: readers see the old notice or the new one, never half of either. A database that cannot take it
+        # is said as any page and the API say one (core.database_failed).
+        with db() as con:
+            shared.put_value(con, ROW, kept)
     changed("notice:show", end_words(until))
     return kept
 
 
 def clear():
-    """Takes the notice down (the file goes). Returns the notice it was, or None when there was none: nothing happened
+    """Takes the notice down (its row goes). Returns the notice it was, or None when there was none: nothing happened
     then, and nothing goes into the log of changes."""
     # Looked at and removed under the one lock: a notice put up meanwhile is not taken down unnoted.
     with _writing:
         kept = read()
-        try:
-            os.remove(path())
-        except FileNotFoundError:
-            pass
+        with db() as con:
+            shared.drop_value(con, ROW)
     if kept is not None:
         changed("notice:clear")
     return kept

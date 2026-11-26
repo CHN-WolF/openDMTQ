@@ -30,18 +30,25 @@ from unittest import mock
 HAVE_FLASK = importlib.util.find_spec("flask") is not None
 if HAVE_FLASK:
     from opendmtq_tools import admin
+from tests import admin_db
 
 HOST = "192.168.0.10"
 
 
 class Install:
-    """The folders the admin service works on, in a temporary folder, and a signed-in test client."""
+    """The folders the admin service works on, in a temporary folder, and a signed-in test client. database: the server's
+    database made as its start makes one (every table of the schema: the admin pages make none of their own since 0.12.0);
+    False for a server whose database is not there yet."""
 
-    def __init__(self):
+    def __init__(self, database=True):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = self._tmp.name
         for d in ("state", "apk/out", "backups", "custom"):
             os.makedirs(os.path.join(self.root, d))
+        # The database's file, for a test's own looks at it (admin_db).
+        self.db = self.path("state/dmtq.db3")
+        if database:
+            admin_db.make(self.db)
 
     def path(self, rel):
         return os.path.join(self.root, rel)
@@ -63,9 +70,12 @@ class Install:
     def __enter__(self):
         self._patch = mock.patch.multiple(
             admin.core, DB=self.path("state/dmtq.db3"), APK=self.path("apk"), BACKUPS=self.path("backups"),
-            PUBLIC_HOST=HOST, PASSWORD="pw", SETTINGS=self.path("state/admin-settings.json"),
-            server_health=lambda fresh=False: None)
+            PUBLIC_HOST=HOST, PASSWORD="pw", server_health=lambda fresh=False: None)
         self._patch.start()
+        # Another server: nothing of the last one's in this process's memory (its cookie's key, its sign-ins).
+        admin.core._kept_key = False
+        admin.auth._sessions.clear()
+        admin.auth._seen.clear()
         self._copies = mock.patch.object(admin.assets, "SITE_COPIES", self.path("state/admin-cache"))
         self._copies.start()
         self._songs = mock.patch.object(admin.songs, "CUSTOM", self.path("custom"))
@@ -94,12 +104,14 @@ class Install:
 
 @unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
 class OwnerOnSiteTest(unittest.TestCase):
-    """The owner's ID and password from .env open the players' site too (owner.pass, which the site reads), and a
-    refused sign-in is noted in the log of changes whatever the reason (ADM-104)."""
+    """The owner's ID and password from .env open the players' site too (ServerKey owner in the server's database, which
+    the site reads: ADM-405; owner.pass beside it until 0.12.0), and a refused sign-in is noted in the log of changes
+    whatever the reason (ADM-104)."""
 
     def read(self, inst):
-        with open(inst.path("state/owner.pass"), encoding="utf-8") as f:
-            return f.read().splitlines()
+        """The owner's account as the site reads it: [ID, the password's hash], or None."""
+        kept = admin_db.secret(inst.db, "owner")
+        return [json.loads(kept)["name"], json.loads(kept)["pass"]] if kept else None
 
     def test_written_as_the_accounts_table_keeps_a_password(self):
         with Install() as inst:
@@ -108,9 +120,8 @@ class OwnerOnSiteTest(unittest.TestCase):
             self.assertEqual(name, "admin")
             self.assertTrue(stored.startswith("pbkdf2_sha256$"))
             self.assertTrue(admin.auth.account_pass_ok(stored, "pw"))
-            # Readable by this user only: it is as good as the password for guessing offline.
-            if os.name == "posix":
-                self.assertEqual(os.stat(inst.path("state/owner.pass")).st_mode & 0o077, 0)
+            # In the database only (a backup leaves its secrets out): no file beside it.
+            self.assertFalse(os.path.exists(inst.path("state/owner.pass")))
 
     def test_kept_over_a_restart_and_new_with_a_new_password(self):
         with Install() as inst:
@@ -127,7 +138,7 @@ class OwnerOnSiteTest(unittest.TestCase):
             # No password at all: no owner on the site either.
             with mock.patch.object(admin.core, "PASSWORD", ""):
                 admin.auth.owner_file_write()
-            self.assertFalse(os.path.exists(inst.path("state/owner.pass")))
+            self.assertIsNone(self.read(inst))
 
     def test_a_throttled_sign_in_is_noted(self):
         with Install() as inst:
@@ -138,8 +149,7 @@ class OwnerOnSiteTest(unittest.TestCase):
                 # The throttle is the process's: the other tests sign in from the same address.
                 admin.auth._failures.clear()
                 admin.auth._all_failures.clear()
-            with open(inst.path("state/changes.log"), encoding="utf-8") as f:
-                whats = [json.loads(line)["what"] for line in f]
+            whats = [c["what"] for c in admin_db.changes(inst.db)]
             self.assertIn("login:throttled", whats)
 
     def test_no_header_lets_a_visit_past_the_overall_limit(self):
@@ -163,13 +173,15 @@ class OwnerOnSiteTest(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
 class SessionsOverRestartTest(unittest.TestCase):
-    """A sign-in outlives a restart of the server (its cookie's key and the open sign-ins are kept beside the database);
-    signing out still ends one for good (ADM-106)."""
+    """A sign-in outlives a restart of the server (its cookie's key and the open sign-ins are kept in the server's
+    database: ServerKey admin_cookie, AdminSession); signing out still ends one for good (ADM-106; ADM-403: in the
+    database, so that another replica takes the same cookie and a sign-out ends it everywhere)."""
 
     def restart(self):
-        """What a restart leaves: the process's memory gone, what is kept on disk read again."""
+        """What a restart leaves: the process's memory gone (its sign-ins kept for a database that could not take them,
+        the cookie's key it read), what the database keeps read again."""
         admin.auth._sessions.clear()
-        admin.auth._sessions_load()
+        admin.core._kept_key = False
 
     def test_a_sign_in_outlives_a_restart(self):
         with Install() as inst:
@@ -177,9 +189,12 @@ class SessionsOverRestartTest(unittest.TestCase):
             self.restart()
             r = inst.client.get("/opendmtq/admin/", follow_redirects=False)
             self.assertEqual(r.status_code, 200, r.headers.get("Location"))
-            # Kept by this user alone: it is as good as a signed-in browser.
-            if os.name == "posix":
-                self.assertEqual(os.stat(inst.path("state/admin-sessions.json")).st_mode & 0o077, 0)
+            # Kept as its id's hash alone, with who and until when: the id itself is in the browser's cookie only.
+            with inst.client.session_transaction("/opendmtq/admin/") as kept:
+                sid = kept["sid"]
+            rows = admin_db.rows(inst.db, "SELECT id_hash, who FROM AdminSession")
+            self.assertEqual(rows, [(admin.auth.session_hash(sid), "admin")])
+            self.assertNotIn(sid, json.dumps(rows))
 
     def test_signing_out_ends_it_for_good(self):
         with Install() as inst:
@@ -189,25 +204,40 @@ class SessionsOverRestartTest(unittest.TestCase):
                 sid, csrf = kept["sid"], kept["csrf"]
             inst.client.post("/opendmtq/admin/logout", data={"csrf": csrf})
             self.restart()
-            self.assertNotIn(sid, admin.auth._sessions)
+            self.assertEqual(admin_db.rows(inst.db, "SELECT id_hash FROM AdminSession WHERE id_hash = ?",
+                                           (admin.auth.session_hash(sid),)), [])
             r = inst.client.get("/opendmtq/admin/", follow_redirects=False)
             self.assertEqual(r.status_code, 302)
 
     def test_one_run_out_is_not_brought_back(self):
         with Install() as inst:
             inst.sign_in()
-            with open(inst.path("state/admin-sessions.json"), "w", encoding="utf-8") as f:
-                json.dump({"old": time.time() - 1}, f)
+            with inst.client.session_transaction("/opendmtq/admin/") as kept:
+                sid = kept["sid"]
+            # Its end came: the same cookie counts for nothing.
+            admin_db.run(inst.db, "UPDATE AdminSession SET until = ?", (int(time.time()) - 1,))
             self.restart()
-            self.assertEqual(admin.auth._sessions, {})
+            self.assertIsNone(admin.auth.session_until(sid))
+            self.assertEqual(inst.client.get("/opendmtq/admin/", follow_redirects=False).status_code, 302)
 
     def test_the_cookies_key_is_kept(self):
         with Install() as inst:
             first = admin.core.session_key()
             self.assertEqual(admin.core.session_key(), first)
             self.assertEqual(len(first), 32)
-            if os.name == "posix":
-                self.assertEqual(os.stat(inst.path("state/admin-session.key")).st_mode & 0o077, 0)
+            # In the database, where every replica reads the same one; no file beside it.
+            self.assertEqual(admin_db.secret(inst.db, "admin_cookie"), first.hex())
+            self.assertFalse(os.path.exists(inst.path("state/admin-session.key")))
+
+    def test_a_database_that_cannot_keep_a_sign_in_still_lets_the_owner_in(self):
+        # A damaged database is what a restore is for: the owner signs in all the same, for this run (ADM-404).
+        with Install(database=False) as inst:
+            with open(inst.db, "wb") as f:
+                f.write(b"not a database" * 100)
+            inst.sign_in()
+            self.assertEqual(inst.client.get("/opendmtq/admin/backups", follow_redirects=False).status_code, 200)
+            self.assertTrue(admin.auth._sessions)
+            admin.auth._sessions.clear()
 
 
 @unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
@@ -352,10 +382,11 @@ class OwnerIdTest(unittest.TestCase):
                                   "영문(A-Z, a-z), 숫자, 마침표(.), 밑줄(_), 하이픈(-)으로 된 1~40자입니다.", page)
 
     def test_the_rule_is_the_sites(self):
-        # The pattern the site's PHP takes the owner's ID by (server/portal/auth.php site_owner()) is the admin pages'.
+        # The pattern the site's PHP takes the owner's ID by (server/portal/auth.php site_owner(), from ServerKey owner's
+        # name) is the admin pages'.
         from opendmtq_tools import owner
         with open("/server/portal/auth.php", encoding="utf-8") as f:
-            site = re.search(r"preg_match\('/\^(.*?)\$/', \$lines\[0\]\)", f.read())
+            site = re.search(r"preg_match\('/\^(.*?)\$/', \$kept\['name'\]\)", f.read())
         self.assertEqual(site.group(1), owner.OWNER_ID.pattern)
 
 
@@ -715,23 +746,24 @@ class LiveSwitchTest(unittest.TestCase):
     def _switch(self, inst, *flips, server=True):
         """Flip the switch of player 7 in order, with broadcasts on for the server unless the owner has chosen already (or
         server=None: no choice yet); the row afterwards."""
-        con = sqlite3.connect(inst.path("state/dmtq.db3"))
-        con.row_factory = sqlite3.Row
-        if server is not None and "on" not in admin.recordings.setting_rows(con):
-            admin.recordings.write_settings(con, {"on": server})
-        for on in flips:
-            admin.recordings.live_set(con, 7, on)
-        con.commit()
-        row = con.execute("SELECT * FROM LiveSwitch WHERE guid = 7").fetchone()
-        con.close()
+        # Through the data layer, as the Players page flips it (each flip one write of its own).
+        with admin.core.db() as con:
+            if server is not None and "on" not in admin.recordings.setting_rows(con):
+                admin.recordings.write_settings(con, {"on": server})
+            for on in flips:
+                admin.recordings.live_set(con, 7, on)
+            row = con.execute("SELECT * FROM LiveSwitch WHERE guid = 7").fetchone()
         return row
 
     def _stream(self, inst, **fields):
-        """A stream folder as the server leaves it."""
+        """A stream as the live view leaves it: its window's folder, and what it notes in the database of the stream
+        (its last segment's time, and when the phone ended it)."""
         folder = admin.recordings.live_folder(7)
         os.makedirs(folder, exist_ok=True)
+        stream = {"ended": False, "updated": int(time.time()), **fields}
         with open(os.path.join(folder, "stream.json"), "w", encoding="utf-8") as f:
-            json.dump({"ended": False, "updated": int(time.time()), **fields}, f)
+            json.dump(stream, f)
+        admin_db.stream_note(inst.db, 7, stream["updated"], stream["updated"] if stream["ended"] else None)
         return folder
 
     def test_on_makes_a_key_and_a_notice(self):
@@ -819,7 +851,6 @@ class LiveSwitchTest(unittest.TestCase):
         # waits for the server ("wait") or stays off then ("held").
         with Install() as inst:
             with sqlite3.connect(inst.path("state/dmtq.db3")) as con:
-                admin.recordings.setting_rows(con)
                 admin.recordings.write_settings(con, {"on": False})
             self.assertEqual(self._switch(inst, True)["toast"], "wait")
             self.assertEqual(self._switch(inst, False)["toast"], "held")
@@ -831,12 +862,15 @@ class LiveSwitchTest(unittest.TestCase):
             self.assertFalse(admin.recordings.live_settings()["on"])
 
     def test_an_older_table_gets_the_number(self):
-        # LIVE-43: a database from 0.10.0 (no toast_id) gets the column at the first flip.
-        with Install() as inst:
-            with sqlite3.connect(inst.path("state/dmtq.db3")) as con:
+        # LIVE-43: a database from 0.10.0 (no toast_id) gets the column from the server's start (its runner, which the admin
+        # service runs at its start too), and its first flip numbers its notice.
+        with Install(database=False) as inst:
+            old_game_database(inst.db, [])
+            with sqlite3.connect(inst.db) as con:
                 con.execute("CREATE TABLE LiveSwitch (guid INTEGER PRIMARY KEY, live INTEGER NOT NULL DEFAULT 0, token TEXT, "
                             "toast TEXT, changed_at INTEGER, playing INTEGER NOT NULL DEFAULT 0, pattern_id INTEGER, play_at INTEGER)")
                 con.execute("INSERT INTO LiveSwitch (guid, live, toast) VALUES (7, 0, '')")
+            admin_db.migrate(inst.db)
             self.assertEqual(self._switch(inst, True)["toast_id"], 1)
 
     def test_streaming_only_while_uploads_arrive(self):
@@ -869,15 +903,13 @@ class BroadcastsTest(unittest.TestCase):
 
     def _switched_on(self, inst, *guids):
         """Players switched on, as the Players page leaves them."""
-        with sqlite3.connect(inst.path("state/dmtq.db3")) as con:
-            con.row_factory = sqlite3.Row
+        with admin.core.db() as con:
             for guid in guids:
                 admin.recordings.live_set(con, guid, True)
 
     def _settings(self, **values):
         """Broadcast settings as the owner left them (rows of LiveSetting), in a database made for it when there is none."""
         with sqlite3.connect(admin.core.DB) as con:
-            admin.recordings.setting_rows(con)
             admin.recordings.write_settings(con, values)
 
     def _settings_off(self):
@@ -925,7 +957,6 @@ class BroadcastsTest(unittest.TestCase):
             # A player switched on before the switch existed (a row as an older server left it): on, and written down in the
             # database.
             with sqlite3.connect(inst.path("state/dmtq.db3")) as con:
-                admin.recordings.live_table(con)
                 con.execute("INSERT INTO LiveSwitch (guid, live, token, toast) VALUES (7, 1, 'k', '')")
             self.assertTrue(admin.recordings.live_settings()["on"])
             self.assertEqual(self._rows(), {"on": "1"})
@@ -939,7 +970,7 @@ class BroadcastsTest(unittest.TestCase):
             # LIVE_DEFAULT=on is a server that broadcast too.
             old_game_database(admin.core.DB, [])
             self.assertTrue(admin.recordings.live_settings()["on"])
-        with Install():
+        with Install(database=False):
             # No database yet (before the server's first start): off, and nothing made.
             self.assertFalse(admin.recordings.live_settings()["on"])
             self.assertFalse(os.path.exists(admin.core.DB))
@@ -959,9 +990,10 @@ class BroadcastsTest(unittest.TestCase):
             # A live window and a recording running when broadcasts go off: the window goes, the recording is closed.
             folder = admin.recordings.live_folder(7)
             os.makedirs(folder, exist_ok=True)
-            # Player 7 on air now: an upload a moment ago, not ended.
+            # Player 7 on air now: an upload a moment ago, not ended (as the live view notes it in the database).
             with open(os.path.join(folder, "stream.json"), "w", encoding="utf-8") as f:
                 json.dump({"ended": False, "updated": time.time()}, f)
+            admin_db.stream_note(inst.db, 7, time.time())
             rec = admin.recordings.rec_folder(7, 1800000000)
             os.makedirs(rec)
             open(os.path.join(rec, ".open"), "w", encoding="utf-8").close()
@@ -1021,8 +1053,6 @@ class BroadcastsTest(unittest.TestCase):
             self._settings_off()
             # Player 8 has a row from song tracking only (no choice of the owner): as untouched as player 7.
             with sqlite3.connect(admin.core.DB) as con:
-                admin.recordings.setting_rows(con)
-                con.execute(admin.recordings.LIVE_TABLE)
                 con.execute("INSERT INTO LiveSwitch (guid, playing) VALUES (8, 0)")
             csrf = self._token(inst)
             inst.client.post("/opendmtq/admin/recordings", data={"csrf": csrf, "action": "settings", "new_players": "on", "quality": "standard"})
@@ -1144,12 +1174,10 @@ class RecordingsTest(unittest.TestCase):
         with Install() as inst:
             mine = self._rec(7, 1800000000, opened=True)
             theirs = self._rec(8, 1800000100, opened=True)
-            con = sqlite3.connect(inst.path("state/dmtq.db3"))
-            con.row_factory = sqlite3.Row
-            admin.recordings.live_set(con, 7, True)
-            with mock.patch.object(admin.recordings, "rec_all", side_effect=AssertionError("every recording was read")):
-                admin.recordings.live_set(con, 7, False)
-            con.close()
+            with admin.core.db() as con:
+                admin.recordings.live_set(con, 7, True)
+                with mock.patch.object(admin.recordings, "rec_all", side_effect=AssertionError("every recording was read")):
+                    admin.recordings.live_set(con, 7, False)
             # Theirs is asked to close; the other player's, still on air, is not.
             self.assertTrue(os.path.exists(os.path.join(mine, ".close-now")))
             self.assertFalse(os.path.exists(os.path.join(theirs, ".close-now")))
@@ -1174,12 +1202,10 @@ class RecordingsTest(unittest.TestCase):
 
     def test_switching_off_keeps_the_recording_and_asks_to_close_it(self):
         with Install() as inst:
-            con = sqlite3.connect(inst.path("state/dmtq.db3"))
-            con.row_factory = sqlite3.Row
-            admin.recordings.live_set(con, 7, True)
-            rec = self._rec(opened=True)
-            admin.recordings.live_set(con, 7, False)
-            con.close()
+            with admin.core.db() as con:
+                admin.recordings.live_set(con, 7, True)
+                rec = self._rec(opened=True)
+                admin.recordings.live_set(con, 7, False)
             self.assertTrue(os.path.exists(os.path.join(rec, ".close-now")))
             self.assertTrue(os.path.exists(os.path.join(rec, "0.ts")))
 
@@ -1262,9 +1288,7 @@ class RecordingsTest(unittest.TestCase):
     def test_every_page_answers_in_korean(self):
         with Install() as inst:
             con = sqlite3.connect(inst.path("state/dmtq.db3"))
-            con.execute("CREATE TABLE Member (id INTEGER, guid TEXT, nickname TEXT, udid TEXT)")
-            con.execute("INSERT INTO Member VALUES (7, '7', 'Seven', 'x')")
-            con.execute("CREATE TABLE Play (user_id INTEGER, pattern_id INTEGER, score INTEGER)")
+            con.execute("INSERT INTO Member (id, guid, nickname, udid) VALUES (7, '7', 'Seven', 'x')")
             con.commit()
             con.close()
             inst.sign_in()
@@ -1328,13 +1352,17 @@ class OverLimitUploadTest(unittest.TestCase):
 
 def old_game_database(path, rows):
     """A database as an older version backed it up: no play history, no later indexes, and rows that
-    two saves at one moment made twice."""
+    two saves at one moment made twice. On a server's own database, which its start has made already (Install: every
+    table of the schema), the bests go into its Play as the game saves them."""
     con = sqlite3.connect(path)
-    con.execute("CREATE TABLE Member (id INTEGER, nickname TEXT, guid TEXT, puid TEXT, udid TEXT, code TEXT, "
-                "slot_item1 INTEGER, slot_item2 INTEGER, slot_item3 INTEGER, slot_item4 INTEGER)")
-    con.execute("CREATE TABLE Play (pattern_id INTEGER, user_id INTEGER, score INTEGER, grade TEXT, "
-                "isAllCombo TEXT, isPerfectPlay TEXT, judgement INTEGER)")
-    con.executemany("INSERT INTO Play VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
+    have = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    if "Member" not in have:
+        con.execute("CREATE TABLE Member (id INTEGER, nickname TEXT, guid TEXT, puid TEXT, udid TEXT, code TEXT, "
+                    "slot_item1 INTEGER, slot_item2 INTEGER, slot_item3 INTEGER, slot_item4 INTEGER)")
+        con.execute("CREATE TABLE Play (pattern_id INTEGER, user_id INTEGER, score INTEGER, grade TEXT, "
+                    "isAllCombo TEXT, isPerfectPlay TEXT, judgement INTEGER)")
+    con.executemany("INSERT INTO Play (pattern_id, user_id, score, grade, isAllCombo, isPerfectPlay, judgement) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
     con.commit()
     con.close()
 
@@ -1350,8 +1378,6 @@ class RestoreSchemaTest(unittest.TestCase):
         # The database being replaced, in the mode the server keeps it in.
         con = sqlite3.connect(admin.core.DB)
         con.execute("PRAGMA journal_mode = WAL")
-        con.execute("CREATE TABLE Member (id, nickname, guid, udid)")
-        con.execute("CREATE TABLE Play (pattern_id, user_id, score)")
         con.close()
         inst.sign_in()
         inst.client.get("/opendmtq/admin/backups")
@@ -1367,13 +1393,13 @@ class RestoreSchemaTest(unittest.TestCase):
             snap = inst.path("old.db3")
             old_game_database(snap, [])
             with sqlite3.connect(snap) as con:
-                admin.recordings.setting_rows(con)
+                # The table as the release that made the backup had it.
+                con.execute("CREATE TABLE IF NOT EXISTS LiveSetting (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
                 admin.recordings.write_settings(con, {"on": True, "quality": "light"})
             with tarfile.open(inst.path("backups/opendmtq-20200101-000000-manual.tar.gz"), "w:gz") as tar:
                 tar.add(snap, arcname="dmtq.db3")
             old_game_database(admin.core.DB, [])
             with sqlite3.connect(admin.core.DB) as con:
-                admin.recordings.setting_rows(con)
                 admin.recordings.write_settings(con, {"on": False, "quality": "sharp"})
             inst.sign_in()
             inst.client.get("/opendmtq/admin/backups")
@@ -1450,16 +1476,16 @@ class RestoreSchemaTest(unittest.TestCase):
         with Install() as inst:
             snap = inst.path("old.db3")
             old_game_database(snap, [])
-            # The backup's number, made as the server makes it (with today's tables), low as an older database's is.
+            # The backup's number, made as the server makes it (with today's tables: the server's runner), low as an older
+            # database's is.
+            admin_db.migrate(snap)
             with sqlite3.connect(snap) as con:
-                admin.backups.bring_schema_up_to_date(con)
                 con.execute("UPDATE BoardStamp SET n = 16")
             with tarfile.open(inst.path("backups/opendmtq-20200101-000000-manual.tar.gz"), "w:gz") as tar:
                 tar.add(snap, arcname="dmtq.db3")
             # The live database, further on: boards kept at numbers up to 128.
             old_game_database(admin.core.DB, [])
             with sqlite3.connect(admin.core.DB) as con:
-                admin.backups.bring_schema_up_to_date(con)
                 con.execute("UPDATE BoardStamp SET n = 128")
             inst.sign_in()
             inst.client.get("/opendmtq/admin/backups")
@@ -1544,16 +1570,14 @@ class ChangeLogPageTest(unittest.TestCase):
 
     def database(self, install):
         con = sqlite3.connect(install.path("state/dmtq.db3"))
-        con.executescript("""CREATE TABLE Member (id INTEGER, nickname TEXT, guid TEXT, puid TEXT, udid TEXT, code TEXT,
-                             slot_item1 INTEGER, slot_item2 INTEGER, slot_item3 INTEGER, slot_item4 INTEGER);
-                             INSERT INTO Member (id, nickname, guid, udid) VALUES (7, 'Doyun', '7', 'a');""")
+        con.executescript("""INSERT INTO Member (id, nickname, guid, udid) VALUES (7, 'Doyun', '7', 'a');""")
         con.close()
 
     def test_a_known_change_in_words_and_the_player_by_name(self):
         with Install() as install:
             self.database(install)
             # A line from before lines held names: the number is looked up.
-            admin.insights.audit_note(install.path("state"), "player_action:live-on", "7", named=False)
+            note(install, "player_action:live-on", "7", named=False)
             install.sign_in()
             page = install.client.get("/opendmtq/admin/logs?tab=changes").get_data(as_text=True)
             self.assertIn("Turned broadcasting on", page)
@@ -1563,7 +1587,7 @@ class ChangeLogPageTest(unittest.TestCase):
     def test_the_same_in_korean(self):
         with Install() as install:
             self.database(install)
-            admin.insights.audit_note(install.path("state"), "player_action:live-off", "7")
+            note(install, "player_action:live-off", "7")
             install.sign_in()
             install.client.set_cookie("opendmtq_lang", "ko")
             self.assertIn("방송 끔", install.client.get("/opendmtq/admin/logs?tab=changes").get_data(as_text=True))
@@ -1594,8 +1618,8 @@ class ChangeLogPageTest(unittest.TestCase):
         if not os.path.isfile(os.path.join(portal, "lib.php")):
             self.skipTest("the portal is not at hand")
         codes = set()
-        # MY PAGE's, and the PC client's link of an account to its PC's game player (client.php client_claim).
-        for name in ("me_lib.php", "client.php"):
+        # MY PAGE's, and the PC client's link of an account to its PC's game player (client_lib.php client_claim).
+        for name in ("me_lib.php", "client.php", "client_lib.php"):
             with open(os.path.join(portal, name), encoding="utf-8") as f:
                 codes |= set(re.findall(r"me_note\('([a-z]+:[a-z-]+)'", f.read()))
         self.assertEqual(codes, {"site:password", "site:id", "site:signout", "site:claim"})
@@ -1604,8 +1628,9 @@ class ChangeLogPageTest(unittest.TestCase):
                 self.assertIn(admin.logs.CHANGE_WORDS[code], admin.strings.STRINGS[lang], code)
         # A line as MY PAGE writes it, read back on the Logs page in the reader's words.
         with Install() as install:
-            with open(install.path("state/changes.log"), "a", encoding="utf-8") as f:
-                f.write(json.dumps({"at": int(time.time()), "what": "site:id", "target": "dmtq > sena", "named": True, "who": "sena"}) + "\n")
+            # As MY PAGE writes one (server/portal/me_lib.php me_note: AuditLog's columns).
+            admin_db.run(install.db, "INSERT INTO AuditLog (at, what, target, named, who) VALUES (?, 'site:id', 'dmtq > sena', 1, 'sena')",
+                         (int(time.time()),))
             install.sign_in()
             page = install.client.get("/opendmtq/admin/logs?tab=changes").get_data(as_text=True)
             self.assertIn("Changed their ID on the site", page)
@@ -1660,8 +1685,8 @@ class ChangeLogPageTest(unittest.TestCase):
     def test_the_settings_and_limits_read_in_the_pages_language(self):
         # The values the Broadcasts page saves, as the line holds them, in the words the page has for them.
         with Install() as install:
-            admin.insights.audit_note(install.path("state"), "recordings_page:settings", "on, smooth")
-            admin.insights.audit_note(install.path("state"), "recordings_page:limits", "25 GB / 1 d")
+            note(install, "recordings_page:settings", "on, smooth")
+            note(install, "recordings_page:limits", "25 GB / 1 d")
             install.sign_in()
             page = install.client.get("/opendmtq/admin/logs?tab=changes").get_data(as_text=True)
             self.assertIn("New players: Start on; quality: Smooth", page)
@@ -1674,7 +1699,7 @@ class ChangeLogPageTest(unittest.TestCase):
 
     def test_something_unknown_stays_as_it_was_written(self):
         with Install() as install:
-            admin.insights.audit_note(install.path("state"), "new_page:new-thing", "name")
+            note(install, "new_page:new-thing", "name")
             install.sign_in()
             page = install.client.get("/opendmtq/admin/logs?tab=changes").get_data(as_text=True)
             self.assertIn("new_page:new-thing", page)
@@ -1683,8 +1708,8 @@ class ChangeLogPageTest(unittest.TestCase):
     def test_a_target_that_is_not_a_number_does_not_stop_the_page(self):
         with Install() as install:
             self.database(install)
-            admin.insights.audit_note(install.path("state"), "player_action:rename", "not a number")
-            admin.insights.audit_note(install.path("state"), "songs_page:hide", "not a number")
+            note(install, "player_action:rename", "not a number")
+            note(install, "songs_page:hide", "not a number")
             install.sign_in()
             self.assertEqual(install.client.get("/opendmtq/admin/logs?tab=changes").status_code, 200)
 
@@ -1692,19 +1717,18 @@ class ChangeLogPageTest(unittest.TestCase):
         with Install() as install:
             install.sign_in()
             install.client.get("/opendmtq/admin/backups")
-            self.assertEqual([c["what"] for c in admin.insights.audit_read(install.path("state"))], ["login:ok"])
+            self.assertEqual([c["what"] for c in admin_db.changes(install.db)[::-1]], ["login:ok"])
             csrf = re.search(r'name="csrf" value="([^"]*)"', install.client.get("/opendmtq/admin/backups").get_data(as_text=True)).group(1)
             install.client.post("/opendmtq/admin/backups/auto", data={"csrf": csrf, "action": "on"})
-            self.assertEqual([c["what"] for c in admin.insights.audit_read(install.path("state"))], ["backups_auto:on", "login:ok"])
+            self.assertEqual([c["what"] for c in admin_db.changes(install.db)[::-1]], ["backups_auto:on", "login:ok"])
 
     def test_what_did_not_happen_is_not_noted(self):
         with Install() as install:
             self.database(install)
             install.sign_in()
             csrf = re.search(r'name="csrf" value="([^"]*)"', install.client.get("/opendmtq/admin/backups").get_data(as_text=True)).group(1)
-            state = install.path("state")
             def noted():
-                return [c["what"] for c in admin.insights.audit_read(state) if not c["what"].startswith("log")]
+                return [c["what"] for c in admin_db.changes(install.db)[::-1] if not c["what"].startswith("log")]
             # A form from a page that has gone stale, a player or a backup that is not there, a file that is no backup.
             install.client.post("/opendmtq/admin/players/7", data={"csrf": "stale", "action": "delete", "seen": "x"})
             install.client.post("/opendmtq/admin/players/99", data={"csrf": csrf, "action": "delete", "seen": "x"})
@@ -1879,11 +1903,9 @@ class SafetyTest(unittest.TestCase):
     def database(self, install, good=True):
         path = install.path("state/dmtq.db3")
         con = sqlite3.connect(path)
-        con.executescript("""CREATE TABLE Member (id INTEGER, nickname TEXT, guid TEXT, puid TEXT, udid TEXT, code TEXT);
-                             CREATE TABLE Play (pattern_id INTEGER, user_id INTEGER, score INTEGER, grade TEXT, isAllCombo TEXT, isPerfectPlay TEXT, judgement INTEGER);
-                             CREATE TABLE PlayLog (id INTEGER PRIMARY KEY, user_id INTEGER, pattern_id INTEGER, score INTEGER, grade TEXT, judgement INTEGER, is_record INTEGER, played_at INTEGER);
-                             INSERT INTO Member (id, nickname, guid, udid) VALUES (7, 'Doyun', '7', 'a');
-                             INSERT INTO Play VALUES (1, 7, 100, 'S', 'N', 'N', 900);""")
+        con.executescript("""INSERT INTO Member (id, nickname, guid, udid) VALUES (7, 'Doyun', '7', 'a');
+                             INSERT INTO Play (pattern_id, user_id, score, grade, isAllCombo, isPerfectPlay, judgement)
+                                 VALUES (1, 7, 100, 'S', 'N', 'N', 900);""")
         con.close()
         if not good:
             # Pages past the first turned to noise: the file still opens and copies, and is not a database any more.
@@ -1913,13 +1935,33 @@ class SafetyTest(unittest.TestCase):
             self.assertEqual(admin.backups.backup_files(), [])
 
     def test_a_page_does_not_leave_an_empty_database_behind(self):
-        with Install() as install:
+        with Install(database=False) as install:
             install.sign_in()
             install.client.get("/opendmtq/admin/players")
             self.assertFalse(os.path.exists(install.path("state/dmtq.db3")))
 
     def test_the_daily_backup_does_not_wait_for_a_visitor(self):
-        self.assertIn("daily-backup", [thread.name for thread in threading.enumerate()])
+        # The worker's thread, started with the service (WORKER=inside, the default; the tests turn its work themselves,
+        # OPENDMTQ_WEBHOOK_LOOP=off), looks for it: no page is asked.
+        ran = threading.Event()
+        with mock.patch.dict(os.environ, {"OPENDMTQ_WEBHOOK_LOOP": "on"}), mock.patch.object(admin.worker, "_inside", []), \
+                mock.patch.object(admin.worker, "run", lambda stop: ran.set()):
+            thread, _ = admin.worker.start_inside()
+            thread.join(5)
+        self.assertEqual(thread.name, "worker")
+        self.assertTrue(ran.is_set())
+        # And its round, when the look is due, looks with nobody on a page.
+        with Install():
+            looked, stop = [], threading.Event()
+
+            def daily_look():
+                looked.append(1)
+                stop.set()
+
+            with mock.patch.object(admin.backups, "daily_look", daily_look), mock.patch.object(admin.worker, "BACKUP_EVERY", 0), \
+                    mock.patch.object(admin.worker, "figures", lambda: None), mock.patch.object(admin.webhooks, "run_once", lambda: 0):
+                admin.worker.run(stop)
+            self.assertEqual(looked, [1])
 
     def test_a_reset_makes_a_backup_first(self):
         with Install() as install:
@@ -1940,7 +1982,6 @@ class SafetyTest(unittest.TestCase):
             with Install() as install:
                 self.database(install)
                 with sqlite3.connect(install.path("state/dmtq.db3")) as con:
-                    con.execute(admin.backups.ACHIEVEMENT_TABLE)
                     con.executemany("INSERT INTO AchievementDate VALUES (?, ?, ?)", [(7, 1, 1800000000), (7, 13, 1800000100), (8, 1, 1800000200)])
                     seen = admin.players.player_seen(con, 7)
                 install.sign_in()
@@ -1960,12 +2001,10 @@ class SafetyTest(unittest.TestCase):
                 con.execute("UPDATE Member SET puid = '7'")
                 con.execute("INSERT INTO Member (id, nickname, guid, puid, udid) VALUES (9, 'Doyun', '7', '9', 'b')")
                 con.execute("INSERT INTO Member (id, nickname, guid, puid, udid) VALUES (8, 'Mina', '8', '8', 'c')")
-                for statement in admin.backups.SIGN_IN_TABLE:
-                    con.execute(statement)
                 con.executemany("INSERT INTO SignIn (access, puid, at, key, guid) VALUES (?, ?, 1, ?, ?)",
                                 [("seven", "7", "k7", 7), ("nine-noted", "9", None, None), ("nine", "9", "k9", 7), ("eight", "8", "k8", 8)])
-                con.execute("CREATE TABLE MemberNumber (last INTEGER NOT NULL)")
-                con.execute("INSERT INTO MemberNumber VALUES (6)")
+                con.execute("DELETE FROM MemberNumber")
+                con.execute("INSERT INTO MemberNumber (last) VALUES (6)")
                 seen = admin.players.player_seen(con, 7)
             install.sign_in()
             csrf = re.search(r'name="csrf" value="([^"]*)"', install.client.get("/opendmtq/admin/backups").get_data(as_text=True)).group(1)
@@ -2100,8 +2139,9 @@ class DiskPartsTest(unittest.TestCase):
                 self.assertIn(words, page)
 
     def test_a_folder_on_another_disk_is_no_part_of_this_one(self):
-        # A Kubernetes volume mounted inside the state folder (the recordings') is another disk: not this one's.
-        with Install() as inst:
+        # A Kubernetes volume mounted inside the state folder (the recordings') is another disk: not this one's. (No
+        # database in the folder: only the recording's bytes count.)
+        with Install(database=False) as inst:
             os.makedirs(inst.path("state/live-rec/7/1"))
             with open(inst.path("state/live-rec/7/1/0.ts"), "wb") as f:
                 f.write(b"x" * 1000)
@@ -2189,16 +2229,15 @@ class MaintenanceMessageTest(unittest.TestCase):
             admin.song_pages.set_notice(True, "Back at nine.")
             on = admin.songs.maintenance_stamp()
             del on["since"]
-            with open(inst.path("custom/maintenance.json"), "w", encoding="utf-8") as f:
-                json.dump(on, f)
+            # As the older server left it (its file, which the migrations copied into ServerState maintenance).
+            admin_db.put_state(inst.db, "maintenance", json.dumps(on))
             admin.song_pages.set_notice(False, "")
             self.assertEqual(admin.songs.maintenance_stamp()["since"], on["id"])
             admin.song_pages.set_notice(True, "Back at ten.")
             changed = admin.songs.maintenance_stamp()
             changed["kind"] = "changed"
             del changed["since"]
-            with open(inst.path("custom/maintenance.json"), "w", encoding="utf-8") as f:
-                json.dump(changed, f)
+            admin_db.put_state(inst.db, "maintenance", json.dumps(changed))
             admin.song_pages.set_notice(False, "")
             self.assertNotIn("since", admin.songs.maintenance_stamp())
 
@@ -2217,9 +2256,7 @@ class PlayerMessageTest(unittest.TestCase):
 
     def member(self, name):
         con = sqlite3.connect(admin.core.DB)
-        con.execute("CREATE TABLE Member (id, nickname, guid, udid)")
-        con.execute("CREATE TABLE Play (pattern_id, user_id, score)")
-        con.execute("INSERT INTO Member VALUES (7, ?, '7', 'u')", (name,))
+        con.execute("INSERT INTO Member (id, nickname, guid, udid) VALUES (7, ?, '7', 'u')", (name,))
         con.commit()
         con.close()
 
@@ -2265,6 +2302,12 @@ class VideoPlayerCopyTest(unittest.TestCase):
                 for name in ("hls-..%5C..%5Cx.min.js", "hls-1.5.17.min.js%5Cx.min.js", "hls-a.min.js", "hls-.min.jsx"):
                     self.assertEqual(inst.client.get("/opendmtq/hls/" + name).status_code, 404, name)
             asked.assert_not_called()
+
+
+def note(inst, what, target="", **kw):
+    """A change noted in the record of changes as the pages note one (insights.audit_note through the data layer)."""
+    with admin.core.db() as con:
+        admin.insights.audit_note(con, what, target, **kw)
 
 
 def member_rows(path, rows):
@@ -2361,7 +2404,8 @@ class PlayerNumbersComeBackTest(unittest.TestCase):
             # Deleted, and a new phone gets the same number while the page stays open.
             con = sqlite3.connect(admin.core.DB)
             con.execute("DELETE FROM Member")
-            con.execute("INSERT INTO Play VALUES (1, 7, 900, 'A', 'N', 'N', 900)")
+            con.execute("INSERT INTO Play (pattern_id, user_id, score, grade, isAllCombo, isPerfectPlay, judgement) "
+                        "VALUES (1, 7, 900, 'A', 'N', 'N', 900)")
             con.commit()
             con.close()
             member_rows(admin.core.DB, [(7, "New", "phone-b")])
@@ -2611,9 +2655,8 @@ class RestoreRefusesAndRescuesTest(unittest.TestCase):
         end, its second half gone. Returns (its name, the good bytes, {what changed: the bytes})."""
         # The server's own players where it has them (the API's tests), else one.
         with sqlite3.connect(admin.core.DB) as con:
-            has_players = con.execute("SELECT 1 FROM sqlite_master WHERE name = 'Member'").fetchone()
+            has_players = con.execute("SELECT 1 FROM Member WHERE id = 7").fetchone()
         if not has_players:
-            old_game_database(admin.core.DB, [])
             member_rows(admin.core.DB, [(7, "Sena", "a")])
         with sqlite3.connect(admin.core.DB) as con:
             con.execute("UPDATE Member SET nickname = 'SenaProbeName' WHERE id = 7")
@@ -2766,7 +2809,6 @@ class DashboardTilesTest(unittest.TestCase):
             old_game_database(admin.core.DB, [(1, 7, 100, "B", "N", "N", 800), (2, 7, 50, "C", "N", "N", 700), (1, 8, 9, "C", "N", "N", 1)])
             member_rows(admin.core.DB, [(7, "Sena", "a"), (8, "Yuna", "b")])
             con = sqlite3.connect(admin.core.DB)
-            admin.backups.bring_schema_up_to_date(con)
             now = int(time.time())
             con.executemany("INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at) VALUES (?, 1, 1, 'A', 1, 0, ?)",
                             [(7, now - 60), (7, now - 3600), (8, now - 90000)])
@@ -2850,7 +2892,7 @@ class DashboardTilesTest(unittest.TestCase):
 @unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
 class PagesThatCannotWorkSaySoTest(unittest.TestCase):
     def test_no_database_gives_the_admin_s_own_page(self):
-        with Install() as inst:
+        with Install(database=False) as inst:
             inst.sign_in()
             inst.client.get("/opendmtq/admin/lang?to=ko")
             r = inst.client.get("/opendmtq/admin/players")
@@ -2900,7 +2942,6 @@ class SongPlaysTest(unittest.TestCase):
             inst.write("content/songs.json", json.dumps(listed))
             old_game_database(admin.core.DB, [])
             con = sqlite3.connect(admin.core.DB)
-            admin.backups.bring_schema_up_to_date(con)
             now = time.time()
             con.executemany("INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at) VALUES (7, ?, 1, 'A', 900, 0, ?)",
                             [(11, now - 3600), (12, now - 7200), (12, now - 86400), (21, now - 40 * 86400)])
@@ -2936,7 +2977,6 @@ class PlaysTabTest(unittest.TestCase):
             {"name": "Paper Planes", "song_patterns": [{"pattern_id": 1, "line": 3, "signature": 0, "difficulty": 1}]},
             {"name": "-Neon Rain", "song_patterns": [{"pattern_id": 2, "line": 5, "signature": 2, "difficulty": 5}]}]))
         con = sqlite3.connect(admin.core.DB)
-        admin.backups.bring_schema_up_to_date(con)
         con.executemany("INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at) VALUES (?, ?, ?, 'A', ?, ?, ?)",
                         [(who, chart, score, judgement, 1 if score == 777 else 0, self.at(when)) for who, chart, score, judgement, when in plays])
         con.commit()
@@ -3112,9 +3152,9 @@ class PlaysTabTest(unittest.TestCase):
             self.assertEqual([(row[5], row[-1]) for row in rows], [("score", "keys"), ("202", "1"), ("101", "0")])
 
     def test_a_database_the_server_has_not_brought_up_to_date_lists_every_play_as_by_touch(self):
-        # The admin service can be up before the server after an upgrade: the database has no keyboard's column yet (the
-        # server's start adds it). The pages that list plays list them all the same, none of them marked.
-        with Install() as inst:
+        # A database from before the keyboard's column, as the server's start brings it up to date (setup-db.php, which the
+        # admin service runs at its start too): the pages that list plays list them all the same, none of them marked.
+        with Install(database=False) as inst:
             old_game_database(admin.core.DB, [(1, 7, 101, "A", "N", "N", 900)])
             member_rows(admin.core.DB, [(7, "Sena", "a")])
             with sqlite3.connect(admin.core.DB) as con:
@@ -3122,6 +3162,7 @@ class PlaysTabTest(unittest.TestCase):
                             "grade TEXT, judgement INTEGER, is_record INTEGER, played_at INTEGER)")
                 con.execute("INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at) VALUES (7, 1, 101, 'A', 900, 1, ?)",
                             (int(time.time()) - 60,))
+            admin_db.migrate(admin.core.DB)
             inst.sign_in()
             for path in ("/opendmtq/admin/logs?tab=plays", "/opendmtq/admin/"):
                 with self.subTest(path):
@@ -3218,12 +3259,9 @@ class AccountLinkTest(unittest.TestCase):
             now = int(time.time())
             with sqlite3.connect(admin.core.DB) as con:
                 con.execute("UPDATE Member SET puid = CAST(id AS TEXT)")
-                con.execute("CREATE TABLE PlayerDevice (puid TEXT PRIMARY KEY, kind TEXT NOT NULL, at INTEGER NOT NULL)")
                 # Sena on a phone, then on the PC client: the newest login's kind. Twin (9) on a phone, never played.
                 con.executemany("INSERT INTO PlayerDevice VALUES (?, ?, ?)", [("7", "android", now - 7200), ("9", "android", now - 50)])
                 con.execute("INSERT OR REPLACE INTO PlayerDevice VALUES ('7', 'pc', ?)", (now - 60,))
-                con.execute("CREATE TABLE PlayLog (id INTEGER PRIMARY KEY, user_id INTEGER, pattern_id INTEGER, score INTEGER, grade TEXT, "
-                            "judgement INTEGER, is_record INTEGER, played_at INTEGER)")
                 con.executemany("INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at) VALUES (7, 1, 1, 'A', 900, 1, ?)",
                                 [(now - 3 * 86400,), (now - 3 * 3600,)])
             page = inst.client.get("/opendmtq/admin/accounts").get_data(as_text=True)
@@ -3250,7 +3288,9 @@ class AccountLinkTest(unittest.TestCase):
             self.assertEqual(AccountsTest.row("sena")["guid"], 7)
 
     def test_a_table_from_before_the_link_gets_its_column(self):
-        with Install() as inst:
+        # A database from before the link, brought up to date by the server's start (its runner, which the admin service
+        # runs at its start too, and a restore on the backup's database): its older table gets the column.
+        with Install(database=False) as inst:
             self.server(inst)
             con = sqlite3.connect(admin.core.DB)
             con.execute("DROP TABLE IF EXISTS SiteUser")
@@ -3259,6 +3299,7 @@ class AccountLinkTest(unittest.TestCase):
             con.execute("INSERT INTO SiteUser (name, pass, created_at) VALUES ('old', 'x', 1)")
             con.commit()
             con.close()
+            admin_db.migrate(admin.core.DB)
             self.assertEqual(inst.client.get("/opendmtq/admin/accounts").status_code, 200)
             self.assertIsNone(AccountsTest.row("old")["guid"])
             self.post(inst, action="link", name="old", player="7")
@@ -3535,7 +3576,7 @@ class PageJobsTest(unittest.TestCase):
             self.assertEqual(json.loads(json.dumps(admin.jobs.view(job)))["log"], [job["log"][0]])
             self.assertTrue(job["log"][0].startswith("Backup opendmtq-server-backup-"), job["log"])
             # Noted by the admin who pressed it, though the job noted it after the request.
-            notes = admin.insights.audit_read(inst.path("state"))
+            notes = admin_db.changes(inst.db)[::-1]
             self.assertEqual((notes[0]["what"], notes[0]["who"]), ("backups_page:create", "admin"))
 
     def test_a_long_one_is_followed_on_its_page_and_says_its_words_once_in_its_language(self):
@@ -3579,7 +3620,7 @@ class PageJobsTest(unittest.TestCase):
             job = admin.jobs.listing()[0]
             self.assertEqual((job["kind"], job["state"], job["backup"]), ("restore", "done", name))
             self.assertFalse(admin.backups._restoring.locked())
-            notes = admin.insights.audit_read(inst.path("state"))
+            notes = admin_db.changes(inst.db)[::-1]
             self.assertEqual((notes[0]["what"], notes[0]["target"], notes[0]["who"]), ("backup_action:restore", name, "admin"))
 
     def test_a_job_stopped_by_an_error_of_its_own_says_it_did_not_work(self):

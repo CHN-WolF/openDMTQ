@@ -2,63 +2,44 @@
 client's My page on the site (server/portal/auth.php once_issue(), client.php?link): a link that signs a browser in to an
 account once, in the minute after it was made, at /opendmtq/login.php?once=<token>.
 
-The site keeps them beside the database, in signin-links/, a file a link named by the SHA-256 of its token (the token
-itself is written nowhere): {"account", "next", "expires"}. The site takes one by renaming it, so that a link opened
-twice signs in once; links that ran out go whenever a new one is made, on either side.
+The server's database keeps them (OneTimeLink: the SHA-256 of the token, the account, the page to go on to, until when;
+the token itself is written nowhere), so that any copy of the site takes a link any copy of the admin pages made
+(signin-links/ beside the database until 0.12.0, which the migrations copied in). The site takes one by deleting its row,
+so that a link opened twice signs in once; links that ran out go whenever a new one is made, on either side.
 """
 
 import hashlib
-import json
-import os
 import re
 import secrets
 import time
 
 from . import core
-from .core import Refused
+from .core import DB_ERRORS, Refused, db
 
 # How long a link works after it was made (seconds): ONCE_LIFE in server/portal/auth.php.
 LIFE = 60
-# Their folder beside the database (once_dir() in auth.php).
-FOLDER = "signin-links"
 # A page of the site to go on to, as the site's safe_next() takes one: a path on this site, nothing that leads elsewhere.
 PAGE = re.compile(r"/(?!/)[A-Za-z0-9/_.?=&%-]*\Z")
 
 
-def folder():
-    """The links' folder, beside the database as the site's state is."""
-    return os.path.join(os.path.dirname(core.DB), FOLDER)
-
-
 def issue(account, page="/opendmtq/"):
     """A new link that signs a browser in to the players' site as `account` and opens `page` (a path on the site):
-    (its address on the site, when it stops working). Refused: a page that is no path on the site (400), or a folder
-    that cannot be written (503)."""
+    (its address on the site, when it stops working). Refused: a page that is no path on the site (400), or a database
+    that cannot keep it (503)."""
     if not PAGE.match(page or ""):
         raise Refused(400, "bad_field", message="next is not a page of the players' site: a path such as "
                                                 "/opendmtq/player.php?id=7.")
-    where = folder()
-    now = time.time()
+    now = int(time.time())
+    # 32 random bytes in the letters an address keeps as they are: 43 of them, as the site makes its own.
+    token = secrets.token_urlsafe(32)
+    expires = now + LIFE
     try:
-        os.makedirs(where, mode=0o700, exist_ok=True)
-        # What ran out, and what a taking cut off left: gone, as the site does it.
-        for name in os.listdir(where):
-            path = os.path.join(where, name)
-            try:
-                if os.path.getmtime(path) < now - LIFE:
-                    os.remove(path)
-            except OSError:
-                # Taken by the site meanwhile.
-                pass
-        # 32 random bytes in the letters an address keeps as they are: 43 of them, as the site makes its own.
-        token = secrets.token_urlsafe(32)
-        path = os.path.join(where, hashlib.sha256(token.encode("ascii")).hexdigest() + ".json")
-        temp = f"{path}.{secrets.token_hex(4)}.new"
-        expires = int(now) + LIFE
-        # Written beside it, then put in its place: the site never reads half of it.
-        with open(temp, "w", encoding="utf-8") as f:
-            json.dump({"account": account, "next": page, "expires": expires}, f)
-        os.replace(temp, path)
-    except OSError as e:
-        raise Refused(503, "links_unavailable", message=f"The link could not be kept beside the database: {e.strerror or e}.")
+        with db() as con:
+            # What ran out: gone, as the site does it.
+            con.execute("DELETE FROM OneTimeLink WHERE expires < ?", (now,))
+            # One statement: the site finds the whole link or none of it.
+            con.execute("INSERT INTO OneTimeLink (hash, account, next, expires) VALUES (?, ?, ?, ?)",
+                        (hashlib.sha256(token.encode("ascii")).hexdigest(), account, page, expires))
+    except DB_ERRORS as e:
+        raise Refused(503, "links_unavailable", message=f"The link could not be kept in the server's database: {e}.")
     return "/opendmtq/login.php?once=" + token, expires

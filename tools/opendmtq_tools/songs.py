@@ -46,7 +46,7 @@ import zlib
 
 import lz4.block
 
-from . import client_marks, filelock, jacket_atlas, song_files, strings
+from . import client_marks, filelock, jacket_atlas, shared, song_files, strings
 
 # The imported content (read only) and the writable custom folder (container paths).
 CONTENT = os.environ.get("OPENDMTQ_CONTENT", "/srv/content")
@@ -128,11 +128,55 @@ _lock = threading.RLock()
 _depth = threading.local()
 
 
+# The songs' lease in the server's database (Lease songs): one change at a time on every replica too, whose custom folder may
+# be a volume of many machines, where a lock file holds on one of them only. Its length, how often its holder renews it,
+# and how long a change waits between two looks while another holds it (seconds).
+LEASE, LEASE_SECONDS, LEASE_RENEW, LEASE_WAIT = "songs", 120, 30, 0.5
+
+
+def _hold_lease():
+    """The songs' lease taken (waiting while another change holds it, as the lock file waits) and a thread renewing it:
+    the event that stops the renewing, or None where the database cannot be asked (a tool without one: the lock file
+    alone, as before 0.12.0)."""
+    try:
+        while True:
+            with shared.database() as con:
+                if shared.take_lease(con, LEASE, LEASE_SECONDS, note="songs"):
+                    break
+            time.sleep(LEASE_WAIT)
+    except Exception:  # noqa: BLE001 - no database here: the lock file keeps this machine's changes one at a time
+        return None
+    stop = threading.Event()
+
+    def renew():
+        while not stop.wait(LEASE_RENEW):
+            try:
+                with shared.database() as con:
+                    shared.take_lease(con, LEASE, LEASE_SECONDS, note="songs")
+            except Exception:  # noqa: BLE001 - the next renewal tries again
+                pass
+
+    threading.Thread(target=renew, name="songs-lease", daemon=True).start()
+    return stop
+
+
+def _give_back_lease(stop):
+    """The songs' lease given back, its renewing stopped."""
+    if stop is None:
+        return
+    stop.set()
+    try:
+        with shared.database() as con:
+            shared.give_back(con, LEASE)
+    except Exception:  # noqa: BLE001 - its time runs out by itself
+        pass
+
+
 def _serialized(fn):
-    """One change at a time, across threads (the lock) and processes (a lock file in CUSTOM: a start's or an import's
+    """One change at a time, across threads (the lock), processes (a lock file in CUSTOM: a start's or an import's
     `python -m opendmtq_tools.songs` may rebuild, and a restore's put the songs back, while the admin service adds or
-    hides a song). Nested calls (add_package -> rebuild) take the file lock only once: a second flock on a new
-    descriptor would wait for the first forever."""
+    hides a song) and replicas (the songs' lease in the database). Nested calls (add_package -> rebuild) take the file
+    lock and the lease only once: a second flock on a new descriptor would wait for the first forever."""
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
         with _lock:
@@ -145,11 +189,13 @@ def _serialized(fn):
             os.makedirs(CUSTOM, exist_ok=True)
             with open(os.path.join(CUSTOM, ".lock"), "w") as lf:
                 filelock.lock(lf)
+                held = _hold_lease()
                 _depth.n = 1
                 try:
                     return fn(*args, **kwargs)
                 finally:
                     _depth.n = 0
+                    _give_back_lease(held)
                     filelock.unlock(lf)
     return wrapper
 
@@ -1184,24 +1230,26 @@ def _thumbnail(src, dest):
     os.replace(dest + ".tmp", dest)
 
 
-# Each change of the maintenance notice, numbered (custom/maintenance.json, outside the overlay so that it outlives a
-# notice turned off): {"id", "kind", "on", "message", "at", "since"}. kind is what changed: "on" (turned on), "changed" (a
+# Each change of the maintenance notice, numbered (ServerState's maintenance row in the server's database, which the game's
+# live view reads; custom/maintenance.json until 0.12.0, which the migrations copied in): {"id", "kind", "on", "message",
+# "at", "since"}. kind is what changed: "on" (turned on), "changed" (a
 # new message while on) or "off" (ended). id grows with every change, past the clock's seconds too, so that a number never
 # comes back after a restore or a moved clock: the game's notice page is asked for under it (noti_url's ?v=, which no
 # cache has seen), and /live/state hands each change to each player in the game once (server/game/live/state.php).
 # since is the number of the change that turned this maintenance on, so that /live/state tells its end only to the
 # players it told this maintenance to (a player who comes into the game after it ended never met it).
-MAINTENANCE_STAMP = "maintenance.json"
+MAINTENANCE_STAMP = "maintenance"
 
 
 def maintenance_stamp():
-    """The last change of the maintenance notice as maintenance.json has it, or None before the first one."""
+    """The last change of the maintenance notice as the server's database keeps it, or None before the first one (or while
+    the database cannot say)."""
     try:
-        with open(os.path.join(CUSTOM, MAINTENANCE_STAMP), encoding="utf-8") as f:
-            stamp = json.load(f)
-        return stamp if isinstance(stamp, dict) and isinstance(stamp.get("id"), int) else None
-    except (OSError, ValueError):
+        with shared.database() as con:
+            stamp = shared.value(con, MAINTENANCE_STAMP)
+    except Exception:  # noqa: BLE001 - a database that cannot say: no change known
         return None
+    return stamp if isinstance(stamp, dict) and isinstance(stamp.get("id"), int) and not isinstance(stamp.get("id"), bool) else None
 
 
 def _stamp_maintenance(on, message):
@@ -1226,7 +1274,9 @@ def _stamp_maintenance(on, message):
         stamp["since"] = last["since"]
     elif last.get("kind") == "on":
         stamp["since"] = last["id"]
-    _write_json(os.path.join(CUSTOM, MAINTENANCE_STAMP), stamp)
+    # One statement: the game's live view reads the change before it or this one, never half of either.
+    with shared.database() as con:
+        shared.put_value(con, MAINTENANCE_STAMP, stamp)
     return stamp
 
 

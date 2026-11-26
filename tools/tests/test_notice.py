@@ -12,6 +12,7 @@ import time
 import unittest
 from unittest import mock
 
+from tests import admin_db
 from tests.test_admin import HAVE_FLASK, Install
 
 if HAVE_FLASK:
@@ -34,16 +35,17 @@ def ahead(days):
 
 @unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
 class KeptTest(unittest.TestCase):
-    """ADM-127: how the notice is kept beside the database, its words one line, its end, what is refused."""
+    """ADM-127: how the notice is kept in the server's database (ServerState notice, which the site reads; ADM-400: no
+    file beside the database any more), its words one line, its end, what is refused."""
 
-    def test_kept_as_one_line_beside_the_database_whole(self):
+    def test_kept_as_one_line_in_the_database_whole(self):
         with Install() as inst:
             kept = admin.notice.put("  Open late tonight.\r\n\r\n New songs\ton Friday.  ", None, "admin")
             self.assertEqual(kept["text"], "Open late tonight. New songs on Friday.")
-            with open(inst.path("state/notice.json"), encoding="utf-8") as f:
-                self.assertEqual(json.load(f), {"text": "Open late tonight. New songs on Friday.", "until": None, "at": kept["at"], "by": "admin"})
-            # Moved into place whole: nothing half written is left beside it.
-            self.assertFalse(os.path.exists(inst.path("state/notice.json.new")))
+            self.assertEqual(admin_db.state(inst.db, "notice"),
+                             {"text": "Open late tonight. New songs on Friday.", "until": None, "at": kept["at"], "by": "admin"})
+            # One row, and no file beside the database: the site and every replica read the row.
+            self.assertFalse(os.path.exists(inst.path("state/notice.json")))
             self.assertTrue(admin.notice.shown())
 
     def test_korean_and_emoji_are_text_and_200_characters_the_most(self):
@@ -64,7 +66,7 @@ class KeptTest(unittest.TestCase):
                         admin.notice.put(text)
                     self.assertEqual(e.exception.code, "notice_not_text")
             # Nothing was kept.
-            self.assertFalse(os.path.exists(inst.path("state/notice.json")))
+            self.assertIsNone(admin_db.state(inst.db, "notice"))
 
     def test_emoji_made_with_joiners_are_text(self):
         # A family made with zero-width joiners, a flag, a skin tone and a variation selector, and a zero-width space: all
@@ -85,14 +87,14 @@ class KeptTest(unittest.TestCase):
                         admin.notice.put(text, until)
                     self.assertEqual(e.exception.code, code)
             # Refused before anything was written: no notice is up, and the page still draws.
-            self.assertFalse(os.path.exists(inst.path("state/notice.json")))
+            self.assertIsNone(admin_db.state(inst.db, "notice"))
             inst.sign_in()
             self.assertEqual(inst.client.get("/opendmtq/admin/maintenance").status_code, 200)
 
     def test_an_end_its_clock_cannot_write_is_no_reason_for_the_page_to_fail(self):
-        # A file edited by hand with an end past the year 9999: the card draws, its end said as none.
+        # A row written by hand with an end past the year 9999: the card draws, its end said as none.
         with Install() as inst:
-            inst.write("state/notice.json", json.dumps({"text": "Up.", "until": 300000000000, "at": 1, "by": "admin"}))
+            admin_db.put_state(inst.db, "notice", json.dumps({"text": "Up.", "until": 300000000000, "at": 1, "by": "admin"}))
             inst.sign_in()
             r = inst.client.get("/opendmtq/admin/maintenance")
             self.assertEqual(r.status_code, 200)
@@ -112,16 +114,16 @@ class KeptTest(unittest.TestCase):
         with Install() as inst:
             admin.notice.put("Up.")
             self.assertEqual(admin.notice.clear()["text"], "Up.")
-            self.assertFalse(os.path.exists(inst.path("state/notice.json")))
+            self.assertIsNone(admin_db.state(inst.db, "notice"))
             self.assertIsNone(admin.notice.clear())
 
-    def test_a_damaged_file_is_no_notice(self):
+    def test_a_damaged_row_is_no_notice(self):
         with Install() as inst:
             for raw in ("{", "[]", '{"text": 5}', '{"text": ""}'):
-                inst.write("state/notice.json", raw)
+                admin_db.put_state(inst.db, "notice", raw)
                 self.assertIsNone(admin.notice.read(), raw)
             # An end that is no whole number is no end.
-            inst.write("state/notice.json", '{"text": "Up.", "until": "soon"}')
+            admin_db.put_state(inst.db, "notice", '{"text": "Up.", "until": "soon"}')
             self.assertEqual(admin.notice.read()["until"], None)
 
 

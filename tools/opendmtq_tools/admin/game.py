@@ -8,7 +8,6 @@ import datetime
 import json
 import os
 import shutil
-import sqlite3
 import tarfile
 import time
 
@@ -16,7 +15,7 @@ from flask import flash, redirect, render_template, request, url_for
 
 from .. import songs
 from . import backups, core, players, recordings
-from .core import Refused, app, BASE, changed, db, same_text, t, tp, why
+from .core import DB_ERRORS, Refused, app, BASE, changed, db, same_text, t, tp, why
 
 # The experience each level starts at, as the client's own level table has it (client 1.3.4, its experience column): level 1 at
 # 0, level 99 at 130,408. The game's top bar draws the share of the way from the player's level to the next, so the level
@@ -56,15 +55,10 @@ KIND_WORDS = {"C": "game.kind_partner", "F": "game.kind_addon", "N": "game.kind_
 # shop, or given on these pages.
 HOW_WORDS = {"bought": "game.how_bought", "given": "game.how_given"}
 
-# The tables, as setup-db.php makes them (the same statements), kept with the backups' schema, which a restored database
-# gets: a database restored from before them gets them here too.
-GAME_TABLES = backups.GAME_TABLES
-
-
-def game_tables(con):
-    """Makes the tables where a database has not got them yet (one from before them, restored)."""
-    for sql in GAME_TABLES:
-        con.execute(sql)
+# The tables (PlayerState, PlayerItem, PlayerUnlock, PlayerPurchase, PlayerBan, GameSetting) are the schema's
+# (server/schema/schema.json), made by the migrations before any part of the server starts. Every change of a player's
+# state is one write transaction under the player's guard (player:<guid>, as the game server's save and shop take it), so
+# that a purchase in the game and a change here never meet half way; the server's settings under game-settings.
 
 
 # ------------------------------------------------------------------------------------------------------- the rules
@@ -105,8 +99,8 @@ def settings(con):
     """The server's game settings: {unlimited, start_mpoint, start_qpoint, start_level}, as player.php reads them."""
     out = {"unlimited": False, **START}
     try:
-        rows = dict(con.execute("SELECT name, value FROM GameSetting").fetchall())
-    except sqlite3.OperationalError:
+        rows = {r[0]: r[1] for r in con.execute("SELECT name, value FROM GameSetting").fetchall()}
+    except DB_ERRORS:
         rows = {}
     out["unlimited"] = rows.get("unlimited") == "1"
     if "start_level" in rows:
@@ -125,7 +119,10 @@ def state(con, pid, game=None):
     game = game or settings(con)
     try:
         row = con.execute("SELECT mpoint, qpoint, exp, unlimited FROM PlayerState WHERE guid = ?", (pid,)).fetchone()
-    except sqlite3.OperationalError:
+    except DB_ERRORS:
+        if con.in_transaction:
+            # Inside a player's change the state must be read: its error ends the change, as any other would.
+            raise
         row = None
     if row:
         out = {"mpoint": within(row["mpoint"], 0, POINTS_MAX), "qpoint": within(row["qpoint"], 0, POINTS_MAX),
@@ -183,7 +180,9 @@ def owned_items(con, pid, cat=None):
     out = {int(i): "everyone" for i in cat["items"]}
     try:
         rows = con.execute("SELECT item_id, owned, how FROM PlayerItem WHERE guid = ?", (pid,)).fetchall()
-    except sqlite3.OperationalError:
+    except DB_ERRORS:
+        if con.in_transaction:
+            raise
         rows = []
     for r in rows:
         if r["owned"] == 1:
@@ -211,7 +210,9 @@ def ban_of(con, pid):
     """A player's ban while it lasts: {reason, since, until (None: until lifted), by}, or None (player.php odq_ban_of())."""
     try:
         row = con.execute("SELECT reason, since, until, by FROM PlayerBan WHERE guid = ?", (pid,)).fetchone()
-    except sqlite3.OperationalError:
+    except DB_ERRORS:
+        if con.in_transaction:
+            raise
         return None
     if not row or (row["until"] is not None and row["until"] <= time.time()):
         return None
@@ -223,7 +224,7 @@ def banned(con):
     try:
         rows = con.execute("SELECT guid, reason, since, until, by FROM PlayerBan WHERE until IS NULL OR until > ? "
                            "ORDER BY since DESC", (int(time.time()),)).fetchall()
-    except sqlite3.OperationalError:
+    except DB_ERRORS:
         return []
     return [{"id": r["guid"], "name": players.player_label(con, r["guid"]), "reason": r["reason"], "since": r["since"],
              "until": r["until"], "by": r["by"], "seen": players.player_seen(con, r["guid"]) or ""} for r in rows]
@@ -246,7 +247,7 @@ def purchases(con, pid, limit=20):
     try:
         rows = con.execute("SELECT at, product_id, item_id, currency, price, paid FROM PlayerPurchase WHERE guid = ? "
                            "ORDER BY at DESC, id DESC LIMIT ?", (pid, limit)).fetchall()
-    except sqlite3.OperationalError:
+    except DB_ERRORS:
         rows = []
     return [{"at": r["at"], "product": r["product_id"], "item": r["item_id"], "name": name_of(r), "currency": r["currency"],
              "price": r["price"], "paid": r["paid"]} for r in rows]
@@ -256,7 +257,8 @@ def history(pid, limit=40):
     """What was changed about a player on these pages and through the API, newest first: the lines of the log of changes
     that name them (core.changed's player), each with its words in the page's language (the Logs page's table)."""
     from . import logs
-    lines = [c for c in core.insights.audit_read(os.path.dirname(core.DB), limit=2000) if c.get("player") == pid]
+    with db() as con:
+        lines = [c for c in core.insights.audit_read(con, limit=2000) if c.get("player") == pid]
     return [logs.change_view(c) for c in lines[:limit]]
 
 
@@ -286,32 +288,40 @@ def change_currency(pid, currency, how, amount, seen=None):
     n = whole(amount)
     if n is None or n < 0 or n > POINTS_MAX or (how != "set" and n == 0):
         raise Refused(400, "bad_amount", t("game.bad_amount"))
-    with db() as con:
-        game_tables(con)
-        con.execute("BEGIN IMMEDIATE")
-        who = player_or_refuse(con, pid, seen)
-        before = state(con, pid)[CURRENCIES[currency]]
+    def work(tx):
+        """Read and written in one transaction under the player's guard: a purchase in the game waits for it."""
+        who = player_or_refuse(tx, pid, seen)
+        before = state(tx, pid)[CURRENCIES[currency]]
         after = n if how == "set" else before + n if how == "add" else before - n
         if after > POINTS_MAX:
             raise Refused(400, "too_much", t("game.too_much", n=number(after), most=number(POINTS_MAX)))
         if after < 0:
             raise Refused(400, "too_little", t("game.too_little", n=number(before)))
-        write_state(con, pid, {CURRENCIES[currency]: after})
-        changed("player_game:" + currency, f"{who}: {number(before)} → {number(after)}", player=pid, before=before, after=after)
+        write_state(tx, pid, {CURRENCIES[currency]: after})
+        return who, before, after
+
+    with db() as con:
+        who, before, after = con.write(f"player:{pid}", work)
+    # Noted once it is kept (a transaction run again must not note it twice).
+    changed("player_game:" + currency, f"{who}: {number(before)} → {number(after)}", player=pid, before=before, after=after)
     return {"who": who, "before": before, "after": after}
 
 
 def change_unlimited(pid, on, seen=None):
     """A player's own unlimited switch: on, the game is told they have 99,999,999 of each currency and nothing is taken by a
     purchase or a chart, which are kept as usual; their own balance stays as it is underneath. Returns {who, before, after}."""
-    with db() as con:
-        game_tables(con)
-        con.execute("BEGIN IMMEDIATE")
-        who = player_or_refuse(con, pid, seen)
-        before = state(con, pid)["own_unlimited"]
+    def work(tx):
+        """Read and written in one transaction under the player's guard."""
+        who = player_or_refuse(tx, pid, seen)
+        before = state(tx, pid)["own_unlimited"]
         if before != bool(on):
-            write_state(con, pid, {"unlimited": int(bool(on))})
-            changed("player_game:unlimited-" + ("on" if on else "off"), who, player=pid, before=before, after=bool(on))
+            write_state(tx, pid, {"unlimited": int(bool(on))})
+        return who, before
+
+    with db() as con:
+        who, before = con.write(f"player:{pid}", work)
+    if before != bool(on):
+        changed("player_game:unlimited-" + ("on" if on else "off"), who, player=pid, before=before, after=bool(on))
     return {"who": who, "before": before, "after": bool(on)}
 
 
@@ -325,19 +335,23 @@ def change_level(pid, level=None, exp=None, seen=None):
         raise Refused(400, "bad_level", t("game.bad_level"))
     if exp is not None and (xp is None or not 0 <= xp <= EXP_MAX):
         raise Refused(400, "bad_exp", t("game.bad_exp"))
-    with db() as con:
-        game_tables(con)
-        con.execute("BEGIN IMMEDIATE")
-        who = player_or_refuse(con, pid, seen)
-        now = state(con, pid)
+    def work(tx):
+        """Read and written in one transaction under the player's guard."""
+        who = player_or_refuse(tx, pid, seen)
+        now = state(tx, pid)
         new_exp = level_exp(lv) if level is not None else xp
         before, after = (now["level"], now["exp"]), (level_of(new_exp), new_exp)
         if after != before:
-            write_state(con, pid, {"exp": new_exp})
-            # Set as a level or as an experience: the change says which.
-            changed("player_game:level" if level is not None else "player_game:exp",
-                    f"{who}: Lv.{before[0]} ({number(before[1])}) → Lv.{after[0]} ({number(after[1])})", player=pid,
-                    before=list(before), after=list(after))
+            write_state(tx, pid, {"exp": new_exp})
+        return who, before, after
+
+    with db() as con:
+        who, before, after = con.write(f"player:{pid}", work)
+    if after != before:
+        # Set as a level or as an experience: the change says which.
+        changed("player_game:level" if level is not None else "player_game:exp",
+                f"{who}: Lv.{before[0]} ({number(before[1])}) → Lv.{after[0]} ({number(after[1])})", player=pid,
+                before=list(before), after=list(after))
     return {"who": who, "before": before, "after": after}
 
 
@@ -353,21 +367,26 @@ def change_item(pid, item, give, seen=None):
     kind, name = kinds[iid]
     # As the game shows it in the page's language (the change log keeps the words of the page it was made on).
     name = item_name(cat, iid, name)
-    with db() as con:
-        game_tables(con)
-        con.execute("BEGIN IMMEDIATE")
-        who = player_or_refuse(con, pid, seen)
-        has = iid in owned_items(con, pid, cat)
+    def work(tx):
+        """Read and written in one transaction under the player's guard: the game's shop waits for it."""
+        who = player_or_refuse(tx, pid, seen)
+        has = iid in owned_items(tx, pid, cat)
         if has == bool(give):
-            return {"who": who, "name": name, "owned": has}
-        con.execute("""INSERT INTO PlayerItem (guid, item_id, owned, how, at) VALUES (?, ?, ?, ?, ?)
-                       ON CONFLICT (guid, item_id) DO UPDATE SET owned = excluded.owned, how = excluded.how, at = excluded.at""",
-                    (pid, iid, int(bool(give)), "given" if give else "taken", int(time.time())))
+            return who, has
+        tx.execute("""INSERT INTO PlayerItem (guid, item_id, owned, how, at) VALUES (?, ?, ?, ?, ?)
+                      ON CONFLICT (guid, item_id) DO UPDATE SET owned = excluded.owned, how = excluded.how, at = excluded.at""",
+                   (pid, iid, int(bool(give)), "given" if give else "taken", int(time.time())))
         if not give:
             # Out of its slot on every phone of the player: the game shows its default there.
             slot = f"slot_item{GEAR_SLOTS[kind]}"
-            con.execute(f"UPDATE Member SET {slot} = NULL WHERE CAST(guid AS INTEGER) = ? AND {slot} = ?", (pid, iid))
-        changed("player_game:" + ("give" if give else "take"), f"{who}: {name}", player=pid, before=has, after=bool(give), item=iid)
+            tx.execute(f"UPDATE Member SET {slot} = NULL WHERE CAST(guid AS INTEGER) = ? AND {slot} = ?", (pid, iid))
+        return who, has
+
+    with db() as con:
+        who, has = con.write(f"player:{pid}", work)
+    if has == bool(give):
+        return {"who": who, "name": name, "owned": has}
+    changed("player_game:" + ("give" if give else "take"), f"{who}: {name}", player=pid, before=has, after=bool(give), item=iid)
     return {"who": who, "name": name, "owned": bool(give)}
 
 
@@ -405,23 +424,26 @@ def ban(pid, reason, days=0, until=None, seen=None):
         if d is None or not 0 <= d <= BAN_DAYS_MAX:
             raise Refused(400, "bad_days", t("game.bad_days", most=BAN_DAYS_MAX))
         end = now + d * 86400 if d else None
-    with db() as con:
-        game_tables(con)
-        con.execute("BEGIN IMMEDIATE")
-        who = player_or_refuse(con, pid, seen)
-        before = ban_of(con, pid)
-        con.execute("""INSERT INTO PlayerBan (guid, reason, since, until, by) VALUES (?, ?, ?, ?, ?)
-                       ON CONFLICT (guid) DO UPDATE SET reason = excluded.reason, since = excluded.since, until = excluded.until,
-                           by = excluded.by""", (pid, words, now, end, core.acting_who()))
+    by = core.acting_who()
+
+    def work(tx):
+        """The ban and its notice in one transaction under the player's guard."""
+        who = player_or_refuse(tx, pid, seen)
+        before = ban_of(tx, pid)
+        tx.execute("""INSERT INTO PlayerBan (guid, reason, since, until, by) VALUES (?, ?, ?, ?, ?)
+                      ON CONFLICT (guid) DO UPDATE SET reason = excluded.reason, since = excluded.since, until = excluded.until,
+                          by = excluded.by""", (pid, words, now, end, by))
         # Told in the game as it is made: the ban's notice waits for the player's game, which asks for the broadcast's
         # state every few seconds (server/game/live/state.php hands it out then, in a song too, in the game's language),
-        # as a refused sign-in leaves it. A new number each time, in place of a notice not read yet. The live view's table
-        # as it is now first, for a database restored from before it.
-        recordings.live_table(con)
-        con.execute("""INSERT INTO LiveSwitch (guid, live, toast, toast_id) VALUES (?, 0, 'ban', 1)
-                       ON CONFLICT (guid) DO UPDATE SET toast = 'ban', toast_id = LiveSwitch.toast_id + 1""", (pid,))
-        changed("player_game:ban", f"{who}: {words}" + (f" · {datetime.datetime.fromtimestamp(end):%Y-%m-%d %H:%M}" if end else ""),
-                player=pid, before=bool(before), after=True)
+        # as a refused sign-in leaves it. A new number each time, in place of a notice not read yet.
+        tx.execute("""INSERT INTO LiveSwitch (guid, live, toast, toast_id) VALUES (?, 0, 'ban', 1)
+                      ON CONFLICT (guid) DO UPDATE SET toast = 'ban', toast_id = LiveSwitch.toast_id + 1""", (pid,))
+        return who, before
+
+    with db() as con:
+        who, before = con.write(f"player:{pid}", work)
+    changed("player_game:ban", f"{who}: {words}" + (f" · {datetime.datetime.fromtimestamp(end):%Y-%m-%d %H:%M}" if end else ""),
+            player=pid, before=bool(before), after=True)
     end_broadcast(pid)
     return {"who": who, "until": end}
 
@@ -429,19 +451,19 @@ def ban(pid, reason, days=0, until=None, seen=None):
 def unban(pid, seen=None):
     """Lifts a player's ban: they sign in again, to the game and the site. A ban's notice they have not seen yet goes with it.
     Returns {who, was} (was: whether a ban lasted)."""
-    with db() as con:
-        game_tables(con)
-        con.execute("BEGIN IMMEDIATE")
-        who = player_or_refuse(con, pid, seen)
-        was = ban_of(con, pid) is not None
+    def work(tx):
+        """The ban and its notice gone in one transaction under the player's guard."""
+        who = player_or_refuse(tx, pid, seen)
+        was = ban_of(tx, pid) is not None
         # A ban that ran out by itself is tidied away too.
-        con.execute("DELETE FROM PlayerBan WHERE guid = ?", (pid,))
-        try:
-            con.execute("UPDATE LiveSwitch SET toast = '' WHERE guid = ? AND toast = 'ban'", (pid,))
-        except sqlite3.OperationalError:
-            pass
-        if was:
-            changed("player_game:unban", who, player=pid, before=True, after=False)
+        tx.execute("DELETE FROM PlayerBan WHERE guid = ?", (pid,))
+        tx.execute("UPDATE LiveSwitch SET toast = '' WHERE guid = ? AND toast = 'ban'", (pid,))
+        return who, was
+
+    with db() as con:
+        who, was = con.write(f"player:{pid}", work)
+    if was:
+        changed("player_game:unban", who, player=pid, before=True, after=False)
     return {"who": who, "was": was}
 
 
@@ -452,23 +474,28 @@ def reset_game(pid, seen=None):
     with db() as con:
         who = player_or_refuse(con, pid, seen)
     try:
-        with backups._restoring:
+        # No restore meanwhile, on any replica (backups.restoring(), its lease): the backup would be of something half
+        # put back.
+        with backups.restoring(wait=True):
             backup = backups.make_backup("before-player-game-reset")
-    except (sqlite3.Error, OSError, tarfile.TarError) as e:
+    except (*DB_ERRORS, OSError, tarfile.TarError) as e:
         raise Refused(500, "backup_failed", t("bak.failed", detail=why(e)))
-    with db() as con:
-        game_tables(con)
-        con.execute("BEGIN IMMEDIATE")
-        who = player_or_refuse(con, pid, seen)
+
+    def work(tx):
+        """The player's game state gone in one transaction under their guard."""
+        who = player_or_refuse(tx, pid, seen)
         for table in ("PlayerState", "PlayerItem", "PlayerUnlock", "PlayerPurchase"):
-            con.execute(f"DELETE FROM {table} WHERE guid = ?", (pid,))
-        changed("player_game:reset", who, player=pid)
+            tx.execute(f"DELETE FROM {table} WHERE guid = ?", (pid,))
+        return who
+
+    with db() as con:
+        who = con.write(f"player:{pid}", work)
+    changed("player_game:reset", who, player=pid)
     return {"who": who, "backup": backup}
 
 
 def forget(con, pid):
     """Everything of a player's game state, as they are deleted (players.act's delete, in its transaction)."""
-    game_tables(con)
     for table in ("PlayerState", "PlayerItem", "PlayerUnlock", "PlayerPurchase", "PlayerBan"):
         con.execute(f"DELETE FROM {table} WHERE guid = ?", (pid,))
 
@@ -488,27 +515,32 @@ def save_settings(unlimited=None, start_mpoint=None, start_qpoint=None, start_le
             # The words the player's page gives the same field: a currency's, or the level's.
             raise Refused(400, "bad_" + name, t("game.bad_level") if name == "start_level" else t("game.bad_amount"))
         given[name] = n
-    with db() as con:
-        game_tables(con)
-        con.execute("BEGIN IMMEDIATE")
-        was = settings(con)
+    def work(tx):
+        """Read and written in one transaction under the game settings' guard: two owners' changes never meet half way."""
+        was = settings(tx)
         now = {**was, **given}
         if unlimited is not None:
             now["unlimited"] = bool(unlimited)
         if any(now[k] != was[k] for k in given):
             # Everyone there now keeps what they have: a row of their own, from the values before, for each without one.
-            con.execute(f"""INSERT INTO PlayerState (guid, mpoint, qpoint, exp, unlimited, changed_at)
-                            SELECT guid, ?, ?, ?, 0, ? FROM ({core.PLAYER_ROWS}) WHERE guid > 0 ON CONFLICT (guid) DO NOTHING""",
-                        (was["start_mpoint"], was["start_qpoint"], level_exp(was["start_level"]), int(time.time()), core.CHECK_UDID))
+            tx.execute(f"""INSERT INTO PlayerState (guid, mpoint, qpoint, exp, unlimited, changed_at)
+                           SELECT guid, ?, ?, ?, 0, ? FROM ({core.PLAYER_ROWS}) AS p WHERE guid > 0 ON CONFLICT (guid) DO NOTHING""",
+                       (was["start_mpoint"], was["start_qpoint"], level_exp(was["start_level"]), int(time.time()), core.CHECK_UDID))
             for k in given:
-                con.execute("INSERT INTO GameSetting (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value",
-                            (k, str(now[k])))
-            changed("game_settings:start", f"MAX {number(was['start_mpoint'])} / Q {number(was['start_qpoint'])} / Lv.{was['start_level']} → "
-                    f"MAX {number(now['start_mpoint'])} / Q {number(now['start_qpoint'])} / Lv.{now['start_level']}")
+                tx.execute("INSERT INTO GameSetting (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+                           (k, str(now[k])))
         if now["unlimited"] != was["unlimited"]:
-            con.execute("INSERT INTO GameSetting (name, value) VALUES ('unlimited', ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value",
-                        ("1" if now["unlimited"] else "0",))
-            changed("game_settings:unlimited-" + ("on" if now["unlimited"] else "off"))
+            tx.execute("INSERT INTO GameSetting (name, value) VALUES ('unlimited', ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+                       ("1" if now["unlimited"] else "0",))
+        return was, now
+
+    with db() as con:
+        was, now = con.write("game-settings", work)
+    if any(now[k] != was[k] for k in given):
+        changed("game_settings:start", f"MAX {number(was['start_mpoint'])} / Q {number(was['start_qpoint'])} / Lv.{was['start_level']} → "
+                f"MAX {number(now['start_mpoint'])} / Q {number(now['start_qpoint'])} / Lv.{now['start_level']}")
+    if now["unlimited"] != was["unlimited"]:
+        changed("game_settings:unlimited-" + ("on" if now["unlimited"] else "off"))
     return now
 
 

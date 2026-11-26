@@ -26,7 +26,7 @@ import urllib.parse
 
 from flask import abort, flash, jsonify, redirect, render_template, request, session, url_for
 
-from .. import importer, patch_apk, songs
+from .. import importer, patch_apk, shared, songs
 from . import accounts, apps, auth, core, jobs
 from .core import Refused, app, BASE, changed, same_text, t
 
@@ -80,9 +80,53 @@ HIDDEN_OR_SYSTEM = 0x2 | 0x4
 SCAN_LIFE = 10
 _scan = {"key": None, "at": 0.0, "found": []}
 _scan_lock = threading.Lock()
-# One job at a time from these pages: an import, a build, or an address change (which restarts the server, and would
-# cut off whatever runs).
-_busy_lock = threading.Lock()
+class BusyLock:
+    """One job at a time from these pages, on every replica: an import, a build, or an address change (which restarts the
+    server, and would cut off whatever runs). Its holder looks at what runs (busy()) and starts its job while it holds this
+    process's lock and the admin pages' lease (Lease admin-job), which another replica's look waits for (WAIT seconds at
+    most). A database that cannot be asked leaves this process's lock alone, as before 0.12.0."""
+
+    # The lease, and how long a look waits for another replica's.
+    NAME, WAIT, SECONDS = "admin-job", 10, 30
+
+    def __init__(self):
+        self._here = threading.Lock()
+        self._held = False
+
+    def __enter__(self):
+        self._here.acquire()
+        self._held = False
+        deadline = time.monotonic() + self.WAIT
+        try:
+            while True:
+                try:
+                    with core.db() as con:
+                        self._held = shared.take_lease(con, self.NAME, self.SECONDS, note="setup")
+                except core.DB_ERRORS:
+                    # No database to share the lease through: this process's lock alone.
+                    return self
+                if self._held or time.monotonic() >= deadline:
+                    return self
+                time.sleep(0.1)
+        except BaseException:
+            self._here.release()
+            raise
+
+    def __exit__(self, *exc):
+        try:
+            if self._held:
+                with core.db() as con:
+                    shared.give_back(con, self.NAME)
+        except core.DB_ERRORS:
+            # Its time runs out by itself.
+            pass
+        finally:
+            self._held = False
+            self._here.release()
+        return False
+
+
+_busy_lock = BusyLock()
 
 
 # ------------------------------------------------------------------------------ the state of each step
@@ -877,8 +921,8 @@ def setup_page():
 def busy():
     """What runs now that another job must wait for, in the page's words, or None: an import, or an app build (these
     pages' own, or the one the server runs at its start)."""
-    with jobs._jobs_lock:
-        kinds = {j["kind"] for j in jobs._jobs.values() if j["state"] == "running"}
+    # Every replica's running jobs (their rows), this process's among them.
+    kinds = {j["kind"] for j in jobs.listing() if j["state"] == "running"}
     if "import" in kinds:
         return t("setup.importing")
     if "build" in kinds or builder_running():

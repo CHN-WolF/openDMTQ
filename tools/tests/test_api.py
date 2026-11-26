@@ -26,6 +26,7 @@ import urllib.parse
 import zipfile
 from unittest import mock
 
+from tests import admin_db
 from tests.test_admin import HAVE_FLASK, HOST, Install, member_rows, old_game_database, page_token
 
 if HAVE_FLASK:
@@ -119,7 +120,6 @@ class Server(Install):
         old_game_database(db, [(11, 7, 900000, "S", "Y", "N", 950), (12, 7, 800000, "A", "N", "N", 900), (11, 8, 700000, "B", "N", "N", 850)])
         member_rows(db, [(7, "Sena", "phone-a"), (8, "Yuna", "phone-b"), (9, "", "phone-c")])
         con = sqlite3.connect(db)
-        admin.backups.bring_schema_up_to_date(con)
         t = now()
         con.executemany("INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                         [(7, 11, 900000, "S", 950, 1, t - 3600), (7, 12, 800000, "A", 900, 1, t - 7200), (8, 11, 700000, "B", 850, 1, t - 600),
@@ -298,20 +298,19 @@ def windows_bundle_with_the_pc_client(inst):
 
 
 def site_link_kept(t, inst, r):
-    """The link POST /site/link made: its token's hash names the site's file, which holds the account, the page and when
-    it ends, and the token itself is nowhere on the disk."""
+    """The link POST /site/link made: its token's hash keys the site's row (OneTimeLink, which the site takes it from),
+    which holds the account, the page and when it ends, and the token itself is nowhere in the database (ADM-406)."""
     answer = r.get_json()
     token = answer["url"].split("once=", 1)[1]
     t.assertRegex(token, r"^[A-Za-z0-9_-]{43}$")
-    path = os.path.join(inst.path("state/signin-links"), hashlib.sha256(token.encode()).hexdigest() + ".json")
-    with open(path, encoding="utf-8") as f:
-        kept = json.load(f)
-    t.assertEqual((kept["account"], kept["next"], kept["expires"]), ("admin", "/opendmtq/player.php?id=7", answer["expires"]))
+    kept = admin_db.rows(inst.db, "SELECT account, next, expires FROM OneTimeLink WHERE hash = ?",
+                         (hashlib.sha256(token.encode()).hexdigest(),))
+    t.assertEqual(kept, [("admin", "/opendmtq/player.php?id=7", answer["expires"])])
     t.assertEqual(answer["account"], "admin")
     t.assertLessEqual(answer["expires"] - time.time(), 60)
-    for name in os.listdir(inst.path("state/signin-links")):
-        with open(os.path.join(inst.path("state/signin-links"), name), encoding="utf-8") as f:
-            t.assertNotIn(token, f.read())
+    t.assertNotIn(token, str(admin_db.rows(inst.db, "SELECT * FROM OneTimeLink")))
+    # No file beside the database any more.
+    t.assertFalse(os.path.exists(inst.path("state/signin-links")))
 
 
 def host_install(inst):
@@ -497,7 +496,6 @@ def equipped_seven(inst):
 def banned_seven(inst):
     """Sena (player 7) banned for a week, as the player's page leaves it."""
     with sqlite3.connect(admin.core.DB) as con:
-        admin.game.game_tables(con)
         con.execute("INSERT INTO PlayerBan (guid, reason, since, until, by) VALUES (7, 'Made-up scores', ?, ?, 'admin')", (now(), now() + 7 * 86400))
     return []
 
@@ -505,7 +503,6 @@ def banned_seven(inst):
 def changed_seven(inst):
     """Sena's game state changed: a currency, a level, an item given, a purchase."""
     with sqlite3.connect(admin.core.DB) as con:
-        admin.game.game_tables(con)
         con.execute("INSERT INTO PlayerState (guid, mpoint, qpoint, exp, unlimited, changed_at) VALUES (7, 5, 6, 644, 1, ?)", (now(),))
         con.execute("INSERT INTO PlayerItem (guid, item_id, owned, how, at) VALUES (7, 90001, 1, 'given', ?)", (now(),))
         con.execute("INSERT INTO PlayerPurchase (guid, product_id, item_id, currency, price, paid, at) VALUES (7, 90001, 90001, 'max', 2000, 2000, ?)", (now(),))
@@ -544,7 +541,6 @@ def CASES():
     def settings(**values):
         # The broadcast settings as the Broadcasts page leaves them: rows of LiveSetting in the database.
         with sqlite3.connect(admin.core.DB) as con:
-            admin.recordings.setting_rows(con)
             admin.recordings.write_settings(con, values)
         return []
 
@@ -560,8 +556,7 @@ def CASES():
     def on_air(inst):
         # Yuna's switch on, with a live window that has video, while broadcasts are on.
         broadcasts_on(inst)
-        with sqlite3.connect(admin.core.DB) as con:
-            con.row_factory = sqlite3.Row
+        with admin.core.db() as con:
             admin.recordings.live_set(con, 8, True)
         folder = admin.recordings.live_folder(8)
         os.makedirs(folder, exist_ok=True)
@@ -569,6 +564,10 @@ def CASES():
                            ("stream.json", json.dumps({"ended": False, "updated": now(), "rec": now() - 30}))):
             with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
                 f.write(text)
+        # As the live view notes it in the database, and the recording it goes into, still open.
+        admin_db.stream_note(admin.core.DB, 8, now())
+        os.makedirs(admin.recordings.rec_folder(8, now() - 30), exist_ok=True)
+        open(os.path.join(admin.recordings.rec_folder(8, now() - 30), ".open"), "w").close()
         return []
 
     def disabled_friend(inst):
@@ -1299,7 +1298,9 @@ class TokenTest(unittest.TestCase):
             r = inst.ask("GET", "/status", token="odq_000000000000_" + "b" * 43)
             self.assertEqual((r.status_code, r.get_json()["error"]["code"]), (429, "throttled"))
             self.assertEqual(r.headers["Retry-After"], str(admin.auth.WINDOW))
-            self.assertEqual(len(admin.auth._failures["127.0.0.1"]), admin.auth.PER_IP)
+            # Counted in the database, where every replica counts them.
+            self.assertEqual(admin_db.rows(admin.core.DB, "SELECT COUNT(*) FROM SignInTry WHERE address = '127.0.0.1'"),
+                             [(admin.auth.PER_IP,)])
             # They count with the sign-in page's: a password from here waits as well.
             self.assertIn("Too many", inst.client.post("/opendmtq/admin/login", data={"name": "admin", "password": "pw"}).get_data(as_text=True))
 
@@ -1316,9 +1317,8 @@ class TokenTest(unittest.TestCase):
             api._refused_noted["127.0.0.1"] -= admin.auth.WINDOW + 1
             inst.ask("GET", "/status", token="nonsense")
             self.assertEqual(len([c for c in inst.ask("GET", "/logs/changes").get_json()["items"] if c["what"] == "api:refused"]), 2)
-            # Never the token itself: the log of changes is a file beside the database.
-            with open(os.path.join(os.path.dirname(admin.core.DB), "changes.log"), "rb") as f:
-                self.assertNotIn(b"odq_000000000000", f.read())
+            # Never the token itself: the log of changes is kept in the database (AuditLog).
+            self.assertNotIn("odq_000000000000", json.dumps(admin_db.changes(admin.core.DB)))
 
     def test_a_token_stops_with_its_admins_rights_and_goes_with_the_account(self):
         with Server() as inst:
@@ -1403,9 +1403,11 @@ class TokenTest(unittest.TestCase):
             self.assertEqual((changes[0]["words"], changes[0]["who"]), ("Made an API token", "helper (helper)"))
 
     def test_a_database_from_before_the_token_table_still_works(self):
+        # Brought up to date by the server's start (its runner, setup-db.php: the admin pages make no table any more).
         with Server() as inst:
             with sqlite3.connect(admin.core.DB) as con:
                 con.execute("DROP TABLE ApiToken")
+            admin_db.migrate(admin.core.DB)
             inst.sign_in()
             self.assertIn("No tokens yet.", inst.client.get("/opendmtq/admin/accounts").get_data(as_text=True))
             self.assertEqual(inst.ask("GET", "/status").get_json()["error"]["code"], "bad_token")
@@ -1567,8 +1569,6 @@ class JobTest(unittest.TestCase):
             with sqlite3.connect(admin.core.DB) as con:
                 # Each player's account, as the platform's login makes it (server/game/src/platform.php): its puid is its guid.
                 con.execute("UPDATE Member SET puid = guid")
-                for sql in admin.backups.SIGN_IN_TABLE:
-                    con.execute(sql)
                 con.execute("INSERT INTO SignIn (access, puid, at, key, guid) VALUES ('from_the_backup', '7', 1, 'k1', 7)")
             name = inst.ask("POST", "/backups").get_json()["backup"]["name"]
             with sqlite3.connect(admin.core.DB) as con:
@@ -1595,8 +1595,6 @@ class JobTest(unittest.TestCase):
                 # Since the backup: player 12 joined; account 8 typed player 7's transfer code, and is player 7 now.
                 con.execute("INSERT INTO Member (id, nickname, guid, puid, udid) VALUES (12, 'Later', '12', '12', 'phone-d')")
                 con.execute("UPDATE Member SET guid = '7' WHERE puid = '8'")
-                for sql in admin.backups.SIGN_IN_TABLE:
-                    con.execute(sql)
                 con.executemany("INSERT INTO SignIn (access, puid, at, key, guid) VALUES (?, ?, 2, ?, ?)",
                                 [("player 7", "7", "k7", 7), ("account 9, no login yet", "9", None, None),
                                  ("player 12", "12", "k12", 12), ("account 8 as player 7", "8", "k8", 7)])
@@ -1639,18 +1637,19 @@ class JobTest(unittest.TestCase):
                 with sqlite3.connect(admin.core.DB) as con:
                     con.execute(f"PRAGMA journal_mode = {mode}")
                     con.execute("UPDATE Member SET puid = guid")
-                    for sql in admin.backups.SIGN_IN_TABLE:
-                        con.execute(sql)
                 name = inst.ask("POST", "/backups").get_json()["backup"]["name"]
-                real = admin.backups.move_board_stamp
+                real, calls = admin.backups.put_all_kept, []
 
-                def a_phone_signs_in(copy, live):
-                    # Between the first look and the swap: a phone's platform login, from the game server's connection.
-                    with sqlite3.connect(admin.core.DB) as server:
-                        server.execute("INSERT INTO SignIn (access, puid, at) VALUES ('noted meanwhile', '8', 3)")
-                    return real(copy, live)
+                def a_phone_signs_in(copy, kept, changes):
+                    real(copy, kept, changes)
+                    # Between the first look and the swap (the first of the keep rules' two runs): a phone's platform
+                    # login, from the game server's connection.
+                    if not calls:
+                        calls.append(1)
+                        with sqlite3.connect(admin.core.DB) as server:
+                            server.execute("INSERT INTO SignIn (access, puid, at) VALUES ('noted meanwhile', '8', 3)")
 
-                with mock.patch.object(admin.backups, "move_board_stamp", a_phone_signs_in):
+                with mock.patch.object(admin.backups, "put_all_kept", a_phone_signs_in):
                     r = inst.ask("POST", f"/backups/{name}/restore")
                     self.assertEqual(wait_job(inst, r.get_json()["job"]["id"])["state"], "done")
                 with sqlite3.connect(admin.core.DB) as con:
@@ -1923,7 +1922,6 @@ class LiveListSignTest(unittest.TestCase):
     def broadcasts(self, on):
         """Broadcasts on or off for the server, as the Broadcasts page leaves them (the site shows no recording while off)."""
         with sqlite3.connect(admin.core.DB) as con:
-            admin.recordings.setting_rows(con)
             admin.recordings.write_settings(con, {"on": on})
 
     def test_the_sign_is_the_sites_for_the_same_keys(self):
@@ -2046,7 +2044,6 @@ class SameFiguresTest(unittest.TestCase):
         with Server() as inst, mock.patch.object(admin.recordings, "rec_all", wraps=admin.recordings.rec_all) as looks:
             # Broadcasts on: the dashboard's tile then says how many recordings there are.
             with sqlite3.connect(admin.core.DB) as con:
-                admin.recordings.setting_rows(con)
                 admin.recordings.write_settings(con, {"on": True})
             dashboard = self.page(inst, "/opendmtq/admin/")
             self.assertIn("Recordings: 2", dashboard)
@@ -2167,9 +2164,10 @@ class KeysTest(unittest.TestCase):
             self.assertEqual([(p["id"], p["keys_charts"]) for p in answer["past_months"][0]["top"]], [(7, 1), (8, 1), (9, 1)])
 
     def test_a_database_the_server_has_not_brought_up_to_date_says_none_were(self):
-        # The admin service can be up before the server after an upgrade: the database has no keyboard's column yet (the
-        # server's start adds it). Every answer comes as before, every play and best by touch.
-        with Install() as inst, mock.patch.object(admin.songs, "CONTENT", inst.path("content")):
+        # A database from before the keyboard's column (an older release's), as the server's start brings it up to date
+        # (setup-db.php; the admin service runs it at its start too): every answer comes as before, every play and best by
+        # touch.
+        with Install(database=False) as inst, mock.patch.object(admin.songs, "CONTENT", inst.path("content")):
             old_game_database(admin.core.DB, [(11, 7, 900000, "S", "Y", "N", 950)])
             member_rows(admin.core.DB, [(7, "Sena", "phone-a")])
             with sqlite3.connect(admin.core.DB) as con:
@@ -2177,6 +2175,7 @@ class KeysTest(unittest.TestCase):
                             "grade TEXT, judgement INTEGER, is_record INTEGER, played_at INTEGER)")
                 con.execute("INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at) VALUES (7, 11, 900000, 'S', 950, 1, ?)",
                             (now() - 60,))
+            admin_db.migrate(admin.core.DB)
             os.makedirs(inst.path("content"))
             inst.write("content/songs.json", json.dumps([{"song_id": 1, "name": "paperplanes", "full_name": "Paper Planes",
                                                           "song_patterns": [{"pattern_id": 11, "line": 3, "signature": 1, "difficulty": 3}]}]))
@@ -2528,6 +2527,10 @@ PAGE_ACTIONS = {
     # The frame every page's script asks for, with the bar's word and the sentence about the game server: the status.
     "look": ["status"],
     "look?for": ["status"],
+    # The service's probes and figures (probes.py): for a cluster's probes and its Prometheus, no admin's action.
+    "admin_health": "the admin service's health, for the probes",
+    "admin_ready": "the admin service's readiness, for the probes",
+    "admin_metrics": "the admin service's figures, for an outside monitor",
     "app_page": ["app_get", "app_windows_updates", "builds_list", "builds_start", "job_get"],
     "app_page?built": ["job_get"],
     "app_page?job": ["job_get"],
@@ -3071,13 +3074,13 @@ class SameMonthAsTheGameTest(unittest.TestCase):
         since, until = 1_700_000_000, 1_702_592_000
         with tempfile.TemporaryDirectory() as tmp:
             db = os.path.join(tmp, "game.db")
-            # The game's tables as an older server left them, then brought up to date as a restore does.
+            # The game's tables as the server's start makes them.
+            admin_db.make(db)
             old_game_database(db, [])
             # Players 1 to 4 (3 has no name yet) and the server's own check account (5).
             member_rows(db, [(1, "Ann", "phone-1"), (2, "Bo", "phone-2"), (3, "", "phone-3"), (4, "Cy", "phone-4"),
                              (5, "check", admin.core.CHECK_UDID)])
             con = sqlite3.connect(db)
-            admin.backups.bring_schema_up_to_date(con)
             # A transfer code gave Cy a second phone: a second Member row with the same guid.
             con.execute("INSERT INTO Member (id, nickname, guid, udid) VALUES (6, 'Cy', '4', 'phone-6')")
             plays = [

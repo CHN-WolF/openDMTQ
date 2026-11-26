@@ -8,19 +8,20 @@ through the API: read tokens answer GET only, write tokens everything. No sessio
 answer {"error": {"code", "message"}}."""
 
 import datetime
+import importlib
+import importlib.util
 import json
 import math
 import os
 import re
 import shutil
-import sqlite3
 import threading
 import time
 
 from flask import g, jsonify, request, send_file
 from werkzeug.exceptions import HTTPException
 
-from .. import server_data, songs
+from .. import metrics, server_data, songs
 from . import accounts, api_routes, apps, auth, backups, core, game, insights, jobs, lifecycle, logs, players, recordings, setup, site, site_links, song_pages, this_pc, tokens
 # The site's notice by another name: notice() here is the maintenance notice's answer.
 from . import notice as site_notice
@@ -87,14 +88,16 @@ def check_token():
     scheme, _, token = sent.strip().partition(" ")
     try:
         row = tokens.check(token.strip()) if scheme.lower() == "bearer" else None
-    except sqlite3.Error:
+    except core.DB_ERRORS:
         return json_error(503, "database_unavailable", plain(core.t("err.db_text")))
     if row is None:
         ip = auth.client_ip()
         # Over the limit: answered without another count, as a sign-in over it is not counted either.
         if auth.throttled(ip):
+            metrics.signin("api", "throttled")
             return json_error(429, "throttled", "Too many wrong tokens or passwords from here lately. Try again later.",
                               {"Retry-After": RETRY_AFTER})
+        metrics.signin("api", "wrong")
         # A guess, or a token revoked or mistyped: counted, and in the log of changes by its address alone (the token
         # itself is never written anywhere).
         auth.note_failure(ip)
@@ -102,8 +105,15 @@ def check_token():
         return json_error(401, "bad_token", "That token is not one of this server's: it was revoked, or it is mistyped.",
                           {"WWW-Authenticate": 'Bearer realm="OpenDMTQ API", error="invalid_token"'})
     if not row["works"]:
+        metrics.signin("api", "off")
         return json_error(401, "token_stopped", f"The token's admin ({row['admin']}) cannot use the admin pages now: their account is "
                           "disabled or has no admin rights.", {"WWW-Authenticate": 'Bearer realm="OpenDMTQ API", error="invalid_token"'})
+    # A token for the figures alone reads them at their own addresses (metrics.py), and nothing here.
+    if row["scope"] == "metrics":
+        metrics.signin("api", "not_allowed")
+        return json_error(403, "metrics_only", "This token reads the server's figures only (/opendmtq/metrics), and no "
+                          "route of the API.")
+    metrics.signin("api", "ok")
     # The route's own scope; an address no route has (answered 404 or 405 next) by its method.
     needs = SCOPES.get(request.endpoint) or ("read" if request.method in READS else "write")
     if needs == "write" and row["scope"] != "write":
@@ -311,7 +321,7 @@ def status(args):
         "recent": [{"player": r["id"], "name": str(r["who"]), "song": r["song"], "chart": r["chart"], "score": r["score"], "grade": r["grade"],
                     "new_record": bool(r["new"]), "keys": r["keyboard"], "at": r["at"]} for r in f["recent"]],
         "backups": {"newest": saved[0][0] if saved else None, "newest_at": int(saved[0][1]) if saved else None,
-                    "daily": bool(core.settings().get("auto_backup")), "daily_failure": backups._auto_failure or None},
+                    "daily": bool(core.settings().get("auto_backup")), "daily_failure": backups.auto_failure() or None},
         "app": {"on_offer": build_view(build) if build else None, "build_error": plain(f["failed"]) if f["failed"] else None,
                 "other_address": (health or {}).get("apk_matches_host") is False},
         "maintenance": f["maintenance"], "recordings": f["recordings"],
@@ -364,7 +374,10 @@ def job_get(args):
     """GET /jobs/{job}: one job, which a caller asks for after a 202 until it ends."""
     job = jobs._jobs.get(args["job"])
     if not job:
-        raise Refused(404, "job_not_found", message="There is no such job. Jobs are forgotten when the admin service starts again.")
+        # The jobs are the server's database's (Job): every running one and the newest that ended, whichever copy of the
+        # admin service ran them, kept over its restarts (the daily clean-up keeps the newest twenty that ended).
+        raise Refused(404, "job_not_found", message="There is no such job. The server keeps every running job and the newest "
+                                                    "twenty that ended.")
     return {"job": jobs.view(job)}
 
 
@@ -963,7 +976,6 @@ def game_set(args):
 def account_rows():
     """Every account, and the game's players to link one to, as the Accounts page reads them."""
     with db() as con:
-        auth.account_table(con)
         choices = auth.game_players(con)
         rows = con.execute("SELECT name, note, admin, created_at, signed_in_at, off, guid FROM SiteUser ORDER BY name COLLATE NOCASE").fetchall()
     return rows, choices
@@ -1131,7 +1143,7 @@ def broadcasts_view():
     try:
         with db() as con:
             counts = recordings.live_counts(con)
-    except sqlite3.Error:
+    except core.DB_ERRORS:
         counts = {"switched_on": 0, "on_air": 0}
     # Each quality's costs, as the page lists them (the same function).
     qualities = recordings.quality_costs()
@@ -1277,7 +1289,7 @@ def daily_view():
     """The daily backup, as the Backups page shows it."""
     daily, next_due = backups.dailies(backups.listing())
     return {"on": bool(core.settings().get("auto_backup")), "kept": [f["name"] for f in daily], "next": int(next_due) if next_due else None,
-            "failure": backups._auto_failure or None}
+            "failure": backups.auto_failure() or None}
 
 
 @handler
@@ -1524,7 +1536,7 @@ def site_songs(args):
     try:
         with db() as con:
             return {"items": site.song_page_list(con)}
-    except sqlite3.Error:
+    except core.DB_ERRORS:
         return {"items": site.song_page_list(None)}
 
 
@@ -1625,7 +1637,7 @@ def site_live_file(args):
     with db() as con:
         try:
             on = con.execute("SELECT live FROM LiveSwitch WHERE guid = ?", (guid,)).fetchone()
-        except sqlite3.OperationalError:
+        except core.DB_ERRORS:
             on = None
     # Once the owner switches the broadcast off, or broadcasts for the whole server, nothing more is shown, also of what is
     # still on disk.
@@ -1640,6 +1652,15 @@ def site_live_file(args):
     if site.live_stopped(guid):
         playlist += "#EXT-X-ENDLIST\n"
     return app.response_class(playlist, mimetype="application/vnd.apple.mpegurl")
+
+
+# The handlers of routes kept in modules of their own (the server's settings: the database, the cache, the figures, whose
+# pages are their own), which register with @handler as this module's do: imported here, where they are there, before
+# the route table is bound to them.
+HANDLER_MODULES = ("settings", "database_card")
+for _name in HANDLER_MODULES:
+    if importlib.util.find_spec(f"{__package__}.{_name}") is not None:
+        importlib.import_module(f"{__package__}.{_name}")
 
 
 register()

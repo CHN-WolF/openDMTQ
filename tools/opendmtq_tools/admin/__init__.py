@@ -7,7 +7,8 @@ account with admin rights made on the Accounts page; every form carries a CSRF t
 throttled per address. The API takes a token made on the Accounts page instead.
 
 Run: gunicorn -w 1 --threads 8 -b 0.0.0.0:8000 opendmtq_tools.admin:app
-(one worker: build jobs and the sign-in throttle live in memory)
+(the sign-ins, the throttle, the jobs and the values shown once live in the database: with a network database several
+processes or replicas answer alike)
 """
 
 from .. import songs, strings
@@ -22,6 +23,18 @@ from . import notices, notice, webhooks
 # The API last: its routes call every page's actions, and its token check comes after the pages' sign-in gate.
 from . import tokens, site, api_routes, api
 
+# The addresses of what runs this service (health, readiness, figures) and every request's figures.
+from . import probes
+from .. import metrics, worker
+# Every statement, transaction and connection of this process in the figures.
+metrics.watch_database()
+
+# Every page in place: the database brought to this release's schema, then the start's work (core.prepare_database), in a
+# thread of its own while the pages already answer; and the worker's work (the webhooks, the daily backup, the clean-up)
+# in a thread of its own, one for the whole server by its lease (WORKER=apart: a worker of its own does it).
+core.start_prepare()
+worker.start_inside()
+
 __all__ = ["app", "songs", "strings", "charts", "insights", "setup", "core", "auth", "assets", "jobs", "apps", "players", "recordings", "song_pages",
            "status", "backups", "accounts", "logs", "tokens", "site", "api_routes", "api", "lifecycle", "this_pc",
-           "game", "notices", "notice", "webhooks"]
+           "game", "notices", "notice", "webhooks", "probes"]

@@ -1,0 +1,266 @@
+"""Tests for what the server's parts share through its database instead of files (shared.py) and for the worker
+(worker.py): one worker at a time by its lease, a turn that fails tried again and said once, the clean-up where the
+runner cannot run, the readiness; the leases of the songs, the builds and a restore; the values shown once; the
+throttle's tries; the guards the site's writes share (SVC-040 to SVC-049).
+
+Flask is installed in the tools image only; outside it these tests are skipped (CI runs them there).
+"""
+
+import os
+import sqlite3
+import threading
+import time
+import unittest
+from unittest import mock
+
+from tests import admin_db
+from tests.test_admin import HAVE_FLASK, Install
+from tests.test_data_common import MADE, backend_settings, empty_tables, make_schema, schema_or_skip
+
+if HAVE_FLASK:
+    from opendmtq_tools import admin, shared, worker
+    from opendmtq_tools.data import db as dbm
+
+
+@unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
+class LeaseTest(unittest.TestCase):
+    """SVC-040: a lease has one holder at a time, renewed by it, given back by it, taken over once its time ran out."""
+
+    def test_one_holder_at_a_time_and_its_time_runs_out(self):
+        with Install():
+            with admin.core.db() as con:
+                self.assertTrue(shared.take_lease(con, "worker", 30, holder="a"))
+                # Another holder waits; the holder renews.
+                self.assertFalse(shared.take_lease(con, "worker", 30, holder="b"))
+                self.assertTrue(shared.take_lease(con, "worker", 30, holder="a"))
+                self.assertEqual(shared.lease_holder(con, "worker")[0], "a")
+                # Its time run out (a holder that stopped): the next takes it.
+                con.execute("UPDATE Lease SET until = ? WHERE name = 'worker'", (int(time.time()) - 1,))
+                self.assertIsNone(shared.lease_holder(con, "worker"))
+                self.assertTrue(shared.take_lease(con, "worker", 30, holder="b"))
+                # Given back by its holder alone.
+                self.assertFalse(shared.give_back(con, "worker", holder="a"))
+                self.assertTrue(shared.give_back(con, "worker", holder="b"))
+                self.assertTrue(shared.take_lease(con, "worker", 30, holder="a"))
+
+    def test_two_takers_at_once_one_gets_it(self):
+        # Eight threads of two processes' worth at the same moment: exactly one holder.
+        with Install():
+            won, start = [], threading.Barrier(8)
+
+            def take(name):
+                start.wait()
+                with admin.core.db() as con:
+                    if shared.take_lease(con, "build", 30, holder=name):
+                        won.append(name)
+
+            threads = [threading.Thread(target=take, args=(f"h{i}",)) for i in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual(len(won), 1, won)
+
+    def test_a_restore_holds_the_lease_and_a_backup_beside_it_is_refused(self):
+        # SVC-041: the restore's lock is a lease: another replica's look sees it held; a backup asked meanwhile waits for
+        # nothing and is refused (bak.busy), as on one process.
+        with Install() as inst:
+            self.assertTrue(admin.backups._restoring.acquire(blocking=False))
+            try:
+                self.assertEqual(admin_db.rows(inst.db, "SELECT name FROM Lease"), [("restore",)])
+                with admin.core.db() as con:
+                    self.assertFalse(shared.take_lease(con, "restore", 60, holder="another replica"))
+                with self.assertRaises(admin.core.Refused) as e:
+                    admin.backups.create()
+                self.assertEqual(e.exception.code, "busy")
+            finally:
+                admin.backups._restoring.release()
+            self.assertEqual(admin_db.rows(inst.db, "SELECT name FROM Lease"), [])
+            self.assertFalse(admin.backups._restoring.locked())
+
+    def test_the_songs_change_holds_its_lease_while_it_runs(self):
+        # SVC-042: a change of the songs on one replica keeps another's out (the lock file holds on one machine only).
+        with Install():
+            seen = []
+
+            @admin.songs._serialized
+            def change():
+                with admin.core.db() as con:
+                    seen.append(shared.lease_holder(con, "songs"))
+
+            change()
+            self.assertEqual(seen[0][0], shared.HOLDER)
+            with admin.core.db() as con:
+                self.assertIsNone(shared.lease_holder(con, "songs"))
+
+
+@unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
+class SharedValuesTest(unittest.TestCase):
+    """SVC-043: values shown once, the server's secrets, the throttle's tries: in the database, the same for every
+    replica."""
+
+    def test_a_value_shown_once_is_taken_once(self):
+        with Install():
+            with admin.core.db() as con:
+                token = shared.keep_once(con, "shown", {"name": "sena", "password": "pw"})
+                self.assertNotIn(token, str(con.rows("SELECT token_hash FROM ShownOnce")))
+                # Another kind, or no token: nothing.
+                self.assertIsNone(shared.take_once(con, "other", token))
+                self.assertEqual(shared.take_once(con, "shown", token)["name"], "sena")
+                self.assertIsNone(shared.take_once(con, "shown", token))
+                # One whose ten minutes are over: nothing.
+                late = shared.keep_once(con, "shown", {"x": 1}, life=-1)
+                self.assertIsNone(shared.take_once(con, "shown", late))
+
+    def test_a_secret_made_once_whoever_asks_first(self):
+        with Install():
+            with admin.core.db() as con:
+                first = shared.secret(con, "internal", lambda: "one")
+                self.assertEqual(shared.secret(con, "internal", lambda: "two"), first)
+                self.assertEqual(first, "one")
+
+    def test_the_admin_door_counts_its_tries_in_the_database(self):
+        # Two replicas count the same tries: the sixth wrong password from one address is refused whichever one answers.
+        with Install() as inst:
+            for _ in range(admin.auth.PER_IP):
+                inst.client.post("/opendmtq/admin/login", data={"name": "admin", "password": "wrong"})
+            self.assertEqual(admin_db.rows(inst.db, "SELECT COUNT(*) FROM SignInTry WHERE door = 'admin'"), [(admin.auth.PER_IP,)])
+            # Nothing of it in this process's memory: the database holds it.
+            self.assertEqual(admin.auth._failures, {})
+            other = admin.app.test_client()
+            r = other.post("/opendmtq/admin/login", data={"name": "admin", "password": "pw"})
+            self.assertIn(admin.strings.STRINGS["en"]["login.throttled"], r.get_data(as_text=True))
+
+
+@unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
+class JobsAcrossCopiesTest(unittest.TestCase):
+    """SVC-050: a job is the server's database's (Job, its lease job:<id> held while it runs): any copy of the admin
+    service answers for it, and one whose copy stopped is said to have stopped with it, in the page's words."""
+
+    def test_another_copys_job_is_answered_here_and_its_end_with_it(self):
+        with Install() as inst:
+            inst.sign_in()
+            now = int(time.time())
+            admin_db.run(inst.db, "INSERT INTO Job (id, kind, state, started, holder, details, log, said) "
+                                  "VALUES ('other1', 'backup', 'running', ?, 'another copy', '{}', '[\"half way\"]', '')", (now,))
+            admin_db.run(inst.db, "INSERT INTO Lease (name, holder, until, note) VALUES ('job:other1', 'another copy', ?, '')",
+                         (now + 60,))
+            answer = inst.client.get("/opendmtq/admin/jobs/other1").get_json()
+            self.assertEqual((answer["state"], answer["log"], answer["why"]), ("running", ["half way"], None))
+            # Its copy stopped: its lease ran out. Said once, and kept so in its row.
+            admin_db.run(inst.db, "UPDATE Lease SET until = ? WHERE name = 'job:other1'", (now - 1,))
+            answer = inst.client.get("/opendmtq/admin/jobs/other1").get_json()
+            self.assertEqual((answer["state"], answer["why"]), ("failed", admin.strings.STRINGS["en"]["job.stopped_replica"]))
+            self.assertEqual(admin_db.rows(inst.db, "SELECT state FROM Job WHERE id = 'other1'"), [("failed",)])
+            inst.client.get("/opendmtq/admin/lang?to=ko")
+            self.assertEqual(inst.client.get("/opendmtq/admin/jobs/other1").get_json()["why"],
+                             admin.strings.STRINGS["ko"]["job.stopped_replica"])
+
+
+@unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
+class WorkerTest(unittest.TestCase):
+    """SVC-044 to SVC-046: the worker's loop, its lease, its clean-up and its readiness."""
+
+    def run_rounds(self, turn, rounds):
+        """The worker's loop with the webhooks' turn given, every round at once, until it has run rounds turns."""
+        stop = threading.Event()
+        turns = []
+
+        def counted():
+            turns.append(1)
+            if len(turns) >= rounds:
+                stop.set()
+            turn(len(turns))
+
+        with mock.patch.object(admin.webhooks, "run_once", counted), mock.patch.object(worker, "WEBHOOKS_EVERY", 0), \
+                mock.patch.object(worker, "RENEW", 0), mock.patch.object(worker, "figures", lambda: None), \
+                mock.patch.object(admin.app.logger, "warning") as warned:
+            worker.run(stop)
+        return turns, warned
+
+    def test_a_failing_turn_is_tried_again_and_a_lasting_failure_said_once(self):
+        with Install():
+            def turn(n):
+                raise sqlite3.OperationalError("database is locked")
+            turns, warned = self.run_rounds(turn, 5)
+            self.assertEqual(len(turns), 5)
+            self.assertEqual(sum("database is locked" in str(c) for c in warned.call_args_list), 1)
+
+    def test_it_works_only_while_it_holds_the_lease(self):
+        with Install():
+            with admin.core.db() as con:
+                shared.take_lease(con, worker.LEASE, 30, holder="another worker")
+            stop = threading.Event()
+            ran = []
+            with mock.patch.object(admin.webhooks, "run_once", lambda: ran.append(1)), \
+                    mock.patch.object(worker, "WEBHOOKS_EVERY", 0), mock.patch.object(worker, "RENEW", 0.05):
+                threading.Timer(0.5, stop.set).start()
+                worker.run(stop)
+            # Another worker held it the whole time: nothing done here.
+            self.assertEqual(ran, [])
+            self.assertFalse(worker.state["holder"])
+
+    def test_it_gives_the_lease_back_when_it_stops(self):
+        with Install() as inst:
+            self.run_rounds(lambda n: None, 2)
+            self.assertEqual(admin_db.rows(inst.db, "SELECT name FROM Lease WHERE name = 'worker'"), [])
+
+    def test_the_clean_up_without_the_runner_clears_what_ran_out(self):
+        with Install() as inst:
+            old = int(time.time()) - 7200
+            admin_db.run(inst.db, "INSERT INTO AdminSession (id_hash, who, made_at, until) VALUES ('a', 'admin', ?, ?)", (old, old))
+            admin_db.run(inst.db, "INSERT INTO OneTimeLink (hash, account, next, expires) VALUES ('b', 'sena', '', ?)", (old,))
+            admin_db.run(inst.db, "INSERT INTO ShownOnce (token_hash, kind, value, expires) VALUES ('c', 'shown', '{}', ?)", (old,))
+            admin_db.run(inst.db, "INSERT INTO SignInTry (door, address, at) VALUES ('admin', '192.0.2.1', ?)", (old,))
+            with mock.patch.object(admin.core, "setup_db", lambda *a, **k: (None, "no PHP")):
+                worker.cleanup()
+            for table in ("AdminSession", "OneTimeLink", "ShownOnce", "SignInTry"):
+                self.assertEqual(admin_db.rows(inst.db, f"SELECT COUNT(*) FROM {table}"), [(0,)], table)
+
+    def test_the_daily_clean_up_is_the_runners_maintenance(self):
+        # With PHP's command line: setup-db.php --maintenance on the server's database.
+        if not admin_db.php():
+            self.skipTest("needs PHP's command line")
+        with Install() as inst, mock.patch.dict(os.environ, {"OPENDMTQ_PHP": admin_db.php(), "OPENDMTQ_SETUP_DB": admin_db.SETUP_DB}):
+            old = int(time.time()) - 2 * 365 * 86400
+            admin_db.run(inst.db, "INSERT INTO PlayLog (user_id, pattern_id, score, played_at) VALUES (7, 1, 100, ?)", (old,))
+            worker.cleanup()
+            self.assertEqual(admin_db.rows(inst.db, "SELECT COUNT(*) FROM PlayLog"), [(0,)])
+
+    def test_its_readiness_says_the_holder(self):
+        with Install():
+            ok, answer = worker.ready()
+            self.assertTrue(ok, answer)
+            self.assertIn("lease", answer)
+
+
+@unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
+class ProbesTest(unittest.TestCase):
+    """SVC-047: the admin service's health and readiness, with no sign-in."""
+
+    def test_health_and_ready(self):
+        with Install() as inst:
+            admin.core._prepared.set()
+            self.assertEqual(inst.client.get("/opendmtq/admin/health").get_json(), {"ok": True, "role": "admin"})
+            r = inst.client.get("/opendmtq/admin/ready")
+            # As the server's parts answer theirs (portal/ready.php): the role, the database's kind and version, the cache.
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.get_json(), {"ready": True, "role": "admin", "database": "sqlite", "schema": admin_db.schema().version,
+                                            "cache": "none"})
+
+    def test_a_database_behind_the_code_is_not_ready(self):
+        with Install() as inst:
+            admin.core._prepared.set()
+            admin_db.run(inst.db, "DELETE FROM OdqSchema")
+            r = inst.client.get("/opendmtq/admin/ready")
+            self.assertEqual((r.status_code, r.get_json()["why"]), (503, "schema_behind"))
+
+    def test_no_database_is_not_ready(self):
+        with Install(database=False) as inst:
+            admin.core._prepared.set()
+            r = inst.client.get("/opendmtq/admin/ready")
+            self.assertEqual((r.status_code, r.get_json()["why"]), (503, "database"))
+
+
+if __name__ == "__main__":
+    unittest.main()

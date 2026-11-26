@@ -5,13 +5,15 @@ install) all do it here, so that a part means the same everywhere.
 Everything here works while the server runs: the database keeps its tables and loses its rows (the game server and the
 admin pages go on with it, empty), a recording still being made stays, and a log that a program has open is emptied rather
 than removed (Windows does not let a file in use go). The paths come from the environment, as the admin service and the
-tools have them (OPENDMTQ_DB and the rest).
+tools have them (OPENDMTQ_DB and the rest); the database is the data layer's (DATABASE_URL, else the SQLite file
+OPENDMTQ_DB names), on any backend.
 
     python -m opendmtq_tools.server_data sizes                  the parts as JSON: their bytes, and whether they can go here
     python -m opendmtq_tools.server_data delete PART... [--backup] [--keep NAME]
 """
 
 import argparse
+import contextlib
 import datetime
 import json
 import os
@@ -22,12 +24,39 @@ import tarfile
 import tempfile
 import time
 
+from .data import db as dbm
+from .data import move
+from .data import schema as db_schema
+from .data import settings as db_settings
+from .data.db import DbError
+
 # The parts, in the order the Server page lists them. The words for each are the pages' (data.<part> in strings.py).
 PARTS = ("database", "recordings", "songs", "apps", "backups", "logs", "game")
 
 # The database's tables a deletion keeps: the rankings' change number (the server's boards are worked out again past it, as
-# after a restore) and the API's tokens (the owner's own keys to these pages; the Accounts page deletes them).
-KEPT_TABLES = ("BoardStamp", "ApiToken")
+# after a restore), the API's tokens (the owner's own keys to these pages; the Accounts page deletes them), the schema's
+# versions (the database stays prepared), and what lived in files beside the database before 0.12.0, which a deletion of
+# the database never touched: the server's state and secrets, the sign-ins to these pages and the site, the throttles, the
+# one-time links and values, the record of changes (the logs' part empties it), the jobs and leases of the running server.
+KEPT_TABLES = ("BoardStamp", "ApiToken", "OdqSchema", "ServerState", "ServerKey", "AdminSession", "SignInTry",
+               "OneTimeLink", "ShownOnce", "AuditLog", "Job", "Lease", "OdqLock")
+
+# The broadcasts' settings a deletion keeps: the recordings' limits (live-rec/limits.json before 0.12.0, which the
+# recordings' folder kept).
+KEPT_SETTINGS = ("rec_cap_gb", "rec_days")
+
+
+def database_settings(environ=None):
+    """The server's database as this process reaches it: DATABASE_URL and the rest from the environment (as the PHP layer
+    reads them), else the SQLite file OPENDMTQ_DB names."""
+    return db_settings.from_environment(os.environ if environ is None else environ)
+
+
+def database(environ=None):
+    """A handle on the server's database for a with block, closed at its end: a tool's (no time limit on one statement);
+    on SQLite an existing file only."""
+    s = database_settings(environ).for_tool()
+    return contextlib.closing(dbm.connect(s, "tools", timed=False))
 
 # What a backup holds of the custom folder, as the admin pages' backups have it (admin/backups.py, make_backup).
 BACKED_UP = ("songs", "hidden.json", "ids.json")
@@ -44,9 +73,16 @@ class Layout:
 
     def __init__(self, environ=None):
         e = os.environ if environ is None else environ
-        # The database file, and the folder of the server's state it is in (the recordings and the changes' log too).
+        self.environ = e
+        # The database file, and the folder of the server's state it is in (the recordings too).
         self.db = e.get("OPENDMTQ_DB", "/data/dmtq.db3")
         self.state = os.path.dirname(self.db)
+        # The database the data layer reaches: a SQLite file (db), or a server's on the network (no file here).
+        try:
+            self.settings = database_settings(e)
+        except db_settings.SettingsError:
+            self.settings = db_settings.DbSettings("sqlite", path=self.db)
+        self.network = self.settings.dialect != "sqlite"
         # The apps folder: the client (base/), the apps built (out/), the signing key (keystore/, never deleted here).
         self.apk = e.get("OPENDMTQ_APK", "/apk")
         self.backups = e.get("OPENDMTQ_BACKUPS", "/backups")
@@ -60,11 +96,13 @@ class Layout:
     def folders(self, part):
         """The folders (and files) a part is made of, as paths; some may not be there."""
         return {
-            "database": [self.db, self.db + "-wal", self.db + "-shm"],
+            # A network database has no file here: its size is the server's (sizes()).
+            "database": [] if self.network else [self.db, self.db + "-wal", self.db + "-shm"],
             "recordings": [os.path.join(self.state, "live-rec")],
             "songs": [os.path.join(self.custom, "songs")],
             "apps": [os.path.join(self.apk, "out")],
             "backups": [self.backups],
+            # The record of changes is the database's (AuditLog) since 0.12.0; changes.log stays for an older release's.
             "logs": [self.logs, os.path.join(self.state, "changes.log"), os.path.join(self.state, "changes.log.1")],
             "game": [self.content, os.path.join(self.apk, "base")],
         }[part]
@@ -113,14 +151,21 @@ def sizes(layout):
         # One count of linked files per part: a recording's pieces may be the live view's too.
         seen = set()
         out[part] = {"bytes": sum(size_of(p, seen) for p in layout.folders(part)), "can_delete": can_delete(layout, part)}
+    if layout.network:
+        # A network database's size as its server says it (0 while it cannot be asked).
+        try:
+            with database(layout.environ) as con:
+                out["database"]["bytes"] = int(con.size())
+        except DbError:
+            pass
     return out
 
 
 def backup(layout, reason="before-delete"):
     """A backup as the admin pages make one (the database, the signing key, the songs added, their hidden flags and ids),
     in the backups folder; returns its file name, or None when there is no database to back up. For the host install's
-    command line, which has no admin pages of its own to ask."""
-    if not os.path.isfile(layout.db):
+    command line, which has no admin pages of its own to ask. The database's snapshot from any backend (move.snapshot)."""
+    if not layout.network and not os.path.isfile(layout.db):
         return None
     os.makedirs(layout.backups, exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -133,14 +178,10 @@ def backup(layout, reason="before-delete"):
     partial = path + ".part"
     with tempfile.TemporaryDirectory() as tmp:
         snap = os.path.join(tmp, "dmtq.db3")
-        # SQLite's online backup: consistent while the server writes.
-        src, dst = sqlite3.connect(layout.db, timeout=30), sqlite3.connect(snap)
-        try:
-            with dst:
-                src.backup(dst)
-        finally:
-            src.close()
-            dst.close()
+        # The data layer's snapshot: SQLite's online backup, consistent while the server writes; a network database's one
+        # consistent read.
+        with database(layout.environ) as con:
+            move.snapshot(con, snap)
         # Readable by its owner only: it holds the signing key.
         fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
@@ -167,29 +208,39 @@ def backup(layout, reason="before-delete"):
 
 
 def _empty_database(layout, say):
-    """Every row of the database goes but those of KEPT_TABLES; its tables stay, so the game server and the admin pages
-    go on with it as with a new server. Then it is made small again."""
-    if not os.path.isfile(layout.db):
+    """Every row of the database goes but those of KEPT_TABLES (and the recordings' limits); its tables stay, so the game
+    server and the admin pages go on with it as with a new server. All of it in one transaction (under the restore guard:
+    every other writer waits for it); then, on SQLite, it is made small again."""
+    if not layout.network and not os.path.isfile(layout.db):
         say("database: none yet")
         return True
-    con = sqlite3.connect(layout.db, timeout=30)
-    try:
-        # As long as a save of the game server's takes, at most.
-        con.execute("PRAGMA busy_timeout = 30000")
-        tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
-        # All of it in one change: either every table is empty afterwards or none was touched.
-        with con:
-            for table in tables:
-                if table not in KEPT_TABLES:
-                    con.execute(f'DELETE FROM "{table}"')
+    with database(layout.environ) as con:
         try:
-            # Its pages given back to the disk. Not being able to (a long read elsewhere) loses nothing.
-            con.execute("VACUUM")
-        except sqlite3.OperationalError:
-            pass
-    finally:
-        con.close()
-    say(f"database: emptied ({len([t for t in tables if t not in KEPT_TABLES])} tables)")
+            schema = db_schema.Schema.load()
+            tables = [t.name for t in schema.tables_on(con.dialect)]
+        except (OSError, ValueError):
+            # No schema file here: the tables the database has. odq:sqlite (a tool without the schema runs on SQLite's file).
+            tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").fetchall()]
+        emptied = [t for t in tables if t not in KEPT_TABLES]
+
+        def work(tx):
+            for table in emptied:
+                if table == "LiveSetting":
+                    # The recordings' limits stay, as their file in the recordings' folder did.
+                    tx.execute(f"DELETE FROM {tx.q(table)} WHERE name NOT IN ({', '.join('?' for _ in KEPT_SETTINGS)})",
+                               KEPT_SETTINGS)
+                else:
+                    tx.execute(f"DELETE FROM {tx.q(table)}")
+
+        # Either every table is empty afterwards or none was touched.
+        con.write("restore", work)
+        if con.dialect == "sqlite":
+            try:
+                # odq:sqlite: its pages given back to the disk. Not being able to (a long read elsewhere) loses nothing.
+                con.raw.execute("VACUUM")
+            except sqlite3.OperationalError:
+                pass
+    say(f"database: emptied ({len(emptied)} tables)")
     return True
 
 
@@ -304,6 +355,14 @@ def _delete_logs(layout, say):
         # An older copy goes; one a program writes to is emptied (and an older copy that cannot go is emptied too).
         old = path.rsplit(".", 1)[-1].isdigit()
         done += (old and _remove(path)) or _empty_file(path)
+    # The record of changes, in the database since 0.12.0 (a database not there yet has none).
+    if layout.network or os.path.isfile(layout.db):
+        try:
+            with database(layout.environ) as con:
+                con.execute("DELETE FROM AuditLog")
+            done += 1
+        except DbError as e:
+            say(f"logs: the record of changes stays ({e})")
     say(f"logs: {done} emptied")
     return True
 
@@ -348,7 +407,7 @@ def delete(layout, parts, keep=(), say=print, rebuild=True):
                 done[part] = _delete_logs(layout, say)
             else:
                 done[part] = _delete_game(layout, say)
-        except (OSError, sqlite3.Error) as e:
+        except (OSError, sqlite3.Error, DbError, move.MoveError) as e:
             say(f"{part}: {e}")
             done[part] = False
     return done

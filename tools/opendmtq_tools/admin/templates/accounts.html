@@ -23,7 +23,7 @@
   <p class="meta">{{ t('tok.once') }}</p>
   <dl class="account-keys">
     <div><dt>{{ t('tok.value') }}</dt><dd><code id="token-secret">{{ shown_token.token }}</code></dd></div>
-    <div><dt>{{ t('tok.scope') }}</dt><dd>{{ t('tok.scope_write') if shown_token.scope == 'write' else t('tok.scope_read') }}</dd></div>
+    <div><dt>{{ t('tok.scope') }}</dt><dd>{{ t(scope_words.get(shown_token.scope, 'tok.scope_read')) }}</dd></div>
   </dl>
   {# Plain, as the message's copy button above: the page's one primary button is Make an account's. #}
   <div class="btn-line"><button type="button" class="btn" data-copy="#token-secret" data-done="{{ t('copy.done') }}" data-fail="{{ t('copy.failed') }}">{{ t('tok.copy') }}</button></div>
@@ -101,7 +101,7 @@
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="token">
     <label class="field grow">{{ t('tok.name') }} <input class="input" name="token_name" required maxlength="40" autocomplete="off" placeholder="{{ t('tok.name_hint') }}" data-bad="{{ tp('tok.bad_name') }}"></label>
     {# Read first: a token that changes nothing is the one to give a script that only looks. #}
-    <label class="field">{{ t('tok.scope') }} <select class="input" name="scope">{% for s in scopes %}<option value="{{ s }}">{{ t('tok.scope_write') if s == 'write' else t('tok.scope_read') }}</option>{% endfor %}</select></label>
+    <label class="field">{{ t('tok.scope') }} <select class="input" name="scope">{% for s in scopes %}<option value="{{ s }}">{{ t(scope_words[s]) }}</option>{% endfor %}</select></label>
     {# Plain: the page's one primary button is Make an account's, which a laptop's screen shows with this one. #}
     <button class="btn">{{ t('tok.create') }}</button>
   </form>
@@ -116,7 +116,7 @@
       <tr id="tok-{{ k.id }}" data-region>
         {# Its name, and under it the start of the token (its id); when it was made under the pointer. #}
         <td class="primary"><span class="token-name" data-tip="{{ t('acc.made_on', when=k.created_at|rec_date) }}" tabindex="0">{{ k.name }}</span><span class="runtime token-id">odq_{{ k.id }}_…</span></td>
-        <td data-label="{{ t('tok.scope') }}">{{ t('tok.scope_write') if k.scope == 'write' else t('tok.scope_read') }}</td>
+        <td data-label="{{ t('tok.scope') }}">{{ t(scope_words.get(k.scope, 'tok.scope_read')) }}</td>
         {# Whose it is, with Owner under the owner's ID: one piece, so that on a phone both stay in the value's place
            together, as a name and its note do. #}
         <td data-label="{{ t('tok.th_by') }}"><span>{{ k.admin }}{% if k.owner %}<span class="runtime">{{ t('who.owner') }}</span>{% endif %}</span></td>

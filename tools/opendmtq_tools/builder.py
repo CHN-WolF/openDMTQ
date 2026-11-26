@@ -8,6 +8,10 @@ the admin pages and the command line. The installer for Windows (windows_client.
 says the app is done, and the PC client's updates of its version after it (client_updates.py): what becomes of them
 changes nothing for phones.
 
+One build at a time for the whole server: the run holds the build's lease in the server's database (Lease build, renewed
+while it runs), which the admin pages' own builds take too; a run that finds it held waits for it (a build cut off leaves
+it to run out). Without a database to ask (a tool with none), a run goes on alone, as before 0.12.0.
+
 Usage (inside the tools container): python3 -m opendmtq_tools.builder [--force]
 """
 
@@ -21,7 +25,11 @@ import sys
 import threading
 import time
 
-from . import client_updates, patch_apk, runtime, windows_client
+from . import client_updates, patch_apk, runtime, shared, windows_client
+
+# The build's lease: its name, its length, how often its holder renews it, how long a run waits between two looks while
+# another build holds it (seconds).
+LEASE, LEASE_SECONDS, LEASE_RENEW, LEASE_WAIT = "build", 120, 30, 2
 
 OUT = os.path.join(patch_apk.APK_DIR, "out")
 # A status still saying "building" after this long belongs to a run that was cut off (its container
@@ -194,9 +202,59 @@ def main(argv=None):
             signal.signal(signal.SIGTERM, previous if previous is not None else signal.SIG_DFL)
 
 
+def hold_lease(wait=STALE_BUILD):
+    """The build's lease taken (waiting up to wait seconds while another build holds it) and a thread renewing it: the
+    event that stops the renewing, or None where the database cannot be asked (the run goes on alone)."""
+    deadline = time.monotonic() + wait
+    try:
+        while True:
+            with shared.database() as con:
+                if shared.take_lease(con, LEASE, LEASE_SECONDS, note="builder"):
+                    break
+            if time.monotonic() >= deadline:
+                # Held past a build's longest time: its holder was cut off, and its lease is renewed by nobody.
+                break
+            time.sleep(LEASE_WAIT)
+    except Exception:  # noqa: BLE001 - no database here: the run goes on alone
+        return None
+    stop = threading.Event()
+
+    def renew():
+        while not stop.wait(LEASE_RENEW):
+            try:
+                with shared.database() as con:
+                    shared.take_lease(con, LEASE, LEASE_SECONDS, note="builder")
+            except Exception:  # noqa: BLE001 - the next renewal tries again
+                pass
+
+    threading.Thread(target=renew, name="build-lease", daemon=True).start()
+    return stop
+
+
+def give_back_lease(stop):
+    """The build's lease given back, its renewing stopped."""
+    if stop is None:
+        return
+    stop.set()
+    try:
+        with shared.database() as con:
+            shared.give_back(con, LEASE)
+    except Exception:  # noqa: BLE001 - its time runs out by itself
+        pass
+
+
 def run(args):
-    """The run, with the SIGTERM handler in place: the app when it needs building, its outcome in build.json, then the
-    installer for Windows."""
+    """The run, with the SIGTERM handler in place and the build's lease held: the app when it needs building, its outcome
+    in build.json, then the installer for Windows."""
+    held = hold_lease()
+    try:
+        return run_held(args)
+    finally:
+        give_back_lease(held)
+
+
+def run_held(args):
+    """run()'s own work, the lease held."""
     try:
         host = patch_apk.validate_host(args.host)
         base = patch_apk.find_base(os.path.join(patch_apk.APK_DIR, "base"), args.base)

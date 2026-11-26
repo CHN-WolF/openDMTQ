@@ -8,29 +8,23 @@ import os
 import re
 import secrets
 import socket
-import sqlite3
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
-from flask import abort, flash, redirect, render_template, request, session, url_for
+from flask import abort, flash, g, redirect, render_template, request, session, url_for
 
-from .. import owner
+from .. import metrics, owner, shared
 from . import core
-from .core import app, BASE, changed, db, same_text, t, tp
+from .core import DB_ERRORS, app, BASE, changed, db, same_text, t, tp
 
-# The site's accounts: the only way into the public site's pages and, with admin rights, into these. Made on the
-# Accounts page and nowhere else: nobody makes their own. The portal reads the same table (server/portal/lib.php:
-# site_check, site_user), so a password is kept as PBKDF2-SHA256, which PHP checks with what it has built in. The
-# server makes the table at start (server/game/bin/setup-db.php, the same statement); a database restored from before it
-# needs it here too.
-ACCOUNT_TABLE = """CREATE TABLE IF NOT EXISTS SiteUser (name TEXT PRIMARY KEY COLLATE NOCASE, pass TEXT NOT NULL,
-                   note TEXT NOT NULL DEFAULT '', admin INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
-                   signed_in_at INTEGER, off INTEGER NOT NULL DEFAULT 0, guid INTEGER)"""
-
-# guid: the game player the account is, as the owner linked them on the Accounts page (NULL: not linked).
+# The site's accounts (SiteUser): the only way into the public site's pages and, with admin rights, into these. Made on
+# the Accounts page and nowhere else: nobody makes their own. The portal reads the same table (server/portal/lib.php:
+# site_check, site_user), so a password is kept as PBKDF2-SHA256, which PHP checks with what it has built in. The table
+# is the schema's (server/schema/schema.json), made by the migrations before any part of the server starts; guid is the
+# game player the account is, as the owner linked them on the Accounts page (NULL: not linked).
 # Rounds of a password's hash: slow enough to make guessing the passwords of a stolen database costly, quick enough for
 # a sign-in (about a tenth of a second). The portal's SITE_ROUNDS is the same number.
 ACCOUNT_ROUNDS = 120000
@@ -101,72 +95,103 @@ def client_ip():
         return sent
     return request.remote_addr or "?"
 
-# Sign-ins that are still valid (an id in each session cookie, with when it runs out): signing out ends one for good,
-# which a signed cookie alone cannot do. Kept beside the database too (admin-sessions.json, readable by this user only),
-# so that a restart of the server, a stop and a start, or the setup's own restart signs nobody out.
+# Sign-ins that are still valid: an id in each session cookie, with who signed in and when it runs out, in the server's
+# database (AdminSession, the id's SHA-256 only: the id itself is in the browser's cookie alone), so that a restart, or a
+# request another replica answers, signs nobody out, and signing out ends one everywhere at once, which a signed cookie
+# alone cannot do (admin-sessions.json beside the database until 0.12.0, which the migrations copied in). Where the
+# database cannot take a sign-in (a damaged one, which the owner signs in to restore), it is kept in this process's
+# memory instead and lasts as long as this run, as a sign-in did before where the folder could not be written.
 _sessions = {}
 _sessions_lock = threading.Lock()
 
-
-def _sessions_file():
-    """Where the valid sign-ins are kept: beside the database."""
-    return os.path.join(os.path.dirname(core.DB), "admin-sessions.json")
-
-
-def _sessions_load():
-    """The sign-ins kept by the last run, those not run out yet. Called with the lock held, or before any request."""
-    _sessions.clear()
-    try:
-        with open(_sessions_file(), encoding="utf-8") as f:
-            kept = json.load(f)
-    except (OSError, ValueError):
-        return
-    now = time.time()
-    if isinstance(kept, dict):
-        _sessions.update({sid: until for sid, until in kept.items()
-                          if isinstance(sid, str) and isinstance(until, (int, float)) and until > now})
+# The sign-ins this process found valid in the database, with when each runs out: while the database cannot be read (a
+# file damaged under a signed-in owner, who goes on to restore a backup), a sign-in it found valid stays so, as one did
+# before 0.12.0 where the sessions' file was apart from the damaged database. Signing out here ends it here too.
+_seen = {}
 
 
-def _sessions_save():
-    """Writes the valid sign-ins, the ones run out left behind. Called with the lock held. Quietly does nothing when the
-    folder cannot be written: the sign-ins then last as long as this run, as they did before."""
-    now = time.time()
-    for sid in [sid for sid, until in _sessions.items() if until <= now]:
-        del _sessions[sid]
-    path = _sessions_file()
-    try:
-        fd = os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(_sessions, f)
-        os.replace(path + ".new", path)
-    except OSError:
-        pass
+def session_hash(sid):
+    """What the table keeps of a sign-in's id: its SHA-256."""
+    return hashlib.sha256(str(sid).encode("utf-8", "replace")).hexdigest()
 
 
-def session_begin():
-    """A new sign-in's id, kept as valid for as long as the session cookie lasts."""
+def session_begin(who=""):
+    """A new sign-in's id for who, kept as valid for as long as the session cookie lasts."""
     sid = secrets.token_urlsafe(24)
-    with _sessions_lock:
-        _sessions[sid] = time.time() + core.app.permanent_session_lifetime.total_seconds()
-        _sessions_save()
+    now = time.time()
+    until = int(now + core.app.permanent_session_lifetime.total_seconds())
+    try:
+        with db() as con:
+            # The ones that ran out go on the way (a sign-in is rare; the daily maintenance clears the rest).
+            con.execute("DELETE FROM AdminSession WHERE until < ?", (int(now),))
+            con.execute("INSERT INTO AdminSession (id_hash, who, made_at, until) VALUES (?, ?, ?, ?)",
+                        (session_hash(sid), str(who)[:255], int(now), until))
+        # Valid as made, for a database that cannot be read later in this run.
+        with _sessions_lock:
+            _seen[sid] = until
+    except DB_ERRORS:
+        # The database cannot keep it: this process does, for this run.
+        with _sessions_lock:
+            _sessions[sid] = until
     return sid
 
 
 def session_end(sid):
-    """Ends a sign-in for good (signing out)."""
+    """Ends a sign-in for good (signing out), wherever it is kept."""
     with _sessions_lock:
-        if _sessions.pop(sid, None) is not None:
-            _sessions_save()
+        _sessions.pop(sid, None)
+        _seen.pop(sid, None)
+    if not sid:
+        return
+    try:
+        with db() as con:
+            con.execute("DELETE FROM AdminSession WHERE id_hash = ?", (session_hash(sid),))
+    except DB_ERRORS:
+        # Kept in memory alone, or a database away: its row (if any) is no longer valid once its cookie goes.
+        pass
+
+
+def session_until(sid):
+    """When the sign-in sid runs out (a Unix time), or None when it was ended, ran out or was never made."""
+    if not sid:
+        return None
+    with _sessions_lock:
+        here = _sessions.get(sid)
+    if here is not None:
+        return here if here > time.time() else None
+    try:
+        with db() as con:
+            until = con.value("SELECT until FROM AdminSession WHERE id_hash = ?", (session_hash(sid),))
+    except DB_ERRORS:
+        # The database cannot say: valid while this process found it so before and it has not run out.
+        with _sessions_lock:
+            seen = _seen.get(sid)
+        return seen if seen is not None and seen > time.time() else None
+    now = time.time()
+    with _sessions_lock:
+        if until is not None and until > now:
+            # Remembered for a database that cannot be read later; the ones that ran out go on the way.
+            for old in [k for k, v in _seen.items() if v <= now]:
+                del _seen[old]
+            _seen[sid] = until
+        else:
+            _seen.pop(sid, None)
+    return until if until is not None and until > now else None
+
+
+def known_sessions():
+    """The sign-ins this process holds as valid (found so in the database, or kept in its memory where the database could
+    not take them), as AdminSession's rows: for the restore of a damaged database, which can tell none of its own."""
+    now = time.time()
+    with _sessions_lock:
+        found = {**_seen, **_sessions}
+    return [{"id_hash": session_hash(sid), "who": "", "made_at": int(now), "until": int(until)}
+            for sid, until in found.items() if until > now]
 
 
 def _session_valid(sid):
-    """True while the sign-in sid has not been ended and has not run out. Called with the lock held."""
-    until = _sessions.get(sid)
-    return until is not None and until > time.time()
-
-
-# The sign-ins the last run left, at start.
-_sessions_load()
+    """True while the sign-in sid has not been ended and has not run out."""
+    return session_until(sid) is not None
 
 
 def owner_stamp():
@@ -176,27 +201,30 @@ def owner_stamp():
     return hmac.new(core.app.secret_key, core.PASSWORD.encode("utf-8", "replace"), hashlib.sha256).hexdigest()[:20]
 
 
-def _session_began():
-    """When this browser's sign-in to these pages began: its end less the sessions' life. Called with the lock held."""
-    return _sessions.get(session.get("sid"), 0) - core.app.permanent_session_lifetime.total_seconds()
+def _session_began(until=None):
+    """When this browser's sign-in to these pages began: its end less the sessions' life (until: its end, when the caller
+    has read it)."""
+    until = session_until(session.get("sid")) if until is None else until
+    return (until or 0) - core.app.permanent_session_lifetime.total_seconds()
 
 
 def owner_signed_out_at():
-    """The moment the owner pressed Sign out everywhere else on the site's MY PAGE (owner-signed-out beside the database,
-    which the site writes: the owner has no row in the accounts' table), or None."""
+    """The moment the owner pressed Sign out everywhere else on the site's MY PAGE (ServerKey owner_signed_out_at, which
+    the site writes: the owner has no row in the accounts' table; owner-signed-out beside the database until 0.12.0), or
+    None, also while the database cannot say."""
     try:
-        with open(os.path.join(os.path.dirname(core.DB), "owner-signed-out"), encoding="ascii") as f:
-            at = f.read().strip()
-    except OSError:
+        with db() as con:
+            at = shared.secret_or_none(con, "owner_signed_out_at")
+    except DB_ERRORS:
         return None
+    at = str(at or "").strip()
     return int(at) if at.isdigit() else None
 
 
-def _owner_session_current():
+def _owner_session_current(began):
     """True while an owner's session was made with the owner's password as it is now, and began after the owner's last Sign
     out everywhere else. One from before sessions kept the password's stamp (an older version's) counts until the password
-    is changed after it began. Called with the sessions' lock held."""
-    began = _session_began()
+    is changed after it began."""
     cut = owner_signed_out_at()
     if cut and began < cut:
         return False
@@ -208,16 +236,28 @@ def _owner_session_current():
 
 
 def signed_in():
-    sid = session.get("sid")
-    with _sessions_lock:
-        if not (session.get("ok") and _session_valid(sid)):
-            return False
-        # The owner's account lives in .env and lasts as long as the session made with its password as it is now (a new
-        # one, on the Server page, ends the others). Any other admin's ends with their account, their admin rights or
-        # their password, at the next page they open.
-        if session.get("stamp") == "owner":
-            return _owner_session_current()
-        began = _session_began()
+    """True while this browser's sign-in counts (signed_in_now), worked out once a request: every page asks it several
+    times, and each look reads the database."""
+    key = (session.get("ok"), session.get("sid"), session.get("stamp"), session.get("who"), session.get("pw"))
+    known = g.get("signed_in_seen")
+    if known is not None and known[0] == key:
+        return known[1]
+    answer = signed_in_now()
+    g.signed_in_seen = (key, answer)
+    return answer
+
+
+def signed_in_now():
+    """Whether this browser's sign-in counts: made here, not ended nor run out, and its account still the same."""
+    until = session_until(session.get("sid")) if session.get("ok") else None
+    if until is None:
+        return False
+    began = _session_began(until)
+    # The owner's account lives in .env and lasts as long as the session made with its password as it is now (a new
+    # one, on the Server page, ends the others). Any other admin's ends with their account, their admin rights or
+    # their password, at the next page they open.
+    if session.get("stamp") == "owner":
+        return _owner_session_current(began)
     row = account_find(session.get("who", ""))
     if not (row and row["admin"] and not row["off"] and same_text(account_stamp(row["pass"]), session.get("stamp", ""))):
         return False
@@ -229,9 +269,12 @@ def signed_in():
 def _account_ended():
     """The session itself is still good, but the account it is for is not (disabled, deleted, a new password, a restore;
     for the owner, a new password on the Server page)."""
-    sid = session.get("sid")
-    with _sessions_lock:
-        return bool(session.get("ok") and _session_valid(sid) and (session.get("stamp") != "owner" or not _owner_session_current()))
+    until = session_until(session.get("sid")) if session.get("ok") else None
+    return bool(until is not None and (session.get("stamp") != "owner" or not _owner_session_current(_session_began(until))))
+
+
+# The throttle's door in SignInTry: the admin pages' sign-in (the API's refused tokens count there too, api.py).
+DOOR = "admin"
 
 
 def _prune(now):
@@ -246,15 +289,28 @@ def throttled(ip):
     """True when this address, or everyone together, failed too often recently. The overall limit
     only counts for visits through the game server, the server PC's own among them: on this
     service's own port (Kubernetes' port-forward) the owner is not locked out by guesses from the
-    internet. No header a visit brings exempts it."""
+    internet. No header a visit brings exempts it. Counted in the server's database (SignInTry), so that every replica
+    counts the same tries; while it cannot be asked, by this process's own count, as before 0.12.0."""
     now = time.time()
     through_server = request.remote_addr in server_addresses()
-    with _failures_lock:
-        _prune(now)
-        return len(_failures.get(ip, [])) >= PER_IP or (through_server and len(_all_failures) >= OVERALL)
+    try:
+        with db() as con:
+            here, everyone = shared.tries(con, DOOR, ip, WINDOW), shared.tries(con, DOOR, None, WINDOW)
+    except DB_ERRORS:
+        with _failures_lock:
+            _prune(now)
+            here, everyone = len(_failures.get(ip, [])), len(_all_failures)
+    return here >= PER_IP or (through_server and everyone >= OVERALL)
 
 
 def note_failure(ip):
+    """A refused sign-in from ip, for the throttle: in the database (SignInTry), else in this process's memory."""
+    try:
+        with db() as con:
+            shared.note_try(con, DOOR, ip, window=WINDOW)
+        return
+    except DB_ERRORS:
+        pass
     with _failures_lock:
         _failures.setdefault(ip, []).append(time.time())
         _all_failures.append(time.time())
@@ -269,8 +325,10 @@ def guard():
         return None
     # The old address leads to the new one before anything else (old_address()): a redirect, nothing read or shown.
     # The setup's one-time key (it signs in by itself) and its look at which process answers during a restart, too.
+    # What runs this service asks its health, readiness and figures with no sign-in (probes.py; the figures have their
+    # own rule of who may read them).
     if request.endpoint in ("login", "static", "public_css", "public_font", "public_favicon", "public_hls", "set_lang", "old_address",
-                            "setup_start", "setup_ping"):
+                            "setup_start", "setup_ping", "admin_health", "admin_ready", "admin_metrics"):
         return None
     if not signed_in():
         # A page's own look in the background (the status page's tiles, the log as it follows): a plain refusal. A message
@@ -345,44 +403,20 @@ def account_find(name):
         return None
     try:
         with db() as con:
-            return con.execute("SELECT * FROM SiteUser WHERE name = ?", (name,)).fetchone()
-    except sqlite3.Error:
+            # Its columns named (a network database's own row number is no part of an account).
+            return con.execute(f"SELECT {', '.join(ACCOUNT_COLUMNS)} FROM SiteUser WHERE name = ?", (name,)).fetchone()
+    except DB_ERRORS:
         return None
 
 
-def account_table(con):
-    """The accounts' table as it is now: made when there is none, and the game player's column added to one made before
-    it (a database from before, or restored from an older backup)."""
-    con.execute(ACCOUNT_TABLE)
-    have = {r[1] for r in con.execute("PRAGMA table_info(SiteUser)")}
-    if "guid" not in have:
-        con.execute("ALTER TABLE SiteUser ADD COLUMN guid INTEGER")
-    # The moment from which the account's sign-ins to the site count (MY PAGE's Sign out everywhere else, which the site
-    # writes): a table from before it gets it empty, and every sign-in counts. The server's start adds it too
-    # (server/game/bin/setup-db.php).
-    if "signed_out_at" not in have:
-        con.execute("ALTER TABLE SiteUser ADD COLUMN signed_out_at INTEGER")
-
-
-# The accounts' columns: what a restore copies of each (put_accounts), guid and the sign-out moment with them.
+# The accounts' columns: what an account's row is read with, guid and the sign-out moment with them.
 ACCOUNT_COLUMNS = ("name", "pass", "note", "admin", "created_at", "signed_in_at", "off", "guid", "signed_out_at")
-
-
-def put_accounts(con, rows):
-    """con's accounts made exactly rows (read from another database, every column of ACCOUNT_COLUMNS): the table made
-    when that database has none, and whatever accounts it had gone. A restore gives the restored database today's
-    accounts with it, as it does the API's tokens (tokens.put): an old backup must not bring back an account deleted
-    since, nor a password changed since."""
-    account_table(con)
-    con.execute("DELETE FROM SiteUser")
-    con.executemany(f"INSERT INTO SiteUser ({', '.join(ACCOUNT_COLUMNS)}) VALUES ({', '.join('?' for _ in ACCOUNT_COLUMNS)})",
-                    [tuple(r[c] for c in ACCOUNT_COLUMNS) for r in rows])
 
 
 def game_players(con):
     """Every player of the game (not the server's own check account), by name, for linking an account to one:
     [(guid, name)]. Two with one name are told apart by their number, as on the Plays tab."""
-    rows = con.execute(f"SELECT guid, nickname FROM ({core.PLAYER_ROWS})", (core.CHECK_UDID,)).fetchall()
+    rows = con.execute(f"SELECT guid, nickname FROM ({core.PLAYER_ROWS}) AS p", (core.CHECK_UDID,)).fetchall()
     named = sorted(((r["guid"], (r["nickname"] or "").strip() or tp("player.fallback", id=r["guid"])) for r in rows), key=lambda p: (p[1].lower(), p[0]))
     names = [name for _, name in named]
     return [(guid, f"{name} ({guid})" if names.count(name) > 1 else name) for guid, name in named]
@@ -404,12 +438,14 @@ def account_create(name, password, note="", admin_rights=False, guid=None):
         return False
     try:
         with db() as con:
-            account_table(con)
             con.execute("INSERT INTO SiteUser (name, pass, note, admin, created_at, guid) VALUES (?, ?, ?, ?, ?, ?)",
                         (name, account_hash(password), note, 1 if admin_rights else 0, int(time.time()), guid))
         return True
-    except sqlite3.IntegrityError:
-        return False
+    except core.DbError as e:
+        # The ID taken (its key, whatever its letter case): no account made. Anything else is the database's own trouble.
+        if e.kind == "constraint":
+            return False
+        raise
 
 
 def accounts_count():
@@ -417,9 +453,10 @@ def accounts_count():
     say."""
     try:
         with db() as con:
-            account_table(con)
-            return tuple(con.execute("SELECT COUNT(*), COALESCE(SUM(off = 0), 0) FROM SiteUser").fetchone())
-    except sqlite3.Error:
+            # The accounts that are on counted by a CASE: PostgreSQL sums no comparison, and SQLite's count is the same.
+            return tuple(con.execute("SELECT COUNT(*), COALESCE(SUM(CASE WHEN off = 0 THEN 1 ELSE 0 END), 0) FROM SiteUser")
+                         .fetchone())
+    except DB_ERRORS:
         return None, None
 
 
@@ -440,29 +477,34 @@ def admin_check(name, password):
 
 
 # The owner's account for the players' site too: the site signs people in with the accounts' table, which has no row
-# for the owner (that account lives in .env, here). This file gives the site the owner's ID and password as the table
-# would keep them, so the ID and password the console and .env name open both doors. Beside the database, readable by
-# this user only; rewritten when the password in .env changed, kept otherwise (its salt with it, so a sign-in on the
-# site outlives a restart).
-def owner_file():
-    """Where the owner's account for the site is kept: owner.pass beside the database."""
-    return os.path.join(os.path.dirname(core.DB), "owner.pass")
-
-
+# for the owner (that account lives in .env, here). The server's database gives the site the owner's ID and password as
+# the table would keep them (ServerKey owner, owner.py), so the ID and password the console and .env name open both doors;
+# rewritten when the password in .env changed, kept otherwise (its salt with it, so a sign-in on the site outlives a
+# restart).
 def owner_file_write():
-    """Writes owner_file() for the owner's account as it is in .env now (removed when no password is set). Quietly does
-    nothing when the folder cannot be written: the admin pages still work, and the site keeps its own accounts."""
-    # The file's own rules (owner.py, which the repair uses too), with these pages' own way of keeping a password.
-    # Returns what it did ("kept", "written", "removed", "failed"), which the repair reports.
-    return owner.write_file(owner_file(), core.ADMIN_USER, core.PASSWORD, account_hash, account_pass_ok)
+    """The owner's account for the site made right for the owner's account as it is in .env now (gone when no password is
+    set). Quietly does nothing when the database cannot take it: the admin pages still work, and the site keeps its own
+    accounts. Returns what it did ("kept", "written", "removed", "failed"), which the repair and the Server page report."""
+    try:
+        with db() as con:
+            # The account's own rules (owner.py, which the repair uses too), with these pages' own way of keeping a
+            # password.
+            return owner.write_key(con, core.ADMIN_USER, core.PASSWORD, account_hash, account_pass_ok)
+    except DB_ERRORS:
+        return "failed"
 
 
 def owner_file_at_start():
     """owner_file_write() as this service starts. Written over one that was there: the owner's password changed in .env
     since the last start (the command line's password, or .env edited by hand), and the owner's sign-ins to these pages
     from before the change end with it, as the Server page's change ends them: those without the password's stamp too (the
-    moment of the change, owner_password_at). Returns what owner_file_write() did."""
-    existed = os.path.exists(owner_file())
+    moment of the change, owner_password_at). Returns what owner_file_write() did; "failed" while the database cannot
+    take it, and the start's work tries again (core.at_start)."""
+    try:
+        with db() as con:
+            existed = owner.read_key(con) is not None
+    except DB_ERRORS:
+        return "failed"
     done = owner_file_write()
     if done == "written" and existed:
         try:
@@ -473,8 +515,8 @@ def owner_file_at_start():
     return done
 
 
-# At start: the owner signs in to the site with what .env says from the first page on.
-owner_file_at_start()
+# At start, once the database is there: the owner signs in to the site with what .env says from the first page on.
+core.at_start(lambda: owner_file_at_start() != "failed")
 # An owner's ID the site does not take: said in the log at the start, as the Status page says it (status.attention).
 if not owner.OWNER_ID.fullmatch(core.ADMIN_USER):
     app.logger.warning("the owner's ID %r cannot sign in to the players' site: an ID there is 1 to 40 letters (A-Z, a-z), "
@@ -501,16 +543,18 @@ def login():
         if throttled(ip):
             # Noted too: a sign-in that is refused for this reason must show in the log of changes.
             changed("login:throttled", f"{name}, {ip}" if name else ip)
+            metrics.signin("admin", "throttled")
             flash(t("login.throttled"), "bad")
         elif who is False:
             # The site's account, right password, but not one of these pages' accounts.
+            metrics.signin("admin", "not_allowed")
             note_failure(ip)
             changed("login:no_rights", f"{name}, {ip}")
             flash(t("login.no_rights"), "bad")
         elif who:
             session.clear()
             session.permanent = True
-            sid = session_begin()
+            sid = session_begin(who[0])
             session.update(ok=True, sid=sid, csrf=secrets.token_urlsafe(24), who=who[0], stamp=who[1])
             # The owner's: what of the owner's password it was made with, which a new one ends (owner_stamp()).
             if who[1] == "owner":
@@ -520,13 +564,15 @@ def login():
                 try:
                     with db() as con:
                         con.execute("UPDATE SiteUser SET signed_in_at = ? WHERE name = ?", (int(time.time()), who[0]))
-                except sqlite3.Error:
+                except DB_ERRORS:
                     pass
             changed("login:ok", f"{who[0]}, {ip}")
+            metrics.signin("admin", "ok")
             target = request.args.get("next", "")
             # Only local paths under these pages' address, never another site.
             return redirect(target if target.startswith(BASE + "/") else url_for("dashboard"))
         else:
+            metrics.signin("admin", "wrong")
             note_failure(ip)
             changed("login:failed", f"{name}, {ip}" if name else ip)
             flash(t("login.wrong"), "bad")

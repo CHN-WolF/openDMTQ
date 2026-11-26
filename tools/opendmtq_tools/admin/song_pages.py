@@ -5,7 +5,6 @@ as well (api.py)."""
 import collections
 import json
 import os
-import sqlite3
 import tempfile
 import time
 
@@ -13,7 +12,7 @@ from flask import flash, redirect, render_template, request, session, url_for
 
 from .. import songs
 from . import core, jobs, notices
-from .core import Refused, ago, app, BASE, changed, db, t, tp, why
+from .core import DB_ERRORS, Refused, ago, app, BASE, changed, db, t, tp, why
 
 
 def served_song_list():
@@ -49,7 +48,7 @@ def song_plays(days=30):
             for pattern, last in con.execute("SELECT pattern_id, MAX(played_at) FROM PlayLog GROUP BY pattern_id"):
                 if owner.get(pattern) is not None:
                     out[owner[pattern]]["last"] = max(out[owner[pattern]]["last"], last)
-    except (sqlite3.Error, OSError):
+    except (*DB_ERRORS, OSError):
         return {}
     return dict(out)
 

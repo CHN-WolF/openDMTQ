@@ -6,7 +6,7 @@ Each step answers (state, detail): "ok" (as it should be), "fixed" (it was not, 
 cannot put it back: detail says what was found), or "skip" (nothing to look at here). The pages say each in their words
 (repair.<step>.<state>); this module's own lines, for the command lines, are in English.
 
-The steps: the server's folders; the database's integrity; the owner's sign-in for the players' site (owner.pass); the
+The steps: the server's folders; the database's integrity; the owner's sign-in for the players' site (ServerKey owner); the
 song list, made again from what was imported and added; the phone app (is there one built for this address); and the
 program's own files against the install's list of them (manifest.py), each one put back from the install's release where
 it knows it.
@@ -19,6 +19,7 @@ import subprocess
 import sys
 
 from . import manifest, owner, server_data
+from .data.db import DbError
 
 # The steps, in the order they run and are shown.
 STEPS = ("folders", "database", "owner", "songs", "app", "files")
@@ -41,13 +42,22 @@ def folders(layout):
 
 
 def database(layout):
-    """SQLite's own full check of the database. A damaged one cannot be put back here: a backup can (the Backups page)."""
+    """SQLite's own full check of the database file; a network database's look: it answers and takes writes (its server
+    keeps it whole). A damaged one cannot be put back here: a backup can (the Backups page)."""
+    if layout.network:
+        try:
+            with server_data.database(layout.environ) as con:
+                read_only = con.read_only()
+        except DbError as e:
+            return "bad", str(e)
+        return ("bad", "the database takes no writes") if read_only else ("ok", "")
     if not os.path.isfile(layout.db):
         # A new server: the game server makes it at its start.
         return "skip", ""
     try:
         con = sqlite3.connect(f"file:{layout.db}?mode=ro", uri=True, timeout=30)
         try:
+            # odq:sqlite: SQLite's own check of its own file.
             found = [r[0] for r in con.execute("PRAGMA integrity_check(5)")]
         finally:
             con.close()
@@ -57,11 +67,19 @@ def database(layout):
 
 
 def owner_file(layout, user, password):
-    """The owner's sign-in for the players' site, beside the database, as the admin pages write it at their start."""
+    """The owner's sign-in for the players' site, in the server's database (ServerKey owner), as the admin pages write it
+    at their start."""
     if not password:
         # Nothing to write it from here (the Docker tools see no password): the admin pages write it at their start.
         return "skip", ""
-    done = owner.write_file(os.path.join(layout.state, "owner.pass"), user or "admin", password)
+    if not layout.network and not os.path.isfile(layout.db):
+        # No database yet: the admin pages write it once the server's start made one.
+        return "skip", ""
+    try:
+        with server_data.database(layout.environ) as con:
+            done = owner.write_key(con, user or "admin", password)
+    except DbError as e:
+        return "bad", str(e)
     return {"kept": ("ok", ""), "written": ("fixed", ""), "removed": ("fixed", "")}.get(done, ("bad", done))
 
 

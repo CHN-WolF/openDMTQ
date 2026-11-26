@@ -9,9 +9,34 @@ import sqlite3
 import threading
 import time
 
+from ..data.db import DbError
+
 # The same one row per player as the rest of the admin pages (PLAYER_ROWS): passed in, to keep one copy of it.
 
 DAY = 86400
+
+# What a read of a table the database cannot give answers with: SQLite's errors (a plain sqlite3 connection, a test's) and
+# the data layer's, every backend's.
+DB_ERRORS = (sqlite3.Error, DbError)
+
+
+def local_day(con, column):
+    """SQL for the local day of a time column (YYYY-MM-DD on this server's clock) in con's dialect: the data layer's
+    (DESIGN 2.4 rule 8), which on SQLite is the form these pages always wrote, also for a plain sqlite3 connection."""
+    made = getattr(con, "local_day", None)
+    return made(column) if made else f"date({column}, 'unixepoch', 'localtime')"
+
+
+def local_weekday(con, column):
+    """SQL for the local day of the week of a time column (0 for Sunday to 6), as local_day."""
+    made = getattr(con, "local_weekday", None)
+    return made(column) if made else f"strftime('%w', {column}, 'unixepoch', 'localtime')"
+
+
+def local_hour(con, column):
+    """SQL for the local hour of a time column (00 to 23), as local_day."""
+    made = getattr(con, "local_hour", None)
+    return made(column) if made else f"strftime('%H', {column}, 'unixepoch', 'localtime')"
 
 
 def _local_day(t):
@@ -25,9 +50,10 @@ def plays_by_day(con, days=30, now=None):
     counts = collections.Counter()
     try:
         # Counted by the database, on this server's clock as _local_day counts: a month can be many thousands of plays.
-        for day, n in con.execute("SELECT date(played_at, 'unixepoch', 'localtime'), COUNT(*) FROM PlayLog WHERE played_at > ? GROUP BY 1", (since,)):
+        for day, n in con.execute(f"SELECT {local_day(con, 'played_at')}, COUNT(*) FROM PlayLog WHERE played_at > ? GROUP BY 1",
+                                  (since,)):
             counts[datetime.date.fromisoformat(day)] = n
-    except sqlite3.OperationalError:
+    except DB_ERRORS:
         pass
     today = _local_day(now)
     return [(today - datetime.timedelta(days=n), counts[today - datetime.timedelta(days=n)]) for n in range(days - 1, -1, -1)]
@@ -39,11 +65,11 @@ def plays_by_hour(con, days=28, now=None):
     grid = [[0] * 24 for _ in range(7)]
     try:
         for weekday, hour, n in con.execute(
-                """SELECT strftime('%w', played_at, 'unixepoch', 'localtime'), strftime('%H', played_at, 'unixepoch', 'localtime'), COUNT(*)
+                f"""SELECT {local_weekday(con, 'played_at')}, {local_hour(con, 'played_at')}, COUNT(*)
                      FROM PlayLog WHERE played_at > ? GROUP BY 1, 2""", (now - days * DAY,)):
             # The database counts the week from Sunday; the grid starts on Monday.
             grid[(int(weekday) + 6) % 7][int(hour)] = n
-    except sqlite3.OperationalError:
+    except DB_ERRORS:
         pass
     return grid
 
@@ -60,9 +86,12 @@ def top_players(con, rows_sql, check, days=30, limit=6, now=None):
     now = now or time.time()
     try:
         return [(r[0], (r[1] or "").strip(), r[2]) for r in con.execute(
+            # Grouped by the name too, which the players' rows give one of per player: MySQL and PostgreSQL take no column
+            # that is neither grouped nor counted (DESIGN 2.4 rule 4), and the counts are the same.
             f"""SELECT m.guid, m.nickname, COUNT(*) AS n FROM PlayLog l JOIN ({rows_sql}) m ON m.guid = l.user_id
-                 WHERE l.played_at > ? GROUP BY m.guid ORDER BY n DESC, m.guid LIMIT ?""", (check, now - days * DAY, limit))]
-    except sqlite3.OperationalError:
+                 WHERE l.played_at > ? GROUP BY m.guid, m.nickname ORDER BY n DESC, m.guid LIMIT ?""",
+            (check, now - days * DAY, limit))]
+    except DB_ERRORS:
         return []
 
 
@@ -75,7 +104,7 @@ def top_songs(con, chart_names, days=30, limit=6, now=None):
             title = chart_names.get(pattern, ("", ""))[0]
             if title:
                 counts[title] += n
-    except sqlite3.OperationalError:
+    except DB_ERRORS:
         pass
     return counts.most_common(limit)
 
@@ -94,7 +123,7 @@ def player_activity(con, days=14, now=None, only=None):
         # By the day on this server's clock, counted by the database. One day more than asked for: a day reaches back
         # further than that many times 24 hours from now, up to a whole day.
         for guid, day, n in con.execute(
-                f"SELECT user_id, date(played_at, 'unixepoch', 'localtime'), COUNT(*) FROM PlayLog WHERE played_at > ?{who} GROUP BY 1, 2",
+                f"SELECT user_id, {local_day(con, 'played_at')}, COUNT(*) FROM PlayLog WHERE played_at > ?{who} GROUP BY 1, 2",
                 (now - (days + 1) * DAY,) + whose):
             back = (today - datetime.date.fromisoformat(day)).days
             # (A play dated after today: a clock that was wrong then. It counts for the plays, not for a day here.)
@@ -102,7 +131,7 @@ def player_activity(con, days=14, now=None, only=None):
                 out[guid]["days"][days - 1 - back] = n
         for guid, at in con.execute(f"SELECT user_id, MAX(played_at) FROM PlayLog{' WHERE user_id = ?' if only is not None else ''} GROUP BY user_id", whose):
             out[guid]["last"] = at
-    except sqlite3.OperationalError:
+    except DB_ERRORS:
         pass
     return out
 
@@ -356,38 +385,47 @@ def top_pages(rows, limit=6):
 
 # ------------------------------------------------------------------------------------------- what was changed here
 
-# Kept small and in two files: a few hundred kilobytes at most, however long the server runs.
-AUDIT_MAX = 256 * 1024
+# The record of changes keeps this many lines, the newest (AuditLog, in the server's database; two files of 256 KB beside it
+# until 0.12.0, which the migrations copied in): about as many as those held.
+AUDIT_KEEP = 5000
+
+# The columns of a line of its own; anything else a line holds (a player's number, the values before and after) is its
+# extra, as JSON.
+AUDIT_FIELDS = ("at", "what", "target", "named", "who")
 
 
-def audit_note(folder, what, target="", named=True, who="", extra=None):
-    """One line in the record of changes made in these pages. Never gets in the way of the change itself. named: the target
-    is in words as they are at this moment (lines from before that hold a number, looked up when shown). who: the account
-    that made it, empty for what nobody signed in did (a failed sign-in). extra: more of the line's own fields (a player's
-    number, the values before and after a change of their game state), which no line of the same kind lacks."""
-    path = os.path.join(folder, "changes.log")
-    try:
-        os.makedirs(folder, exist_ok=True)
-        if os.path.exists(path) and os.path.getsize(path) > AUDIT_MAX:
-            os.replace(path, path + ".1")
-        line = {"at": int(time.time()), "what": what, "target": target, "named": named, "who": who, **(extra or {})}
-        with open(path, "a", encoding="utf-8") as f:
-            f.write(json.dumps(line, ensure_ascii=False) + "\n")
-    except OSError:
-        pass
+def audit_note(con, what, target="", named=True, who="", extra=None):
+    """One line in the record of changes made in these pages, through con (a handle on the server's database). named: the
+    target is in words as they are at this moment (lines from before that hold a number, looked up when shown). who: the
+    account that made it, empty for what nobody signed in did (a failed sign-in). extra: more of the line's own fields (a
+    player's number, the values before and after a change of their game state), which no line of the same kind lacks.
+    The caller keeps it from getting in the way of the change itself (core.note_change)."""
+    # What a column takes: the kind of change in 191 characters, who in 255 (their keys' lengths on every backend).
+    extra = {k: v for k, v in (extra or {}).items() if k not in AUDIT_FIELDS}
+    con.execute("INSERT INTO AuditLog (at, what, target, named, who, extra) VALUES (?, ?, ?, ?, ?, ?)",
+                (int(time.time()), str(what)[:191], str(target or ""), 1 if named else 0, str(who or "")[:255],
+                 json.dumps(extra, ensure_ascii=False) if extra else None))
+    newest = con.insert_id()
+    # The oldest past the newest AUDIT_KEEP go, every hundred lines (one statement each time: two, as MySQL refuses a
+    # delete that reads its own table).
+    if newest and newest % 100 == 0:
+        con.execute("DELETE FROM AuditLog WHERE id <= ?", (newest - AUDIT_KEEP,))
 
 
-def audit_read(folder, limit=200):
-    """The latest changes, newest first."""
+def audit_read(con, limit=200):
+    """The latest changes, newest first, each as the line it was ({at, what, target, named, who} and its extra's
+    fields), read through con."""
     out = []
-    for name in ("changes.log.1", "changes.log"):
-        try:
-            with open(os.path.join(folder, name), encoding="utf-8") as f:
-                for line in f:
-                    try:
-                        out.append(json.loads(line))
-                    except ValueError:
-                        pass
-        except OSError:
-            pass
-    return out[::-1][:limit]
+    for row in con.execute("SELECT at, what, target, named, who, extra FROM AuditLog ORDER BY id DESC LIMIT ?",
+                           (int(limit),)).fetchall():
+        line = {}
+        # Its extra first, so that a line's own fields stand whatever the extra held.
+        if row[5]:
+            try:
+                kept = json.loads(row[5])
+                line.update(kept if isinstance(kept, dict) else {})
+            except ValueError:
+                pass
+        line.update(at=row[0], what=row[1], target=row[2] or "", named=bool(row[3]), who=row[4] or "")
+        out.append(line)
+    return out

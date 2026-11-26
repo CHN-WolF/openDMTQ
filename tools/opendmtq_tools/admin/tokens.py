@@ -7,25 +7,24 @@ import hashlib
 import hmac
 import re
 import secrets
-import sqlite3
 import threading
 import time
 
 from flask import session
 
 from . import auth, core
-from .core import Refused, changed, db, t
+from .core import DB_ERRORS, Refused, changed, db, t
 
-# The table. The server makes it at start (server/game/bin/setup-db.php, the same statement); a database from before it
-# (or restored from an older backup) gets it here, before every use. admin is the ID of who made it, owner 1 for the
-# owner's account in .env, admin_since when that account was made: an account deleted and made again under the same ID is
-# someone else, whose tokens these are not.
-TOKEN_TABLE = """CREATE TABLE IF NOT EXISTS ApiToken (id TEXT PRIMARY KEY, name TEXT NOT NULL, scope TEXT NOT NULL,
-                 hash TEXT NOT NULL, admin TEXT NOT NULL COLLATE NOCASE, owner INTEGER NOT NULL DEFAULT 0,
-                 admin_since INTEGER, created_at INTEGER NOT NULL, used_at INTEGER)"""
+# The table (ApiToken) is the schema's (server/schema/schema.json), made by the migrations before any part of the server
+# starts. admin is the ID of who made it, owner 1 for the owner's account in .env, admin_since when that account was made:
+# an account deleted and made again under the same ID is someone else, whose tokens these are not.
 
-# What a token may do: read only answers GET, write answers everything.
-SCOPES = ("read", "write")
+# What a token may do: read only answers GET, write answers everything, metrics reads the server's figures alone
+# (/opendmtq/metrics and the parts' own, metrics.py: every route of the API refuses it).
+SCOPES = ("read", "write", "metrics")
+
+# Each scope's words on the Accounts page.
+SCOPE_WORDS = {"read": "tok.scope_read", "write": "tok.scope_write", "metrics": "tok.scope_metrics"}
 
 # A token as it is sent: odq_, the id that names it in lists (12 hex digits), _, then 32 random bytes (43 letters of
 # base64url). Anything else is no token of ours and is refused before the database is asked.
@@ -38,27 +37,14 @@ NAME_MAX = 40
 # every request a write to the database.
 USED_EVERY = 60
 
-# Held while a token is made or revoked, and by a restore from its look at today's tokens until the restored database is
-# in place (backups.restore_backup): no token comes or goes in between, to be lost or brought back by it. Taken before
-# the database, as the restore takes it.
+# Held while a token is made or revoked, and by a SQLite restore from its look at today's tokens until the restored
+# database is in place (backups.restore_backup): no token comes or goes in between, to be lost or brought back by it.
+# Taken before the database, as the restore takes it. (A network database's restore is one transaction that every write
+# waits for at its guard: a token made meanwhile goes into the restored data.)
 LOCK = threading.RLock()
 
-# The table's columns, in order, for copying its rows into another database (put).
+# The table's columns, in order, for copying its rows into another database.
 COLUMNS = ("id", "name", "scope", "hash", "admin", "owner", "admin_since", "created_at", "used_at")
-
-
-def token_table(con):
-    """The tokens' table as it is now: made when there is none."""
-    con.execute(TOKEN_TABLE)
-
-
-def put(con, rows):
-    """con's tokens made exactly rows (read from another database, all of the table's columns): the table made when that
-    database has none, and whatever tokens it had gone. A restore gives the restored database today's tokens with it."""
-    token_table(con)
-    con.execute("DELETE FROM ApiToken")
-    con.executemany(f"INSERT INTO ApiToken ({', '.join(COLUMNS)}) VALUES ({', '.join('?' for _ in COLUMNS)})",
-                    [tuple(r[c] for c in COLUMNS) for r in rows])
 
 
 def digest(token):
@@ -86,7 +72,6 @@ def make(name, scope, admin):
     who, owner, since = admin
     # Not while a restore swaps the database (LOCK): the new token would be lost with the old database.
     with LOCK, db() as con:
-        token_table(con)
         # A new id, whatever ids there are: twelve hex digits are many, but never two tokens with one.
         while True:
             token_id = secrets.token_hex(6)
@@ -116,11 +101,9 @@ def works(row, account=False):
 def listing():
     """Every token, newest first, with whether it works now: never its hash."""
     with db() as con:
-        token_table(con)
         rows = [dict(r) for r in con.execute("SELECT id, name, scope, admin, owner, admin_since, created_at, used_at FROM ApiToken "
                                              "ORDER BY created_at DESC, id")]
         # Each admin's account once, for every token of theirs.
-        auth.account_table(con)
         accounts = {r["name"].lower(): r for r in con.execute("SELECT name, admin, off, created_at FROM SiteUser")}
     for row in rows:
         row["owner"] = bool(row["owner"])
@@ -137,7 +120,6 @@ def revoke(token_id):
     """Ends a token for good: its name. Refused: there is no such token (revoked already, or never made)."""
     # Not while a restore swaps the database (LOCK): the old database would bring the token back.
     with LOCK, db() as con:
-        token_table(con)
         row = con.execute("SELECT name FROM ApiToken WHERE id = ?", (str(token_id),)).fetchone()
         if not row:
             raise Refused(404, "token_not_found", t("tok.gone"))
@@ -148,7 +130,6 @@ def revoke(token_id):
 
 def drop_for(con, name):
     """An account's tokens, gone with the account (in the same transaction): the ID may be given to someone else later."""
-    token_table(con)
     con.execute("DELETE FROM ApiToken WHERE owner = 0 AND admin = ?", (name,))
 
 
@@ -159,7 +140,6 @@ def check(sent):
     if not m:
         return None
     with db() as con:
-        token_table(con)
         row = con.execute("SELECT id, name, scope, hash, admin, owner, admin_since, created_at, used_at FROM ApiToken WHERE id = ?",
                           (m.group(1),)).fetchone()
     if not row or not hmac.compare_digest(row["hash"], digest(sent)):
@@ -179,5 +159,5 @@ def touch(row):
     try:
         with db() as con:
             con.execute("UPDATE ApiToken SET used_at = ? WHERE id = ?", (now, row["id"]))
-    except sqlite3.OperationalError:
+    except DB_ERRORS:
         pass

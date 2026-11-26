@@ -7,14 +7,13 @@ import hashlib
 import io
 import os
 import re
-import sqlite3
 import time
 
 from flask import redirect, render_template, request, url_for
 from markupsafe import Markup
 
 from . import charts, core, insights, players, recordings, site, song_pages, status
-from .core import ago, app, BASE, db, t, tp
+from .core import DB_ERRORS, ago, app, BASE, db, t, tp
 
 LOG_KINDS = {"game": "logs.kind_game", "files": "logs.kind_files", "app": "logs.kind_app", "site": "logs.kind_site",
              "live": "logs.kind_live", "admin": "logs.kind_admin", "other": "logs.kind_other"}
@@ -118,14 +117,20 @@ def change_view(entry):
                     target = players.player_label(con, int(target))
             elif what.startswith("songs_page:") and target:
                 target = song_pages.song_title(int(target))
-        except (ValueError, sqlite3.Error):
+        except (ValueError, *DB_ERRORS):
             pass
     return dict(entry, ago=ago(entry["at"]), words=words, target=target_words(what, target), who=entry.get("who", ""))
 
 
 def changes():
-    """The log of changes as its tab shows it, newest first: each line with its words in the page's language."""
-    return [change_view(c) for c in insights.audit_read(os.path.dirname(core.DB))]
+    """The log of changes as its tab shows it, newest first: each line with its words in the page's language (none while
+    the database cannot be read, as an unreadable log file showed none)."""
+    try:
+        with db() as con:
+            found = insights.audit_read(con)
+    except DB_ERRORS:
+        return []
+    return [change_view(c) for c in found]
 
 
 # How many of the newest requests the Requests tab lists.
@@ -207,6 +212,9 @@ def rows_answer(listed):
 
 # How many plays one page of the Plays tab shows.
 PLAYS_PAGE = 50
+
+# What a list with no limit is read with: more plays than any history holds (a LIMIT every backend takes).
+ALL_ROWS = 2 ** 62
 
 
 def plays_day(text):
@@ -317,7 +325,7 @@ class PlaysSum:
         self.grades = collections.Counter(dict(con.execute(f"SELECT l.grade, COUNT(*) {rows} GROUP BY l.grade", values).fetchall()))
         # The day as this machine's clock has it, as fromtimestamp() above does.
         self.days = collections.Counter({datetime.date.fromisoformat(d): c for d, c in con.execute(
-            f"SELECT date(l.played_at, 'unixepoch', 'localtime') AS d, COUNT(*) {rows} GROUP BY d", values)})
+            f"SELECT {insights.local_day(con, 'l.played_at')} AS d, COUNT(*) {rows} GROUP BY d", values).fetchall()})
         return self
 
     def view(self, wanted):
@@ -349,10 +357,12 @@ def plays_found(con, wanted, limit=-1, offset=0):
     names = song_pages.chart_names()
     word = wanted["q"].lower()
     # Every column of the play: the keyboard's mark is one of them where the game server has added it.
+    # No limit (-1) as a count no history reaches: MySQL and PostgreSQL take no LIMIT -1, which is SQLite's "all".
     rows = con.execute(f"""SELECT l.*, m.nickname
                              FROM PlayLog l JOIN ({core.PLAYER_ROWS}) m ON m.guid = l.user_id
                             {where}
-                            ORDER BY l.played_at DESC, l.id DESC LIMIT ? OFFSET ?""", [core.CHECK_UDID] + args + [limit, offset])
+                            ORDER BY l.played_at DESC, l.id DESC LIMIT ? OFFSET ?""",
+                       [core.CHECK_UDID] + args + [limit if limit >= 0 else ALL_ROWS, offset])
     for r in rows:
         who = (r["nickname"] or "").strip() or tp("player.fallback", id=r["user_id"])
         song, chart = names.get(r["pattern_id"], ("", ""))
@@ -431,7 +441,7 @@ def plays_found_page(wanted, page, strict=False):
                     summed.counted(con, wanted)
                 rows = [{**play, "at": datetime.datetime.fromtimestamp(play["when"]).strftime("%Y-%m-%d %H:%M")}
                         for play in plays_found(con, wanted, PLAYS_PAGE, first)]
-    except sqlite3.Error:
+    except DB_ERRORS:
         broken = True
     return {"plays": rows, "people": people, "total": total, "last_page": max(1, -(-total // PLAYS_PAGE)), "broken": broken, "summed": summed}
 
@@ -445,7 +455,7 @@ def plays_tab():
         try:
             with db() as con:
                 return plays_file(con, wanted)
-        except sqlite3.Error:
+        except DB_ERRORS:
             pass
     found = plays_found_page(wanted, page)
     rows, people, total, broken, summed = found["plays"], found["people"], found["total"], found["broken"], found["summed"]

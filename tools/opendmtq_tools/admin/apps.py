@@ -221,8 +221,8 @@ def app_page():
         return redirect(url_for("app_page"))
     # Without one asked for, the one running: from another tab, or coming back, the page follows it too.
     if not wanted:
-        with jobs._jobs_lock:
-            wanted = next((i for i, j in jobs._jobs.items() if j["kind"] == "build" and j["state"] == "running"), "")
+        running = jobs.running_build()
+        wanted = running["id"] if running else ""
     # The address field keeps what was typed for another address (or refused) here.
     job = jobs._jobs.get(wanted, {})
     listed = builds()

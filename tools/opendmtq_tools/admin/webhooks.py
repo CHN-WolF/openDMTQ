@@ -1,14 +1,16 @@
 """The Notices page's Discord and Slack card: the chats the server tells of what happens on it, through webhooks.
 
 The owner adds a webhook's address and picks what its chat hears of: a player starting a broadcast and its end, a new #1 on
-a song's chart, a new #1 of the month, maintenance on and off. A loop in this service (not the game's PHP, whose saves must
-never wait on a chat) looks every few seconds at what the server keeps: the play log (PlayLog) and the best scores (Play),
+a song's chart, a new #1 of the month, maintenance on and off. A loop of the worker (opendmtq_tools/worker.py, inside
+this service on one PC; not the game's PHP, whose saves must never wait on a chat) looks every few seconds at what the
+server keeps: the play log (PlayLog) and the best scores (Play),
 who is on air (site.live_now()), and the maintenance notice. What happened since its last look goes into a queue in the
 database, a message for each webhook that takes it, and each queued message is sent once, with retries.
 
-Once only, even with two of these services on one database (a restart that overlaps the old run, two pods on one volume):
-each look writes what it found and how far it read in one transaction that first checks nobody else wrote since (a number
-that rises with each write), and each message is claimed in a transaction of its own before it is sent.
+Once only, even with two of these loops on one database (a restart that overlaps the old run, a worker whose lease ran
+out): each look writes what it found and how far it read in one transaction under the webhooks' guard that first checks
+nobody else wrote since (a number that rises with each write), and each message is claimed in a transaction of its own
+before it is sent.
 
 A webhook's address is a secret (whoever has it can post to the chat): it stays in the database and leaves it only for the
 chat. Pages, the API and the log of changes show it masked. Each webhook speaks one language, the admin page's when it was
@@ -20,11 +22,12 @@ import functools
 import http.client
 import ipaddress
 import json
+import math
 import os
 import re
+import contextlib
 import secrets
 import socket
-import sqlite3
 import ssl
 import threading
 import time
@@ -34,9 +37,10 @@ import urllib.request
 
 from flask import flash, has_request_context, redirect, request, session, url_for
 
-from .. import songs, strings, windows_client
+from .. import metrics, shared, songs, strings, windows_client
+from ..data import move
 from . import auth, core, notices, site
-from .core import Refused, ago, app, BASE, changed, t, tp
+from .core import DB_ERRORS, Refused, ago, app, BASE, changed, t, tp
 
 # What a chat can hear of, in the card's order: every one ticked as a new webhook comes, a broadcast's end as its start.
 EVENTS = ("live_on", "live_off", "chart_top", "month_top", "maint_on", "maint_off")
@@ -133,32 +137,25 @@ SEND_AT_ONCE, SEND_PER_CHAT = 20, 5
 # How long sent and given-up messages stay in the queue's table, for the card's counts.
 KEEP_DONE = 86400
 
-# The tables, made at the first use (CREATE ... IF NOT EXISTS), beside the game's. A webhook: its address, the format its
-# host takes, its language, the events it takes (a comma list), who added it and when, its last message sent and its last
-# failure (when, what kind, the HTTP status), and how many messages it gave up on.
-HOOK_TABLE = """CREATE TABLE IF NOT EXISTS Webhook (id INTEGER PRIMARY KEY, url TEXT NOT NULL UNIQUE, kind TEXT NOT NULL,
-                lang TEXT NOT NULL, events TEXT NOT NULL, made_by TEXT NOT NULL DEFAULT '', made_at INTEGER NOT NULL,
-                ok_at INTEGER, fail_at INTEGER, fail_code TEXT, fail_status INTEGER, gave_up INTEGER NOT NULL DEFAULT 0)"""
-# The queue: one message for one webhook, by the event's key (one event is queued once per webhook), its data as JSON,
-# when what it tells happened and when it is next due (to the fraction of a second), its tries, which process is sending it
-# and until when it may, where it is (waiting, sending, sent, failed, dropped) and when it ended.
-MESSAGE_TABLE = """CREATE TABLE IF NOT EXISTS WebhookMessage (id INTEGER PRIMARY KEY, hook INTEGER NOT NULL, key TEXT NOT NULL,
-                   kind TEXT NOT NULL, event TEXT NOT NULL, made_at INTEGER NOT NULL, next_at REAL NOT NULL,
-                   tries INTEGER NOT NULL DEFAULT 0, claim TEXT, claim_until INTEGER, state TEXT NOT NULL DEFAULT 'waiting',
-                   done_at INTEGER, UNIQUE (hook, key))"""
-# What the loop knew at its last look (one row, JSON): its number (rev), how far it read the play log, this month's #1,
-# who was on air, the maintenance notice.
-STATE_TABLE = "CREATE TABLE IF NOT EXISTS WebhookState (name TEXT PRIMARY KEY, value TEXT NOT NULL)"
-# Each chart's #1 as the loop last knew it (as the site's leaderboard orders them).
-TOP_TABLE = """CREATE TABLE IF NOT EXISTS WebhookTop (pattern_id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL,
-               score INTEGER NOT NULL, judgement INTEGER)"""
-MESSAGE_INDEX = "CREATE INDEX IF NOT EXISTS WebhookMessage_due ON WebhookMessage (state, next_at)"
+# The tables are the schema's (server/schema/schema.json), made by the migrations before any part of the server starts.
+# A webhook (Webhook): its address, the format its host takes, its language, the events it takes (a comma list), who
+# added it and when, its last message sent and its last failure (when, what kind, the HTTP status), and how many messages
+# it gave up on. The queue (WebhookMessage): one message for one webhook, by the event's key (one event is queued once per
+# webhook), its data as JSON, when what it tells happened and when it is next due (to the fraction of a second), its
+# tries, which process is sending it and until when it may, where it is (waiting, sending, sent, failed, dropped) and when
+# it ended. What the loop knew at its last look (WebhookState, one row, JSON): its number (rev), how far it read the play
+# log, this month's #1, who was on air, the maintenance notice. Each chart's #1 as the loop last knew it (WebhookTop, as
+# the site's leaderboard orders them).
 
-# The webhooks' columns, for a restore that keeps today's (kept() and put()).
+# The guard of every write of the webhooks' tables (DESIGN 2.5): the loop's looks and sends, and the owner's changes.
+GUARD = "webhooks"
+
+# The webhooks' columns, named (a row of one is read by them).
 COLUMNS = ("id", "url", "kind", "lang", "events", "made_by", "made_at", "ok_at", "fail_at", "fail_code", "fail_status", "gave_up")
 
-# Adding, changing and deleting webhooks one at a time in this process, and a restore with them: none comes or goes
-# between a restore's look at today's webhooks and the database taking the restored one's place.
+# Adding, changing and deleting webhooks one at a time in this process, and a SQLite restore with them: none comes or goes
+# between a restore's look at today's webhooks and the database taking the restored one's place. (A network database's
+# restore is one transaction that every write waits for at its guard.)
 LOCK = threading.RLock()
 
 # A failure's kinds, with their words (keys of strings.py, written out).
@@ -186,23 +183,34 @@ COLOURS = {"live_on": 0xFF5F72, "live_off": 0x5C6773, "chart_top": 0x6FD6FF, "mo
 
 # ------------------------------------------------------------------------------ the tables
 
-def tables(con):
-    """The webhooks' tables, made where they are not yet."""
-    for statement in (HOOK_TABLE, MESSAGE_TABLE, STATE_TABLE, TOP_TABLE, MESSAGE_INDEX):
-        con.execute(statement)
-
-
 def connect():
-    """The database, in autocommit: each write below opens its own transaction (BEGIN IMMEDIATE) and ends it."""
-    con = core.db()
-    # No transaction opened behind the code's back: the ones below are explicit.
-    con.isolation_level = None
-    return con
+    """A handle on the server's database for a with block (core.db(), looked up at each call: what a test traces is the
+    one it sets): each statement on its own is committed as it runs, each change of several is one write under the
+    webhooks' guard."""
+    return core.db()
 
 
 def has_table(con):
-    """True when the webhooks' table is there (a server that never had one has none)."""
-    return bool(con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'Webhook'").fetchone())
+    """True when the webhooks' table is there: the schema's, made by the migrations (the layer's catalogue, on every
+    backend)."""
+    return con.table_exists("Webhook")
+
+
+@contextlib.contextmanager
+def one_moment(con):
+    """Reads from one moment of the database while writers go on: SQLite's read transaction (its snapshot, in write-ahead
+    mode); MySQL's, MariaDB's and PostgreSQL's consistent snapshot (move.consistent_read)."""
+    if con.dialect == "sqlite":
+        # odq:sqlite: SQLite's read transaction, its snapshot.
+        con.raw.execute("BEGIN")
+        try:
+            yield
+        finally:
+            # odq:sqlite: its end.
+            con.raw.execute("COMMIT")
+        return
+    with move.consistent_read(con):
+        yield
 
 
 # ------------------------------------------------------------------------------ an address
@@ -322,27 +330,24 @@ def view(row, waiting=0):
 
 def listing():
     """Every webhook as view() shows it, the first added first, with how many messages wait for each."""
-    con = connect()
-    try:
+    with connect() as con:
         if not has_table(con):
             return []
-        waiting = dict(con.execute("SELECT hook, COUNT(*) FROM WebhookMessage WHERE state = 'waiting' GROUP BY hook").fetchall())
-        return [view(r, waiting.get(r["id"], 0)) for r in con.execute("SELECT * FROM Webhook ORDER BY id")]
-    finally:
-        con.close()
+        waiting = {r[0]: r[1] for r in con.execute("SELECT hook, COUNT(*) FROM WebhookMessage WHERE state = 'waiting' GROUP BY hook").fetchall()}
+        return [view(r, waiting.get(r["id"], 0)) for r in con.execute(f"SELECT {', '.join(COLUMNS)} FROM Webhook ORDER BY id").fetchall()]
 
 
 def failing():
     """The webhooks whose last try failed, as view() shows them: the status page's things to look at name them."""
     try:
         return [h for h in listing() if h["last_failure"]]
-    except sqlite3.Error:
+    except DB_ERRORS:
         return []
 
 
 def find(con, hook):
     """A webhook's row by its id, or Refused (404)."""
-    row = con.execute("SELECT * FROM Webhook WHERE id = ?", (hook,)).fetchone() if has_table(con) else None
+    row = con.execute(f"SELECT {', '.join(COLUMNS)} FROM Webhook WHERE id = ?", (hook,)).fetchone()
     if not row:
         raise Refused(404, "webhook_not_found", t("hook.gone"))
     return row
@@ -354,65 +359,58 @@ def add(url, language, events):
     """Adds a webhook: its address (check_url), its language and the events it takes. Returns it as view() shows it.
     Refused: no address of a webhook, an address there already, no events or an unknown one, an unknown language."""
     url, language, events = check_url(url), check_language(language), check_events(events)
+    # Who adds it: the admin signed in, or the API's token's; nobody outside a request (a test, a command).
+    who = core.acting_who() if core.has_request_context() else ""
+
+    def work(tx):
+        """The webhook in, in one transaction under the webhooks' guard: its id."""
+        # The first webhook: the loop starts from now, with nothing of what happened before it.
+        if not tx.execute("SELECT 1 FROM Webhook").fetchone():
+            forget_state(tx)
+        tx.execute("INSERT INTO Webhook (url, kind, lang, events, made_by, made_at) VALUES (?, ?, ?, ?, ?, ?)",
+                   (url, kind_of(url), language, ",".join(events), who, int(time.time())))
+        return tx.insert_id()
+
     with LOCK:
-        con = connect()
-        try:
-            tables(con)
-            con.execute("BEGIN IMMEDIATE")
+        with connect() as con:
             try:
-                # The first webhook: the loop starts from now, with nothing of what happened before it.
-                if not con.execute("SELECT 1 FROM Webhook").fetchone():
-                    forget_state(con)
-                # Who adds it: the admin signed in, or the API's token's; nobody outside a request (a test, a command).
-                who = core.acting_who() if core.has_request_context() else ""
-                cur = con.execute("INSERT INTO Webhook (url, kind, lang, events, made_by, made_at) VALUES (?, ?, ?, ?, ?, ?)",
-                                  (url, kind_of(url), language, ",".join(events), who, int(time.time())))
-                con.execute("COMMIT")
-            except sqlite3.IntegrityError:
-                con.execute("ROLLBACK")
-                raise Refused(409, "webhook_taken", t("hook.taken"))
-            except BaseException:
-                con.execute("ROLLBACK")
+                made = con.write(GUARD, work)
+            except core.DbError as e:
+                # The address is there already (its key): nothing added.
+                if e.kind == "constraint":
+                    raise Refused(409, "webhook_taken", t("hook.taken"))
                 raise
-            row = find(con, cur.lastrowid)
-        finally:
-            con.close()
+            row = find(con, made)
     changed("webhook_new:", masked(url))
     return view(row)
 
 
 def change(hook, language=None, events=None):
     """Changes a webhook's language and the events it takes (each when given). Returns it as view() shows it."""
-    with LOCK:
-        con = connect()
-        try:
-            row = find(con, hook)
-            language = row["lang"] if language is None else check_language(language)
-            events = row["events"].split(",") if events is None else check_events(events)
-            con.execute("UPDATE Webhook SET lang = ?, events = ? WHERE id = ?", (language, ",".join(events), hook))
-            row = find(con, hook)
-            waiting = con.execute("SELECT COUNT(*) FROM WebhookMessage WHERE hook = ? AND state = 'waiting'", (hook,)).fetchone()[0]
-        finally:
-            con.close()
+    with LOCK, connect() as con:
+        row = find(con, hook)
+        language = row["lang"] if language is None else check_language(language)
+        events = row["events"].split(",") if events is None else check_events(events)
+        con.execute("UPDATE Webhook SET lang = ?, events = ? WHERE id = ?", (language, ",".join(events), hook))
+        row = find(con, hook)
+        waiting = con.execute("SELECT COUNT(*) FROM WebhookMessage WHERE hook = ? AND state = 'waiting'", (hook,)).fetchone()[0]
     changed("webhook_action:save", masked(row["url"]))
     return view(row, waiting)
 
 
 def delete(hook):
     """Deletes a webhook, and the messages waiting for it. Returns its address masked."""
-    with LOCK:
-        con = connect()
-        try:
-            row = find(con, hook)
-            con.execute("BEGIN IMMEDIATE")
-            con.execute("DELETE FROM WebhookMessage WHERE hook = ?", (hook,))
-            con.execute("DELETE FROM Webhook WHERE id = ?", (hook,))
-            # The last one gone: nothing is followed any more, and a webhook added later starts from its own moment.
-            if not con.execute("SELECT 1 FROM Webhook").fetchone():
-                forget_state(con)
-            con.execute("COMMIT")
-        finally:
-            con.close()
+    def work(tx):
+        """The webhook and its queue gone, in one transaction under the webhooks' guard."""
+        tx.execute("DELETE FROM WebhookMessage WHERE hook = ?", (hook,))
+        tx.execute("DELETE FROM Webhook WHERE id = ?", (hook,))
+        # The last one gone: nothing is followed any more, and a webhook added later starts from its own moment.
+        if not tx.execute("SELECT 1 FROM Webhook").fetchone():
+            forget_state(tx)
+
+    with LOCK, connect() as con:
+        row = find(con, hook)
+        con.write(GUARD, work)
     changed("webhook_action:delete", masked(row["url"]))
     return masked(row["url"])
 
@@ -420,11 +418,8 @@ def delete(hook):
 def send_test(hook):
     """Sends a test message to a webhook now, and notes how it went on it as any message is noted. Returns
     {"sent", "status", "code", "message"}: whether the chat took it, its HTTP status and, when it did not, why in words."""
-    con = connect()
-    try:
+    with connect() as con:
         row = find(con, hook)
-    finally:
-        con.close()
     result = post(row["url"], payload(kind_of(row["url"]), row["lang"], "test", {"events": row["events"].split(",")}, int(time.time())))
     note_result(hook, result)
     changed("webhook_action:test", masked(row["url"]))
@@ -724,16 +719,13 @@ def note_result(hook, result):
     asked to wait (429) failed nothing: the message waits, and the card counts it."""
     if result["code"] == "limited":
         return
-    con = connect()
-    try:
+    with connect() as con:
         if result["ok"]:
             # Through: the failure before it is over.
             con.execute("UPDATE Webhook SET ok_at = ?, fail_at = NULL, fail_code = NULL, fail_status = NULL WHERE id = ?", (int(time.time()), hook))
         else:
             con.execute("UPDATE Webhook SET fail_at = ?, fail_code = ?, fail_status = ? WHERE id = ?",
                         (int(time.time()), result["code"], result["status"], hook))
-    finally:
-        con.close()
 
 
 # ------------------------------------------------------------------------------ what the loop follows
@@ -757,8 +749,8 @@ def read_state(con):
 
 
 def has_playlog(con):
-    """True when the play log is there (the game server makes it at its start)."""
-    return bool(con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'PlayLog'").fetchone())
+    """True when the play log is there (the migrations make it before any part starts): the layer's catalogue."""
+    return con.table_exists("PlayLog")
 
 
 # The #1 of one chart as the site's leaderboard orders it (site.board(): the score, then the accuracy, then the older
@@ -772,7 +764,7 @@ NEXT_OF = f"""SELECT p.user_id, p.score, p.judgement, m.nickname FROM Play p JOI
 ALL_TOPS = f"""SELECT pattern_id, user_id, score, judgement FROM (
                    SELECT p.pattern_id, p.user_id, p.score, p.judgement,
                           ROW_NUMBER() OVER (PARTITION BY p.pattern_id ORDER BY p.score DESC, p.judgement DESC, p.user_id ASC) AS place
-                     FROM Play p JOIN ({core.PLAYER_ROWS}) m ON m.guid = p.user_id WHERE p.pattern_id IS NOT NULL)
+                     FROM Play p JOIN ({core.PLAYER_ROWS}) m ON m.guid = p.user_id WHERE p.pattern_id IS NOT NULL) AS ranked
                 WHERE place = 1"""
 
 
@@ -784,11 +776,8 @@ def on_air(con, now):
     out = {}
     for p in site.live_now(con):
         guid = int(p["player"])
-        try:
-            with open(os.path.join(site.recordings.live_folder(guid), "stream.json"), encoding="utf-8") as f:
-                rec = int(json.load(f).get("rec") or 0)
-        except (OSError, ValueError, TypeError, AttributeError):
-            rec = 0
+        # The recording it goes into now, from the recordings' folders (none of the live view's own files).
+        rec = site.live_rec_current(guid)
         # The site counts the broadcast's seconds from its recording; without one it says none.
         seconds = int(p.get("seconds") or 0)
         out[guid] = {"rec": rec, "name": p["name"], "song": p.get("song"), "chart": p.get("chart"),
@@ -835,9 +824,15 @@ def read_plays(con, state):
 
 def refresh_tops(con, guid):
     """A player's best scores gone (reset or deleted on the Players page, in con's transaction): every chart whose #1 the
-    loop knew as theirs knows its #1 as it is now, so that the next to take it is told of as taking it from that one."""
-    if not con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'WebhookTop'").fetchone():
-        return
+    loop knew as theirs knows its #1 as it is now, so that the next to take it is told of as taking it from that one. Under
+    the webhooks' guard too (the loop's look waits for it)."""
+    for tx in con.attempts(GUARD):
+        with tx:
+            refresh_tops_now(tx, guid)
+
+
+def refresh_tops_now(con, guid):
+    """refresh_tops()'s statements, in the caller's transaction."""
     for (pattern,) in con.execute("SELECT pattern_id FROM WebhookTop WHERE user_id = ?", (int(guid),)).fetchall():
         top = con.execute(TOP_OF, (core.CHECK_UDID, pattern)).fetchone()
         if top is None:
@@ -854,7 +849,7 @@ def present(con, now):
     start = site.month_start()
     board = month_leader(con, start)
     air = {str(g): broadcast(p, now) for g, p in on_air(con, now).items()}
-    tops = [tuple(r) for r in con.execute(ALL_TOPS, (core.CHECK_UDID,))]
+    tops = [tuple(r) for r in con.execute(ALL_TOPS, (core.CHECK_UDID,)).fetchall()]
     # A start of its own (gen): a look begun from an earlier start, before the loop forgot it (the last webhook deleted, a
     # restore), writes nothing into this one, whatever its number.
     state = {"gen": secrets.token_hex(8), "rev": 0, "cursor": int(cursor), "mark": mark_of(con, int(cursor)) if cursor else None, "at": int(now),
@@ -1000,18 +995,19 @@ def look_live(con, new, now):
 
 
 def write(con, state, events, new, tops, now):
-    """Queues the events for every webhook that takes them and keeps the new state, in one transaction, unless the state
-    the look began from is no longer the one kept: another process wrote since (it found the same, and nothing is done
-    here), or the loop forgot it and took a new start (its gen). Returns how many messages were queued."""
-    con.execute("BEGIN IMMEDIATE")
-    try:
-        kept = read_state(con)
+    """Queues the events for every webhook that takes them and keeps the new state, in one transaction under the
+    webhooks' guard, unless the state the look began from is no longer the one kept: another process wrote since (it
+    found the same, and nothing is done here), or the loop forgot it and took a new start (its gen). Returns how many
+    messages were queued."""
+
+    def work(tx):
+        """The queue and the state, whole or not at all; run again from its start on a lost deadlock."""
+        kept = read_state(tx)
         if kept is None or kept.get("gen") != state.get("gen") or kept["rev"] != state["rev"]:
-            con.execute("ROLLBACK")
             return 0
         rev = state["rev"]
         queued = 0
-        hooks = [(int(h["id"]), h["events"].split(",")) for h in con.execute("SELECT id, events FROM Webhook")]
+        hooks = [(int(h["id"]), h["events"].split(",")) for h in tx.execute("SELECT id, events FROM Webhook").fetchall()]
         for kind, key, data, at in events:
             # News as old as what it tells: older than GIVE_UP (the admin service was away), it is no news now.
             if at < now - GIVE_UP:
@@ -1019,21 +1015,20 @@ def write(con, state, events, new, tops, now):
             for hook, wanted in hooks:
                 if kind in wanted:
                     # Queued with the time of what it tells, which the giving up counts from.
-                    cur = con.execute("INSERT OR IGNORE INTO WebhookMessage (hook, key, kind, event, made_at, next_at) VALUES (?, ?, ?, ?, ?, ?)",
-                                      (hook, key, kind, json.dumps(data, ensure_ascii=False), int(at), now))
-                    queued += cur.rowcount
+                    tx.execute("INSERT OR IGNORE INTO WebhookMessage (hook, key, kind, event, made_at, next_at) VALUES (?, ?, ?, ?, ?, ?)",
+                               (hook, key, kind, json.dumps(data, ensure_ascii=False), int(at), now))
+                    queued += tx.changes()
         for pattern, top in tops.items():
             if top is None:
-                con.execute("DELETE FROM WebhookTop WHERE pattern_id = ?", (pattern,))
+                tx.execute("DELETE FROM WebhookTop WHERE pattern_id = ?", (pattern,))
             else:
-                con.execute("INSERT OR REPLACE INTO WebhookTop (pattern_id, user_id, score, judgement) VALUES (?, ?, ?, ?)", (pattern,) + top)
+                tx.execute("INSERT OR REPLACE INTO WebhookTop (pattern_id, user_id, score, judgement) VALUES (?, ?, ?, ?)", (pattern,) + top)
+        # The same number however many times the work runs: the one after the state the look began from.
         new["rev"] = rev + 1
-        con.execute("INSERT OR REPLACE INTO WebhookState (name, value) VALUES ('state', ?)", (json.dumps(new, ensure_ascii=False),))
-        con.execute("COMMIT")
+        tx.execute("INSERT OR REPLACE INTO WebhookState (name, value) VALUES ('state', ?)", (json.dumps(new, ensure_ascii=False),))
         return queued
-    except BaseException:
-        con.execute("ROLLBACK")
-        raise
+
+    return con.write(GUARD, work)
 
 
 def unchanged(state, new):
@@ -1047,71 +1042,71 @@ def detect(now=None):
     (or the first after the loop forgot, at a restore) takes the present as its start. Returns how many messages it
     queued."""
     now = time.time() if now is None else now
-    con = connect()
-    try:
+    with connect() as con:
         if not has_table(con) or not con.execute("SELECT 1 FROM Webhook").fetchone():
             return 0
         state = read_state(con)
         if state is None:
             start, tops = present(con, now)
-            con.execute("BEGIN IMMEDIATE")
-            try:
-                # Another process took its start first: that one stays.
-                if read_state(con) is None:
-                    con.execute("DELETE FROM WebhookTop")
-                    con.executemany("INSERT INTO WebhookTop (pattern_id, user_id, score, judgement) VALUES (?, ?, ?, ?)", tops)
-                    con.execute("INSERT OR REPLACE INTO WebhookState (name, value) VALUES ('state', ?)", (json.dumps(start, ensure_ascii=False),))
-                con.execute("COMMIT")
-            except BaseException:
-                con.execute("ROLLBACK")
-                raise
+
+            def first(tx):
+                """The loop's start, under the webhooks' guard: another process's that came first stays."""
+                if read_state(tx) is None:
+                    tx.execute("DELETE FROM WebhookTop")
+                    tx.executemany("INSERT INTO WebhookTop (pattern_id, user_id, score, judgement) VALUES (?, ?, ?, ?)", tops)
+                    tx.execute("INSERT OR REPLACE INTO WebhookState (name, value) VALUES ('state', ?)", (json.dumps(start, ensure_ascii=False),))
+
+            con.write(GUARD, first)
             return 0
         # The plays and the best scores they made, read from one moment of the database; then who is on air and the notice.
-        con.execute("BEGIN")
-        try:
+        with one_moment(con):
             events, new, tops = look(con, state, now)
-        finally:
-            con.execute("COMMIT")
         events += look_live(con, new, now)
         # Nothing happened since the look that wrote last (no play, nobody on air or off it, the notice as it was): nothing
         # to keep, and no write every few seconds on a server where nothing goes on. The next look reads on from the same.
         if not events and not tops and unchanged(state, new):
             return 0
         return write(con, state, events, new, tops, now)
-    finally:
-        con.close()
 
 
 # ------------------------------------------------------------------------------ the sending
 
 def claim(con, me, now):
-    """The next message due, taken by this process (me) to be sent, in one transaction: it is "sending" from then on, and
-    no process sends it again whatever happens (at most once: a process that stopped after the chat took it and before it
-    noted so must not send it twice). First the messages too old to send are given up and counted on their webhooks, one
-    still being sent CLAIM seconds on is lost (its process stopped), and what ended a day ago leaves the table. None when
-    nothing is due."""
-    con.execute("BEGIN IMMEDIATE")
-    try:
-        old = con.execute("SELECT hook, COUNT(*) FROM WebhookMessage WHERE state = 'waiting' AND made_at < ? GROUP BY hook",
-                          (int(now) - GIVE_UP,)).fetchall()
+    """The next message due, taken by this process (me) to be sent, in one transaction under the webhooks' guard: it is
+    "sending" from then on, and no process sends it again whatever happens (at most once: a process that stopped after the
+    chat took it and before it noted so must not send it twice). First the messages too old to send are given up and
+    counted on their webhooks, one still being sent CLAIM seconds on is lost (its process stopped), and what ended a day ago
+    leaves the table. None when nothing is due."""
+
+    def work(tx):
+        """The look and the claim, whole: the row claimed, or None."""
+        old = tx.execute("SELECT hook, COUNT(*) FROM WebhookMessage WHERE state = 'waiting' AND made_at < ? GROUP BY hook",
+                         (int(now) - GIVE_UP,)).fetchall()
+        dropped.clear()
         for hook, n in old:
-            con.execute("UPDATE Webhook SET gave_up = gave_up + ? WHERE id = ?", (n, hook))
-        con.execute("UPDATE WebhookMessage SET state = 'dropped', done_at = ? WHERE state = 'waiting' AND made_at < ?", (int(now), int(now) - GIVE_UP))
+            tx.execute("UPDATE Webhook SET gave_up = gave_up + ? WHERE id = ?", (n, hook))
+            dropped.append((hook, n))
+        tx.execute("UPDATE WebhookMessage SET state = 'dropped', done_at = ? WHERE state = 'waiting' AND made_at < ?", (int(now), int(now) - GIVE_UP))
         # Being sent for longer than any send takes: its process stopped. Never sent again (the chat may have it); the claim
         # stays, so that a send that does end still notes how it went.
-        con.execute("UPDATE WebhookMessage SET state = 'failed', done_at = ? WHERE state = 'sending' AND claim_until < ?", (int(now), now))
-        con.execute("DELETE FROM WebhookMessage WHERE state NOT IN ('waiting', 'sending') AND done_at < ?", (int(now) - KEEP_DONE,))
-        row = con.execute("""SELECT m.id, m.hook, m.kind, m.event, m.made_at, m.tries, w.url, w.kind AS chat, w.lang
-                               FROM WebhookMessage m JOIN Webhook w ON w.id = m.hook
-                              WHERE m.state = 'waiting' AND m.next_at <= ?
-                              ORDER BY m.id LIMIT 1""", (now,)).fetchone()
+        tx.execute("UPDATE WebhookMessage SET state = 'failed', done_at = ? WHERE state = 'sending' AND claim_until < ?", (int(now), now))
+        tx.execute("DELETE FROM WebhookMessage WHERE state NOT IN ('waiting', 'sending') AND done_at < ?", (int(now) - KEEP_DONE,))
+        row = tx.execute("""SELECT m.id, m.hook, m.kind, m.event, m.made_at, m.tries, w.url, w.kind AS chat, w.lang
+                              FROM WebhookMessage m JOIN Webhook w ON w.id = m.hook
+                             WHERE m.state = 'waiting' AND m.next_at <= ?
+                             ORDER BY m.id LIMIT 1""", (now,)).fetchone()
         if row:
-            con.execute("UPDATE WebhookMessage SET state = 'sending', claim = ?, claim_until = ? WHERE id = ?", (me, int(now) + CLAIM, row["id"]))
-        con.execute("COMMIT")
+            tx.execute("UPDATE WebhookMessage SET state = 'sending', claim = ?, claim_until = ? WHERE id = ?", (me, int(now) + CLAIM, row["id"]))
         return row
-    except BaseException:
-        con.execute("ROLLBACK")
-        raise
+
+    # The messages given up by this look, by their webhook (for the figures, once the claim is kept).
+    dropped = []
+    row = con.write(GUARD, work)
+    for hook, n in dropped:
+        chat = con.value("SELECT url FROM Webhook WHERE id = ?", (hook,))
+        for _ in range(int(n)):
+            metrics.webhook_send(kind_of(chat) if chat else "slack", "dropped")
+    return row
 
 
 def settle(con, row, me, result, now):
@@ -1142,9 +1137,8 @@ def deliver(now=None, me=None):
     """Sends what is due, SEND_AT_ONCE at most and SEND_PER_CHAT to one webhook, each claimed first. Returns how many went
     through."""
     me = me or f"{os.getpid()}-{secrets.token_hex(4)}"
-    con = connect()
     sent, per_chat = 0, {}
-    try:
+    with connect() as con:
         # No message at all, waiting, being sent or ended within the day the table keeps one: nothing to send or tidy, and
         # no write lock taken every few seconds for it.
         if not has_table(con) or not con.execute("SELECT 1 FROM WebhookMessage LIMIT 1").fetchone():
@@ -1163,14 +1157,14 @@ def deliver(now=None, me=None):
             result = post(row["url"], payload(kind_of(row["url"]), row["lang"], row["kind"], data, row["made_at"]))
             settle(con, row, me, result, time.time() if now is None else now)
             note_result(row["hook"], result)
+            # In the figures by the chat's format: through, or not this time.
+            metrics.webhook_send(kind_of(row["url"]), "sent" if result["ok"] else "failed")
             sent += 1 if result["ok"] else 0
             # Enough for one chat at one look: the next look goes on.
             if per_chat[row["hook"]] >= SEND_PER_CHAT:
                 con.execute("UPDATE WebhookMessage SET next_at = MAX(next_at, ?) WHERE hook = ? AND state = 'waiting'",
                             (at + EVERY, row["hook"]))
         return sent
-    finally:
-        con.close()
 
 
 def run_once(now=None):
@@ -1179,75 +1173,40 @@ def run_once(now=None):
     return deliver(now)
 
 
-def _loop():
-    """The thread: a turn every EVERY seconds. A turn that fails (the database busy or away) is tried again at the next; the
-    log says why once, not every few seconds while it lasts."""
-    said = ""
-    while True:
-        time.sleep(EVERY)
-        try:
-            run_once()
-            said = ""
-        except Exception as e:  # pylint: disable=broad-except
-            # The next turn tries again; the log says why, once for the same reason.
-            why = f"{e.__class__.__name__}: {e}"
-            if why != said:
-                app.logger.warning("webhooks: %s", why)
-            said = why
-
-
-# The loop runs in this service from its start, with or without a page open. OPENDMTQ_WEBHOOK_LOOP=off leaves it out: the
-# unit tests turn it themselves (run_once).
-if os.environ.get("OPENDMTQ_WEBHOOK_LOOP", "on") != "off":
-    threading.Thread(target=_loop, name="webhooks", daemon=True).start()
-
-
-# ------------------------------------------------------------------------------ a restore
-
-def kept(con):
-    """A database's webhooks, for a restore to put back (put()): today's, or the restored copy's own on a server that has
-    none. Each by its column's name, whether or not the connection names its rows' columns (the copy's does not)."""
-    tables(con)
-    return [dict(zip(COLUMNS, r)) for r in con.execute(f"SELECT {', '.join(COLUMNS)} FROM Webhook").fetchall()]
-
-
-def put(con, rows):
-    """con's webhooks made exactly rows (today's, read by kept()), and the loop's memory and queue gone: a restore keeps
-    the chats as they are now, and nothing it brings back is sent again. In the caller's transaction."""
-    tables(con)
-    con.execute("DELETE FROM Webhook")
-    con.executemany(f"INSERT INTO Webhook ({', '.join(COLUMNS)}) VALUES ({', '.join('?' for _ in COLUMNS)})",
-                    [tuple(r[c] for c in COLUMNS) for r in rows])
-    forget_state(con)
+# The loop itself is the worker's (opendmtq_tools/worker.py): one at a time for the whole server, by its lease, inside this
+# service on one PC. It calls run_once() every EVERY seconds.
 
 
 # ------------------------------------------------------------------------------ the card
 
-# What a refused Add had typed, for the page it comes back to: once, ten minutes at most, in this process's memory, the
-# session holding only the way to it (the address is a secret: never in the browser's cookie).
-_typed = {}
-_typed_lock = threading.Lock()
+# What a refused Add had typed, for the page it comes back to: once, ten minutes at most, kept on the server for that one
+# page (ShownOnce, kind hooks_typed: any replica draws it; the address is a secret, never in the browser's cookie), the
+# session holding only the way to it.
+TYPED = "hooks_typed"
 
 
 def keep_typed(values):
-    """Keeps what the add form sent for the next drawing of the card in this session."""
-    now = time.time()
-    token = secrets.token_urlsafe(12)
-    with _typed_lock:
-        # What nobody came back for is forgotten.
-        for old in [k for k, (at, _) in _typed.items() if now - at > 600]:
-            del _typed[old]
-        _typed[token] = (now, values)
-    session["hooks_typed"] = token
+    """Keeps what the add form sent for the next drawing of the card in this session (nothing while the database cannot
+    keep it: the form is then drawn empty)."""
+    try:
+        with connect() as con:
+            session[TYPED] = shared.keep_once(con, TYPED, values)
+    except DB_ERRORS:
+        session.pop(TYPED, None)
 
 
 def take_typed():
     """What keep_typed() kept for this session, once; None when there is nothing (or it is older than ten minutes)."""
     if not has_request_context():
         return None
-    with _typed_lock:
-        kept = _typed.pop(session.pop("hooks_typed", ""), None)
-    return kept[1] if kept and time.time() - kept[0] <= 600 else None
+    token = session.pop(TYPED, "")
+    if not token:
+        return None
+    try:
+        with connect() as con:
+            return shared.take_once(con, TYPED, token)
+    except DB_ERRORS:
+        return None
 
 
 @notices.card("hooks")
@@ -1256,7 +1215,7 @@ def hooks_card():
     one had typed)."""
     try:
         items, broken = listing(), False
-    except sqlite3.Error:
+    except DB_ERRORS:
         items, broken = [], True
     for h in items:
         # How long ago, in the page's words.

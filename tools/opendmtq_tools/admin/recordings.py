@@ -7,23 +7,18 @@ import os
 import re
 import secrets
 import shutil
-import sqlite3
 import time
 
 from flask import abort, flash, redirect, render_template, request, send_file, url_for
 
 from . import core, players, status
-from .core import Refused, app, BASE, changed, db, t
+from .core import DB_ERRORS, Refused, app, BASE, changed, db, t
 
-# The live view: the owner's switch per player, the phone's upload key, the notice waiting to be shown (a key of TOASTS in
-# server/game/live/state.php, which words it) with its number (higher for each new notice, so that the player can tell a
-# new one from one it showed), the last change of the maintenance notice they were told of, and whether the player is in a
-# song. The server makes this table at start
-# (server/game/bin/setup-db.php, the same statement); a database restored from before it needs it here too (live_table).
-LIVE_TABLE = """CREATE TABLE IF NOT EXISTS LiveSwitch (guid INTEGER PRIMARY KEY, live INTEGER NOT NULL DEFAULT 0,
-                   token TEXT, toast TEXT, changed_at INTEGER, playing INTEGER NOT NULL DEFAULT 0,
-                   pattern_id INTEGER, play_at INTEGER, toast_id INTEGER NOT NULL DEFAULT 0,
-                   maint_seen INTEGER NOT NULL DEFAULT 0)"""
+# The live view (LiveSwitch, the schema's table): the owner's switch per player, the phone's upload key, the notice
+# waiting to be shown (a key of TOASTS in server/game/live/state.php, which words it) with its number (higher for each new
+# notice, so that the player can tell a new one from one it showed), the last change of the maintenance notice they were
+# told of, whether the player is in a song, and when their stream last stored a segment and when the phone ended it
+# (stream_at, stream_ended: the live view writes them, server/portal/live_lib.php live_stream_note()).
 
 # The notices, by what changed for a player (server/game/live/state.php words them): their own switch flipped while
 # broadcasts are on for the server ("on", "off"), or while they are off ("wait", "held"); the server's switch turned on
@@ -32,21 +27,13 @@ LIVE_TABLE = """CREATE TABLE IF NOT EXISTS LiveSwitch (guid INTEGER PRIMARY KEY,
 NOTICE_OWN = {(True, True): "on", (True, False): "off", (False, True): "wait", (False, False): "held"}
 
 
-def live_table(con):
-    """The live view's table as it is now: made when there is none, and the notice's number added to one made before it (a
-    database restored from an older backup, before the server's next start adds it too)."""
-    con.execute(LIVE_TABLE)
-    have = {r[1] for r in con.execute("PRAGMA table_info(LiveSwitch)")}
-    if "toast_id" not in have:
-        con.execute("ALTER TABLE LiveSwitch ADD COLUMN toast_id INTEGER NOT NULL DEFAULT 0")
-    # The last change of the maintenance notice the player was told of in the game (server/game/live/state.php).
-    if "maint_seen" not in have:
-        con.execute("ALTER TABLE LiveSwitch ADD COLUMN maint_seen INTEGER NOT NULL DEFAULT 0")
-
 # Recordings of live broadcasts, and the limits the server keeps them to (LIVE_REC_* in
 # server/portal/live_lib.php, which closes them and enforces the limits; this file lists, hides and
-# deletes them and sets the limits).
+# deletes them and sets the limits). The limits are LiveSetting's rows rec_cap_gb and rec_days (live-rec/limits.json
+# until 0.12.0, which the migrations copied in), which the live view reads.
 REC_LIMITS_DEFAULT = {"cap_gb": 20, "days": 30}
+# Each limit's row in LiveSetting.
+REC_LIMIT_ROWS = {"cap_gb": "rec_cap_gb", "days": "rec_days"}
 
 # Seconds since a stream's last upload under which it counts as live now (LIVE_LISTED in
 # server/portal/live_lib.php).
@@ -55,9 +42,8 @@ LIVE_LISTED = 15
 # The owner's settings for broadcasts as a whole, a row each in the game database (live_settings() in
 # server/portal/live_lib.php reads them for the phones, the PCs and the site): "on" ("1" or "0": broadcasts at all),
 # "new_players" ("1" or "0": a new player's switch starts on; no row: as LIVE_DEFAULT says) and "quality" (a key of
-# LIVE_PRESETS). In the database they go wherever it goes: its replica on Kubernetes, and every backup. The server makes
-# the table at start (server/game/bin/setup-db.php, the same statement); a database restored from before it needs it here.
-SETTING_TABLE = "CREATE TABLE IF NOT EXISTS LiveSetting (name TEXT PRIMARY KEY, value TEXT NOT NULL)"
+# LIVE_PRESETS). In the database they go wherever it goes: its replica on Kubernetes, and every backup (a restore keeps
+# today's).
 # What a stream may be, by name, within what the phones' encoders take (LIVE_QUALITY in live_lib.php: the tests compare
 # the two). The segment is SEGMENT seconds whatever the quality.
 LIVE_PRESETS = {
@@ -103,15 +89,17 @@ def used_before(con):
         return True
     try:
         return con.execute("SELECT COUNT(*) FROM LiveSwitch WHERE live = 1").fetchone()[0] > 0
-    except sqlite3.OperationalError:
-        # No table of switches yet: a new server.
+    except DB_ERRORS:
+        if getattr(con, "in_transaction", False):
+            # Inside the settings' change the look must be made: its error ends the change.
+            raise
+        # No switches to look at: a new server.
         return False
 
 
 def setting_rows(con):
-    """The settings' rows as {name: value}; the table is made first where a restored database lacks it."""
-    con.execute(SETTING_TABLE)
-    return {name: value for name, value in con.execute("SELECT name, value FROM LiveSetting")}
+    """The settings' rows as {name: value}."""
+    return {name: value for name, value in con.execute("SELECT name, value FROM LiveSetting").fetchall()}
 
 
 def write_settings(con, values):
@@ -142,7 +130,7 @@ def live_settings():
                 # The one first decision; a look at the same moment from the server writes the same, and only one stays.
                 con.execute("INSERT OR IGNORE INTO LiveSetting (name, value) VALUES ('on', ?)", ("1" if used_before(con) else "0",))
                 rows = setting_rows(con)
-    except sqlite3.Error:
+    except DB_ERRORS:
         # No database to look in (before the server's first start): nothing of broadcasts.
         rows = {}
     return settings_from(rows)
@@ -158,31 +146,31 @@ def live_settings_save(on=None, new_players=None, quality=None):
     chosen for (off, unless switched on), so that it reaches only those who come after."""
     if quality is not None and quality not in LIVE_PRESETS:
         raise Refused(400, "bad_quality", t("live.bad_quality"))
-    con = db()
-    try:
-        with con:
-            # One change at a time, whole: two forms or API calls at once wait for each other, and none sees half of one.
-            con.execute("BEGIN IMMEDIATE")
-            rows = setting_rows(con)
-            # A save before any look: the first decision is part of it.
-            first = "on" not in rows
-            if first:
-                rows["on"] = "1" if used_before(con) else "0"
-            was = settings_from(rows)
-            given = {k: v for k, v in (("on", on), ("new_players", new_players), ("quality", quality)) if v is not None}
-            now = {**was, **{k: bool(v) if k != "quality" else v for k, v in given.items()}}
-            # Only what was given, and the first decision: new players follow LIVE_DEFAULT until the owner chooses.
-            write_settings(con, {**({"on": was["on"]} if first else {}), **{k: now[k] for k in given}})
-            live_table(con)
-            switched = [r[0] for r in con.execute("SELECT guid FROM LiveSwitch WHERE live = 1")]
-            if now["on"] != was["on"]:
-                # A new notice, with a new number, for each player switched on: "on" as broadcasts begin, "end" as they
-                # end. It takes the place of one they have not read yet: only the newest change is worth a word.
-                con.execute("UPDATE LiveSwitch SET toast = ?, toast_id = toast_id + 1 WHERE live = 1", ("on" if now["on"] else "end",))
-            if now["new_players"] and not was["new_players"]:
-                touch_everyone(con)
-    finally:
-        con.close()
+
+    def work(tx):
+        """One change at a time, whole, under the broadcasts' settings' guard: two forms or API calls at once wait for each
+        other, and none sees half of one. Returns what was, what is now and who is switched on."""
+        rows = setting_rows(tx)
+        # A save before any look: the first decision is part of it.
+        first = "on" not in rows
+        if first:
+            rows["on"] = "1" if used_before(tx) else "0"
+        was = settings_from(rows)
+        given = {k: v for k, v in (("on", on), ("new_players", new_players), ("quality", quality)) if v is not None}
+        now = {**was, **{k: bool(v) if k != "quality" else v for k, v in given.items()}}
+        # Only what was given, and the first decision: new players follow LIVE_DEFAULT until the owner chooses.
+        write_settings(tx, {**({"on": was["on"]} if first else {}), **{k: now[k] for k in given}})
+        switched = [r[0] for r in tx.execute("SELECT guid FROM LiveSwitch WHERE live = 1").fetchall()]
+        if now["on"] != was["on"]:
+            # A new notice, with a new number, for each player switched on: "on" as broadcasts begin, "end" as they
+            # end. It takes the place of one they have not read yet: only the newest change is worth a word.
+            tx.execute("UPDATE LiveSwitch SET toast = ?, toast_id = toast_id + 1 WHERE live = 1", ("on" if now["on"] else "end",))
+        if now["new_players"] and not was["new_players"]:
+            touch_everyone(tx)
+        return was, now, switched
+
+    with db() as con:
+        was, now, switched = con.write("live-settings", work)
     if now["on"] != was["on"]:
         if not now["on"]:
             for guid in switched:
@@ -205,10 +193,9 @@ def touch_everyone(con):
     on, those are the ones who come after. A switch already set keeps its state and its time."""
     when = int(time.time())
     con.execute("UPDATE LiveSwitch SET changed_at = ? WHERE changed_at IS NULL", (when,))
-    # A player without a row yet gets one, off; a database without players' table has nobody to mark.
-    if con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'Member'").fetchone():
-        con.execute(f"INSERT INTO LiveSwitch (guid, live, changed_at) SELECT guid, 0, ? FROM ({core.PLAYER_ROWS}) WHERE guid > 0 "
-                    "ON CONFLICT (guid) DO NOTHING", (when, core.CHECK_UDID))
+    # A player without a row yet gets one, off.
+    con.execute(f"INSERT INTO LiveSwitch (guid, live, changed_at) SELECT guid, 0, ? FROM ({core.PLAYER_ROWS}) AS p WHERE guid > 0 "
+                "ON CONFLICT (guid) DO NOTHING", (when, core.CHECK_UDID))
 
 
 def live_counts(con):
@@ -222,14 +209,31 @@ def live_folder(guid):
     return os.path.join(os.path.dirname(core.DB), "live", str(int(guid)))
 
 
+def on_air_sql(alias=""):
+    """Whose stream is on air, as the live view notes it in the database (server/portal/live_lib.php): a segment stored
+    under LIVE_LISTED seconds ago (at this second or one of the LIVE_LISTED - 1 before it), not ended by the phone. A
+    condition on LiveSwitch (named alias in the statement, "" for none) that binds on_air_since()."""
+    p = f"{alias}." if alias else ""
+    return f"{p}stream_ended IS NULL AND {p}stream_at >= ?"
+
+
+# The same condition on LiveSwitch itself.
+ON_AIR = on_air_sql()
+
+
+def on_air_since():
+    """The oldest last segment that still counts as on air (ON_AIR's value)."""
+    return int(time.time()) - LIVE_LISTED + 1
+
+
 def live_streaming(guid):
-    """True when the player's phone uploaded video in the last seconds and has not ended the stream
-    (what the server writes in stream.json, as its portal reads it)."""
+    """True when the player's phone stored video in the last seconds and has not ended the stream, as the live view notes
+    it in the server's database (LiveSwitch.stream_at, stream_ended: the site reads the same), so that no replica of the
+    admin pages needs the live view's own files."""
     try:
-        with open(os.path.join(live_folder(guid), "stream.json"), encoding="utf-8") as f:
-            stream = json.load(f)
-        return not stream["ended"] and time.time() - stream["updated"] < LIVE_LISTED
-    except (OSError, ValueError, KeyError, TypeError):
+        with db() as con:
+            return con.value(f"SELECT 1 FROM LiveSwitch WHERE guid = ? AND {ON_AIR}", (int(guid), on_air_since())) is not None
+    except DB_ERRORS:
         return False
 
 
@@ -237,34 +241,41 @@ def live_set(con, guid, on):
     """Switch a player's live view. On: a new upload key, and a notice for the phone. Off: the key is
     gone (the phone's next upload is refused and it stops), and so is the video on disk at once. Every flip leaves the
     player a new notice with a new number, in place of one not read yet, which says what the switch is now and what the
-    server's switch makes of it (NOTICE_OWN): flipped on and back off before the phone looked, the phone hears "off"."""
-    live_table(con)
-    row = con.execute("SELECT live, changed_at FROM LiveSwitch WHERE guid = ?", (guid,)).fetchone()
-    # Already so (a form sent twice): no new key, no second notice.
-    if bool(row and row["live"]) == on:
+    server's switch makes of it (NOTICE_OWN): flipped on and back off before the phone looked, the phone hears "off". One
+    transaction under the player's guard (the game's state for them waits for it)."""
+
+    def work(tx):
+        """The switch's look and its change, whole; False when it was so already (a form sent twice)."""
+        row = tx.execute("SELECT live, changed_at FROM LiveSwitch WHERE guid = ?", (guid,)).fetchone()
+        # Already so: no new key, no second notice.
+        if bool(row and row["live"]) == on:
+            return False
+        # Broadcasts on for the server, as its settings say now. Before any look at them the first decision is made here,
+        # as live_settings() makes it, before this switch counts: a player switched on never turns broadcasts on for the
+        # server.
+        rows = setting_rows(tx)
+        if "on" not in rows:
+            tx.execute("INSERT OR IGNORE INTO LiveSetting (name, value) VALUES ('on', ?)", ("1" if used_before(tx) else "0",))
+            rows = setting_rows(tx)
+        toast = NOTICE_OWN[(rows.get("on") == "1", on)]
+        # Switched off with nothing of the broadcast to watch again: its notice says so in place of where the replay is
+        # (the switch's last change, when it went on, is where this broadcast's recordings start; a row from before that
+        # column has none: any recording counts).
+        if toast == "off" and not replay_since(guid, (row["changed_at"] or 0) if row else 0):
+            toast = "off_unrecorded"
+        token = secrets.token_hex(16) if on else None
+        tx.execute("""INSERT INTO LiveSwitch (guid, live, token, toast, toast_id, changed_at) VALUES (?, ?, ?, ?, 1, ?)
+                      ON CONFLICT (guid) DO UPDATE SET live = excluded.live, token = excluded.token,
+                          toast = excluded.toast, toast_id = LiveSwitch.toast_id + 1, changed_at = excluded.changed_at""",
+                   (guid, int(on), token, toast, int(time.time())))
+        return True
+
+    if not con.write(f"player:{int(guid)}", work):
         return
-    # Broadcasts on for the server, as its settings say now. Before any look at them the first decision is made here, as
-    # live_settings() makes it, before this switch counts: a player switched on never turns broadcasts on for the server.
-    rows = setting_rows(con)
-    if "on" not in rows:
-        con.execute("INSERT OR IGNORE INTO LiveSetting (name, value) VALUES ('on', ?)", ("1" if used_before(con) else "0",))
-        rows = setting_rows(con)
-    toast = NOTICE_OWN[(rows.get("on") == "1", on)]
-    # Switched off with nothing of the broadcast to watch again: its notice says so in place of where the replay is (the
-    # switch's last change, when it went on, is where this broadcast's recordings start; a row from before that column
-    # has none: any recording counts).
-    if toast == "off" and not replay_since(guid, (row["changed_at"] or 0) if row else 0):
-        toast = "off_unrecorded"
-    token = secrets.token_hex(16) if on else None
-    con.execute("""INSERT INTO LiveSwitch (guid, live, token, toast, toast_id, changed_at) VALUES (?, ?, ?, ?, 1, ?)
-                   ON CONFLICT (guid) DO UPDATE SET live = excluded.live, token = excluded.token,
-                       toast = excluded.toast, toast_id = LiveSwitch.toast_id + 1, changed_at = excluded.changed_at""",
-                (guid, int(on), token, toast, int(time.time())))
     if not on:
         # The live window goes; the recording stays, and the server's next sweep closes it.
         shutil.rmtree(live_folder(guid), ignore_errors=True)
-        # This player's recordings only: the caller's write to the database is open meanwhile, and the game's saves wait
-        # for it.
+        # This player's recordings only.
         for rec in rec_player(guid):
             if rec["open"]:
                 with open(os.path.join(rec["dir"], ".close-now"), "a", encoding="utf-8"):
@@ -288,22 +299,42 @@ def rec_folder(guid, rid):
     return os.path.join(rec_root(), str(int(guid)), str(int(rid)))
 
 
-def rec_limits():
-    """The owner's limits: total size in GB, age in days."""
+def limit_number(text):
+    """A limit as LiveSetting keeps it (its text): an int when it is whole, else a float; None for no number."""
     try:
-        with open(os.path.join(rec_root(), "limits.json"), encoding="utf-8") as f:
-            return {**REC_LIMITS_DEFAULT, **json.load(f)}
-    except (OSError, ValueError, TypeError):
-        return dict(REC_LIMITS_DEFAULT)
+        value = float(text)
+    except (TypeError, ValueError):
+        return None
+    return int(value) if value.is_integer() else value
+
+
+def rec_limits():
+    """The owner's limits: total size in GB, age in days (each its default while it was never set, or the database cannot
+    say)."""
+    out = dict(REC_LIMITS_DEFAULT)
+    try:
+        with db() as con:
+            rows = setting_rows(con)
+    except DB_ERRORS:
+        return out
+    for key, name in REC_LIMIT_ROWS.items():
+        number = limit_number(rows.get(name))
+        if number is not None:
+            out[key] = number
+    return out
 
 
 def rec_save_limits(cap_gb, days):
-    """Saved so that the server reads the old limits or the new ones, never half of a file."""
-    os.makedirs(rec_root(), exist_ok=True)
-    path = os.path.join(rec_root(), "limits.json")
-    with open(path + ".tmp", "w", encoding="utf-8") as f:
-        json.dump({"cap_gb": cap_gb, "days": days}, f)
-    os.replace(path + ".tmp", path)
+    """Saved in one transaction under the broadcasts' settings' guard, so that the live view reads the old limits or the new
+    ones, never one of each: each as its number's text ("20", "2.5")."""
+    values = {"rec_cap_gb": str(limit_number(cap_gb)), "rec_days": str(int(days))}
+
+    def work(tx):
+        tx.executemany("INSERT INTO LiveSetting (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+                       sorted(values.items()))
+
+    with db() as con:
+        con.write("live-settings", work)
 
 
 def rec_room(recs=None, quality=None):
@@ -335,8 +366,8 @@ def player_names():
     (core.PLAYER_ROWS), without the spaces around it; {} while the database cannot be read."""
     try:
         with db() as con:
-            return {r["guid"]: (r["nickname"] or "").strip() for r in con.execute(core.PLAYER_ROWS, (core.CHECK_UDID,))}
-    except sqlite3.Error:
+            return {r["guid"]: (r["nickname"] or "").strip() for r in con.execute(core.PLAYER_ROWS, (core.CHECK_UDID,)).fetchall()}
+    except DB_ERRORS:
         return {}
 
 
@@ -466,10 +497,12 @@ app.jinja_env.filters["rec_date"] = lambda t: datetime.datetime.fromtimestamp(t)
 
 
 def live_rows(con):
-    """Who is switched on: {guid: streaming now}. A database without the table has nobody."""
+    """Who is switched on: {guid: streaming now}, in one look (who is on air as the live view notes it, live_streaming).
+    A database that cannot be read has nobody."""
     try:
-        return {r[0]: live_streaming(r[0]) for r in con.execute("SELECT guid FROM LiveSwitch WHERE live = 1")}
-    except sqlite3.OperationalError:
+        return {r[0]: bool(r[1]) for r in con.execute(
+            f"SELECT guid, CASE WHEN {ON_AIR} THEN 1 ELSE 0 END FROM LiveSwitch WHERE live = 1", (on_air_since(),)).fetchall()}
+    except DB_ERRORS:
         return {}
 
 
@@ -495,7 +528,7 @@ def recordings_view(pending=None):
     try:
         with db() as con:
             counts = live_counts(con)
-    except sqlite3.Error:
+    except DB_ERRORS:
         counts = {"switched_on": 0, "on_air": 0}
     # Nobody is on air while broadcasts are off, whatever a phone left on the disk a moment before.
     if not settings["on"]:
@@ -608,7 +641,7 @@ def act_on(verb, names):
         try:
             with db() as con:
                 whose = ", ".join(players.player_label(con, guid) for guid in sorted(who))
-        except sqlite3.Error:
+        except DB_ERRORS:
             whose = ", ".join(str(guid) for guid in sorted(who))
         changed(f"recordings_page:{verb}", f"{whose} ({done})")
     return done, kept

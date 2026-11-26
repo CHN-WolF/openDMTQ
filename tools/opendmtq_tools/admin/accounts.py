@@ -3,19 +3,19 @@ Each form's work is a function of its own (create, change, link, and tokens.make
 as well (api.py): the page and the API cannot differ."""
 
 import secrets
-import sqlite3
 import threading
 import time
 
 from flask import flash, redirect, render_template, request, session, url_for
 
-from .. import strings
+from .. import shared, strings
 from . import apps, auth, core, tokens
-from .core import Refused, ago, app, BASE, changed, db, t, tp, why
+from .core import DB_ERRORS, Refused, ago, app, BASE, changed, db, t, tp, why
 
 # A new account's password, or a new password, shown on the next page only: never in the session's cookie (the browser
-# keeps that) and never twice. Waits ten minutes at most. In memory: the service runs one process. A new API token waits
-# here the same way.
+# keeps that, and only the way to it) and never twice. Waits ten minutes at most. In the server's database (ShownOnce), so
+# that the next page shows it whichever replica answers it; in this process's memory only while the database cannot keep
+# it. A new API token waits here the same way.
 _shown = {}
 _shown_lock = threading.Lock()
 
@@ -46,9 +46,16 @@ def keep_once(name, password, note, word):
 
 
 def _keep(key, shown):
-    """Keeps what one page is to show once, under key in the session: ten minutes at most, in memory only."""
+    """Keeps what one page is to show once, under key in the session: ten minutes at most (ShownOnce, kind key)."""
     now = time.time()
-    token = secrets.token_urlsafe(16)
+    try:
+        with db() as con:
+            session[key] = shared.keep_once(con, key, dict(shown, at=int(now)))
+        return
+    except DB_ERRORS:
+        pass
+    # The database cannot keep it: this process does, as it did before 0.12.0.
+    token = "here:" + secrets.token_urlsafe(16)
     with _shown_lock:
         for old in [k for k, v in _shown.items() if now - v["at"] > 600]:
             del _shown[old]
@@ -58,9 +65,18 @@ def _keep(key, shown):
 
 def take_once(key="shown"):
     """The account keep_once kept for this page (or the token kept under key), once and for ten minutes at most, or None."""
-    with _shown_lock:
-        shown = _shown.pop(session.pop(key, ""), None)
-    return shown if shown and time.time() - shown["at"] <= 600 else None
+    token = session.pop(key, "")
+    if not token:
+        return None
+    if token.startswith("here:"):
+        with _shown_lock:
+            shown = _shown.pop(token, None)
+        return shown if shown and time.time() - shown["at"] <= 600 else None
+    try:
+        with db() as con:
+            return shared.take_once(con, key, token)
+    except DB_ERRORS:
+        return None
 
 
 def show_once(name, password, note, word):
@@ -77,14 +93,14 @@ def player_details(con):
     last, kinds = {}, {}
     try:
         last = {guid: at for guid, at in con.execute("SELECT user_id, MAX(played_at) FROM PlayLog GROUP BY user_id")}
-    except sqlite3.OperationalError:
+    except DB_ERRORS:
         pass
     try:
         # The oldest first: the newest login's kind is the one kept for a player of several devices.
         for guid, kind in con.execute("SELECT CAST(m.guid AS INTEGER), d.kind FROM PlayerDevice d JOIN Member m ON m.puid = d.puid "
                                       "WHERE m.guid IS NOT NULL ORDER BY d.at"):
             kinds[guid] = kind
-    except sqlite3.OperationalError:
+    except DB_ERRORS:
         pass
     return {guid: (kinds.get(guid), last.get(guid)) for guid in set(kinds) | set(last)}
 
@@ -116,7 +132,6 @@ def accounts_page():
     rows, broken, players, listed_tokens = [], False, [], []
     try:
         with db() as con:
-            auth.account_table(con)
             # The game's players, to link an account to the one it is, each with their device and their last play.
             players = player_lines(auth.game_players(con), player_details(con))
             # When each last signed in, as long ago as that was; the moment itself under the pointer.
@@ -125,12 +140,13 @@ def accounts_page():
                     for r in con.execute("SELECT name, note, admin, created_at, signed_in_at, off, guid FROM SiteUser ORDER BY name COLLATE NOCASE")]
         # The API's tokens, with when each was last used, as long ago as that was.
         listed_tokens = [dict(r, last=ago(r["used_at"]) if r["used_at"] else "") for r in tokens.listing()]
-    except sqlite3.Error:
+    except DB_ERRORS:
         broken = True
     message = apps.invite_text(apps.friends_address(core.server_health()), shown["name"], shown["password"]) if shown else ""
     # Each player's name by their number, for the player a row is linked to now.
     return render_template("accounts.html", accounts=rows, broken=broken, shown=shown, message=message, owner=core.ADMIN_USER, players=players,
-                           names={p["id"]: p["name"] for p in players}, tokens=listed_tokens, shown_token=shown_token, scopes=tokens.SCOPES)
+                           names={p["id"]: p["name"] for p in players}, tokens=listed_tokens, shown_token=shown_token, scopes=tokens.SCOPES,
+                           scope_words=tokens.SCOPE_WORDS)
 
 
 def accounts_action():
@@ -239,19 +255,23 @@ def change(name, action, acting):
         raise Refused(409, "already_so", message=already[action][1])
     password = auth.account_password() if action == "password" else ""
     stored = auth.account_hash(password) if password else ""
+    def work(tx):
+        """The change, in one transaction under the account's guard (MY PAGE's rename or new password waits for it)."""
+        if action == "password":
+            tx.execute("UPDATE SiteUser SET pass = ? WHERE name = ?", (stored, name))
+        elif action == "delete":
+            tx.execute("DELETE FROM SiteUser WHERE name = ?", (name,))
+            # Its API tokens with it: the ID may go to someone else later.
+            tokens.drop_for(tx, name)
+        elif action in ("admin", "player"):
+            tx.execute("UPDATE SiteUser SET admin = ? WHERE name = ?", (1 if action == "admin" else 0, name))
+        else:
+            tx.execute("UPDATE SiteUser SET off = ? WHERE name = ?", (1 if action == "off" else 0, name))
+
     try:
         with db() as con:
-            if action == "password":
-                con.execute("UPDATE SiteUser SET pass = ? WHERE name = ?", (stored, name))
-            elif action == "delete":
-                con.execute("DELETE FROM SiteUser WHERE name = ?", (name,))
-                # Its API tokens with it: the ID may go to someone else later.
-                tokens.drop_for(con, name)
-            elif action in ("admin", "player"):
-                con.execute("UPDATE SiteUser SET admin = ? WHERE name = ?", (1 if action == "admin" else 0, name))
-            else:
-                con.execute("UPDATE SiteUser SET off = ? WHERE name = ?", (1 if action == "off" else 0, name))
-    except sqlite3.Error as e:
+            con.write("site-user:" + name, work)
+    except DB_ERRORS as e:
         raise Refused(503, "database_unavailable", t("err.db_title") + f": {why(e)}")
     changed(f"accounts_page:{action}", name)
     return {"name": name, "password": password, "note": row["note"], "stored": stored, "own": own}
@@ -262,7 +282,7 @@ def account_player(value):
     try:
         with db() as con:
             return auth.player_choice(value, auth.game_players(con))
-    except sqlite3.Error:
+    except DB_ERRORS:
         return False if value else None
 
 
@@ -281,10 +301,9 @@ def link(name, value):
         raise Refused(409, "already_so", message=f"The account “{name}” is linked so already.")
     try:
         with db() as con:
-            auth.account_table(con)
             con.execute("UPDATE SiteUser SET guid = ? WHERE name = ?", (guid, name))
             player = dict(auth.game_players(con)).get(guid, "")
-    except sqlite3.Error as e:
+    except DB_ERRORS as e:
         raise Refused(503, "database_unavailable", t("err.db_title") + f": {why(e)}")
     changed("accounts_page:link", name)
     return name, guid, player
