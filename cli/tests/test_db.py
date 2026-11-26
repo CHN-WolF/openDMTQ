@@ -944,6 +944,67 @@ class ComposeTest(unittest.TestCase):
         self.assertFalse(any("pw-of-the-new" in a for a in args))
         self.assertIn("DATABASE_PASSWORD_FILE=", args)
 
+    def test_files_the_containers_would_not_find_are_refused(self):
+        # CLI-233: on Docker Compose the server's containers see data/secrets at its path on this PC and no other folder:
+        # a certificate or key an address names elsewhere, or by a path relative to somewhere, is refused in words before
+        # anything is asked (main went on to a test in the tools container, which said the file could not be read); one
+        # in data/secrets by its path here goes on.
+        env.save(self.env_file, {"PUBLIC_HOST": "192.168.1.10:8791"})
+        with open(os.path.join(self.root, "compose.yaml"), "w", encoding="utf-8") as f:
+            f.write("services:\n  server:\n    environment:\n      DATABASE_URL: x\n      CACHE_URL: x\n  admin:\n"
+                    "    environment:\n      DATABASE_URL: x\n      CACHE_URL: x\n")
+        for name, url in (("db-move", "postgres://x@h/n?tls=verify&ca=/etc/ssl/home-ca.pem"),
+                          ("db-set", f"postgres://x@h/n?tls=verify&ca={self.data}/secrets/ca.pem&cert=certs/me.pem&key=k"),
+                          ("cache-use", "rediss://x@h:6379/0?ca=/srv/ca.pem")):
+            with self.subTest(name=name):
+                out = io.StringIO()
+                before = len(self.calls)
+                with mock.patch("sys.stderr", out), mock.patch("sys.stdout", io.StringIO()):
+                    with self.assertRaises(SystemExit):
+                        app.run_db(name, argparse.Namespace(url=url, password_file=None, replace=False))
+                key = "CACHE_URL" if name.startswith("cache") else "DATABASE_URL"
+                self.assertIn(f"On Docker Compose the server's containers read the files {key} names from data/secrets: ",
+                              out.getvalue())
+                self.assertIn(f"(put it in {self.data}/secrets and name it by its path there)", out.getvalue())
+                self.assertEqual(self.calls[before:], [])
+        self.assertIsNone(app.ComposePlace().files_problem(
+            "DATABASE_URL", f"postgres://x@h/n?tls=verify&ca={self.data}/secrets/ca.pem&cert={self.data}/secrets/me.pem"
+                            f"&key={self.data}/secrets/me.key"))
+
+    def test_a_relative_password_file_is_read_from_the_copys_folder_as_compose_reads_it(self):
+        # CLI-233: compose hands .env's password's file to the containers as a secret, a relative path from this copy's
+        # folder: the steps get the same file's first line wherever the command line runs from (main read it from the
+        # folder the command was typed in).
+        os.makedirs(os.path.join(self.data, "secrets"))
+        with open(os.path.join(self.data, "secrets", "db-password"), "w", encoding="utf-8") as f:
+            f.write("from-the-copys-folder\n")
+        env.save(self.env_file, {"DATABASE_URL": "postgres://x@h/n", "DATABASE_PASSWORD_FILE": "data/secrets/db-password"})
+        elsewhere = tempfile.mkdtemp()
+        self.addCleanup(os.rmdir, elsewhere)
+        here = os.getcwd()
+        os.chdir(elsewhere)
+        self.addCleanup(os.chdir, here)
+        self.assertEqual(app.ComposePlace().environ()["DATABASE_PASSWORD"], "from-the-copys-folder")
+
+    def test_a_password_file_the_containers_cannot_read_is_refused_when_run_as_root(self):
+        # CLI-233: run as root, the containers run as www-data and get a password's file as a secret as it is: one only
+        # root reads is refused, with the command that gives it to them; one they can read goes on.
+        secret = os.path.join(self.root, "pw")
+        with open(secret, "w", encoding="utf-8") as f:
+            f.write("made-up\n")
+        os.chmod(secret, 0o600)
+        place = app.ComposePlace()
+        with mock.patch("os.getuid", return_value=0):
+            problem = place.files_problem("DATABASE_URL", "postgres://x@h/n", secret)
+            self.assertEqual(problem, f"the server's containers run as uid 33 and cannot read {secret}: sudo chown 33:33 "
+                                      f"{secret} gives it to them")
+            os.chmod(secret, 0o644)
+            self.assertIsNone(place.files_problem("DATABASE_URL", "postgres://x@h/n", secret))
+        # Not run as root: the containers run as the user who reads it here.
+        os.chmod(secret, 0o600)
+        with mock.patch("os.getuid", return_value=1000):
+            self.assertIsNone(place.files_problem("DATABASE_URL", "postgres://x@h/n", secret))
+
 
 class DataFoldersTest(unittest.TestCase):
     """The folders compose.yaml mounts from data/, made before any container starts, and data/secrets in the server's

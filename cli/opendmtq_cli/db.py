@@ -739,6 +739,11 @@ class Place:
         os.chmod(folder, 0o700)
         return folder
 
+    def files_problem(self, key, url, password_file=None):
+        """Why the server's parts would not read a file the address in key (DATABASE_URL, CACHE_URL) names (ca=, cert=,
+        key=), or the password's file given with it, or None: a host install's programs read this PC's own files."""
+        return None
+
     def work(self):
         """The folder a move's snapshot goes into, as the steps see it (beside the backups: a database may be larger than
         the system's temporary folder)."""
@@ -806,6 +811,15 @@ class Place:
         raise SystemExit(msg)
 
 
+def url_files(url):
+    """The files a DATABASE_URL or CACHE_URL names, [(option, path)]: its authority (ca=), its client certificate
+    (cert=) and that one's key (key=), each decoded as the data layer decodes an option (a "+" stays one)."""
+    import urllib.parse
+    # Each option after a "?" or an "&", as the layers split them (a password before the options is no option).
+    return [(m.group(1), urllib.parse.unquote(m.group(2))) for m in re.finditer(r"[?&](ca|cert|key)=([^&]*)", url or "")
+            if m.group(2)]
+
+
 def sqlite_alone(url):
     """True for a target that names this install's own SQLite file: sqlite: (or sqlite) with no path."""
     return (url or "").strip().lower() in ("sqlite", "sqlite:", "sqlite://")
@@ -870,6 +884,13 @@ class Commands:
         """The first of keys the process's environment sets: a change in .env would not count over it."""
         return next((k for k in keys if os.environ.get(k, "") != ""), None)
 
+    def files_check(self, key, url, password_file=None):
+        """Stops on a file the server's parts would not find (a certificate outside the folder their containers see, a
+        password's file they cannot read), before anything is asked."""
+        problem = self.place.files_problem(key, url, password_file)
+        if problem:
+            self.place.die(problem)
+
     def target(self, url, password_file=None, ask=True):
         """The database a move, a change or a test names: (the layer's environment for it as the steps see it, .env's
         lines for it (None: taken out), the password typed for it or None). url sqlite: alone is this install's own
@@ -884,6 +905,7 @@ class Commands:
             # The containers see one SQLite file of the server's: data/state/dmtq.db3.
             self.place.die("On Docker Compose the server's SQLite file is data/state/dmtq.db3: "
                            f"{self.place.cli} db move sqlite: moves the data back there")
+        self.files_check("DATABASE_URL", url, password_file)
         env = {"DATABASE_URL": self.place.url_for_steps(url), "OPENDMTQ_ROOT": root}
         updates = {"DATABASE_URL": url}
         typed = None
@@ -992,6 +1014,8 @@ class Commands:
         # The server's parts must be told the new database at all, before anything is asked of either.
         if not sqlite_alone(url) and self.place.unheard("DATABASE_URL"):
             self.place.die(f"{self.place.unheard('DATABASE_URL')}; nothing changed")
+        if not sqlite_alone(url):
+            self.files_check("DATABASE_URL", url, password_file)
         source = self.runner.run("look", self.place.environ())
         # A server with no data yet (no SQLite file before its first start): nothing to copy, the new database is chosen
         # (the first setup's choice, DESIGN.md 10.2).
@@ -1119,6 +1143,7 @@ class Commands:
             self.place.die(f"sqlite: is this install's own file: {self.place.cli} db move sqlite: moves the data there")
         if self.place.unheard("DATABASE_URL"):
             self.place.die(f"{self.place.unheard('DATABASE_URL')}; nothing changed")
+        self.files_check("DATABASE_URL", url, password_file)
         # The database as the server reaches it now (it may not answer: the new settings may be what it needs), and the
         # new settings' test, which must answer.
         source = self.runner.run("look", self.place.environ())
@@ -1183,6 +1208,7 @@ class Commands:
             values = self.place.values()
             env = {k: (os.environ.get(k) or values.get(k, "")) for k in CACHE_KEYS}
             return self.place.for_steps({k: v for k, v in env.items() if v}), {}
+        self.files_check("CACHE_URL", url, password_file)
         env = {"CACHE_URL": self.place.url_for_steps(url)}
         updates = {"CACHE_URL": url}
         if password_file:

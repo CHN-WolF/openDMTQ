@@ -1396,7 +1396,8 @@ class ComposePlace(db.Place):
         # A password's file is this PC's: the tools container sees none of it, so the step gets its first line instead.
         for name, value in db.PASSWORD_FILES.items():
             if out.get(name):
-                password = db.read_first_line(out.pop(name))
+                # A path as compose reads it for the containers' secret: from this copy's folder when it is relative.
+                password = db.read_first_line(os.path.join(ROOT, out.pop(name)))
                 if password is None:
                     die(f"cannot read the password's file {environ[name]} ({name} in .env)")
                 out[value] = password
@@ -1423,6 +1424,30 @@ class ComposePlace(db.Place):
         # password kept there then is too).
         system.make_data_dirs()
         return super().secrets_ready()
+
+    def files_problem(self, key, url, password_file=None):
+        # The server's, the admin pages' and the builder's containers see data/secrets at its own path on this PC
+        # (OPENDMTQ_SECRETS) and no other folder of this PC's: a certificate or key elsewhere they would not find.
+        secrets = os.path.realpath(self.secrets()) + os.sep
+        for option, path in db.url_files(url):
+            if not (os.path.isabs(path) and os.path.realpath(path).startswith(secrets)):
+                return (f"On Docker Compose the server's containers read the files {key} names from data/secrets: {option}="
+                        f"{path} is not there (put it in {self.secrets()} and name it by its path there)")
+        # A password's file is handed to them as a secret, as it is: run as root, they run as www-data (system.run_ids),
+        # which must be able to read it.
+        if password_file and os.getuid() == 0:
+            uid, gid = system.run_ids()
+            try:
+                st = os.stat(password_file)
+            except OSError:
+                # Not there: said where it is read.
+                return None
+            readable = (st.st_mode & 0o004 or (st.st_uid == uid and st.st_mode & 0o400)
+                        or (st.st_gid == gid and st.st_mode & 0o040))
+            if not readable:
+                return (f"the server's containers run as uid {uid} and cannot read {password_file}: sudo chown {uid}:{gid} "
+                        f"{password_file} gives it to them")
+        return None
 
     def work(self):
         return "/data/backups"
