@@ -396,15 +396,19 @@ makes one for its token's admin: `POST /site/link` ([api.md](api.md)).
 The admin pages are a small Flask application in the tools package (`tools/opendmtq_tools/admin`), next to the app
 builder they start. Docker Compose runs them as the `admin` service, on gunicorn, with no port of its own on the PC: the
 game server passes `/opendmtq/admin` (and the old `/admin`) and `/opendmtq/api`, their API, to it on the one port. In
-Kubernetes they are a sidecar of the api pod, because they work on the database in that pod. A host install and the
+Kubernetes they are a sidecar of the api pod with SQLite, because they work on the database in that pod, and with a
+database server pods of their own, as many as `replicas.admin` says, which the site's pods pass them to
+([Kubernetes](kubernetes.md#with-a-database-server)). A host install and the
 Windows bundle run them on waitress, on this PC's loopback address at a port chosen at each start (18791, or the next
 free one), and Apache passes them on the same way. The API ([api.md](api.md)) is part of the same application: each of
 its routes calls the same function as the page's form.
 
-The messages to Discord and Slack go from there too: a loop of the admin service looks at the database every few seconds
-(the play log, the best scores, who is on air, the maintenance notice), so the game's saves never wait on a chat. Each
-event is queued once and each message claimed before it is sent, in the database itself, so two admin services on one
-database (one starting while the other ends) never send one twice.
+The messages to Discord and Slack go from the worker: a loop inside the admin service on one PC and in Kubernetes with
+SQLite, a pod of its own with a database server, which looks at the database every few seconds (the play log, the best scores, who is
+on air, the maintenance notice), so the game's saves never wait on a chat. One worker works at a time, the one that holds
+its lease in the database; each event is queued once and each message claimed before it is sent, in the database
+itself, so two admin services on one database (one starting while the other ends) never send one twice. The worker also
+makes the daily backup and runs the database's clean-ups once a day.
 
 ## Notice
 
