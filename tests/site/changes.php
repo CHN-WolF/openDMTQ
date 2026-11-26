@@ -13,6 +13,8 @@
  *   LIVE-200  who is on air, as the live view notes it in the database with each upload and end: on air at once on a copy
  *             of the site that has none of the live view's files, off air at the end or 15 seconds after the last upload,
  *             every stream ended at the live view's start, and how long a broadcast has been on air from its recording
+ *   PAGE-314  the one-time links (the PC client's My page, the admin API's), kept in the database: taken once, on any
+ *             copy of the site; of two takings at once one gets it; run out, none; one the admin pages wrote, taken
  *   PAGE-315  the cookie's key, made once in the database: two copies of the site asking for it at once take the one that
  *             stayed, and a cookie one of them made signs the browser in on the other; a key the migrations took in from
  *             download.key signs as that file did
@@ -172,6 +174,31 @@ touch(LIVE_REC_DIR . '/2/1700000100/.open');
 @mkdir(LIVE_REC_DIR . '/2/1700000200', 0777, true);
 check_same('LIVE-200 the recording a broadcast goes into: the open one', 1700000100, live_rec_current(2));
 check_same('LIVE-200 none for a player recording nothing', 0, live_rec_current(3));
+
+// ---------------------------------------------------------------------------------------------- PAGE-314 the links
+$token = once_issue('Ann', '/opendmtq/me.php');
+check('PAGE-314 a link made', is_string($token) && strlen($token) === 43);
+check_same('PAGE-314 kept under its hash alone', 1, (int)$db->value('SELECT COUNT(*) FROM OneTimeLink WHERE hash = :h AND account = :a',
+    [':h' => hash('sha256', (string)$token), ':a' => 'Ann']));
+// Taken on another copy of the site (a state folder of its own), once.
+$other = fn(string $t) => at_once(1, fn($i) => ['take', $t], fn($i) => ['OPENDMTQ_STATE' => odq_test_dir() . '/state-elsewhere'])[0];
+check_same('PAGE-314 taken on another copy of the site', 'Ann', $other((string)$token));
+check_same('PAGE-314 and not again', 'none', $other((string)$token));
+// Two takings of one link at the same moment: one gets it.
+$token = (string)once_issue('Ann', '/opendmtq/me.php');
+$answers = at_once(2, fn($i) => ['take', $token]);
+sort($answers);
+check_same('PAGE-314 two takings at once: one signs in', ['Ann', 'none'], $answers);
+// Run out: nothing (and gone with the next link made).
+$token = (string)once_issue('Ann', '/opendmtq/me.php');
+$db->run('UPDATE OneTimeLink SET expires = :t WHERE hash = :h', [':t' => time() - 1, ':h' => hash('sha256', $token)]);
+check_same('PAGE-314 a link run out signs nobody in', null, once_take($token));
+// One the admin pages wrote (site_links.py: the same row), taken by the site's sign-in page.
+$admins = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+$db->run('INSERT INTO OneTimeLink (hash, account, next, expires) VALUES (:h, :a, :n, :e)',
+    [':h' => hash('sha256', $admins), ':a' => 'Carol2', ':n' => '/opendmtq/ranking.php', ':e' => time() + 60]);
+check_same('PAGE-314 a link the admin pages wrote, taken', ['account' => 'Carol2', 'next' => '/opendmtq/ranking.php'], once_take($admins));
+check('PAGE-314 no file beside the database holds them', !is_dir(odq_state_dir() . '/signin-links'));
 
 // ---------------------------------------------------------------------------------------------- PAGE-315 the key
 // Two copies of the site, each with a state folder of its own (as two replicas have), make Ann's cookie at the same

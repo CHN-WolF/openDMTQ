@@ -288,41 +288,30 @@ function from_another_site(): bool
 
    A link that signs a browser in to an account once, for the minute after it was made: the PC client asks for one for
    its own sign-in (client.php?link: My page on the site), the admin API for its token's admin (POST /site/link), and the
-   browser opens login.php?once=<token>. Kept beside the database, where the admin pages write them too
-   (tools/opendmtq_tools/admin/site_links.py), a file a link under the SHA-256 of its token (the token itself is written
-   nowhere), {"account", "next", "expires"}; taken by renaming it, so that the same link opened twice signs in once. */
+   browser opens login.php?once=<token>. Kept in the database (OneTimeLink), where the admin pages write theirs too
+   (tools/opendmtq_tools/admin/site_links.py): a row a link under the SHA-256 of its token (the token itself is written
+   nowhere), with its account, where it leads and its end; taken by deleting the row in the transaction that reads it, so
+   that the same link opened twice, on any copy of the site, signs in once. */
 
 // How long a link works after it was made (seconds): the launcher opens the browser with it at once.
 const ONCE_LIFE = 60;
 
-/* The folder of the links, beside the database. */
-function once_dir(): string
-{
-    return odq_state_dir() . '/signin-links';
-}
-
 /* A new link for the account $name, to go on to $next (a page of this site) once it has signed in: its token, or null
-   when it cannot be kept (a folder that cannot be written). The links that ran out go first. */
+   when it cannot be kept (a database that takes no write now). The links that ran out go first. */
 function once_issue(string $name, string $next): ?string
 {
-    $dir = once_dir();
-    if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
+    $db = site_db();
+    if ($db === null) {
         return null;
-    }
-    // What ran out, and what a taking cut off left (a .taken or a .new a minute old): gone.
-    foreach (glob($dir . '/*') ?: [] as $old) {
-        if (@filemtime($old) < time() - ONCE_LIFE) {
-            @unlink($old);
-        }
     }
     // 32 random bytes, in the letters an address keeps as they are (base64url without its padding): 43 of them.
     $token = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
-    $path = $dir . '/' . hash('sha256', $token) . '.json';
-    $temp = $path . '.' . bin2hex(random_bytes(4)) . '.new';
-    $data = json_encode(['account' => $name, 'next' => safe_next($next), 'expires' => time() + ONCE_LIFE]);
-    // Written beside it, then put in its place: never read half written.
-    if (@file_put_contents($temp, $data) === false || !@rename($temp, $path)) {
-        @unlink($temp);
+    try {
+        $db->run('DELETE FROM OneTimeLink WHERE expires < :now', [':now' => time()]);
+        $db->run('INSERT INTO OneTimeLink (hash, account, next, expires) VALUES (:h, :a, :n, :e)',
+            [':h' => hash('sha256', $token), ':a' => $name, ':n' => safe_next($next), ':e' => time() + ONCE_LIFE]);
+    } catch (OdqDbError $e) {
+        error_log('opendmtq: the site cannot keep a one-time link: ' . $e->getMessage());
         return null;
     }
     return $token;
@@ -331,21 +320,29 @@ function once_issue(string $name, string $next): ?string
 /* The link of $token, taken once: ['account', 'next'], or null (no such link, used already, or run out). */
 function once_take(string $token): ?array
 {
-    if (!preg_match('/^[A-Za-z0-9_-]{43}$/', $token)) {
+    $db = site_db();
+    if (!preg_match('/^[A-Za-z0-9_-]{43}$/', $token) || $db === null) {
         return null;
     }
-    $path = once_dir() . '/' . hash('sha256', $token) . '.json';
-    // Renamed first: of two takings at once, one gets it.
-    $taken = $path . '.' . bin2hex(random_bytes(4)) . '.taken';
-    if (!@rename($path, $taken)) {
+    $hash = hash('sha256', $token);
+    try {
+        // Read and deleted in one transaction: of two takings at once, the one whose delete took the row gets it.
+        $link = $db->write('', function (OdqDb $db) use ($hash): ?array {
+            $row = $db->row('SELECT account, next, expires FROM OneTimeLink WHERE hash = :h', [':h' => $hash]);
+            if ($row === null) {
+                return null;
+            }
+            $db->run('DELETE FROM OneTimeLink WHERE hash = :h', [':h' => $hash]);
+            return $db->changes() === 1 ? $row : null;
+        });
+    } catch (OdqDbError $e) {
+        error_log('opendmtq: the site cannot take a one-time link: ' . $e->getMessage());
         return null;
     }
-    $link = json_decode((string)@file_get_contents($taken), true);
-    @unlink($taken);
-    if (!is_array($link) || (int)($link['expires'] ?? 0) < time() || !is_string($link['account'] ?? null)) {
+    if ($link === null || (int)$link['expires'] < time()) {
         return null;
     }
-    return ['account' => $link['account'], 'next' => safe_next((string)($link['next'] ?? '/opendmtq/'))];
+    return ['account' => (string)$link['account'], 'next' => safe_next((string)($link['next'] ?? '/opendmtq/'))];
 }
 
 /* ---------------------------------------------------------------------- wrong passwords
