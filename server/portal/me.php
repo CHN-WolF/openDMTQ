@@ -88,6 +88,8 @@ $said = null;
 $form = '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (from_another_site()) {
+        // Counted as a refusal (the server's figures); nothing it sent is read.
+        OdqMetrics::refusal('cross_site');
         if ($json) {
             me_answer(403, ['error' => ['code' => 'cross_site', 'message' => 'A change of an account comes from the site\'s own pages.', 'field' => '']]);
         }

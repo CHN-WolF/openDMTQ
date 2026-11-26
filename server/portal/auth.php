@@ -62,7 +62,7 @@ function site_account(string $name): ?array
         return $db->row('SELECT name, pass, off, admin, guid, signed_out_at FROM SiteUser WHERE name = :name', [':name' => $name]);
     } catch (OdqDbError $e) {
         // No table to read (a database the start has not prepared): no accounts, and why in the log.
-        error_log('opendmtq: the site cannot read its accounts: ' . $e->getMessage());
+        site_db_error('the site cannot read its accounts', $e);
         return null;
     }
 }
@@ -314,7 +314,7 @@ function once_issue(string $name, string $next): ?string
         $db->run('INSERT INTO OneTimeLink (hash, account, next, expires) VALUES (:h, :a, :n, :e)',
             [':h' => hash('sha256', $token), ':a' => $name, ':n' => safe_next($next), ':e' => time() + ONCE_LIFE]);
     } catch (OdqDbError $e) {
-        error_log('opendmtq: the site cannot keep a one-time link: ' . $e->getMessage());
+        site_db_error('the site cannot keep a one-time link', $e);
         return null;
     }
     return $token;
@@ -339,7 +339,7 @@ function once_take(string $token): ?array
             return $db->changes() === 1 ? $row : null;
         });
     } catch (OdqDbError $e) {
-        error_log('opendmtq: the site cannot take a one-time link: ' . $e->getMessage());
+        site_db_error('the site cannot take a one-time link', $e);
         return null;
     }
     if ($link === null || (int)$link['expires'] < time()) {
@@ -409,10 +409,16 @@ function dl_attempt_begin(string $name = ''): ?string
     } catch (OdqDbError $e) {
         // A database that cannot count now (read-only, another writer past the wait): let it through, as before when the
         // count's file could not be used.
-        error_log('opendmtq: the site cannot count a sign-in attempt: ' . $e->getMessage());
+        site_db_error('the site cannot count a sign-in attempt', $e);
         return $id;
     }
-    return $granted ? $id : null;
+    if (!$granted) {
+        // Refused before the password is compared: counted as such (opendmtq_refusals_total), whichever form it came from
+        // (the sign-in page, the PC client, MY PAGE's changes); the sign-in's own figure says throttled too.
+        OdqMetrics::refusal('throttle');
+        return null;
+    }
+    return $id;
 }
 
 /* The password was right: the attempt is not a failure. */

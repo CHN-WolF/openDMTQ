@@ -66,7 +66,7 @@ function client_claim(string $who, string $device): ?array
             return $db->changes();
         });
     } catch (OdqDbError $e) {
-        error_log('opendmtq: the launcher could not link an account to its player: ' . $e->getMessage());
+        site_db_error('the launcher could not link an account to its player', $e);
         return null;
     }
     if ($made === 1) {

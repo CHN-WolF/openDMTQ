@@ -34,6 +34,8 @@ function answer(int $status, array $body): void
 // A browser's request from another site (it says so) is no launcher's: nobody's browser gets signed in from elsewhere.
 // The same rule as the sign-in page's (auth.php).
 if (from_another_site()) {
+    // Refused before any work (the server's figures count it).
+    OdqMetrics::refusal('cross_site');
     answer(403, ['error' => 'cross-site']);
 }
 
@@ -51,12 +53,16 @@ if (isset($_GET['signin'])) {
     $user = trim((string)($_POST['user'] ?? ''));
     $password = (string)($_POST['password'] ?? '');
     // As the sign-in page does it (login.php): the same throttle, the same check, the same cookie.
+    // Each sign-in counted at the launcher's door by what came of it (opendmtq_signins_total), as the sign-in page
+    // counts its own.
     if (!site_sign_in_works()) {
+        OdqMetrics::signin('launcher', 'down');
         answer(503, ['error' => 'down']);
     }
     // For the account named: one with admin rights counts toward the limit for the whole server as well.
     $attempt = dl_attempt_begin($user);
     if ($attempt === null) {
+        OdqMetrics::signin('launcher', 'throttled');
         answer(429, ['error' => 'throttled']);
     }
     // The account the ID and the password are right for, on or switched off (site_password_row, as login.php asks it).
@@ -66,21 +72,25 @@ if (isset($_GET['signin'])) {
         // its own word, to whoever knows the password alone (a wrong one is told only that it is wrong), as the sign-in
         // page says it. The launcher shows its own line for it (server.py, error.signin.off).
         dl_attempt_succeeded($attempt);
+        OdqMetrics::signin('launcher', 'off');
         answer(403, ['error' => 'off']);
     }
     $who = $row !== null ? (string)$row['name'] : null;
     if ($who === null) {
         // A wrong password takes a second, as on the sign-in page.
         sleep(1);
+        OdqMetrics::signin('launcher', 'wrong');
         answer(401, ['error' => 'wrong']);
     }
     dl_attempt_succeeded($attempt);
     // A banned player's account: no sign-in, with the owner's reason and the end when there is one (Unix time, or null).
     $ban = site_ban($row);
     if ($ban !== null) {
+        OdqMetrics::signin('launcher', 'banned');
         answer(403, ['error' => 'banned', 'reason' => $ban['reason'], 'until' => $ban['until']]);
     }
     dl_sign_in($who);
+    OdqMetrics::signin('launcher', 'ok');
     answer(200, ['account' => $who, 'expires' => time() + DL_DAYS * 86400]);
 }
 

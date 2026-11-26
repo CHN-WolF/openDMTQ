@@ -89,7 +89,7 @@ function me_change(string $name, callable $work, string ...$also)
             return $work($db);
         });
     } catch (OdqDbError $e) {
-        error_log('opendmtq: MY PAGE could not change an account: ' . $e->getMessage());
+        site_db_error('MY PAGE could not change an account', $e);
         return null;
     }
 }
@@ -104,7 +104,7 @@ function me_note(string $what, string $target, string $who): void
         site_db()?->run('INSERT INTO AuditLog (at, what, target, named, who) VALUES (:at, :what, :target, 1, :who)',
             [':at' => time(), ':what' => $what, ':target' => mb_substr($target, 0, 100), ':who' => $who]);
     } catch (OdqDbError $e) {
-        error_log('opendmtq: MY PAGE cannot note a change in the record of changes: ' . $e->getMessage());
+        site_db_error('MY PAGE cannot note a change in the record of changes', $e);
     }
 }
 
@@ -437,7 +437,7 @@ function me_broadcasts(OdqDb $db, int $guid): array
         $row = $db->row('SELECT live FROM LiveSwitch WHERE guid = :g', [':g' => $guid]);
         $out['switch'] = $row !== null ? (bool)$row['live'] : live_settings()['new_players'];
     } catch (OdqDbError $e) {
-        error_log('opendmtq: MY PAGE cannot read the live switches: ' . $e->getMessage());
+        site_db_error('MY PAGE cannot read the live switches', $e);
     }
     $out['on_air'] = isset(live_on_air($db)[$guid]);
     // Their own folders alone, closed and not hidden, as the live page lists them; each one's length from its notes.

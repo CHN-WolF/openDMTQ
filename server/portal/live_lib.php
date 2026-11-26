@@ -238,7 +238,7 @@ function live_player(OdqDb $db, array $ids): ?array
                                   m.id = CAST(m.guid AS INTEGER) DESC, m.id ASC
                          LIMIT 1", $params);
     } catch (OdqDbError $e) {
-        error_log('opendmtq: the live view cannot read the players: ' . $e->getMessage());
+        site_db_error('the live view cannot read the players', $e);
         return null;
     }
     // A guid that is no number casts to 0: not a player.
@@ -333,7 +333,7 @@ function live_stream_note(int $guid, int $at, ?int $ended = null): void
             live_db(true)?->run('UPDATE LiveSwitch SET stream_ended = :at WHERE guid = :g', [':at' => $ended, ':g' => $guid]);
         }
     } catch (OdqDbError $e) {
-        error_log('opendmtq: the live view cannot note a stream in the database: ' . $e->getMessage());
+        site_db_error('the live view cannot note a stream in the database', $e);
     }
 }
 
@@ -344,7 +344,7 @@ function live_window_cleared(): void
     try {
         live_db(true)?->run('UPDATE LiveSwitch SET stream_ended = :t WHERE stream_ended IS NULL AND stream_at IS NOT NULL', [':t' => time()]);
     } catch (OdqDbError $e) {
-        error_log('opendmtq: the live view cannot end the streams of before its start: ' . $e->getMessage());
+        site_db_error('the live view cannot end the streams of before its start', $e);
     }
 }
 
@@ -919,7 +919,7 @@ function live_now(OdqDb $db): array
                              FROM LiveSwitch l JOIN (" . PLAYER_ROWS . ") m ON m.guid = l.guid
                             WHERE l.live = 1 ORDER BY l.guid", [':check' => LIVE_CHECK_UDID]);
     } catch (OdqDbError $e) {
-        error_log('opendmtq: the live view cannot read who is on air: ' . $e->getMessage());
+        site_db_error('the live view cannot read who is on air', $e);
         return [];
     }
     $out = [];

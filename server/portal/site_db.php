@@ -6,6 +6,16 @@
 // The data layer: every statement of the site runs through it, on whichever database the server uses (DATABASE_URL:
 // SQLite as now, MySQL, MariaDB or PostgreSQL).
 require_once __DIR__ . '/../game/src/data/db.php';
+// The server's figures (DESIGN.md 8): a database failure written to the log is counted among the errors they show.
+require_once __DIR__ . '/../game/src/data/metrics.php';
+
+/* A failure of the database, written to the part's log as it always was ("opendmtq: <what>: <the layer's words>") and
+   counted among the errors the figures show (opendmtq_errors_total, kind database). */
+function site_db_error(string $what, Throwable $e): void
+{
+    error_log('opendmtq: ' . $what . ': ' . $e->getMessage());
+    OdqMetrics::error('database');
+}
 
 /*
  * The request's database handle (OdqDb::main(): the site, the sign-in, the live view and the game's own reads share it),
@@ -29,7 +39,7 @@ function site_db(): ?OdqDb
             }
         } catch (OdqDbSettingsError | OdqDbError $e) {
             // In the container's log, as SQLite3 said why it could not open a file: the pages say the site is down.
-            error_log('opendmtq: the site cannot reach its database: ' . $e->getMessage());
+            site_db_error('the site cannot reach its database', $e);
             $db = null;
         }
     }
@@ -77,7 +87,7 @@ function server_key(string $name, ?callable $make = null): ?string
             $secret = $db->value('SELECT secret FROM ServerKey WHERE name = :n', [':n' => $name]);
         }
     } catch (OdqDbError $e) {
-        error_log("opendmtq: the site cannot read the server's key $name: " . $e->getMessage());
+        site_db_error("the site cannot read the server's key $name", $e);
         return null;
     }
     return $secret === null ? null : (string)$secret;
@@ -93,7 +103,7 @@ function server_key_set(string $name, string $secret): bool
                    ON CONFLICT (name) DO UPDATE SET secret = excluded.secret, made_at = excluded.made_at',
             [':n' => $name, ':s' => $secret, ':t' => time()]);
     } catch (OdqDbError $e) {
-        error_log("opendmtq: the site cannot write the server's key $name: " . $e->getMessage());
+        site_db_error("the site cannot write the server's key $name", $e);
         return false;
     }
     return $db !== null;
