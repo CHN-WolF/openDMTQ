@@ -69,7 +69,8 @@ $replay = preg_match('/^\d{1,12}-\d{1,12}$/', (string)($_GET['r'] ?? '')) ? (str
 $want = (int)($_GET['p'] ?? 0);
 $wanted = '';
 if ($want > 0 && $db) {
-    foreach (rows($db, 'SELECT nickname FROM (' . PLAYER_ROWS . ') WHERE guid = :id', [':check' => CHECK_UDID, ':id' => $want]) as $m) {
+    // The derived table named (every database but SQLite wants one).
+    foreach (rows($db, 'SELECT nickname FROM (' . PLAYER_ROWS . ') AS r WHERE guid = :id', [':check' => CHECK_UDID, ':id' => $want]) as $m) {
         $wanted = player_name(['nickname' => $m['nickname'], 'id' => $want]);
     }
 }

@@ -59,7 +59,7 @@ function me_refuse(string $key, string $field = ''): void
 }
 
 /* The account as the JSON twin gives it: what MY PAGE's account tab shows. */
-function me_account_json(array $a, ?SQLite3 $db): array
+function me_account_json(array $a, ?OdqDb $db): array
 {
     $player = null;
     if ($a['player'] !== null) {

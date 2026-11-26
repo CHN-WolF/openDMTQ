@@ -165,13 +165,13 @@ answer(404, ['error' => 'unknown']);
    written. A link made goes in the admin pages' log of changes, as MY PAGE's changes do. */
 function client_claim(string $who, string $device): ?array
 {
-    // The database that writes and the change log's line, as MY PAGE has them.
+    // The change log's line, as MY PAGE has it.
     require_once __DIR__ . '/me_lib.php';
     $owner = site_owner();
     if ($owner !== null && strcasecmp($owner['name'], $who) === 0) {
         return ['linked' => false, 'why' => 'owner'];
     }
-    $db = me_db_write();
+    $db = site_db();
     if ($db === null) {
         return null;
     }
@@ -203,17 +203,22 @@ function client_claim(string $who, string $device): ?array
         // Linked, the account would be refused as the player is: the owner links one by hand on the Accounts page.
         return ['linked' => false, 'why' => 'banned'];
     }
-    $q = @$db->prepare('UPDATE SiteUser SET guid = :g WHERE name = :name AND guid IS NULL
-                         AND NOT EXISTS (SELECT 1 FROM SiteUser WHERE guid = :g)');
-    if (!$q) {
+    // One statement makes the link and checks both, under the player's own guard ('player:<guid>', which the admin pages'
+    // link of a player takes too): on a network database two launchers' claims of one player at once wait for each other
+    // there, as SQLite's one writer made them, and the second finds the player taken. The account's own table is read
+    // through a derived table (MySQL and MariaDB refuse an UPDATE that reads its own table otherwise); SQLite reads it the
+    // same.
+    try {
+        $made = $db->write('player:' . $guid, function (OdqDb $db) use ($guid, $who): int {
+            $db->run('UPDATE SiteUser SET guid = :g WHERE name = :name AND guid IS NULL
+                       AND NOT EXISTS (SELECT 1 FROM (SELECT guid FROM SiteUser WHERE guid = :g) AS linked)', [':g' => $guid, ':name' => $who]);
+            return $db->changes();
+        });
+    } catch (OdqDbError $e) {
+        error_log('opendmtq: the launcher could not link an account to its player: ' . $e->getMessage());
         return null;
     }
-    $q->bindValue(':g', $guid, SQLITE3_INTEGER);
-    $q->bindValue(':name', $who, SQLITE3_TEXT);
-    if (!@$q->execute()) {
-        return null;
-    }
-    if ($db->changes() === 1) {
+    if ($made === 1) {
         $player = $named($guid);
         me_note('site:claim', $who . ' > ' . $player['name'], $who);
         return ['linked' => true, 'now' => true, 'player' => $player];
@@ -229,7 +234,7 @@ function client_claim(string $who, string $device): ?array
    on that chart's leaderboard (as song.php ranks it: by score, then accuracy, then the older account) out of how many
    have a record there; a play also when it was and whether it set a record, a best when it was set (null for records
    older than the play log). */
-function client_records(SQLite3 $db, int $me): array
+function client_records(OdqDb $db, int $me): array
 {
     $charts = charts();
     $songs = songs_by_id();
@@ -273,7 +278,7 @@ function client_records(SQLite3 $db, int $me): array
         }
     }
     $best = [];
-    foreach (rows($db, 'SELECT * FROM Play WHERE user_id = :me ORDER BY score DESC, pattern_id ASC LIMIT ' . CLIENT_RECORDS, [':me' => $me]) as $r) {
+    foreach (rows($db, 'SELECT ' . play_columns() . ' FROM Play WHERE user_id = :me ORDER BY score DESC, pattern_id ASC LIMIT ' . CLIENT_RECORDS, [':me' => $me]) as $r) {
         [$rank, $of] = $place((int)$r['pattern_id']);
         $best[] = $chart((int)$r['pattern_id']) + ['score' => (int)$r['score'], 'grade' => (string)$r['grade'],
             'keys' => !empty($r['keys']), 'all_combo' => ($r['isAllCombo'] ?? 'N') === 'Y',

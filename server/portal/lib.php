@@ -396,7 +396,7 @@ function site_notice(): ?array
    notice while one is up (-n<its id>). The pages that look again by themselves (home, live) get it with every look
    (X-Site-State) and put the bar's word, the sentence and the notice in place when it is not the one they were drawn with
    (thumbs.js siteState()): they come and go with it, every time. */
-function site_state(?SQLite3 $db): string
+function site_state(?OdqDb $db): string
 {
     $notice = maintenance_notice();
     $own = site_notice();
@@ -437,27 +437,29 @@ function patch_version(): string
     return odq_patch_id();
 }
 
-/* Read-only handle on the game database, or null if it is missing, empty or not readable. One a request: the header's look
-   at the signed-in player and the page's own reads share it (each handle opened cost a quarter of a millisecond, and MY
-   PAGE opened three). Its reads see what a write through another handle (MY PAGE's changes) committed meanwhile. */
-function db(): ?SQLite3
+/* The game database's handle for the pages (the request's one, site_db()), or null when there is none, or it lacks the
+   game's tables, or it cannot be read (a file that is not a database, a server that does not answer): the pages then say
+   the site is down. One a request: the header's look at the signed-in player and the page's own reads share it (each
+   handle opened cost a quarter of a millisecond, and MY PAGE opened three), MY PAGE's writes too. Asked once a request,
+   either way: on a network database a server that does not answer costs one wait, not one a call. */
+function db(): ?OdqDb
 {
-    static $kept = null;
-    if ($kept !== null) {
+    static $kept = false;
+    if ($kept !== false) {
         return $kept;
     }
+    $kept = null;
+    $db = site_db();
     try {
-        if (!is_file(DB) || filesize(DB) === 0) {
-            return null;
+        // A database without the game's tables (a file the start has not prepared) counts as unavailable.
+        if ($db !== null) {
+            $db->value('SELECT 1 FROM Member LIMIT 1');
+            $kept = $db;
         }
-        $db = new SQLite3(DB, SQLITE3_OPEN_READONLY);
-        $db->busyTimeout(2000);
-        // Failures come back as false (PHP 8's default for SQLite3; asking for it is deprecated).
-        // A file that is not a database, or lacks the game's tables, counts as unavailable (and is asked again next time).
-        return @$db->querySingle('SELECT 1 FROM Member LIMIT 1') !== false ? ($kept = $db) : null;
-    } catch (Exception $e) {
-        return null;
+    } catch (OdqDbError $e) {
+        error_log('opendmtq: the site cannot read the game database: ' . $e->getMessage());
     }
+    return $kept;
 }
 
 /* The address of one of the site's own files beside this one ($file: style.css, a script, the icon), with its version in
@@ -597,28 +599,35 @@ function ago(?int $t): string
     return '';
 }
 
-/* True when the PlayLog table exists (created by the api at start). */
-function has_playlog(SQLite3 $db): bool
+/* True when the PlayLog table exists (the start makes it), by the data layer's catalogue on every database. Looked at once
+   a request for each handle: several lists of a page ask. */
+function has_playlog(OdqDb $db): bool
 {
-    return (bool)@$db->querySingle("SELECT 1 FROM sqlite_master WHERE name = 'PlayLog'");
+    static $known = [];
+    // The handle lives as long as the request: its number names it meanwhile.
+    $key = spl_object_id($db);
+    if (!array_key_exists($key, $known)) {
+        try {
+            $known[$key] = $db->tableExists('PlayLog');
+        } catch (OdqDbError $e) {
+            // A database that cannot be asked has no play log to read.
+            $known[$key] = false;
+        }
+    }
+    return $known[$key];
 }
 
-/* Run a prepared query; returns all rows as associative arrays. */
-function rows(SQLite3 $db, string $sql, array $params = []): array
+/* Runs one statement of the site (SQLite's text, its :name parameters: ints bound as integers, anything else as text) and
+   returns every row as an associative array, in SQLite's types. A statement that fails gives no rows and says why in the
+   container's log, as SQLite3's warning said it before: one list of a page missing, never the whole page. */
+function rows(OdqDb $db, string $sql, array $params = []): array
 {
-    $q = $db->prepare($sql);
-    if (!$q) {
+    try {
+        return $db->rows($sql, $params);
+    } catch (OdqDbError $e) {
+        error_log('opendmtq: a statement of the site failed: ' . $e->getMessage());
         return [];
     }
-    foreach ($params as $k => $v) {
-        $q->bindValue($k, $v, is_int($v) ? SQLITE3_INTEGER : SQLITE3_TEXT);
-    }
-    $r = $q->execute();
-    $out = [];
-    while ($r && ($row = $r->fetchArray(SQLITE3_ASSOC))) {
-        $out[] = $row;
-    }
-    return $out;
 }
 
 /* ---------------------------------------------------------------------- page frame */
@@ -796,7 +805,7 @@ function lang_switch(): string
 /*
  * The players on air as the pages show them: number, name and what they are doing. $db may be null.
  */
-function live_cards(?SQLite3 $db): array
+function live_cards(?OdqDb $db): array
 {
     $now = $db ? live_now($db) : [];
     if (!$now) {
@@ -861,7 +870,7 @@ function live_past_folders(int $count = LIVE_PAST_SHOWN, int $guid = 0): array
    the folders alone (live_past_folders()). The live page's look every few seconds carries it, and the page asks for the
    list itself, a file to read for each recording, only when it changed: one ended, was hidden, shown again or deleted.
    With broadcasts off or no database, that of an empty list, as live_past() gives none then. */
-function live_past_rev(?SQLite3 $db): string
+function live_past_rev(?OdqDb $db): string
 {
     $keys = [];
     if (live_enabled() && $db) {
@@ -885,7 +894,7 @@ function live_past_rev_of(array $keys): string
    the next look on. $count of them at most; with $guid, the player's own among the list's LIVE_PAST_SHOWN (those the live
    page has, narrowed to them). Found by their folders' names (live_past_folders()), so that only those shown are read:
    four for the home page out of the thousands a server may keep. */
-function live_past(?SQLite3 $db, int $count = LIVE_PAST_SHOWN, int $guid = 0): array
+function live_past(?OdqDb $db, int $count = LIVE_PAST_SHOWN, int $guid = 0): array
 {
     // Broadcasts off for the server: no recording is shown to players either (the admin pages still have them).
     if (!live_enabled() || !$db) {
@@ -901,7 +910,8 @@ function live_past(?SQLite3 $db, int $count = LIVE_PAST_SHOWN, int $guid = 0): a
         return [];
     }
     $names = [];
-    foreach (rows($db, 'SELECT guid, nickname FROM (' . PLAYER_ROWS . ')', [':check' => CHECK_UDID]) as $m) {
+    // The derived table named (every database but SQLite wants one).
+    foreach (rows($db, 'SELECT guid, nickname FROM (' . PLAYER_ROWS . ') AS r', [':check' => CHECK_UDID]) as $m) {
         $names[(int)$m['guid']] = $m['nickname'];
     }
     // A recording notes its songs by title: the way to their jackets.
@@ -946,7 +956,7 @@ function clock_length(int $sec): string
 
 /* A small LIVE link for next to a player's name, while that player is on air ('' otherwise). Asks
    nothing itself: the menu has already asked who is on air for this page. */
-function live_mark(?SQLite3 $db, int $guid): string
+function live_mark(?OdqDb $db, int $guid): string
 {
     if (!$db || !isset(live_on_air($db)[$guid])) {
         return '';

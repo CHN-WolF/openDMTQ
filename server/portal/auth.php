@@ -6,32 +6,10 @@
 
 // Where everything is: the game server's settings, which every part of the server shares.
 require_once __DIR__ . '/../game/src/config.php';
+// The database, through the data layer (site_db()): the request's one handle.
+require_once __DIR__ . '/site_db.php';
 // A player's ban (site_ban()).
 require_once __DIR__ . '/../game/src/player.php';
-// The game database (lib.php names the same file so).
-if (!defined('DB')) {
-    define('DB', odq_db_path());
-}
-
-/* The database, read-only, for the sign-in alone: null while there is none to read. One handle per page. */
-function site_db(): ?SQLite3
-{
-    static $db = false;
-    if ($db === false) {
-        $db = null;
-        try {
-            if (is_file(DB) && filesize(DB) > 0) {
-                $handle = new SQLite3(DB, SQLITE3_OPEN_READONLY);
-                $handle->busyTimeout(2000);
-                // Failures come back as false (PHP 8's default for SQLite3; asking for it is deprecated).
-                $db = $handle;
-            }
-        } catch (Exception $e) {
-            $db = null;
-        }
-    }
-    return $db;
-}
 
 // Cookie that marks a browser as signed in to the site (30 days): when it ends, whose account it is, and a signature
 // over both and the account's password as kept, so that a new password, or the account switched off or deleted, ends it.
@@ -79,20 +57,16 @@ function site_account(string $name): ?array
         return null;
     }
     // With its admin rights (guesses at such an account's password count for the whole server, dl_attempt_begin()
-    // below), the game player it is linked to and the moment from which its sign-ins count. A table from before the link
-    // has no such column yet (the admin pages add it), and then no player; one from before Sign out everywhere else has
-    // no moment (the server's start adds it, bin/setup-db.php), and then every sign-in counts.
-    $q = @$db->prepare('SELECT name, pass, off, admin, guid, signed_out_at FROM SiteUser WHERE name = :name')
-        ?: @$db->prepare('SELECT name, pass, off, admin, guid, NULL AS signed_out_at FROM SiteUser WHERE name = :name')
-        ?: @$db->prepare('SELECT name, pass, off, admin, NULL AS guid, NULL AS signed_out_at FROM SiteUser WHERE name = :name');
-    if (!$q) {
-        // No table yet: no accounts.
+    // below), the game player it is linked to and the moment from which its sign-ins count. Every column is there: the
+    // start's migrations give a table from before the link or before Sign out everywhere else the columns it lacked
+    // (server/schema/schema.json, version 1).
+    try {
+        return $db->row('SELECT name, pass, off, admin, guid, signed_out_at FROM SiteUser WHERE name = :name', [':name' => $name]);
+    } catch (OdqDbError $e) {
+        // No table to read (a database the start has not prepared): no accounts, and why in the log.
+        error_log('opendmtq: the site cannot read its accounts: ' . $e->getMessage());
         return null;
     }
-    $q->bindValue(':name', $name, SQLITE3_TEXT);
-    $r = @$q->execute();
-    $row = $r ? $r->fetchArray(SQLITE3_ASSOC) : false;
-    return $row ?: null;
 }
 
 /* The owner's account as the admin pages wrote it (owner.pass: the ID, then the password as account_hash() keeps one),
@@ -274,19 +248,12 @@ function dl_sign_in(string $name): void
     if (!$row || !dl_cookie((string)$row['name'])) {
         return;
     }
-    // A database this page cannot write does not stop the sign-in.
+    // A database this page cannot write does not stop the sign-in: the cookie is made already.
+    $db = site_db();
     try {
-        $db = new SQLite3(DB);
-        $db->busyTimeout(2000);
-        // Failures come back as false (PHP 8's default for SQLite3; asking for it is deprecated).
-        $q = @$db->prepare('UPDATE SiteUser SET signed_in_at = :at WHERE name = :name');
-        if ($q) {
-            $q->bindValue(':at', time(), SQLITE3_INTEGER);
-            $q->bindValue(':name', (string)$row['name'], SQLITE3_TEXT);
-            @$q->execute();
-        }
-        $db->close();
-    } catch (Exception $e) {
+        $db?->run('UPDATE SiteUser SET signed_in_at = :at WHERE name = :name', [':at' => time(), ':name' => (string)$row['name']]);
+    } catch (OdqDbError $e) {
+        // Not even said in the log: the moment is for the owner's list alone, as before.
     }
 }
 
@@ -467,7 +434,16 @@ function dl_attempts(callable $change): bool
 function site_sign_in_works(): bool
 {
     $db = site_db();
-    return $db !== null && dl_key() !== '' && @$db->querySingle('SELECT COUNT(*) FROM SiteUser') !== false;
+    if ($db === null || dl_key() === '') {
+        return false;
+    }
+    // The accounts' table read once: a database without it (or one that stopped answering) checks no password.
+    try {
+        $db->value('SELECT COUNT(*) FROM SiteUser');
+        return true;
+    } catch (OdqDbError $e) {
+        return false;
+    }
 }
 
 /* A local path to return to after signing in; anything else goes home. */

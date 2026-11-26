@@ -35,13 +35,23 @@ function no_rankings(): string
    player's guid: the game saves with it. Member rows that share a guid (a transfer code links a
    second phone to the same player) count once, with the row whose id is the guid, else the oldest,
    as the in-game rankings pick it (odq_profiles()). The server's check account and rows
-   without a guid are left out. Bind :check to CHECK_UDID. */
+   without a guid are left out. Bind :check to CHECK_UDID. The derived table has a name (picked): MySQL, MariaDB and
+   PostgreSQL take none without one, and SQLite reads it the same; so has every use of this one as a table. */
 const PLAYER_ROWS = "SELECT guid, nickname FROM (
         SELECT CAST(guid AS INTEGER) AS guid, nickname,
                ROW_NUMBER() OVER (PARTITION BY CAST(guid AS INTEGER)
                                   ORDER BY (id = CAST(guid AS INTEGER)) DESC, id ASC) AS pick
-          FROM Member WHERE udid IS NOT :check AND guid IS NOT NULL)
+          FROM Member WHERE udid IS NOT :check AND guid IS NOT NULL) AS picked
      WHERE pick = 1";
+
+/* A player's best on a chart as the game keeps it (Play), column by column: what a list of bests reads. Named, never *: a
+   network database's Play has a rowid column of its own (SQLite's is hidden), which no list wants. $as: the table's alias
+   in the statement, '' for none. */
+function play_columns(string $as = ''): string
+{
+    $p = $as !== '' ? "$as." : '';
+    return "{$p}pattern_id, {$p}user_id, {$p}score, {$p}grade, {$p}isAllCombo, {$p}isPerfectPlay, {$p}judgement, {$p}keys";
+}
 
 /* A stored score (column p.score) as the rankings sum it: the game's own cap (odq_sql_score() in game/src/util.php),
    which its monthly board puts on every score too. The game now caps what it saves, but rows saved before (or restored
@@ -49,35 +59,31 @@ const PLAYER_ROWS = "SELECT guid, nickname FROM (
    every ranking. Capped at the most the game can show, no sum of them comes near that. */
 define('SCORE_SQL', odq_sql_score('p.score'));
 
-/* Number of players, cheap enough for every health probe. */
-function player_count(SQLite3 $db): int
+/* Number of players, cheap enough for every health probe (0 when they cannot be counted). */
+function player_count(OdqDb $db): int
 {
-    $q = $db->prepare('SELECT COUNT(*) FROM (' . PLAYER_ROWS . ')');
-    if (!$q) {
-        return 0;
-    }
-    $q->bindValue(':check', CHECK_UDID);
-    $r = $q->execute();
-    return $r ? (int)$r->fetchArray(SQLITE3_NUM)[0] : 0;
+    return (int)(rows($db, 'SELECT COUNT(*) AS n FROM (' . PLAYER_ROWS . ') AS r', [':check' => CHECK_UDID])[0]['n'] ?? 0);
 }
 
-/* The figures of one player's rows in Play, as columns of a query on `Play p`. */
+/* The figures of one player's rows in Play, as columns of a query on `Play p`. A comparison counted as SQLite sums one, 1
+   when it holds, 0 when it does not and nothing when it is unknown (a NULL mark): PostgreSQL has no sum of a comparison, so
+   each is that CASE, which gives the same on every database. */
 const PLAYER_FIGURES = "COUNT(p.pattern_id) AS charts,
                 SUM(" . SCORE_SQL . ") AS total,
-                SUM(p.grade = 'S') AS s_count,
-                SUM(p.isAllCombo = 'Y') AS ac,
-                SUM(p.isPerfectPlay = 'Y') AS perfect,
+                SUM(CASE WHEN p.grade = 'S' THEN 1 WHEN p.grade <> 'S' THEN 0 END) AS s_count,
+                SUM(CASE WHEN p.isAllCombo = 'Y' THEN 1 WHEN p.isAllCombo <> 'Y' THEN 0 END) AS ac,
+                SUM(CASE WHEN p.isPerfectPlay = 'Y' THEN 1 WHEN p.isPerfectPlay <> 'Y' THEN 0 END) AS perfect,
                 AVG(MIN(MAX(p.judgement, 0), 1000)) AS avg_judgement";
 
 /* Each player's total, from the index alone (Play_board): what a list of names and totals or a rank
    needs, a third of the cost of the other figures. Only players who have an account count. */
 const PLAYER_TOTALS = "SELECT p.user_id, SUM(" . SCORE_SQL . ") AS total FROM Play p
-          WHERE p.user_id IN (SELECT guid FROM (" . PLAYER_ROWS . ")) GROUP BY p.user_id";
+          WHERE p.user_id IN (SELECT guid FROM (" . PLAYER_ROWS . ") AS r) GROUP BY p.user_id";
 
 /* Every player's figures in Play by guid (PLAYER_FIGURES' columns), worked out once and kept while nothing in the log, the
    bests or the players changes (odq_kept() in server/game/src/ranking.php): a look at the rankings costs no more than
    reading them. */
-function play_figures(SQLite3 $db): array
+function play_figures(OdqDb $db): array
 {
     return odq_kept($db, 'site figures', function () use ($db) {
         $figures = [];
@@ -112,8 +118,19 @@ const MONTH_KEYS = "SELECT best.user_id, COUNT(*) AS n FROM (
      WHERE best.place = 1 AND best.keys = 1
      GROUP BY best.user_id";
 
+/* MONTH_KEYS as $db runs it for $players (guids): SQLite's text as it stands, the players a JSON list json_each reads
+   (:players); MySQL, MariaDB and PostgreSQL have no json_each, so there the players go into the statement in its place,
+   whole numbers only (nothing a request typed). */
+function month_keys_sql(OdqDb $db, array $players): string
+{
+    if ($db->dialect() === 'sqlite') {
+        return MONTH_KEYS;
+    }
+    return str_replace('SELECT value FROM json_each(:players)', implode(', ', array_map('intval', $players)), MONTH_KEYS);
+}
+
 /* Players' counts by guid from KEYS_BESTS or MONTH_KEYS (user_id, n) with what it binds, players with none left out. */
-function counts_by_guid(SQLite3 $db, string $sql, array $params = []): array
+function counts_by_guid(OdqDb $db, string $sql, array $params = []): array
 {
     $counts = [];
     // One row per player who has any.
@@ -125,7 +142,7 @@ function counts_by_guid(SQLite3 $db, string $sql, array $params = []): array
 
 /* How many of each player's bests a keyboard play set, by guid (KEYS_BESTS): what the totals of every month count. Kept while
    nothing in the log, the bests or the players changes (odq_kept()), as the totals beside them are. */
-function keys_bests(SQLite3 $db): array
+function keys_bests(OdqDb $db): array
 {
     return odq_kept($db, 'site keys', fn() => counts_by_guid($db, KEYS_BESTS));
 }
@@ -133,7 +150,7 @@ function keys_bests(SQLite3 $db): array
 /* How many of the charts of each player's month (from $since to before $until) had a keyboard play as its best, by guid
    (MONTH_KEYS): what a month's score counts. Only for $players, the guids a page shows of that month's board (a month
    before shows its first three): theirs are the only plays read. Kept as keys_bests() is, by the month and the players. */
-function month_keys(SQLite3 $db, int $since, int $until, array $players): array
+function month_keys(OdqDb $db, int $since, int $until, array $players): array
 {
     // Nobody to count: nothing to read.
     if (!$players) {
@@ -141,20 +158,21 @@ function month_keys(SQLite3 $db, int $since, int $until, array $players): array
     }
     // The players as the statement takes them: a JSON list of their guids, whole numbers only.
     $list = json_encode(array_map('intval', array_values($players)));
-    return odq_kept($db, 'month keys ' . json_encode([$since, $until, $list]), function () use ($db, $since, $until, $list) {
+    return odq_kept($db, 'month keys ' . json_encode([$since, $until, $list]), function () use ($db, $since, $until, $list, $players) {
         // The month's bounds, as both statements take them.
         $bounds = [':since' => $since, ':until' => $until];
         // A month nobody played with the keyboard: that one look, and nothing more is read.
         if (!(int)(rows($db, KEYS_IN_MONTH, $bounds)[0]['found'] ?? 0)) {
             return [];
         }
-        // Each player's count from their plays of the month alone.
-        return counts_by_guid($db, MONTH_KEYS, $bounds + [':players' => $list]);
+        // Each player's count from their plays of the month alone: the JSON list bound on SQLite, the list written into
+        // the statement elsewhere (month_keys_sql()).
+        return counts_by_guid($db, month_keys_sql($db, $players), $bounds + ($db->dialect() === 'sqlite' ? [':players' => $list] : []));
     });
 }
 
 /* Each player's total (PLAYER_TOTALS) by guid, players with an account only, kept as play_figures() is. */
-function play_totals(SQLite3 $db): array
+function play_totals(OdqDb $db): array
 {
     return odq_kept($db, 'site totals', function () use ($db) {
         $totals = [];
@@ -169,7 +187,7 @@ function play_totals(SQLite3 $db): array
    id is the player's guid (for most players also their Member id), as player.php takes it. Scores are
    added up first and matched to names here: the same join in SQL took twice as long. keys: how many of
    their bests a keyboard play set. */
-function players(SQLite3 $db): array
+function players(OdqDb $db): array
 {
     $figures = play_figures($db);
     // How many of each one's bests a keyboard play set: the mark beside their figures.
@@ -213,9 +231,9 @@ function month_name(int $at): string
    (odq_month_board()), so that the site ranks a month as the game does, with the names as every page shows them; the
    first $shown of them only when a page shows no more (null: all of them). id, name, score, charts, and keys: how many of
    those charts had a keyboard play as the month's best. */
-function month_players(SQLite3 $db, int $since, int $until, ?int $shown = null): array
+function month_players(OdqDb $db, int $since, int $until, ?int $shown = null): array
 {
-    // The site's own read-only handle: the board only reads.
+    // The site's own handle: the board only reads.
     $board = odq_month_board($db, $since, $until, NULL);
     // Only those the page shows: what follows is worked out for them alone.
     if ($shown !== null) {
@@ -245,7 +263,7 @@ function month_players(SQLite3 $db, int $since, int $until, ?int $shown = null):
 
 /* The months before this one, newest first, each with its first three: [[month's name, players], ...]. Only months
    anybody played in, $count months back at most. */
-function past_months(SQLite3 $db, int $count = 6): array
+function past_months(OdqDb $db, int $count = 6): array
 {
     $out = [];
     for ($back = 1; $back <= $count; $back++) {
@@ -260,7 +278,7 @@ function past_months(SQLite3 $db, int $count = 6): array
 
 /* The best players who have played, in the order of players(): id, name, total, and how many of their bests a keyboard
    play set. */
-function top_players(SQLite3 $db, int $limit): array
+function top_players(OdqDb $db, int $limit): array
 {
     // Highest total first, the older account on a tie, as players() and the in-game rankings.
     $totals = play_totals($db);
@@ -290,7 +308,7 @@ function top_players(SQLite3 $db, int $limit): array
 /* One player as players() has them, rank included, without working out everybody's figures; null for
    somebody who is no player. Worked out once a request for each player on each handle: every signed-in page's header asks
    for the player's, and MY PAGE asked twice more (each half a millisecond on a thousand players). */
-function player_figures(SQLite3 $db, int $guid): ?array
+function player_figures(OdqDb $db, int $guid): ?array
 {
     static $known = [];
     // The handle is the request's (db()), which lives as long as the request: its number names it meanwhile.
@@ -302,7 +320,7 @@ function player_figures(SQLite3 $db, int $guid): ?array
 }
 
 /* player_figures() worked out. */
-function player_figures_made(SQLite3 $db, int $guid): ?array
+function player_figures_made(OdqDb $db, int $guid): ?array
 {
     $row = rows($db,
         "SELECT m.guid AS id, m.nickname, COALESCE(a.charts, 0) AS charts, COALESCE(a.total, 0) AS total,

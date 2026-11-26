@@ -23,11 +23,12 @@
 
 // Where everything is: the game server's settings, which every part of the server shares.
 require_once __DIR__ . '/../game/src/config.php';
+// The database, through the data layer (site_db()): the request's one handle, the site's and the endpoints' alike.
+require_once __DIR__ . '/site_db.php';
 // A player's ban (odq_ban_of()): a banned player is never on air.
 require_once __DIR__ . '/../game/src/player.php';
-// The stream folders (data/state/live on the host) and the game database.
+// The stream folders (data/state/live on the host).
 define('LIVE_DIR', odq_state_dir() . '/live');
-define('LIVE_DB', odq_db_path());
 // The server's own check account never goes live, as it is never ranked: the game's (config.php).
 const LIVE_CHECK_UDID = OPENDMTQ_CHECK_UDID;
 // The owner's settings for broadcasts as a whole, which the admin pages' Broadcasts page writes
@@ -87,18 +88,12 @@ const LIVE_REC_MIN_START = 30;
 // Recordings kept at most: the oldest go past this, however small they are.
 const LIVE_REC_MAX_COUNT = 2000;
 
-/* The game database, or null while it cannot be opened. Read-only unless $write. */
-function live_db(bool $write = false): ?SQLite3
+/* The game database: the request's handle (site_db()), for reading and writing alike, or null while it cannot be reached.
+   $write says what the caller does with it, as it did when that took a handle of its own: one handle serves both now. A
+   game save holding the database for a moment is waited out, as before. */
+function live_db(bool $write = false): ?OdqDb
 {
-    try {
-        $db = new SQLite3(LIVE_DB, $write ? SQLITE3_OPEN_READWRITE : SQLITE3_OPEN_READONLY);
-        // Waits out a game save; the phone's requests are not urgent enough to fail over one.
-        $db->busyTimeout(2000);
-        // Failures come back as false (PHP 8's default for SQLite3): a database from before the table existed reads as "off".
-        return $db;
-    } catch (Exception $e) {
-        return null;
-    }
+    return site_db();
 }
 
 /*
@@ -117,10 +112,10 @@ function live_settings(): array
         if (!isset($rows['on'])) {
             // The one first decision; a look at the same moment from the admin pages writes the same, and only one stays.
             $rw = live_db(true);
-            $q = $rw ? @$rw->prepare("INSERT OR IGNORE INTO LiveSetting (name, value) VALUES ('on', :v)") : false;
-            if ($q) {
-                $q->bindValue(':v', live_used_before() ? '1' : '0', SQLITE3_TEXT);
-                @$q->execute();
+            try {
+                $rw?->run("INSERT OR IGNORE INTO LiveSetting (name, value) VALUES ('on', :v)", [':v' => live_used_before() ? '1' : '0']);
+            } catch (OdqDbError $e) {
+                // A database that takes no write now (or has no such table) leaves the decision to the next look: off till then.
             }
             $rows = live_setting_rows();
         }
@@ -138,10 +133,13 @@ function live_settings(): array
 function live_setting_rows(): array
 {
     $db = live_db();
-    $r = $db ? @$db->query('SELECT name, value FROM LiveSetting') : false;
     $rows = [];
-    while ($r && ($row = $r->fetchArray(SQLITE3_ASSOC))) {
-        $rows[(string)$row['name']] = (string)$row['value'];
+    try {
+        foreach ($db ? $db->rows('SELECT name, value FROM LiveSetting') : [] as $row) {
+            $rows[(string)$row['name']] = (string)$row['value'];
+        }
+    } catch (OdqDbError $e) {
+        // No table to read: none.
     }
     return $rows;
 }
@@ -155,7 +153,11 @@ function live_used_before(): bool
     }
     $db = live_db();
     // No database or no table yet: a new server.
-    $n = $db ? @$db->querySingle('SELECT COUNT(*) FROM LiveSwitch WHERE live = 1') : false;
+    try {
+        $n = $db ? $db->value('SELECT COUNT(*) FROM LiveSwitch WHERE live = 1') : 0;
+    } catch (OdqDbError $e) {
+        $n = 0;
+    }
     return (int)$n > 0;
 }
 
@@ -208,17 +210,21 @@ function live_maintenance(): ?array
  * (or who still has a line to read) comes first, so a forgotten old account never hides that; then
  * the row PLAYER_ROWS prefers (its id is the guid, else the oldest).
  */
-function live_player(SQLite3 $db, array $ids): ?array
+function live_player(OdqDb $db, array $ids): ?array
 {
     if (!$ids) {
         return null;
     }
-    // One placeholder per id.
+    // One placeholder per id, each with its value.
     $marks = [];
-    foreach ($ids as $i => $_) {
+    $params = [':check' => LIVE_CHECK_UDID];
+    foreach (array_values($ids) as $i => $id) {
         $marks[] = ":id$i";
+        $params[":id$i"] = (string)$id;
     }
-    $q = @$db->prepare("SELECT CAST(m.guid AS INTEGER) AS guid, COALESCE(l.live, 0) AS live, l.token,
+    // No such table yet, or a database that does not answer: nobody can be live.
+    try {
+        $row = $db->row("SELECT CAST(m.guid AS INTEGER) AS guid, COALESCE(l.live, 0) AS live, l.token,
                                COALESCE(l.toast, '') AS toast, COALESCE(l.toast_id, 0) AS toast_id, COALESCE(l.maint_seen, 0) AS maint_seen,
                                COALESCE(l.playing, 0) AS playing, l.play_at,
                                l.pattern_id
@@ -226,17 +232,11 @@ function live_player(SQLite3 $db, array $ids): ?array
                          WHERE m.udid IN (" . implode(',', $marks) . ") AND m.udid IS NOT :check AND m.guid IS NOT NULL
                          ORDER BY COALESCE(l.live, 0) DESC, COALESCE(l.toast, '') <> '' DESC,
                                   m.id = CAST(m.guid AS INTEGER) DESC, m.id ASC
-                         LIMIT 1");
-    // No such table yet: nobody can be live.
-    if (!$q) {
+                         LIMIT 1", $params);
+    } catch (OdqDbError $e) {
+        error_log('opendmtq: the live view cannot read the players: ' . $e->getMessage());
         return null;
     }
-    foreach ($ids as $i => $id) {
-        $q->bindValue(":id$i", $id, SQLITE3_TEXT);
-    }
-    $q->bindValue(':check', LIVE_CHECK_UDID, SQLITE3_TEXT);
-    $r = @$q->execute();
-    $row = $r ? $r->fetchArray(SQLITE3_ASSOC) : false;
     // A guid that is no number casts to 0: not a player.
     return ($row && (int)$row['guid'] > 0) ? $row : null;
 }
@@ -820,7 +820,7 @@ function live_sweep(): void
  * seconds ago, stream not ended. The menu asks on every page and the rankings once per name, so this
  * is the one query for all of them: asked once per request, then remembered.
  */
-function live_on_air(SQLite3 $db): array
+function live_on_air(OdqDb $db): array
 {
     static $on = null;
     if ($on !== null) {
@@ -833,12 +833,16 @@ function live_on_air(SQLite3 $db): array
         return $on;
     }
     // No such table in a database from before the live view: nobody is on air.
-    $r = @$db->query("SELECT guid FROM LiveSwitch WHERE live = 1");
-    while ($r && ($row = $r->fetchArray(SQLITE3_NUM))) {
-        $s = live_stream((int)$row[0]);
+    try {
+        $switched = $db->rows("SELECT guid FROM LiveSwitch WHERE live = 1");
+    } catch (OdqDbError $e) {
+        $switched = [];
+    }
+    foreach ($switched as $row) {
+        $s = live_stream((int)$row['guid']);
         // A banned player is not listed, even in the moments before their last upload ages out.
-        if ($s && !$s['ended'] && time() - (int)$s['updated'] < LIVE_LISTED && odq_ban_of((int)$row[0], $db) === null) {
-            $on[(int)$row[0]] = true;
+        if ($s && !$s['ended'] && time() - (int)$s['updated'] < LIVE_LISTED && odq_ban_of((int)$row['guid'], $db) === null) {
+            $on[(int)$row['guid']] = true;
         }
     }
     return $on;
@@ -849,22 +853,22 @@ function live_on_air(SQLite3 $db): array
  * ['guid', 'nickname', 'playing', 'pattern_id', 'play_at']. Nickname as stored; callers show it through
  * player_name(). The name query (lib.php's PLAYER_ROWS) runs only while someone is on air.
  */
-function live_now(SQLite3 $db): array
+function live_now(OdqDb $db): array
 {
     $on = live_on_air($db);
     if (!$on) {
         return [];
     }
-    $q = @$db->prepare("SELECT l.guid, l.playing, l.pattern_id, l.play_at, m.nickname
-                          FROM LiveSwitch l JOIN (" . PLAYER_ROWS . ") m ON m.guid = l.guid
-                         WHERE l.live = 1 ORDER BY l.guid");
-    if (!$q) {
+    try {
+        $rows = $db->rows("SELECT l.guid, l.playing, l.pattern_id, l.play_at, m.nickname
+                             FROM LiveSwitch l JOIN (" . PLAYER_ROWS . ") m ON m.guid = l.guid
+                            WHERE l.live = 1 ORDER BY l.guid", [':check' => LIVE_CHECK_UDID]);
+    } catch (OdqDbError $e) {
+        error_log('opendmtq: the live view cannot read who is on air: ' . $e->getMessage());
         return [];
     }
-    $q->bindValue(':check', LIVE_CHECK_UDID, SQLITE3_TEXT);
-    $r = @$q->execute();
     $out = [];
-    while ($r && ($row = $r->fetchArray(SQLITE3_ASSOC))) {
+    foreach ($rows as $row) {
         if (isset($on[(int)$row['guid']])) {
             $out[] = $row;
         }

@@ -44,14 +44,13 @@ function me_account(): ?array
         return ['id' => $owner['name'], 'owner' => true, 'admin' => true, 'note' => '', 'made' => null, 'last_in' => null,
                 'this_in' => $this_in, 'player' => null];
     }
-    // Every column the table keeps for it; a table from before the game player's column reads as not linked.
+    // Every column the table keeps for it.
     $db = site_db();
-    $q = $db ? @$db->prepare('SELECT * FROM SiteUser WHERE name = :name') : false;
-    if ($q) {
-        $q->bindValue(':name', $who, SQLITE3_TEXT);
+    try {
+        $row = $db?->row('SELECT * FROM SiteUser WHERE name = :name', [':name' => $who]);
+    } catch (OdqDbError $e) {
+        $row = null;
     }
-    $r = $q ? @$q->execute() : false;
-    $row = $r ? $r->fetchArray(SQLITE3_ASSOC) : false;
     if (!$row) {
         return null;
     }
@@ -64,15 +63,33 @@ function me_account(): ?array
             'this_in' => $this_in, 'player' => isset($row['guid']) ? (int)$row['guid'] : null];
 }
 
-/* A handle on the database that writes, for MY PAGE's changes, or null while it cannot be opened. */
-function me_db_write(): ?SQLite3
+/*
+ * One change of the account $name, as a write transaction of the data layer under the account's own guard
+ * ('site-user:<name>', case-free): a rename meeting a password change of the same account, on any database, waits for it
+ * instead of passing it. $work($db) returns what the change gives back; a game's save holding the database for a moment
+ * is waited out (SQLite's busy wait, the network databases' lock wait), and a deadlock runs the work again. Null when the
+ * database could not take the change now (no database, another writer past the wait, a read-only disk): no change then.
+ */
+function me_change(string $name, callable $work, string ...$also)
 {
+    $db = site_db();
+    if ($db === null) {
+        return null;
+    }
+    // Every account the change touches, in one order: two renames of two accounts into each other's IDs never wait for
+    // each other in turn.
+    $guards = array_values(array_unique(array_map('strtolower', array_merge([$name], $also))));
+    sort($guards, SORT_STRING);
     try {
-        $db = new SQLite3(DB, SQLITE3_OPEN_READWRITE);
-        // A game's save may hold the database for a moment: waited out, as the game's own writers wait for each other.
-        $db->busyTimeout(5000);
-        return $db;
-    } catch (Exception $e) {
+        return $db->write('site-user:' . $guards[0], function (OdqDb $db) use ($guards, $work) {
+            // The others' guards joined to the same transaction (a write() inside a write() takes its guard too).
+            foreach (array_slice($guards, 1) as $guard) {
+                $db->write('site-user:' . $guard, fn() => null);
+            }
+            return $work($db);
+        });
+    } catch (OdqDbError $e) {
+        error_log('opendmtq: MY PAGE could not change an account: ' . $e->getMessage());
         return null;
     }
 }
@@ -173,19 +190,13 @@ function me_change_password(string $current, string $new, string $again)
    the owner gave the account on the Accounts page in between stands, and nothing is written. True when written. */
 function me_write_password(string $name, string $checked, string $hash): bool
 {
-    $db = me_db_write();
-    $q = $db ? @$db->prepare('UPDATE SiteUser SET pass = :pass WHERE name = :name AND pass = :checked') : false;
-    if (!$q) {
-        return false;
-    }
-    $q->bindValue(':pass', $hash, SQLITE3_TEXT);
-    $q->bindValue(':name', $name, SQLITE3_TEXT);
-    $q->bindValue(':checked', $checked, SQLITE3_TEXT);
     // Saved, or the database could not take it now (another writer past the wait, a read-only disk), or the password
     // changed in between: no row then.
-    $written = @$q->execute() && $db->changes() === 1;
-    $db->close();
-    return $written;
+    return me_change($name, function (OdqDb $db) use ($name, $checked, $hash): bool {
+        $db->run('UPDATE SiteUser SET pass = :pass WHERE name = :name AND pass = :checked',
+            [':pass' => $hash, ':name' => $name, ':checked' => $checked]);
+        return $db->changes() === 1;
+    }) === true;
 }
 
 /* The signed-in account's ID changed to $new, its current password ($current) checked first. The ID is unique whatever
@@ -255,47 +266,24 @@ function me_change_id(string $new, string $current)
    changed in between). */
 function me_rename(string $old, string $checked, string $new): string
 {
-    $db = me_db_write();
-    if (!$db || !@$db->exec('BEGIN IMMEDIATE')) {
-        return 'failed';
-    }
-    // Another account with that ID in any letter case (this one's own, in other letters, is the same account).
-    $taken = @$db->prepare('SELECT COUNT(*) FROM SiteUser WHERE name = :new AND name <> :old');
-    $rename = @$db->prepare('UPDATE SiteUser SET name = :new, signed_out_at = :cut WHERE name = :old AND pass = :checked');
-    // The API's tokens are kept under their admin's ID (tokens.py): a table from before them has none to move.
-    $tokens = @$db->prepare('UPDATE ApiToken SET admin = :new WHERE admin = :old AND owner = 0');
-    $found = false;
-    if ($taken) {
-        $taken->bindValue(':new', $new, SQLITE3_TEXT);
-        $taken->bindValue(':old', $old, SQLITE3_TEXT);
-        $answer = @$taken->execute();
-        $found = $answer ? $answer->fetchArray(SQLITE3_NUM) : false;
-    }
-    if (!$rename || !$found) {
-        @$db->exec('ROLLBACK');
-        return 'failed';
-    }
-    if ((int)$found[0] > 0) {
-        @$db->exec('ROLLBACK');
-        return 'taken';
-    }
-    $rename->bindValue(':new', $new, SQLITE3_TEXT);
-    $rename->bindValue(':cut', time() + 1, SQLITE3_INTEGER);
-    $rename->bindValue(':old', $old, SQLITE3_TEXT);
-    $rename->bindValue(':checked', $checked, SQLITE3_TEXT);
-    $moved = @$rename->execute() && $db->changes() === 1;
-    if ($moved && $tokens) {
-        $tokens->bindValue(':new', $new, SQLITE3_TEXT);
-        $tokens->bindValue(':old', $old, SQLITE3_TEXT);
-        $moved = (bool)@$tokens->execute();
-    }
-    // Both or neither: an account under its new ID with its tokens left under the old one would lose them.
-    if (!$moved || !@$db->exec('COMMIT')) {
-        @$db->exec('ROLLBACK');
-        return 'failed';
-    }
-    $db->close();
-    return 'moved';
+    // Under both IDs' guards: another account taking the new ID at the same moment waits, then finds it taken.
+    $moved = me_change($old, function (OdqDb $db) use ($old, $checked, $new): string {
+        // Another account with that ID in any letter case (this one's own, in other letters, is the same account).
+        if ((int)$db->value('SELECT COUNT(*) FROM SiteUser WHERE name = :new AND name <> :old', [':new' => $new, ':old' => $old]) > 0) {
+            return 'taken';
+        }
+        $db->run('UPDATE SiteUser SET name = :new, signed_out_at = :cut WHERE name = :old AND pass = :checked',
+            [':new' => $new, ':cut' => time() + 1, ':old' => $old, ':checked' => $checked]);
+        if ($db->changes() !== 1) {
+            // The password changed in between (or the account went): nothing is written, the transaction ends empty.
+            return 'failed';
+        }
+        // The API's tokens are kept under their admin's ID (tokens.py), in the same transaction: both or neither, as an
+        // account under its new ID with its tokens left under the old one would lose them.
+        $db->run('UPDATE ApiToken SET admin = :new WHERE admin = :old AND owner = 0', [':new' => $new, ':old' => $old]);
+        return 'moved';
+    }, $new);
+    return $moved ?? 'failed';
 }
 
 /* Every sign-in of the signed-in account but this browser's ended: the moment from which its sign-ins count is the next
@@ -317,17 +305,13 @@ function me_sign_out_others()
             return ['', 'me.failed'];
         }
     } else {
-        $db = me_db_write();
-        $q = $db ? @$db->prepare('UPDATE SiteUser SET signed_out_at = :at WHERE name = :name') : false;
-        if (!$q) {
+        $done = me_change($account['id'], function (OdqDb $db) use ($now, $account): bool {
+            $db->run('UPDATE SiteUser SET signed_out_at = :at WHERE name = :name', [':at' => $now, ':name' => $account['id']]);
+            return $db->changes() === 1;
+        });
+        if ($done !== true) {
             return ['', 'me.failed'];
         }
-        $q->bindValue(':at', $now, SQLITE3_INTEGER);
-        $q->bindValue(':name', $account['id'], SQLITE3_TEXT);
-        if (!@$q->execute() || $db->changes() !== 1) {
-            return ['', 'me.failed'];
-        }
-        $db->close();
     }
     dl_cookie($account['id']);
     site_user(true);
@@ -417,7 +401,7 @@ function me_achievements(int $guid): array
 /* Where the player stands: 'all' (their place by total best score, as the rankings and their public page give it) and
    'month' with 'score' (this month's place and score, as the game's own monthly board ranks it); null where they have no
    place. */
-function me_ranks(SQLite3 $db, int $guid): array
+function me_ranks(OdqDb $db, int $guid): array
 {
     $figures = player_figures($db, $guid);
     $out = ['all' => $figures['rank'] ?? null, 'total' => (int)($figures['total'] ?? 0), 'month' => null, 'score' => null];
@@ -438,19 +422,19 @@ function me_ranks(SQLite3 $db, int $guid): array
    'switch' (their own switch, which the owner sets on the admin pages: what new players start with when it was never
    set), 'on_air', and their recordings players may watch: 'recordings' (how many), 'seconds' (their length in all),
    'newest' (when the newest began). */
-function me_broadcasts(SQLite3 $db, int $guid): array
+function me_broadcasts(OdqDb $db, int $guid): array
 {
     $out = ['on' => live_enabled(), 'switch' => false, 'on_air' => false, 'recordings' => 0, 'seconds' => 0, 'newest' => null];
     if (!$out['on']) {
         return $out;
     }
-    // Their row of the switches; none yet reads as what new players start with, as the server goes by it.
-    $q = @$db->prepare('SELECT live FROM LiveSwitch WHERE guid = :g');
-    if ($q) {
-        $q->bindValue(':g', $guid, SQLITE3_INTEGER);
-        $r = @$q->execute();
-        $row = $r ? $r->fetchArray(SQLITE3_NUM) : false;
-        $out['switch'] = $row ? (bool)$row[0] : live_settings()['new_players'];
+    // Their row of the switches; none yet reads as what new players start with, as the server goes by it. A table that
+    // cannot be read leaves the switch off, as before.
+    try {
+        $row = $db->row('SELECT live FROM LiveSwitch WHERE guid = :g', [':g' => $guid]);
+        $out['switch'] = $row !== null ? (bool)$row['live'] : live_settings()['new_players'];
+    } catch (OdqDbError $e) {
+        error_log('opendmtq: MY PAGE cannot read the live switches: ' . $e->getMessage());
     }
     $out['on_air'] = isset(live_on_air($db)[$guid]);
     // Their own folders alone, closed and not hidden, as the live page lists them; each one's length from its notes.
@@ -469,7 +453,7 @@ function me_broadcasts(SQLite3 $db, int $guid): array
 /* ---------------------------------------------------------------------- plays and records, a page at a time */
 
 /* A page of the player's plays, newest first: 'items' (PlayLog rows), 'page', 'pages' and 'total'. */
-function me_plays(SQLite3 $db, int $guid, int $page): array
+function me_plays(OdqDb $db, int $guid, int $page): array
 {
     if (!has_playlog($db)) {
         return ['items' => [], 'page' => 1, 'pages' => 1, 'total' => 0];
@@ -485,12 +469,12 @@ function me_plays(SQLite3 $db, int $guid, int $page): array
 
 /* A page of the player's best records, best score first as their public page orders them: 'items' (Play rows, each with
    'set_at', when the play that set it was, null for one older than the play log), 'page', 'pages' and 'total'. */
-function me_records(SQLite3 $db, int $guid, int $page): array
+function me_records(OdqDb $db, int $guid, int $page): array
 {
     $total = (int)(rows($db, 'SELECT COUNT(*) AS n FROM Play WHERE user_id = :id', [':id' => $guid])[0]['n'] ?? 0);
     $pages = max(1, (int)ceil($total / ME_PER_PAGE));
     $page = min(max(1, $page), $pages);
-    $items = rows($db, 'SELECT * FROM Play WHERE user_id = :id ORDER BY score DESC, pattern_id LIMIT :n OFFSET :o',
+    $items = rows($db, 'SELECT ' . play_columns() . ' FROM Play WHERE user_id = :id ORDER BY score DESC, pattern_id LIMIT :n OFFSET :o',
         [':id' => $guid, ':n' => ME_PER_PAGE, ':o' => ($page - 1) * ME_PER_PAGE]);
     // When each was set: the newest play that set a record on its chart, for this page's charts alone.
     $set = [];

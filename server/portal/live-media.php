@@ -42,9 +42,14 @@ if (!preg_match('#^/(\d{1,12})/(index\.m3u8|\d{1,12}\.ts)$#', (string)($_SERVER[
 }
 [, $guid, $file] = $m;
 $guid = (int)$guid;
-// Once the owner switches live off, nothing more is shown, also of what is still on disk.
+// Once the owner switches live off, nothing more is shown, also of what is still on disk. The player's number bound as a
+// value (a table that cannot be read shows nothing).
 $db = db();
-$on = $db ? @$db->querySingle("SELECT live FROM LiveSwitch WHERE guid = $guid") : null;
+try {
+    $on = $db ? $db->value('SELECT live FROM LiveSwitch WHERE guid = :g', [':g' => $guid]) : null;
+} catch (OdqDbError $e) {
+    $on = null;
+}
 if (!$on) {
     http_response_code(404);
     exit;

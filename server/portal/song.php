@@ -32,7 +32,7 @@ if (!in_array($pick, $ids, true)) {
 }
 // The board's player number is the guid, as player.php takes it.
 $board = ($db && $song) ? rows($db,
-    "SELECT p.*, m.nickname, m.guid AS mid FROM Play p JOIN (" . PLAYER_ROWS . ") m ON m.guid = p.user_id
+    "SELECT " . play_columns('p') . ", m.nickname, m.guid AS mid FROM Play p JOIN (" . PLAYER_ROWS . ") m ON m.guid = p.user_id
       WHERE p.pattern_id = :pid ORDER BY p.score DESC, p.judgement DESC, p.user_id ASC LIMIT 100",
     [':pid' => $pick, ':check' => CHECK_UDID]) : [];
 // The charts by LINE mode, in the order above: one row of tabs per mode.

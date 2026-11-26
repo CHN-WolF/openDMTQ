@@ -15,7 +15,9 @@ if (!$me) {
 }
 // Rank among players with at least one chart, by total score.
 $rank = $me['rank'] ?? null;
-$best = $me ? rows($db, "SELECT * FROM Play WHERE user_id = :id ORDER BY score DESC", [':id' => $id]) : [];
+// Equal scores by their charts' numbers: the order SQLite gives them (it reads a player's bests by chart, Play_held), said
+// so that every database gives it.
+$best = $me ? rows($db, "SELECT " . play_columns() . " FROM Play WHERE user_id = :id ORDER BY score DESC, pattern_id ASC", [':id' => $id]) : [];
 $recent = ($me && has_playlog($db)) ? rows($db, "SELECT * FROM PlayLog WHERE user_id = :id ORDER BY played_at DESC, id DESC LIMIT 15", [':id' => $id]) : [];
 $grades = array_count_values(array_column($best, 'grade'));
 // How many of their bests a keyboard play set: beside the counts of the grades and the game's two marks.
