@@ -1181,3 +1181,98 @@ function bandOnTop(stack = document.querySelector('.bar > .said-stack')) {
     if (top < cover + 14 || top > innerHeight - 60) scrollBy(0, top - cover - 14);
   }
 })();
+
+// The Server page's Settings card (settings_card.html). Each group's Change, Move, Use or Check opens its fields in place
+// under the group's line of buttons (a disclosure: the button says whether its panel is open, aria-expanded), one panel of
+// a group at a time; the same button, or Esc, closes it again, the keyboard's place back on that button. A panel's form is
+// no part the page changes in place, so what was typed stays through a Test (which answers in place). The button is a link
+// to its panel: without scripts following it shows the panel (:target); here it opens in place, the address as it was.
+(() => {
+  const buttons = [...document.querySelectorAll('.set-open[aria-controls]')];
+  if (!buttons.length) return;
+  const panelOf = b => document.getElementById(b.getAttribute('aria-controls'));
+  const show = (b, open) => {
+    const panel = panelOf(b);
+    if (!panel) return;
+    panel.classList.toggle('open', open);
+    b.setAttribute('aria-expanded', open ? 'true' : 'false');
+    // Closed while the address still names it (:target would keep it shown): the address without it.
+    if (!open && location.hash === `#${panel.id}`) history.replaceState(null, '', location.pathname + location.search);
+  };
+  for (const b of buttons) {
+    // A link that acts as a button: Space presses it too, as it presses a button.
+    b.addEventListener('keydown', e => { if (e.key === ' ') { e.preventDefault(); b.click(); } });
+    b.addEventListener('click', e => {
+      e.preventDefault();
+      const open = b.getAttribute('aria-expanded') !== 'true';
+      // One panel of a group open at a time: its other buttons' panels close.
+      const group = b.closest('.set-group');
+      for (const other of buttons) if (other !== b && other.closest('.set-group') === group) show(other, false);
+      show(b, open);
+      // Opened: its first field in sight under the button, the page moved only where the panel's top would be hidden.
+      const panel = panelOf(b);
+      if (open && panel) {
+        const at = panel.getBoundingClientRect();
+        if (at.top > innerHeight - 80) panel.scrollIntoView({ block: 'nearest' });
+      }
+    });
+  }
+  // A panel the address names (its link followed before this script ran, or a page sent with it) is open, and says so.
+  const named = location.hash.length > 1 && buttons.find(x => `#${x.getAttribute('aria-controls')}` === location.hash);
+  if (named) show(named, true);
+  // Esc closes the open panel the keyboard is in (or the only open one), the place back on its button; the question a
+  // panel's button asks closes first, by itself.
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || document.getElementById('ask').open) return;
+    const inside = document.activeElement && document.activeElement.closest('.set-panel.open');
+    const open = inside || (document.querySelectorAll('.set-panel.open').length === 1 ? document.querySelector('.set-panel.open') : null);
+    if (!open) return;
+    const b = buttons.find(x => x.getAttribute('aria-controls') === open.id);
+    if (!b) return;
+    e.preventDefault();
+    show(b, false);
+    b.focus();
+  });
+  // The move's kind of database: the fields of the others hidden (a SQLite file has no address), and the port's example
+  // the kind's own (3306, 5432).
+  for (const kinds of document.querySelectorAll('select[data-kinds]')) {
+    const form = kinds.form;
+    const port = form.querySelector('input[data-ports]');
+    const apply = () => {
+      for (const f of form.querySelectorAll('[data-for]')) f.hidden = !f.dataset.for.split(' ').includes(kinds.value);
+      if (port) port.placeholder = port.dataset.ports.split(' ')[kinds.value === 'pgsql' ? 1 : 0];
+    };
+    kinds.addEventListener('change', apply);
+    apply();
+  }
+  // A certificate's or a key's field: a file chosen from this browser stands in the path's place, named there (the path is
+  // then not sent: the file is), and the button says it changes it.
+  for (const pick of document.querySelectorAll('.pem-pick input[type=file]')) {
+    const row = pick.closest('.pem-row');
+    const path = row.querySelector('input:not([type=file])');
+    const label = pick.closest('.pem-pick');
+    const words = label.firstChild.textContent;
+    const kept = { value: path.value, placeholder: path.placeholder };
+    pick.addEventListener('change', () => {
+      const f = pick.files[0];
+      path.readOnly = !!f;
+      path.value = f ? f.name : kept.value;
+      path.classList.toggle('picked', !!f);
+      label.firstChild.textContent = f ? (label.dataset.change || words) : words;
+    });
+  }
+  // The cache's question names the store typed in its form: the whole address (without a password), else the fields'.
+  for (const b of document.querySelectorAll('button[data-ask-template]')) {
+    const form = b.form;
+    const fill = () => {
+      const url = (form.elements.url && form.elements.url.value.trim()) || '';
+      const host = (form.elements.host && form.elements.host.value.trim()) || '';
+      const tls = form.elements.tls ? form.elements.tls.value : 'off';
+      const where = url ? url.replace(/(:\/\/[^:@/]*):[^@]*@/, '$1@')
+        : host ? `${tls === 'off' ? 'redis' : 'rediss'}://${host}:${form.elements.port.value || 6379}/${form.elements.db.value || 0}` : '';
+      if (where) b.dataset.ask = b.dataset.askTemplate.replace('{address}', where);
+    };
+    form.addEventListener('input', fill);
+    fill();
+  }
+})();

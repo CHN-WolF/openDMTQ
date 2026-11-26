@@ -2622,3 +2622,10 @@ def text(lang, key, **values):
     escaped here: see t() in the admin pages."""
     raw = raw_text(lang, key, values)
     return key if raw is None else raw.format(**values)
+
+
+# The Server page's Settings card's lines (the database, the cache, monitoring, HTTPS), kept in a file of their own and
+# merged here at import (DESIGN 14.1): one table for every page. Last in the file, apart from the other areas' merges.
+from .strings_settings import STRINGS as _SETTINGS_LINES  # noqa: E402
+for _lang, _lines in _SETTINGS_LINES.items():
+    STRINGS[_lang].update(_lines)

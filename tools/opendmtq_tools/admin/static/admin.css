@@ -1075,3 +1075,64 @@ table.purchases td.r { font-variant-numeric: tabular-nums; white-space: nowrap; 
 .password-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; max-width: 720px; margin: 14px 0 0; }
 .password-form .password-rule, .password-form .btn-line { grid-column: 1 / -1; margin: 0; }
 @media (max-width: 620px) { .password-form { grid-template-columns: minmax(0, 1fr); } }
+
+/* The Settings card on the Server page (settings_card.html): one sheet of four groups, not four boxes. A group is a
+   heading (its name, its lamp and one line of state), rows of label, value and where the value comes from, a line of
+   plain buttons, and the fields a button opens under that line; a rule of the rows' own colour between two groups. */
+.settings .lead { margin-bottom: 4px; }
+.set-group { padding: 20px 0 22px; border-top: 1px solid rgba(255, 255, 255, 0.075); }
+.set-group:last-child { padding-bottom: 0; }
+.set-group:nth-of-type(1) { margin-top: 14px; }
+/* The name and its state on one line, the state's lamp beside its words; under each other when the line is too short. */
+.set-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+.set-head h3 { margin: 0; font-size: var(--t-lg); line-height: 1.4; }
+.set-state { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0; color: var(--chalk); font-size: var(--t-md); overflow-wrap: anywhere; }
+.set-state .lamp { align-self: center; }
+.set-group-lead { margin: 6px 0 0; }
+/* The rows: the label's column as the Server page's facts have it, the value taking the room, where it comes from at the
+   row's end in the captions' size; a long value (an address, a fingerprint, a scrape) wraps or scrolls in its own cell. */
+.set-rows { margin-top: 10px; table-layout: fixed; }
+.set-rows td:first-child { width: 11em; }
+.set-rows td:nth-child(2) { color: #fff; }
+.set-rows td.set-from { width: 11.5em; color: var(--ash); font-size: var(--t-xs); text-align: right; }
+.set-rows tr.bad td:nth-child(2) { color: #ffc4cb; }
+.set-note { display: block; margin-top: 3px; color: var(--ash); font: var(--t-xs)/1.5 var(--mono); overflow-wrap: anywhere; }
+.set-scrape { margin: 0; padding: 9px 11px; overflow-x: auto; color: #fff; background: #0b0e12; font: var(--t-xs)/1.5 var(--mono); white-space: pre; }
+/* The group's buttons, a line's room under its rows; the one whose panel is open pressed in, as a row's open More is. */
+.set-actions { margin-top: 12px; }
+.set-actions > form { display: flex; }
+.set-open[aria-expanded="true"] { color: #fff; background: #414b57; }
+/* A panel the group's button opened: its fields on the card's own surface, a rule above them in the rows' colour, their
+   buttons across under them. Closed until its button opens it (admin.js), or, without scripts, until the button's link
+   names it (:target). */
+.set-panel { display: none; margin-top: 16px; padding-top: 16px; border-top: 1px solid rgba(255, 255, 255, 0.075); }
+.set-panel:target, .set-panel.open { display: block; }
+.set-panel-lead { margin: 0 0 12px; }
+.set-panel .btn-line { margin-top: 14px; }
+.set-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 12px 16px; }
+.set-fields-in:not([hidden]) { display: contents; }
+.set-fields .set-wide { grid-column: 1 / -1; }
+/* A certificate's or a key's field: its path, and the button that takes a file from this browser instead, side by side
+   (the button under the path where they do not fit). The encryption's modes across the panel, each named in full. */
+.set-fields .pem { grid-column: span 2; }
+.set-fields .set-tls { grid-column: 1 / -1; margin: 0; }
+.pem-row { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.pem-row .input { flex: 1 1 180px; min-width: 0; }
+.pem-row .input.picked { color: #fff; }
+.pem-pick { position: relative; flex: none; height: var(--ctl); overflow: hidden; }
+.pem-pick input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.pem-pick:has(input:focus-visible) { outline: 2px solid var(--cyan); outline-offset: -3px; }
+/* A setting the panel shows but does not change (the environment or .env sets it): its value where a field would be. */
+.set-fixed { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; min-height: var(--ctl); margin: 0; color: #fff; font-weight: 400; font-size: var(--t-md); }
+.set-fixed .meta { margin: 0; }
+.set-replace { margin-top: 14px; }
+/* Where these pages do not change a group: the command on the server PC, a line's room under the rows. */
+.set-by { margin-top: 12px; }
+.set-by .meta { margin: 0; }
+@media (max-width: 760px) { .set-fields .pem { grid-column: 1 / -1; } }
+/* On a phone the rows stack (as the facts' do): the label, the value, then where it comes from, said so. */
+@media (max-width: 520px) {
+  .set-rows td:first-child, .set-rows td.set-from { width: auto; }
+  .set-rows td.set-from { text-align: left; }
+  .set-rows td.set-from:empty { display: none; }
+}

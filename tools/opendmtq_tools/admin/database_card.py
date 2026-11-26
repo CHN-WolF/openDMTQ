@@ -1,0 +1,881 @@
+"""The Settings card's Database group (DESIGN 10.2, DB-MSA decisions 5, 14 and 16): which database the server keeps its
+data in, as rows (its kind and version, where it is, its password's source, its encryption, the authority and client
+certificate in use with their subject, end and fingerprint, its time limits, its size with the plays and players it
+holds), its state, a test of it or of another, a change of how the same database is reached (its password, encryption,
+certificates, time limits: tested, written to .env, and the server started again on it), and a move to another
+database (a job: the target tested, this server's data checked, the maintenance notice on, the target prepared, every
+table copied and both databases compared, the switch in .env, the restart, and the notice on the page it lands back on).
+Changes are made where these pages keep .env (a host install, the Windows bundle); elsewhere the group names the
+command that makes them (./opendmtq db set and db move; helm upgrade). Each action has its API route (the handlers
+below) and its command line twin (cli/opendmtq_cli/db.py).
+"""
+
+import json
+import math
+import os
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import urllib.parse
+
+from ..data import db as dbm
+from ..data import move as data_move
+from ..data import schema as data_schema
+from ..data import settings as data_settings
+from . import api, core, jobs, lifecycle, settings, setup
+from .core import Refused, changed, t, tp
+
+# How the kinds are named (db.kind_server's {kind}), and the oldest version of each that the server works with.
+KINDS = {"sqlite": "SQLite", "mysql": "MySQL", "mariadb": "MariaDB", "pgsql": "PostgreSQL"}
+OLDEST = {"mysql": "MySQL 8.4", "mariadb": "MariaDB 10.11", "pgsql": "PostgreSQL 14"}
+# The settings of the server's database, as .env and the environment name them (data/settings.py NAMES).
+KEYS = ("DATABASE_URL", "DATABASE_PASSWORD", "DATABASE_PASSWORD_FILE", "DATABASE_PERSISTENT", "DATABASE_KEY_PASSWORD",
+        "DATABASE_KEY_PASSWORD_FILE")
+# The encryption modes in the order the form offers them, with their words.
+TLS_WORDS = {"prefer": "db.tls_prefer", "verify": "db.tls_verify", "on": "db.tls_on", "off": "db.tls_off"}
+# The time limits' defaults (data/settings.py DbSettings): an option equal to its default is not written in the address.
+DEFAULT_TIMEOUTS = {"connect_timeout": 5, "lock_timeout": 5, "statement_timeout": 30}
+# The game player the server's own check plays as (core.CHECK_UDID): no player.
+CHECK_UDID = "opendmtq-check"
+# Rows a move copies a second, for the time its question names (A.8: 198,273 rows in about 2 to 4 s a step; a move is a
+# snapshot, a load and two dumps).
+ROWS_A_SECOND = 20000
+# How many times a move copies again rows that changed during its copy (a game left open signs in and goes on air while
+# the maintenance notice keeps songs from starting), before it stops.
+COPY_ROUNDS = 3
+# How long after a move's or a change's last step the restart is asked for: the page following it sees it end first.
+RESTART_AFTER = 3.0
+# The API's error for a target that cannot take this server's data, by the test's reason (DESIGN 10.5's codes); any
+# other reason (it did not answer, its certificate, its client certificate) is db_unreachable.
+API_CODES = {"login": "db_login", "privileges": "db_privileges", "public": "db_privileges", "old": "db_version",
+             "newer": "db_newer", "read_only": "db_read_only", "other_data": "db_other_data"}
+# ServerState's row a move leaves in the new database for the page it lands on: where from, where to, whether the
+# maintenance notice was on before, and whether the page has said it.
+MOVE_ROW = "db_move"
+
+
+# ------------------------------------------------------------------------------------------------ the words
+
+def why_words(why, detail="", where=None):
+    """A connection's or a target's reason in the page's words (db.why_*; the reasons the data layers give). where: what
+    the words name ({"address", "host", "name", "seconds", "dialect", "kind", "version", "v"})."""
+    w = dict(where or {})
+    simple = {"login": "db.why_login", "privileges": "db.why_privileges", "public": "db.why_public",
+              "certificate": "db.why_certificate", "tls_needed": "db.why_tls_needed", "no_tls": "db.why_no_tls",
+              "no_schema": "db.why_no_schema", "ca": "db.why_ca", "client_cert": "db.why_client_cert",
+              "client_cert_refused": "db.why_client_cert_refused", "client_cert_needed": "db.why_client_cert_needed",
+              "driver": "db.why_driver", "other_data": "db.why_other_data", "read_only": "db.why_read_only",
+              "password_file": "db.why_password_file", "key_password_file": "db.why_key_password_file",
+              "same": "db.why_same", "another": "db.why_another", "busy": "db.why_busy", "no_php": "db.why_no_php"}
+    if why in simple:
+        return t(simple[why])
+    if why == "refused":
+        return t("db.why_refused", address=w.get("address", ""))
+    if why == "name":
+        return t("db.why_name", host=w.get("host", ""))
+    if why == "timeout":
+        return t("db.why_timeout", address=w.get("address", ""), s=w.get("seconds", 5))
+    if why == "no_database":
+        return t("db.why_no_database", name=w.get("name", ""))
+    if why == "old":
+        return t("db.why_old", min=OLDEST.get(w.get("dialect"), ""), kind=w.get("kind", ""), version=w.get("version", ""))
+    if why == "newer":
+        return t("db.why_newer", v=w.get("v") or detail)
+    if why and why.startswith("url_"):
+        return t("db.why_url", detail=detail)
+    return t("db.why_other", detail=(detail or why or "?")[:300])
+
+
+def where_of(look):
+    """What why_words() names, from a look at a database."""
+    return {"address": f"{look.get('host', '')}:{look.get('port', '')}", "host": look.get("host", ""),
+            "name": look.get("name") or look.get("path", ""), "seconds": (look.get("timeouts") or [5])[0],
+            "dialect": look.get("dialect"), "kind": KINDS.get(look.get("dialect"), ""),
+            "version": look.get("version", ""), "v": look.get("schema")}
+
+
+def kind_words(look):
+    """The database's kind as the Kind row says it."""
+    if look.get("dialect") == "sqlite":
+        return t("db.kind_sqlite")
+    return t("db.kind_server", kind=KINDS.get(look.get("dialect"), look.get("dialect", "")), version=look.get("version", ""))
+
+
+def timeouts_words(timeouts):
+    """The time limits as their row says them (a statement's 0 is none)."""
+    connect, lock, statement = timeouts
+    if not statement:
+        return t("db.timeouts_value_none", connect=connect, lock=lock)
+    return t("db.timeouts_value", connect=connect, lock=lock, statement=statement)
+
+
+def shown(s):
+    """A database as the words name it: its file, or its address without the password."""
+    return s.path if s.dialect == "sqlite" else s.shown()
+
+
+# ------------------------------------------------------------------------------------------------ a look at it
+
+def described(s):
+    """A database's settings as the group and the API show them: never a password or a key's password, only where each
+    came from."""
+    return {"dialect": s.dialect, "shown": shown(s), "path": s.path, "host": s.host, "port": s.port, "name": s.name,
+            "user": s.user, "tls": s.tls, "ca": s.ca, "cert": s.cert, "key": s.key, "password_from": s.password_from,
+            "key_password_from": s.key_password_from, "schema_name": s.schema, "persistent": bool(s.persistent),
+            "timeouts": [s.connect_timeout, s.lock_timeout, s.statement_timeout]}
+
+
+def code_schema():
+    """The schema's version this release's code needs (schema.json), or None where its file is not there."""
+    try:
+        return data_schema.Schema.load().version
+    except (OSError, ValueError):
+        return None
+
+
+def look(s=None):
+    """The server's database (or s) as the group shows it: its settings (described()), state (ok, preparing: behind this
+    release's schema, newer: ahead of it, read_only, down), why it cannot be reached, its version, size, plays, players,
+    schema version, and how long a look took."""
+    try:
+        s = s or settings.database_settings()
+    except data_settings.SettingsError as e:
+        return {"state": "down", "why": e.why, "detail": str(e), "dialect": "", "shown": os.environ.get("DATABASE_URL", "")}
+    out = described(s)
+    out.update({"state": "down", "why": None, "detail": "", "version": "", "schema": None, "code_schema": code_schema(),
+                "size": None, "plays": None, "players": None, "ms": None})
+    if s.dialect == "sqlite" and not os.path.isfile(s.path):
+        # The server makes its file at its first start: no file is a database that is not there.
+        out.update({"why": "no_database"})
+        return out
+    started = time.perf_counter()
+    try:
+        db = dbm.Database.connect(s, "admin")
+    except dbm.DbError as e:
+        out.update({"why": e.why or "other", "detail": str(e)})
+        return out
+    try:
+        out["ms"] = round((time.perf_counter() - started) * 1000)
+        out["dialect"] = db.dialect
+        out["version"] = db.server_version
+        out["schema"] = db.schema_version()
+        out["size"] = db.size()
+        if not db.supported():
+            out.update({"state": "down", "why": "old"})
+        elif out["schema"] is not None and out["code_schema"] is not None and out["schema"] > out["code_schema"]:
+            out["state"] = "newer"
+        elif out["schema"] is None or (out["code_schema"] is not None and out["schema"] < out["code_schema"]):
+            out["state"] = "preparing"
+        elif db.read_only():
+            out["state"] = "read_only"
+        else:
+            out["state"] = "ok"
+        # The figures beside the size, where the tables are there (a database not yet prepared has none).
+        if out["schema"] is not None:
+            for key, statement, params in (("plays", "SELECT COUNT(*) FROM PlayLog", ()),
+                                           ("players", "SELECT COUNT(*) FROM Member WHERE udid IS NOT ?", (CHECK_UDID,))):
+                try:
+                    out[key] = int(db.value(statement, params) or 0)
+                except dbm.DbError:
+                    out[key] = None
+    except dbm.DbError as e:
+        out.update({"state": "down", "why": e.why or e.kind or "other", "detail": str(e)})
+    finally:
+        db.close()
+    return out
+
+
+def state_words(look_):
+    """The heading's line of state, and its lamp."""
+    state = look_.get("state")
+    if state == "ok":
+        return t("db.state_ok"), "on"
+    if state == "preparing":
+        return t("db.state_preparing"), "wait"
+    if state == "read_only":
+        return t("db.state_read_only"), "bad"
+    if state == "newer":
+        return t("db.state_newer", v=look_.get("schema")), "bad"
+    return t("db.state_down", why=why_words(look_.get("why"), look_.get("detail", ""), where_of(look_))), "bad"
+
+
+def move_minutes(look_):
+    """About how long a move of this database takes, in the words of the move's question ({time})."""
+    rows = (look_.get("plays") or 0) + 3 * (look_.get("players") or 0) + 5000
+    minutes = math.ceil(rows * 3 / ROWS_A_SECOND / 60)
+    return tp("db.time_one") if minutes <= 1 else tp("db.time_n", n=minutes)
+
+
+# ------------------------------------------------------------------------------------------------ the group
+
+def commands():
+    """The commands that change the database where these pages do not (DESIGN 4.2): the install's command line, or the
+    Helm chart's values on Kubernetes."""
+    kind = settings.install_kind()
+    if kind == "kubernetes":
+        release, ns = lifecycle.kube_names()
+        return [f"helm upgrade {release} <chart> -n {ns} --reuse-values --set database.driver=<mysql|mariadb|postgres> "
+                "--set database.host=<address> --set database.name=<name> --set database.user=<user> "
+                "--set database.existingSecret=<secret>"]
+    cli = settings.command_line()
+    return [f"{cli} db move <address>", f"{cli} db set <address>"]
+
+
+def view():
+    """The Database group as the card shows it: the look, the heading's state and lamp, its rows (label, value, where it
+    comes from), and what the pages offer here (the change and the move, or the commands)."""
+    file_values = settings.env_file_values()
+    look_ = look()
+    words, lamp = state_words(look_)
+    url_source = settings.outer_source("DATABASE_URL", file_values) or "default"
+    rows = []
+
+    def row(label, value, source=url_source, note="", bad=False):
+        rows.append({"label": t(label), "value": value, "source": settings.source_cell(source), "note": note,
+                     "bad": bad})
+
+    if look_.get("dialect"):
+        row("db.kind", kind_words(look_) if (look_.get("version") or look_.get("dialect") == "sqlite")
+            else KINDS.get(look_.get("dialect"), ""))
+        row("db.where", look_.get("shown", ""))
+    if look_.get("dialect") and look_.get("dialect") != "sqlite":
+        # The password: set or not, and from where (never what).
+        pw_from = look_.get("password_from", "")
+        pw_source = {"file": settings.outer_source("DATABASE_PASSWORD_FILE", file_values),
+                     "env": settings.outer_source("DATABASE_PASSWORD", file_values)}.get(pw_from) or url_source
+        row("db.field_password", settings.secret_words(pw_from, os.environ.get("DATABASE_PASSWORD_FILE") or
+                                                       file_values.get("DATABASE_PASSWORD_FILE", "")), pw_source)
+        row("db.tls", t(TLS_WORDS.get(look_.get("tls"), "db.tls_prefer")))
+        if look_.get("ca"):
+            c = settings.cert_line(look_["ca"])
+            row("db.field_ca", c["words"], note=c["fingerprint"], bad=c["bad"])
+        if look_.get("cert"):
+            c = settings.cert_line(look_["cert"])
+            row("db.field_cert", c["words"], note=c["fingerprint"], bad=c["bad"])
+        row("db.timeouts", timeouts_words(look_.get("timeouts") or [5, 5, 30]))
+        persistent_source = settings.outer_source("DATABASE_PERSISTENT", file_values) or url_source
+        row("db.persistent", t("db.persistent_yes" if look_.get("persistent") else "db.persistent_no"), persistent_source)
+    if look_.get("size") is not None:
+        size = core.human(look_["size"])
+        if look_.get("plays") is not None and look_.get("players") is not None:
+            size = t("db.size_value", size=size, plays=f"{look_['plays']:,}", players=f"{look_['players']:,}")
+        rows.append({"label": t("db.size"), "value": size, "source": "", "note": "", "bad": False})
+    # What these pages may change here: everything of the database's when .env is theirs and the environment sets none of
+    # it (it would count over .env).
+    fixed = next((k for k in KEYS if settings.outer_source(k, file_values) in ("env", "helm")), None)
+    here = settings.pages_write_env() and fixed is None
+    where = settings.source_words(settings.outer_source(fixed, file_values) if fixed else
+                                  ("helm" if settings.install_kind() == "kubernetes" else "env_file"))
+    return {"look": look_, "state": words, "lamp": lamp, "rows": rows, "here": here,
+            "network": look_.get("dialect") not in ("", "sqlite", None),
+            "can_change": here and look_.get("dialect") not in ("", "sqlite", None),
+            "by_words": t("db.by_helm") if settings.install_kind() == "kubernetes" else t("db.by_command", where=where),
+            "commands": commands(), "move_time": move_minutes(look_),
+            "tls_choices": [(k, t(w)) for k, w in TLS_WORDS.items()],
+            "form": form_values(look_)}
+
+
+def form_values(look_):
+    """What the Change form shows to begin with: the database's own settings (its paths and time limits; never a
+    password)."""
+    timeouts = look_.get("timeouts") or [5, 5, 30]
+    return {"tls": look_.get("tls") or "prefer", "ca": look_.get("ca") or "", "cert": look_.get("cert") or "",
+            "key": look_.get("key") or "", "connect": timeouts[0], "lock": timeouts[1], "statement": timeouts[2],
+            "persistent": "yes" if look_.get("persistent") else "no"}
+
+
+# ------------------------------------------------------------------------------------------------ an address
+
+def url_of(s, password=None):
+    """DATABASE_URL for settings s: its scheme, account, address, name and every option that is not its default (tls,
+    ca, cert, key, the time limits, schema), each value percent-encoded so that both parsers read it back the same.
+    password: written in the address (only where it was there before); never otherwise."""
+    if s.dialect == "sqlite":
+        return "sqlite:" + s.path
+    scheme = {"mysql": "mysql", "mariadb": "mariadb", "pgsql": "postgres"}[s.dialect]
+    account = ""
+    if s.user:
+        account = urllib.parse.quote(s.user, safe="")
+        if password:
+            account += ":" + urllib.parse.quote(password, safe="")
+        account += "@"
+    host = f"[{s.host}]" if ":" in s.host else s.host
+    url = f"{scheme}://{account}{host}:{s.port}/{urllib.parse.quote(s.name, safe='')}"
+    options = []
+    # A client certificate makes prefer "on" when read: written as what it is.
+    if s.tls != "prefer":
+        options.append(("tls", s.tls))
+    for name in ("ca", "cert", "key", "schema"):
+        if getattr(s, name, ""):
+            options.append((name, getattr(s, name)))
+    for name, default in DEFAULT_TIMEOUTS.items():
+        if int(getattr(s, name)) != default:
+            options.append((name, str(int(getattr(s, name)))))
+    if options:
+        url += "?" + "&".join(f"{k}={urllib.parse.quote(str(v), safe='/:._-~')}" for k, v in options)
+    return url
+
+
+def same_database(a, b):
+    """True when two settings name one database: the same file, or the same server, database and schema (a mysql://
+    address of a MariaDB server and a mariadb:// one of it are the same)."""
+    if (a.dialect == "sqlite") != (b.dialect == "sqlite"):
+        return False
+    if a.dialect == "sqlite":
+        return os.path.normcase(os.path.abspath(a.path)) == os.path.normcase(os.path.abspath(b.path))
+    family = {"mysql": "mysql", "mariadb": "mysql", "pgsql": "pgsql"}
+    return (family.get(a.dialect) == family.get(b.dialect) and a.host.lower() == b.host.lower()
+            and int(a.port) == int(b.port) and a.name == b.name and (a.schema or "") == (b.schema or ""))
+
+
+def seconds_field(form, name, default):
+    """A time limit a form gives: whole seconds, 0 to 3600 (a statement's 0 is none); its default when empty."""
+    raw = str(form.get(name) or "").strip()
+    if raw == "":
+        return default
+    if not raw.isdigit() or int(raw) > 3600:
+        raise Refused(400, "bad_field", t("db.why_url", detail=f"{name}: {raw}"))
+    return int(raw)
+
+
+def target_from_form(form, files, prefix="database"):
+    """The database a Move form (or the API's body) names: the whole address (url), else its fields (kind, host, port,
+    name, user; file for SQLite), with its encryption, authority, client certificate and key (an upload or a path on the
+    server PC), the key's password, the password and the time limits. Returns (settings, password, key_password).
+    Raises Refused for an address that names nothing a server can open, and for a certificate or key that is not one."""
+    url = str(form.get("url") or "").strip()
+    password = form.get("password") or None
+    key_password = form.get("key_password") or None
+    if not url:
+        kind = str(form.get("kind") or "").strip()
+        if kind == "sqlite":
+            path = str(form.get("file") or "").strip() or default_sqlite()
+            url = "sqlite:" + path
+        else:
+            host = str(form.get("host") or "").strip()
+            port = str(form.get("port") or "").strip()
+            name = str(form.get("name") or "").strip()
+            user = str(form.get("user") or "").strip()
+            scheme = "postgres" if kind == "pgsql" else "mysql"
+            account = urllib.parse.quote(user, safe="") + "@" if user else ""
+            address = f"[{host}]" if ":" in host else host
+            url = f"{scheme}://{account}{address}{':' + port if port else ''}/{urllib.parse.quote(name, safe='')}"
+    try:
+        s = data_settings.parse(url, password=password, root=os.environ.get("OPENDMTQ_ROOT") or None,
+                                key_password=key_password)
+    except data_settings.SettingsError as e:
+        raise Refused(400, "bad_address", t("db.why_url", detail=str(e))) from e
+    if s.dialect != "sqlite":
+        # The fields a whole address may leave to the form: its encryption, certificates and time limits.
+        tls = str(form.get("tls") or "").strip()
+        if tls in TLS_WORDS and "tls=" not in url:
+            s.tls = tls
+        for field in ("ca", "cert", "key"):
+            path = settings.pem_from_form(form, files, field, "key" if field == "key" else "cert", f"{prefix}-{field}")
+            if path:
+                setattr(s, field, path)
+        if s.cert and s.tls == "prefer":
+            # A client certificate needs TLS; prefer with one is on, as both layers read it.
+            s.tls = "on"
+        settings.check_pair(s.cert, s.key, s.key_password)
+        s.connect_timeout = seconds_field(form, "connect_timeout", s.connect_timeout)
+        s.lock_timeout = seconds_field(form, "lock_timeout", s.lock_timeout)
+        s.statement_timeout = seconds_field(form, "statement_timeout", s.statement_timeout)
+    return s, password, key_password
+
+
+def default_sqlite():
+    """This install's own SQLite file (data/state/dmtq.db3): where a move back to SQLite puts the data."""
+    return os.environ.get("OPENDMTQ_DB") or core.DB
+
+
+def changed_settings(form, files):
+    """The server's own database reached another way (the Change form, or PUT /server/database's body): its settings with
+    the form's encryption, authority, client certificate and key (an empty path takes one away), the key's password, the
+    password (empty: the one set now stays), the time limits and the game server's connections. Returns (settings,
+    password or None, key password or None, persistent or None)."""
+    s = settings.database_settings().copy()
+    if s.dialect == "sqlite":
+        raise Refused(409, "sqlite", t("db.why_another"))
+    tls = str(form.get("tls") or "").strip()
+    if tls:
+        if tls not in TLS_WORDS:
+            raise Refused(400, "bad_field", t("db.why_url", detail=f"tls: {tls}"))
+        s.tls = tls
+    for field in ("ca", "cert", "key"):
+        # The form shows each path it has now; an upload replaces it, an empty field takes it away.
+        if (field + "_path") in form or (files and files.get(field + "_file")):
+            path = settings.pem_from_form(form, files, field, "key" if field == "key" else "cert", f"database-{field}")
+            setattr(s, field, path)
+    password = form.get("password") or None
+    key_password = form.get("key_password") or None
+    if key_password is not None:
+        s.key_password = key_password
+    if password is not None:
+        s.password = password
+    if s.cert and s.tls == "prefer":
+        s.tls = "on"
+    if s.cert and s.tls == "off":
+        raise Refused(400, "bad_pem", t("set.pem_pair"))
+    settings.check_pair(s.cert, s.key, s.key_password)
+    s.connect_timeout = seconds_field(form, "connect_timeout", s.connect_timeout)
+    s.lock_timeout = seconds_field(form, "lock_timeout", s.lock_timeout)
+    s.statement_timeout = seconds_field(form, "statement_timeout", s.statement_timeout)
+    persistent = str(form.get("persistent") or "").strip() or None
+    if persistent not in (None, "yes", "no"):
+        raise Refused(400, "bad_field", t("db.why_url", detail=f"persistent: {persistent}"))
+    if persistent is not None:
+        s.persistent = persistent == "yes"
+    return s, password, key_password, persistent
+
+
+# ------------------------------------------------------------------------------------------------ a test
+
+def test(target=None):
+    """The group's Test: the server's own database (target None) answers, or the one target names answers and could take
+    this server's data (data.move.check_target: its version, its rights, what it holds). {"ok", "why", "detail", "ms",
+    "dialect", "version", "size", "has_data", "words"} with the words the page says."""
+    if target is None:
+        own = look()
+        ok = own["state"] in ("ok", "read_only", "preparing")
+        size = core.human(own["size"]) if own.get("size") is not None else ""
+        words = (t("db.tested", ms=own.get("ms") or 0, kind=KINDS.get(own.get("dialect"), ""), version=own.get("version", ""),
+                   size=size) if ok else t("db.test_failed", why=why_words(own.get("why"), own.get("detail", ""),
+                                                                            where_of(own))))
+        return {"ok": ok, "why": own.get("why"), "detail": own.get("detail", ""), "ms": own.get("ms"),
+                "dialect": own.get("dialect"), "version": own.get("version", ""), "size": own.get("size"),
+                "has_data": None, "words": words}
+    out = data_move.check_target(target.for_tool())
+    look_ = dict(described(target), **out)
+    size = None
+    if out.get("ok") and target.dialect == "sqlite":
+        size = os.path.getsize(target.path) if os.path.isfile(target.path) else None
+    elif out.get("ok"):
+        try:
+            db = dbm.Database.connect(target.for_tool(), "move", timed=False)
+            try:
+                size = db.size()
+            finally:
+                db.close()
+        except dbm.DbError:
+            size = None
+    out["size"] = size
+    if out.get("ok"):
+        out["words"] = t("db.tested", ms=out.get("ms") or 0, kind=KINDS.get(out.get("dialect"), ""),
+                         version=out.get("version", ""), size=core.human(size or 0))
+    else:
+        out["words"] = t("db.test_failed", why=why_words(out.get("why"), out.get("detail", ""), where_of(look_)))
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ the same database, another way
+
+def write_env(target, password, key_password, persistent=None, keep_password=False):
+    """.env for the server to reach target from its next start: DATABASE_URL (empty for this install's own SQLite file,
+    as before 0.12.0), the password and the key's password each in a file of data/secrets (.env never holds them) named
+    by DATABASE_PASSWORD_FILE and DATABASE_KEY_PASSWORD_FILE, and the variables that would beat those emptied. keep_password:
+    the password's own setting left as it is (a change that typed none)."""
+    updates = {"DATABASE_URL": "" if (target.dialect == "sqlite" and os.path.abspath(target.path) ==
+                                      os.path.abspath(default_sqlite())) else url_of(target)}
+    if target.dialect == "sqlite":
+        updates.update({"DATABASE_PASSWORD": "", "DATABASE_PASSWORD_FILE": "", "DATABASE_KEY_PASSWORD": "",
+                        "DATABASE_KEY_PASSWORD_FILE": ""})
+    else:
+        if password:
+            updates["DATABASE_PASSWORD_FILE"] = settings.keep_secret("database-password", (password + "\n").encode())
+            updates["DATABASE_PASSWORD"] = ""
+        elif not keep_password:
+            updates.update({"DATABASE_PASSWORD_FILE": "", "DATABASE_PASSWORD": ""})
+        elif target.password_from == "url":
+            # The password was in the address and nothing else names one: it stays there.
+            updates["DATABASE_URL"] = url_of(target, password=target.password)
+        if key_password:
+            updates["DATABASE_KEY_PASSWORD_FILE"] = settings.keep_secret("database-key-password",
+                                                                         (key_password + "\n").encode())
+            updates["DATABASE_KEY_PASSWORD"] = ""
+        elif not target.cert:
+            updates.update({"DATABASE_KEY_PASSWORD_FILE": "", "DATABASE_KEY_PASSWORD": ""})
+    if persistent is not None:
+        updates["DATABASE_PERSISTENT"] = persistent
+    setup.save_env(updates)
+
+
+def refuse_unless_here():
+    """Refused (409 by_command, with the command) where these pages do not keep the database's settings: Docker Compose,
+    Kubernetes, a host install started without its program, or a setting the environment fixes."""
+    v = view()
+    if not v["here"]:
+        raise Refused(409, "by_command", v["by_words"] + " " + " / ".join(v["commands"]),
+                      message="These pages do not change the database on this install: " + " / ".join(v["commands"]))
+
+
+def apply_change(form, files):
+    """The Change form's Apply (PUT /server/database): the same database reached another way, tested first, then in
+    .env, and the server started again. Refused: an install where the command line does it, settings with which the
+    database does not answer (nothing changed), another database (that is a move). Returns the words of what it did."""
+    refuse_unless_here()
+    s, password, key_password, persistent = changed_settings(form, files)
+    own = settings.database_settings()
+    out = test(s)
+    if not out.get("ok"):
+        raise Refused(409, "db_unreachable", t("db.not_applied", why=why_words(out.get("why"), out.get("detail", ""),
+                                                                               where_of(described(s)))))
+    if not same_database(own, s):
+        raise Refused(409, "another", t("db.why_another"))
+    write_env(s, password, key_password, persistent, keep_password=password is None)
+    changed("server_settings:database", shown(s))
+    words = t("db.applied", target=shown(s))
+    restart_soon()
+    return words
+
+
+def restart_soon(after=None):
+    """The server's restart asked for a moment from now (RESTART_AFTER, read at the call), so that the page that asked
+    sees its answer first (the Server page's Restart, lifecycle.restart_server)."""
+    after = RESTART_AFTER if after is None else after
+
+    def ask():
+        try:
+            lifecycle.request_file("restart.request", str(int(time.time())))
+        except Refused:
+            core.app.logger.warning("the restart after a change of the database could not be asked for")
+    timer = threading.Timer(after, ask)
+    # Never what keeps this process from ending (a test's, or a service stopping meanwhile).
+    timer.daemon = True
+    timer.start()
+    changed("server:restart", "settings")
+
+
+# ------------------------------------------------------------------------------------------------ a move
+
+def setup_db_command():
+    """php and setup-db.php as this install has them (core.setup_db_command where it has one): OPENDMTQ_PHP, else php on
+    the PATH; OPENDMTQ_SETUP_DB, else game/bin/setup-db.php in OPENDMTQ_APP, else the repository's. None where either
+    is not there."""
+    found = getattr(core, "setup_db_command", None)
+    if found is not None:
+        return found()
+    php = os.environ.get("OPENDMTQ_PHP") or shutil.which("php")
+    script = os.environ.get("OPENDMTQ_SETUP_DB", "")
+    if not script:
+        here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "server")
+        for folder in ([os.environ["OPENDMTQ_APP"]] if os.environ.get("OPENDMTQ_APP") else []) + [here, "/server"]:
+            candidate = os.path.join(folder, "game", "bin", "setup-db.php")
+            if os.path.isfile(candidate):
+                script = os.path.normpath(candidate)
+                break
+    if not php or not script or not os.path.isfile(script):
+        return None
+    return [php, script]
+
+
+def prepare(target, password, key_password):
+    """The target brought to this release's schema by the migrations' runner (setup-db.php --migrate-only), with its
+    settings and nothing of the server's own (DESIGN 5.3 step 4). Returns None, or why it could not be."""
+    command = setup_db_command()
+    if command is None:
+        return "no_php", ""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("DATABASE_")}
+    if target.dialect == "sqlite":
+        args = command + [target.path, "--migrate-only"]
+    else:
+        args = command + ["--migrate-only"]
+        # The password in the environment of the child alone, never on its command line.
+        env["DATABASE_URL"] = url_of(target)
+        if password:
+            env["DATABASE_PASSWORD"] = password
+        if key_password:
+            env["DATABASE_KEY_PASSWORD"] = key_password
+    try:
+        p = subprocess.run(args, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=900)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return "prepare", str(e)
+    if p.returncode != 0:
+        said = [line for line in (p.stderr + p.stdout).splitlines() if line.strip()]
+        return "prepare", (said[-1].removeprefix("opendmtq: ") if said else f"exit {p.returncode}")[:300]
+    return None
+
+
+def copy_rounds(source, target, say, folder):
+    """A move's copy (DESIGN 5.3 steps 5 and 6) on a server that runs: the source's snapshot (one consistent read) loaded
+    into the target, the target held to the snapshot (their dumps the same bytes), then the source held to the snapshot;
+    rows that changed meanwhile (a game left open signing in, going on air) are copied again, up to COPY_ROUNDS times.
+    Returns (rows by table, None) or (None, (why, table))."""
+    for round_ in range(COPY_ROUNDS):
+        path = os.path.join(folder, f"snapshot-{round_}.db3")
+        data_move.snapshot(source, path, whole=True)
+        snap = dbm.Database.connect(data_settings.parse("sqlite:" + path), "move", timed=False)
+        try:
+            total = sum(int(snap.value(f"SELECT COUNT(*) FROM {t_.name}") or 0)
+                        for t_ in data_move.copied_tables(data_move.schema_of(snap), whole=True)
+                        if snap.table_exists(t_.name))
+            if round_ == 0:
+                say(tp("db.step_copy", n=f"{total:,}"))
+            counts = data_move.load(target, path, whole=True)
+            if round_ == 0:
+                say(tp("db.step_compare"))
+            try:
+                data_move.compare(snap, target)
+            except data_move.MoveError as e:
+                return None, ("differ", e.table)
+            # What the source wrote since the snapshot (the maintenance notice keeps songs from starting, not a game left
+            # open from signing in): copied again.
+            ours, ours_rows = data_move.digests(source)
+            theirs, _ = data_move.digests(snap)
+            late = sorted(name for name in set(ours) | set(theirs) if ours.get(name) != theirs.get(name))
+        finally:
+            snap.close()
+            for suffix in ("", "-wal", "-shm", "-journal"):
+                if os.path.exists(path + suffix):
+                    os.remove(path + suffix)
+        if not late:
+            return counts, None
+        say(tp("db.step_again"))
+    return None, ("differ", late[0])
+
+
+def start_move(form, files):
+    """The Move form's Move (POST /server/database/move): the target tested at once (an answer the page can say before
+    any job), then the move as a job (DESIGN 5.3): this server's data checked, the maintenance notice on, the target
+    prepared, every table copied and compared, the move's record left in the new database, .env, and the restart. The
+    source is never written; whatever stops the move leaves the server on it. Returns the job's id."""
+    refuse_unless_here()
+    target, password, key_password = target_from_form(form, files, prefix="target")
+    source = settings.database_settings()
+    src = look(source)
+    if src["state"] not in ("ok", "read_only"):
+        raise Refused(409, "db_source", t("db.move_failed", why=t("db.why_source", why=state_words(src)[0]),
+                                          source=shown(source)))
+    if same_database(source, target):
+        raise Refused(409, "same_database", t("db.move_failed", why=t("db.why_same"), source=shown(source)))
+    checked = test(target)
+    if not checked.get("ok"):
+        raise Refused(409, API_CODES.get(checked.get("why"), "db_unreachable"),
+                      t("db.move_failed", why=why_words(checked.get("why"), checked.get("detail", ""),
+                                                        where_of(dict(described(target), **checked))),
+                        source=shown(source)))
+    if checked.get("has_data") and target.dialect != "sqlite" and str(form.get("replace") or "") not in ("yes", "true", "1"):
+        raise Refused(409, "db_not_empty", t("db.move_replace"))
+    # The answer of the test, and what the page said of it, before the job starts its log.
+    tested = core.plain(checked["words"])
+
+    def work(say):
+        said = []
+        say(tp("db.step_test"))
+        say(tested)
+        from . import song_pages
+        was_on = bool(song_pages.songs.maintenance()[0])
+        quiet = False
+        folder = tempfile.mkdtemp(prefix=".moving-", dir=core.BACKUPS if os.path.isdir(core.BACKUPS) else None)
+
+        def stopped(why):
+            # The way back: the maintenance notice as it was, the server on its own database, and why.
+            if quiet and not was_on:
+                try:
+                    song_pages.set_notice(False, "")
+                except Exception:  # noqa: BLE001 - the move's words come first; the notice is the owner's to end then
+                    core.app.logger.exception("the maintenance notice could not be ended after a move stopped")
+            return [("bad", t("db.move_failed", why=why, source=shown(source)))], False
+
+        try:
+            say(tp("db.step_check"))
+            src_db = dbm.Database.connect(source.for_tool(), "move", timed=False)
+            try:
+                report = data_move.check_source(src_db, target.dialect)
+            finally:
+                src_db.close()
+            for kind, key in (("too_long", "db.why_too_long"), ("bad_value", "db.why_bad_value")):
+                if report.get(kind):
+                    rows = report[kind]
+                    tables = sorted({r[0] for r in rows})
+                    named = "; ".join(f"{r[0]} {r[2]}: {r[1]}" for r in rows[:10])
+                    return stopped(t(key, n=len(rows), table=", ".join(tables), rows=named))
+            say(tp("db.step_quiet"))
+            if not was_on:
+                song_pages.set_notice(True, "")
+            quiet = True
+            say(tp("db.step_prepare"))
+            if target.dialect == "sqlite" and os.path.exists(target.path):
+                # A file there already is kept aside, never written over (DESIGN 5.3 step 8).
+                os.replace(target.path, f"{target.path}.before-move-{time.strftime('%Y%m%d-%H%M%S')}")
+            failed = prepare(target, password, key_password)
+            if failed:
+                why, detail = failed
+                return stopped(t("db.why_no_php") if why == "no_php" else t("db.why_prepare", detail=detail))
+            src_db = dbm.Database.connect(source.for_tool(), "move", timed=False)
+            try:
+                dst_db = dbm.Database.connect(target.for_tool(), "move", timed=False)
+                try:
+                    counts, failure = copy_rounds(src_db, dst_db, say, folder)
+                    if failure:
+                        return stopped(t("db.why_differ", table=failure[1]))
+                    # The move's record in the new database, for the page the server lands on after its restart.
+                    record = {"from": shown(source), "to": shown(target), "at": int(time.time()),
+                              "maintenance_was": was_on, "said": False, "not_utf8": report.get("not_utf8", 0),
+                              "rows": sum(counts.values()) if counts else 0}
+                    dst_db.execute("INSERT INTO ServerState (name, value, changed_at) VALUES (?, ?, ?) ON CONFLICT (name) "
+                                   "DO UPDATE SET value = excluded.value, changed_at = excluded.changed_at",
+                                   (MOVE_ROW, json.dumps(record), record["at"]))
+                finally:
+                    dst_db.close()
+            finally:
+                src_db.close()
+            say(tp("db.step_switch"))
+            write_env(target, password, key_password)
+            changed("server_settings:database-move", f"{shown(source)} > {shown(target)}")
+            restart_soon()
+            said.append(("ok", t("db.step_switch")))
+            if report.get("not_utf8"):
+                said.append(("ok", t("db.not_utf8", n=report["not_utf8"])))
+            return said, True
+        except (dbm.DbError, data_move.MoveError, OSError) as e:
+            core.app.logger.exception("a move to another database stopped")
+            return stopped(why_words(getattr(e, "why", None) or "other", str(e)))
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    try:
+        return lifecycle.beside_no_restore("db-move", work, target=shown(target))
+    except Refused as e:
+        if e.code == "busy":
+            raise Refused(409, "move_running", t("db.move_failed", why=t("db.why_busy"), source=shown(source))) from e
+        raise
+
+
+def landing():
+    """After a move, on the first look at the Server page from the new database: the maintenance notice as it was
+    before the move, the record of changes, and the words of where the data is now, once. Returns those words, or []."""
+    try:
+        with settings.Opened() as db:
+            raw = db.value("SELECT value FROM ServerState WHERE name = ?", (MOVE_ROW,))
+            record = json.loads(raw) if isinstance(raw, str) else None
+            if not isinstance(record, dict) or record.get("said"):
+                return []
+            # Said once, whichever replica or look comes first.
+            record["said"] = True
+            db.execute("UPDATE ServerState SET value = ? WHERE name = ? AND value = ?", (json.dumps(record), MOVE_ROW, raw))
+            if db.changes() != 1:
+                return []
+    except (dbm.DbError, data_settings.SettingsError, ValueError):
+        return []
+    if not record.get("maintenance_was"):
+        from . import song_pages
+        try:
+            song_pages.set_notice(False, "")
+        except Exception:  # noqa: BLE001 - the words of the move come first
+            core.app.logger.exception("the maintenance notice could not be ended after a move")
+    changed("server_settings:database-moved", str(record.get("to", "")))
+    said = [t("db.moved", target=record.get("to", ""), source=record.get("from", ""))]
+    if record.get("not_utf8"):
+        said.append(t("db.not_utf8", n=record["not_utf8"]))
+    return said
+
+
+def migrate_job():
+    """The migrations run on the server's own database as a job (POST /server/database/migrate): setup-db.php
+    --migrate-only. Returns the job's id."""
+    command = setup_db_command()
+    if command is None:
+        raise Refused(409, "no_php", t("db.why_no_php"))
+    s = settings.database_settings()
+    args = command + ([s.path, "--migrate-only"] if s.dialect == "sqlite" else ["--migrate-only"])
+    return jobs.start_job("db-migrate", args)
+
+
+# ------------------------------------------------------------------------------------------------ the API
+
+def form_of(args):
+    """The API's body as the page's form names its fields (an upload is the page's alone: the API gives paths)."""
+    out = {}
+    for key, value in args.items():
+        if key in ("ca", "cert", "key"):
+            out[key + "_path"] = value or ""
+        elif value is not None:
+            out[key] = str(value) if not isinstance(value, bool) else ("yes" if value else "no")
+    return out
+
+
+@api.handler
+def server_database_get(args):
+    """The server's database as the Database group shows it."""
+    look_ = look()
+    out = {k: look_.get(k) for k in ("dialect", "shown", "path", "host", "port", "name", "user", "tls", "ca", "cert",
+                                     "key", "password_from", "key_password_from", "persistent", "timeouts", "state",
+                                     "why", "version", "schema", "code_schema", "size", "plays", "players")}
+    out["why_words"] = core.plain(why_words(look_.get("why"), look_.get("detail", ""), where_of(look_))) if look_.get("why") else None
+    out["source"] = settings.outer_source("DATABASE_URL") or "default"
+    out["may_change"] = view()["here"]
+    return out
+
+
+@api.handler
+def server_database_test(args):
+    """A test of the server's database, or of another."""
+    if args.get("url"):
+        target, _, _ = target_from_form(form_of(args), None, prefix="target")
+        out = test(target)
+    else:
+        out = test(None)
+    return {"ok": bool(out.get("ok")), "why": out.get("why"), "message": core.plain(out["words"]), "ms": out.get("ms"),
+            "dialect": out.get("dialect"), "version": out.get("version", ""), "size": out.get("size"),
+            "has_data": out.get("has_data")}
+
+
+@api.handler
+def server_database_put(args):
+    """The same database reached another way."""
+    words = apply_change(form_of(args), None)
+    return {"message": core.plain(words), "restarting": True}, 202
+
+
+@api.handler
+def server_database_move(args):
+    """A move to another database, as a job."""
+    return api.started(start_move(form_of(args), None))
+
+
+@api.handler
+def server_database_migrate(args):
+    """The migrations, as a job."""
+    return api.started(migrate_job())
+
+
+@api.handler
+def server_database_dump(args):
+    """The canonical dump of the server's database, as a download."""
+    # A database behind or ahead of this release's schema, or one that does not answer, has no canonical dump.
+    look_ = look()
+    if look_.get("state") not in ("ok", "read_only"):
+        raise Refused(409, "db_not_ready", state_words(look_)[0])
+    # Written to a file beside the backups first (a database may be larger than memory), sent, and removed once sent.
+    fd, path = tempfile.mkstemp(prefix=".opendmtq-dump-", suffix=".jsonl",
+                                dir=core.BACKUPS if os.path.isdir(core.BACKUPS) else None)
+    try:
+        # UTF-8 with Unix line ends on every system: two dumps compare byte for byte wherever they were made.
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as out:
+            with settings.Opened(settings.database_settings().for_tool()) as db:
+                data_move.dump(db, out)
+    except BaseException:
+        os.remove(path)
+        raise
+    size = os.path.getsize(path)
+
+    def chunks():
+        # The file read out in pieces, and removed once sent (or once the caller went away: the generator is closed).
+        try:
+            with open(path, "rb") as f:
+                while True:
+                    piece = f.read(1 << 16)
+                    if not piece:
+                        return
+                    yield piece
+        finally:
+            os.remove(path)
+
+    name = f"opendmtq-dump-{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
+    return core.app.response_class(chunks(), mimetype="application/x-ndjson", direct_passthrough=True,
+                                   headers={"Content-Disposition": f'attachment; filename="{name}"',
+                                            "Content-Length": str(size)})

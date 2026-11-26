@@ -674,6 +674,165 @@ def start_repair():
     return beside_no_restore("repair", work)
 
 
+# ------------------------------------------------------------------------------ the Settings card
+
+def settings_card():
+    """The Settings card's module (admin/settings.py, which imports the groups' modules): imported here, inside the
+    functions that need it, never at this module's top, as it imports api.py, which imports this module."""
+    from . import settings as card
+    return card
+
+
+# Whether the Settings card's API handlers are in the API's table yet (api.py imports the card's modules by its
+# HANDLER_MODULES where it has them; else the first request does, below).
+_settings_bound = []
+
+
+@app.before_request
+def settings_handlers():
+    """The Settings card's modules imported once, at the first request, where api.py's own hook has not imported them:
+    their handlers (api.handler) are then in the API's table before any of its routes is answered. Costs a look at a list
+    afterwards; a module that cannot be imported is said in this service's log, and the rest of the pages go on."""
+    if _settings_bound:
+        return
+    _settings_bound.append(True)
+    try:
+        settings_card()
+    except Exception:  # noqa: BLE001 - the Settings card's own failure must not take every page down with it
+        app.logger.exception("the Settings card's modules could not be imported")
+
+
+def back_to(anchor):
+    """Back to the Server page at one of its groups, after a form of the Settings card."""
+    return redirect(url_for("server_page") + "#" + anchor)
+
+
+def restarting_page():
+    """The page that waits for the server to start again with the new settings (the Server page's Restart's), then goes
+    back to the Settings card with what the change said."""
+    return render_template("server_restart.html", instance=setup.STARTED, ping=url_for("setup_ping"),
+                           back=url_for("server_page") + "#settings")
+
+
+@app.route(BASE + "/server/restarting", methods=["GET"])
+def server_restarting():
+    """The restart's wait after a job that ended with one (a move to another database): the process that ran the job
+    (?instance=) is the one the page waits to see replaced."""
+    return render_template("server_restart.html", instance=request.args.get("instance", ""), ping=url_for("setup_ping"),
+                           back=url_for("server_page") + "#settings")
+
+
+@app.route(BASE + "/server/settings/db/test", methods=["POST"])
+def settings_db_test():
+    """The Database group's Test (the server's own), or the Change's or the Move's (the settings typed there): what came
+    of it, in place."""
+    db = settings_card().database_card
+    which = request.form.get("which", "")
+    try:
+        if which == "change":
+            out = db.test(db.changed_settings(request.form, request.files)[0])
+        elif which == "move":
+            out = db.test(db.target_from_form(request.form, request.files, prefix="target")[0])
+        else:
+            out = db.test(None)
+        flash(out["words"], "ok" if out.get("ok") else "bad")
+        # Another server's data there: the move asks before it replaces it.
+        if which == "move" and out.get("ok") and out.get("has_data") and out.get("dialect") != "sqlite":
+            flash(t("db.move_replace"), "bad")
+    except Refused as e:
+        flash(e.words, e.tone)
+    return back_to("set-db")
+
+
+@app.route(BASE + "/server/settings/db/change", methods=["POST"])
+def settings_db_change():
+    """The Database group's Change: the same database reached another way, tested first; the server restarts with it."""
+    try:
+        flash(settings_card().database_card.apply_change(request.form, request.files), "ok")
+    except Refused as e:
+        flash(e.words, e.tone)
+        return back_to("set-db")
+    return restarting_page()
+
+
+@app.route(BASE + "/server/settings/db/move", methods=["POST"])
+def settings_db_move():
+    """The Database group's Move: a job this page follows; once it has ended, the restart's wait, then this page again on
+    the new database."""
+    try:
+        job = settings_card().database_card.start_move(request.form, request.files)
+    except Refused as e:
+        flash(e.words, e.tone)
+        return back_to("set-db")
+    return redirect(url_for("server_page", job=job))
+
+
+@app.route(BASE + "/server/settings/cache/test", methods=["POST"])
+def settings_cache_test():
+    """The Cache group's Test (the server's own), or the Use form's (the store typed there): what came of it, in place."""
+    cache = settings_card().cache_card
+    try:
+        out = cache.test(cache.target_from_form(request.form, request.files)[0] if request.form.get("which") == "use"
+                         else None)
+        flash(out["words"], "ok" if out.get("ok") else "bad")
+    except Refused as e:
+        flash(e.words, e.tone)
+    return back_to("set-cache")
+
+
+@app.route(BASE + "/server/settings/cache/use", methods=["POST"])
+def settings_cache_use():
+    """The Cache group's Use (or Change): the store tested first; the server restarts with it."""
+    try:
+        flash(settings_card().cache_card.use(request.form, request.files), "ok")
+    except Refused as e:
+        flash(e.words, e.tone)
+        return back_to("set-cache")
+    return restarting_page()
+
+
+@app.route(BASE + "/server/settings/cache/off", methods=["POST"])
+def settings_cache_off():
+    """The Cache group's Stop: no cache from the server's restart on."""
+    try:
+        flash(settings_card().cache_card.stop(), "ok")
+    except Refused as e:
+        flash(e.words, e.tone)
+        return back_to("set-cache")
+    return restarting_page()
+
+
+@app.route(BASE + "/server/settings/cache/empty", methods=["POST"])
+def settings_cache_empty():
+    """The Cache group's Empty: every key under the server's prefix gone, said in place."""
+    ok, words = settings_card().cache_card.empty()
+    flash(words, "ok" if ok else "bad")
+    return back_to("set-cache")
+
+
+@app.route(BASE + "/server/settings/https/check", methods=["POST"])
+def settings_https_check():
+    """The HTTPS group's Check: a certificate of the owner's held to what the server's HTTPS takes, said in place."""
+    try:
+        out = settings_card().https_card.check(request.form, request.files)
+        flash(out["words"], "ok" if out["ok"] else "bad")
+    except Refused as e:
+        flash(e.words, e.tone)
+    return back_to("set-https")
+
+
+@app.route(BASE + "/server/settings/monitoring", methods=["POST"])
+def settings_monitoring():
+    """The Monitoring group's Save: what changed said in place, or that nothing did."""
+    try:
+        said = settings_card().save_monitoring(request.form)
+        for words in said or [t("mon.saved_none")]:
+            flash(words, "ok")
+    except Refused as e:
+        flash(e.words, e.tone)
+    return back_to("set-mon")
+
+
 # ------------------------------------------------------------------------------ the page
 
 @app.route(BASE + "/server", methods=["GET"])
@@ -683,6 +842,11 @@ def server_page():
     if wanted and jobs.nothing_to_follow(wanted):
         return redirect(url_for("server_page"))
     job = jobs._jobs.get(wanted) if wanted else None
+    # The Settings card: its groups as they are now, and once after a move to another database, where the data is now.
+    card = settings_card()
+    for words in card.database_card.landing():
+        flash(words, "ok")
+    groups = card.card()
     parts = data_parts()
     # Since when this service has run: the server's own start, as these pages start with it.
     started = int(setup.STARTED.rsplit("-", 1)[1]) if "-" in setup.STARTED else 0
@@ -706,6 +870,10 @@ def server_page():
                            is_owner=session.get("stamp") == "owner", owner_id=core.ADMIN_USER,
                            kind_words=KIND_WORDS, command_leads=COMMAND_LEADS, part_words=PART_WORDS,
                            remove_leads=REMOVE_LEADS, remove_words=REMOVE_WORDS,
+                           # The Settings card's four groups (settings_card.html).
+                           card=groups,
+                           # This process, for a move's job: the restart's wait after it waits for another one.
+                           instance=setup.STARTED,
                            job=wanted or None, job_kind=job["kind"] if job else None)
 
 

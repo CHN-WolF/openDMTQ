@@ -33,6 +33,8 @@ if HAVE_FLASK:
 
     from opendmtq_tools import admin
     from opendmtq_tools.admin import api, api_routes, setup, tokens
+    # The Settings card's modules, whose handlers are in the route table (api.py imports them where it names them).
+    from opendmtq_tools.admin import settings as settings_card  # noqa: F401
     from tests.test_song_files import chart, fpk, jacket
 
 V1 = "/opendmtq/api/v1"
@@ -319,6 +321,77 @@ def host_install(inst):
     inst.write(".env", f"PUBLIC_HOST={HOST}\nADMIN_PASSWORD=pw\n")
     return [mock.patch.multiple(setup, HOST_INSTALL=True, ENV_FILE=inst.path(".env"), RUN_DIR=inst.path("run"), SIGNIN_FILE=inst.path("run/signin.token")),
             mock.patch.dict(os.environ, {"HOME": inst.path("home"), "USERPROFILE": inst.path("home")})]
+
+
+def a_network_database(inst):
+    """A host install whose database is a network one (made up): it answers every test (the Settings card's Change goes
+    on to .env and the restart; tools/tests/test_settings.py and tests/settings/run.sh reach real servers)."""
+    patches = host_install(inst)
+    with open(inst.path(".env"), "a", encoding="utf-8") as f:
+        f.write("DATABASE_URL=postgres://odq@192.168.1.20:5432/odq\n")
+    card = admin.database_card
+    return patches + [mock.patch.dict(os.environ, {"DATABASE_URL": "postgres://odq@192.168.1.20:5432/odq"}),
+                      mock.patch.object(card, "look", return_value={"state": "ok", "dialect": "pgsql", "timeouts": [5, 5, 30]}),
+                      mock.patch.object(card, "test", return_value={"ok": True, "words": "answered", "dialect": "pgsql"}),
+                      # The restart itself is the Server page's (test_settings.py follows it to its request file).
+                      mock.patch.object(card, "restart_soon", lambda after=None: None)]
+
+
+def a_move(inst):
+    """A host install whose Move starts its job (the move itself is test_settings.py's and tests/settings/run.sh's)."""
+    def start(form, files):
+        return admin.jobs.start_page_task("db-move", lambda say: ([], True), target=form.get("url", ""))
+    return host_install(inst) + [mock.patch.object(admin.database_card, "start_move", start)]
+
+
+def php_runner(inst):
+    """The migrations' runner as a program that does nothing (PHP's command line is not in every image the tests run in)."""
+    return [mock.patch.object(admin.database_card, "setup_db_command", lambda: [sys.executable, "-c", "pass"])]
+
+
+def a_store(inst):
+    """A host install and a store that answers the Cache group's test (made up)."""
+    return host_install(inst) + [mock.patch.object(admin.cache_card, "test", return_value={"ok": True, "words": "answered"}),
+                                 mock.patch.object(admin.database_card, "restart_soon", lambda after=None: None)]
+
+
+def env_text(inst):
+    """The install's .env as it is now."""
+    with open(inst.path(".env"), encoding="utf-8") as f:
+        return f.read()
+
+
+def server_state(inst):
+    """ServerState, where the server's own settings are kept (the migrations make it; this server's database is of an
+    older release)."""
+    con = sqlite3.connect(inst.path("state/dmtq.db3"))
+    con.execute("CREATE TABLE IF NOT EXISTS ServerState (name TEXT PRIMARY KEY, value TEXT, changed_at INTEGER)")
+    con.commit()
+    con.close()
+    return []
+
+
+def a_dump(inst):
+    """A database at this release's schema, whose canonical dump is two lines (made up: tools/tests/test_settings.py
+    dumps a real one)."""
+    def dump(db, out):
+        out.write('{"table": "Member"}\n{"id": 1}\n')
+        return 2
+    return [mock.patch.object(admin.database_card, "look", return_value={"state": "ok"}),
+            mock.patch.object(admin.database_card.data_move, "dump", dump)]
+
+
+def a_check(inst):
+    """The server's check of an owner's certificate (server/edge/check.php) as a program that passes it (made up: PHP's
+    command line is not in every image the tests run in; tools/tests/test_settings.py runs the real one where it is)."""
+    passed = json.dumps({"ok": True, "subject": "CN=play.example.test", "issuer": "CN=Owner CA", "fingerprint": "AB:CD",
+                         "names": ["DNS:play.example.test"], "begins": 1, "ends": 2000000000, "authority": "owner", "chain": 1})
+    return [mock.patch.object(admin.https_card, "check_command", lambda: [sys.executable, "-c", f"print({passed!r})"])]
+
+
+def an_emptied_store(inst):
+    """A store whose keys under the prefix go when asked (made up): three."""
+    return [mock.patch.object(admin.cache_card, "empty", lambda: (True, admin.core.t("cache.emptied", n="3")))]
 
 
 # ------------------------------------------------------------------------------ every route
@@ -760,6 +833,55 @@ def CASES():
           check=lambda t, inst, r: t.assertEqual(json.load(open(inst.path("run/uninstall.request"), encoding="utf-8")), {"keep_data": True})),
         C("server_uninstall", "POST", "/server/uninstall", 400, "not_confirmed", setup=host_install, json={"confirm": "no"}),
         C("server_uninstall", "POST", "/server/uninstall", 404, "host_only", json={"confirm": "uninstall"}),
+        # The Settings card's routes (admin/settings.py and the groups' modules; tools/tests/test_settings.py has the rest).
+        C("settings_get", "GET", "/settings", 200,
+          check=lambda t, inst, r: t.assertIn("METRICS", [s["key"] for s in r.get_json()["settings"]])),
+        C("settings_get", "GET", "/settings", 401, "no_token", token=None),
+        C("settings_put", "PUT", "/settings/METRICS_FROM", 200, setup=server_state, json={"value": "local"},
+          check=lambda t, inst, r: t.assertEqual(r.get_json()["value"], "local")),
+        C("settings_put", "PUT", "/settings/METRICS_FROM", 400, "bad_value", json={"value": "everyone"}),
+        C("settings_put", "PUT", "/settings/DATABASE_URL", 409, "connection", json={"value": "sqlite:/x.db3"}),
+        C("settings_delete", "DELETE", "/settings/METRICS_FROM", 200,
+          check=lambda t, inst, r: t.assertEqual(r.get_json()["source"], "default")),
+        C("settings_delete", "DELETE", "/settings/NO_SUCH", 404, "no_setting"),
+        C("server_database_get", "GET", "/server/database", 200,
+          check=lambda t, inst, r: t.assertEqual(r.get_json()["dialect"], "sqlite")),
+        C("server_database_get", "GET", "/server/database", 401, "no_token", token=None),
+        C("server_database_test", "POST", "/server/database/test", 200, check=lambda t, inst, r: t.assertTrue(r.get_json()["ok"])),
+        C("server_database_test", "POST", "/server/database/test", 400, "bad_address", json={"url": "oracle://x"}),
+        C("server_database_put", "PUT", "/server/database", 409, "by_command", json={"tls": "verify"}),
+        C("server_database_put", "PUT", "/server/database", 409, "sqlite", setup=host_install, json={"tls": "verify"}),
+        C("server_database_put", "PUT", "/server/database", 202, setup=a_network_database, json={"tls": "verify", "connect_timeout": 9},
+          check=lambda t, inst, r: t.assertIn("DATABASE_URL=postgres://odq@192.168.1.20:5432/odq?tls=verify&connect_timeout=9",
+                                                env_text(inst))),
+        C("server_database_move", "POST", "/server/database/move", 409, "by_command", json={"url": "sqlite:/elsewhere.db3"}),
+        C("server_database_move", "POST", "/server/database/move", 202, setup=a_move, json={"url": "sqlite:/elsewhere.db3"},
+          check=lambda t, inst, r: t.assertEqual(r.get_json()["job"]["kind"], "db-move")),
+        C("server_database_migrate", "POST", "/server/database/migrate", 202, setup=php_runner,
+          check=lambda t, inst, r: t.assertEqual(r.get_json()["job"]["kind"], "db-migrate")),
+        C("server_database_migrate", "POST", "/server/database/migrate", 403, "read_only", token="reader"),
+        C("server_database_dump", "GET", "/server/database/dump", 200, setup=a_dump, check=lambda t, inst, r: t.assertTrue(r.data.startswith(b"{"))),
+        C("server_database_dump", "GET", "/server/database/dump", 409, "db_not_ready"),
+        C("server_database_dump", "GET", "/server/database/dump", 403, "read_only", token="reader"),
+        C("server_cache_get", "GET", "/server/cache", 200, check=lambda t, inst, r: t.assertEqual(r.get_json()["state"], "none")),
+        C("server_cache_get", "GET", "/server/cache", 401, "no_token", token=None),
+        C("server_cache_test", "POST", "/server/cache/test", 200, check=lambda t, inst, r: t.assertEqual(r.get_json()["why"], "none")),
+        C("server_cache_test", "POST", "/server/cache/test", 400, "bad_address", json={"url": "memcached://x"}),
+        C("server_cache_put", "PUT", "/server/cache", 202, setup=a_store, json={"url": "redis://cache.example.test:6379/0"},
+          check=lambda t, inst, r: t.assertIn("CACHE_URL=redis://cache.example.test:6379/0", env_text(inst))),
+        C("server_cache_put", "PUT", "/server/cache", 409, "by_command", json={"url": "redis://cache.example.test:6379/0"}),
+        C("server_cache_delete", "DELETE", "/server/cache", 202,
+          setup=lambda inst: host_install(inst) + [mock.patch.object(admin.database_card, "restart_soon", lambda after=None: None)],
+          check=lambda t, inst, r: t.assertTrue(r.get_json()["restarting"])),
+        C("server_cache_delete", "DELETE", "/server/cache", 409, "by_command"),
+        C("server_cache_empty", "POST", "/server/cache/empty", 200, setup=an_emptied_store,
+          check=lambda t, inst, r: t.assertEqual(r.get_json()["message"], "The cache is empty. 3 keys went.")),
+        C("server_cache_empty", "POST", "/server/cache/empty", 409, "cache_unreachable"),
+        C("server_https_get", "GET", "/server/https", 200, check=lambda t, inst, r: t.assertIn(r.get_json()["state"], ("plain", "own"))),
+        C("server_https_get", "GET", "/server/https", 401, "no_token", token=None),
+        C("server_https_check", "POST", "/server/https/check", 200, setup=a_check, json={"cert": "/x/chain.pem", "key": "/x/key.pem"},
+          check=lambda t, inst, r: t.assertEqual((r.get_json()["ok"], r.get_json()["certificate"]["names"]), (True, ["play.example.test"]))),
+        C("server_https_check", "POST", "/server/https/check", 400, "bad_pem", json={"cert": "", "key": ""}),
         C("players_list", "GET", "/players", 200, check=lambda t, inst, r: t.assertEqual([p["name"] for p in r.get_json()["items"]], ["Sena", "Yuna", "Player 9"])),
         C("players_download", "GET", "/players/download", 200, check=lambda t, inst, r: t.assertTrue(r.data.startswith(b"\xef\xbb\xbfid,name"))),
         C("player_get", "GET", "/players/7", 200),
@@ -2434,9 +2556,20 @@ PAGE_ACTIONS = {
     "notice_form:show": ["notice_set"],
     "notice_form:clear": ["notice_clear"],
     "server_stop": ["server_stop"],
-    "server_page": ["server_get", "server_data_get"],
+    "server_page": ["server_get", "server_data_get", "settings_get", "server_database_get", "server_cache_get", "server_https_get"],
     # A repair or a deletion of the page's, followed while it runs.
     "server_page?job": ["job_get"],
+    # The Settings card (settings_card.html): its groups' forms, each with the route that does the same.
+    "settings_db_test": ["server_database_test"],
+    "settings_db_change": ["server_database_put"],
+    "settings_db_move": ["server_database_move"],
+    "settings_cache_test": ["server_cache_test"],
+    "settings_cache_use": ["server_cache_put"],
+    "settings_cache_off": ["server_cache_delete"],
+    "settings_cache_empty": ["server_cache_empty"],
+    "settings_monitoring": ["settings_put", "settings_delete"],
+    "settings_https_check": ["server_https_check"],
+    "server_restarting": "the wait for the server's restart after a move to another database, as the Server page's Restart has it",
     "server_restart": ["server_restart"],
     "server_port": ["server_port"],
     "server_moved_80": ["server_moved_80_close"],
@@ -2564,8 +2697,14 @@ SITE_PAGES = {
     "notfound.php": "the site's page for an address that leads nowhere",
     "me.php": "a signed-in player's own page and account, and its JSON twin (me.php?json), by the site's cookie: the API's GET "
               "/site/players/{player} and its records give the same of any player, and an account's changes are the Accounts page's",
+    # A program's, not a player's: the figures at /opendmtq/metrics in Prometheus' format (DESIGN 10.5: not under the API),
+    # the command line's ./opendmtq metrics; who may read them and whether they are on are GET and PUT /settings's.
+    "metrics.php": "the server's figures for an outside monitor, at /opendmtq/metrics in Prometheus' format: a program's, "
+                   "not a page; their settings are GET /settings's METRICS and METRICS_FROM",
+    # The probes' addresses of each part (/opendmtq/health, /opendmtq/ready), for Kubernetes and whatever watches the server.
+    "ready.php": "each part's health and readiness for an orchestrator's probes; the game server's own health is GET /status/health",
 }
-SITE_LIBRARIES = {"lib.php", "live_lib.php", "ranking_lib.php", "auth.php", "strings.php", "me_lib.php"}
+SITE_LIBRARIES = {"lib.php", "live_lib.php", "ranking_lib.php", "auth.php", "strings.php", "me_lib.php", "site_db.php", "client_lib.php"}
 
 # The page each template is, for its forms without an address of their own (they post to the page).
 TEMPLATE_PAGES = {"accounts.html": "accounts_page", "app.html": "app_page", "backups.html": "backups_page", "dashboard.html": "dashboard",
@@ -2592,6 +2731,8 @@ GET_ARGS = {
     "backups_page?job": ("path", "job_get", "job"),
     # The Server page: a repair or a deletion to follow.
     "server_page?job": ("path", "job_get", "job"),
+    # The restart's wait after a move: which process it waits to see replaced (GET /status names the one that answers).
+    "server_restarting?instance": ("view", "status"),
     "songs_page?job": ("path", "job_get", "job"),
     # The Players page's spreadsheet.
     "players_page?csv": ("view", "players_download"),
@@ -3016,7 +3157,9 @@ class ParityTest(unittest.TestCase):
     def test_every_route_is_named_by_a_page_or_is_the_apis_own(self):
         named = {r for v in list(PAGE_ACTIONS.values()) + list(SITE_PAGES.values()) if isinstance(v, list) for r in v}
         # The API's own: its document, its jobs list, and the tokens' and recordings' bulk forms of what the pages do one by one.
-        own = {"openapi", "jobs_list", "build_get", "song_get", "account_get", "site_plays_recent"}
+        own = {"openapi", "jobs_list", "build_get", "song_get", "account_get", "site_plays_recent",
+               # The Settings card's: the migrations and the canonical dump (the command line's db migrate and db dump).
+               "server_database_migrate", "server_database_dump"}
         self.assertEqual(sorted(set(api_routes.by_name()) - named - own), [])
 
 

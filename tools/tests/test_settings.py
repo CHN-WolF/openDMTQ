@@ -1,0 +1,709 @@
+"""The Server page's Settings card (admin/settings.py, database_card.py, cache_card.py, https_card.py) and its API routes:
+where each setting's value comes from on each install, the behaviour settings kept where the command line and the metrics
+read them, the addresses written back as both parsers read them, the certificates' lines and refusals, the card on the
+page in both languages, the Monitoring group's Save, the Database group's Test, Change and Move (a move to another SQLite
+file end to end where PHP's command line is there), the landing after a move, the Cache group with no cache, the HTTPS
+group on each install, and the routes of /settings, /server/database, /server/cache and /server/https.
+
+The flows against MariaDB, PostgreSQL, Valkey and a test authority are tests/settings/run.sh's. Flask is in the tools image
+only; outside it these tests are skipped (CI runs them there), as is the move where PHP's command line is not there."""
+
+import contextlib
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+from opendmtq_tools import strings
+from opendmtq_tools.data import cache as data_cache
+from opendmtq_tools.data import db as dbm
+from opendmtq_tools.data import settings as data_settings
+from tests import test_data_common as common
+
+HAVE_FLASK = importlib.util.find_spec("flask") is not None
+if HAVE_FLASK:
+    from opendmtq_tools import admin, metrics
+    # The card's modules, with their API handlers (api.py imports them where its HANDLER_MODULES names them).
+    from opendmtq_tools.admin import api, cache_card, database_card, https_card, settings
+    from opendmtq_tools.admin import setup as admin_setup
+
+V1 = "/opendmtq/api/v1"
+HOST = "192.168.1.10:8791"
+# The settings the environment may hold on the machine the tests run on: none of them counts here.
+OUTSIDE = ("DATABASE_", "CACHE_", "METRICS", "LOG_FORMAT", "LOG_LEVEL", "KUBERNETES_SERVICE_HOST", "OPENDMTQ_HTTPS",
+           "OPENDMTQ_STATE", "OPENDMTQ_DB", "OPENDMTQ_ROOT")
+PHP = shutil.which("php")
+OPENSSL = shutil.which("openssl")
+
+
+def make_database(path):
+    """A SQLite database at the schema's version, as the migrations leave a new server's (no PHP needed)."""
+    schema = common.schema_or_skip()
+    db = dbm.Database.connect(data_settings.parse("sqlite:" + path), "test", create=True)
+    try:
+        common.make_schema(db, schema)
+    finally:
+        db.close()
+
+
+def rows_of(path, statement, params=()):
+    """What a SQLite file holds, read apart from the pages."""
+    db = dbm.Database.connect(data_settings.parse("sqlite:" + path), "test")
+    try:
+        return [tuple(r) for r in db.rows(statement, params)]
+    finally:
+        db.close()
+
+
+class Place:
+    """A server for the card: its database made from the schema (SQLite), the folders it keeps, and the install it is:
+    host (a host install whose .env and run folder these pages have), docker or kubernetes. The machine's own settings in
+    the environment are taken out for the test; a signed-in test client."""
+
+    def __init__(self, kind="host", env=None):
+        self.kind = kind
+        self.env = dict(env or {})
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = self._tmp.name
+        for d in ("data/state", "data/backups", "data/custom", "data/apk/out", "run", "https"):
+            os.makedirs(self.path(d))
+        make_database(self.db)
+        self.write(".env", f"PUBLIC_HOST={HOST}\nLISTEN_PORT=8791\nADMIN_PASSWORD=pw\n")
+
+    @property
+    def db(self):
+        return self.path("data/state/dmtq.db3")
+
+    def path(self, rel):
+        return os.path.join(self.root, rel)
+
+    def write(self, rel, text):
+        with open(self.path(rel), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def read(self, rel):
+        with open(self.path(rel), encoding="utf-8") as f:
+            return f.read()
+
+    def env_file(self):
+        """.env as name to value."""
+        out = {}
+        for line in self.read(".env").splitlines():
+            key, sep, value = line.partition("=")
+            if sep:
+                out[key.strip()] = value
+        return out
+
+    def __enter__(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(OUTSIDE)}
+        env.update({"OPENDMTQ_STATE": self.path("data/state"), "OPENDMTQ_HTTPS": self.path("https")})
+        if self.kind == "kubernetes":
+            env["KUBERNETES_SERVICE_HOST"] = "10.0.0.1"
+        env.update(self.env)
+        host = self.kind == "host"
+        self._patches = [
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.multiple(admin.core, DB=self.db, PUBLIC_HOST=HOST, PASSWORD="pw", BACKUPS=self.path("data/backups"),
+                                APK=self.path("data/apk"), server_health=lambda fresh=False: None),
+            mock.patch.multiple(admin_setup, HOST_INSTALL=host, ENV_FILE=self.path(".env") if host else "",
+                                RUN_DIR=self.path("run") if host else "", IN_KUBERNETES=self.kind == "kubernetes"),
+            mock.patch.object(admin.songs, "CUSTOM", self.path("data/custom")),
+            # A page's form waits for its job long enough on any machine.
+            mock.patch.object(admin.jobs, "PAGE_WAIT", 30),
+        ]
+        if hasattr(admin.core, "SETTINGS"):
+            self._patches.append(mock.patch.object(admin.core, "SETTINGS", self.path("data/state/admin-settings.json")))
+        for p in self._patches:
+            p.start()
+        self.client = admin.app.test_client()
+        return self
+
+    def sign_in(self):
+        r = self.client.post("/opendmtq/admin/login", data={"name": "admin", "password": "pw"})
+        assert r.status_code == 302, r.status_code
+        with self.client.session_transaction(path="/opendmtq/admin/") as sess:
+            self.csrf = sess.get("csrf", "")
+        if not self.csrf:
+            self.client.get("/opendmtq/admin/server")
+            with self.client.session_transaction(path="/opendmtq/admin/") as sess:
+                self.csrf = sess["csrf"]
+        return self.csrf
+
+    def token(self, scope="write"):
+        """An API token of the owner's."""
+        with admin.app.test_request_context():
+            _, token = admin.tokens.make("settings test", scope, ("admin", True, None))
+        return token
+
+    def ask(self, method, path, token, **kw):
+        return self.client.open(V1 + path, method=method, headers={"Authorization": "Bearer " + token}, **kw)
+
+    def page(self, lang="en"):
+        self.client.set_cookie("opendmtq_lang", lang, path="/")
+        r = self.client.get("/opendmtq/admin/server")
+        assert r.status_code == 200, r.status_code
+        return r.get_data(as_text=True)
+
+    def __exit__(self, *exc):
+        for p in reversed(self._patches):
+            p.stop()
+        self._tmp.cleanup()
+        return False
+
+
+def openssl(folder, *args):
+    subprocess.run(["openssl", *args], cwd=folder, check=True, capture_output=True)
+
+
+def certificates(folder):
+    """A test authority, a server certificate it signed (names db.example.test and 192.168.1.20, ten days), an ended one,
+    an unrelated key, and the server's key encrypted under a password: made with openssl for each test that needs them."""
+    openssl(folder, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.pem", "-days", "30",
+            "-subj", "/CN=Settings Test CA/O=OpenDMTQ tests")
+    openssl(folder, "req", "-newkey", "rsa:2048", "-nodes", "-keyout", "client.key", "-out", "client.csr", "-subj",
+            "/CN=odq_x509")
+    with open(os.path.join(folder, "ext"), "w", encoding="ascii") as f:
+        f.write("subjectAltName=DNS:db.example.test,IP:192.168.1.20\n")
+    openssl(folder, "x509", "-req", "-in", "client.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-out",
+            "client.pem", "-days", "10", "-extfile", "ext")
+    # One that has ended: signed by the authority with its days in 2020 (openssl ca takes the dates; x509 has no such
+    # option before OpenSSL 3.4).
+    with open(os.path.join(folder, "ca.cnf"), "w", encoding="ascii") as f:
+        f.write("[ca]\ndefault_ca = test\n[test]\ndatabase = index.txt\nnew_certs_dir = .\nserial = serial\n"
+                "default_md = sha256\npolicy = any\n[any]\ncommonName = supplied\n")
+    open(os.path.join(folder, "index.txt"), "w").close()
+    with open(os.path.join(folder, "serial"), "w", encoding="ascii") as f:
+        f.write("1000\n")
+    openssl(folder, "ca", "-batch", "-config", "ca.cnf", "-cert", "ca.pem", "-keyfile", "ca.key", "-in", "client.csr",
+            "-out", "ended.pem", "-notext", "-startdate", "20200101000000Z", "-enddate", "20200102000000Z")
+    openssl(folder, "genrsa", "-out", "other.key", "2048")
+    openssl(folder, "pkey", "-in", "client.key", "-aes256", "-passout", "pass:sekrit", "-out", "client-enc.key")
+    return {name: os.path.join(folder, name) for name in ("ca.pem", "client.pem", "client.key", "ended.pem", "other.key",
+                                                          "client-enc.key")}
+
+
+@unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
+class WhereValuesComeFrom(unittest.TestCase):
+    """ADM-440, ADM-441: the registry, and the source of each setting on each install."""
+
+    def test_the_registry_names_what_the_card_shows(self):
+        # ADM-440: the settings' file both layers and the command line read, every behaviour setting with its choices.
+        with Place():
+            keys = [s["key"] for s in settings.registry()]
+            for key in settings.BEHAVIOUR + ("DATABASE_URL", "CACHE_URL", "DATABASE_PASSWORD_FILE", "CACHE_KEY_PASSWORD"):
+                self.assertIn(key, keys)
+            for key in settings.BEHAVIOUR:
+                self.assertEqual(sorted(settings.entry(key)["choices"]), sorted(settings.CHOICE_WORDS[key]), key)
+
+    def test_each_source_on_each_install(self):
+        # ADM-441: .env on a host install (handed to the parts in their environment too), the environment where .env does
+        # not have it, Docker Compose's environment as .env's, the chart's on Kubernetes, these pages, the default.
+        with Place("host", env={"DATABASE_URL": "postgres://u@h/n", "METRICS": "off"}) as place:
+            place.write(".env", place.read(".env") + "DATABASE_URL=postgres://u@h/n\n")
+            self.assertEqual(settings.outer_source("DATABASE_URL"), "env_file")
+            self.assertEqual(settings.outer_source("METRICS"), "env")
+            self.assertEqual(settings.outer_source("CACHE_URL"), None)
+            self.assertEqual(settings.value_of("METRICS"), ("off", "env"))
+            self.assertFalse(settings.may_change("METRICS", "env"))
+            # A connection setting in .env: these pages change it (they write .env) where the program restarts the parts.
+            self.assertTrue(settings.may_change("DATABASE_URL", "env_file"))
+        with Place("docker", env={"CACHE_URL": "redis://cache:6379/0"}):
+            self.assertEqual(settings.outer_source("CACHE_URL"), "env_file")
+            self.assertFalse(settings.may_change("CACHE_URL", "env_file"))
+        with Place("kubernetes", env={"DATABASE_URL": "postgres://u@h/n"}):
+            self.assertEqual(settings.outer_source("DATABASE_URL"), "helm")
+        with Place("host"):
+            settings.keep("LOG_LEVEL", "debug")
+            self.assertEqual(settings.value_of("LOG_LEVEL"), ("debug", "db"))
+            self.assertEqual(settings.value_of("LOG_FORMAT"), ("text", "default"))
+            # Each place in the page's words, the default in its own.
+            self.assertEqual(str(settings.source_cell("env_file")), "Set in .env")
+            self.assertEqual(str(settings.source_cell("default")), "Not set: the default")
+
+
+@unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
+class BehaviourSettings(unittest.TestCase):
+    """ADM-442, ADM-443: the Monitoring group's settings kept in ServerState, as ./opendmtq settings and metrics.py read
+    them; refusals."""
+
+    def test_kept_as_the_command_line_and_the_figures_read_them(self):
+        with Place() as place:
+            changed, value = settings.change_setting("metrics_from", "token")
+            self.assertEqual((changed, value), (True, "token"))
+            # The row's form: name = the key, value = its JSON text (metrics.setting reads that).
+            self.assertEqual(rows_of(place.db, "SELECT value FROM ServerState WHERE name = ?", ("METRICS_FROM",)),
+                             [('"token"',)])
+            opened = lambda: dbm.Database.connect(data_settings.parse("sqlite:" + place.db), "test")
+            self.assertEqual(metrics.setting("METRICS_FROM", "lan", opened), "token")
+            # Back to the default: the row goes.
+            self.assertEqual(settings.change_setting("METRICS_FROM", None), (True, "lan"))
+            self.assertEqual(rows_of(place.db, "SELECT value FROM ServerState WHERE name = ?", ("METRICS_FROM",)), [])
+            # The same value again changes nothing.
+            settings.change_setting("METRICS", "off")
+            self.assertEqual(settings.change_setting("METRICS", "off"), (False, "off"))
+
+    def test_refused_where_another_place_sets_it_or_it_is_no_such_setting(self):
+        with Place(env={"LOG_FORMAT": "json"}):
+            with self.assertRaises(admin.core.Refused) as e:
+                settings.change_setting("LOG_FORMAT", "text")
+            self.assertEqual((e.exception.status, e.exception.code, e.exception.extra.get("source")), (409, "setting_fixed", "env"))
+            with self.assertRaises(admin.core.Refused) as e:
+                settings.change_setting("LOG_LEVEL", "loud")
+            self.assertEqual((e.exception.status, e.exception.code), (400, "bad_value"))
+            with self.assertRaises(admin.core.Refused) as e:
+                settings.change_setting("CACHE_URL", "redis://x")
+            self.assertEqual((e.exception.status, e.exception.code), (409, "connection"))
+            with self.assertRaises(admin.core.Refused) as e:
+                settings.change_setting("NOT_A_SETTING", "x")
+            self.assertEqual((e.exception.status, e.exception.code), (404, "no_setting"))
+
+    def test_the_logs_of_this_part_take_the_form_at_once(self):
+        # ADM-443: LOG_FORMAT json makes this process's log lines JSON objects, LOG_LEVEL its level.
+        with Place():
+            import logging
+            handler = logging.StreamHandler()
+            logger = logging.getLogger("opendmtq")
+            logger.addHandler(handler)
+            try:
+                settings.change_setting("LOG_FORMAT", "json")
+                settings.change_setting("LOG_LEVEL", "warning")
+                self.assertEqual(settings.apply_logging(), ("json", "warning"))
+                record = logging.LogRecord("opendmtq.test", logging.WARNING, __file__, 1, "a %s line", ("test",), None)
+                line = json.loads(handler.formatter.format(record))
+                self.assertEqual((line["level"], line["message"], line["part"]), ("warning", "a test line", "admin"))
+                self.assertEqual(logger.level, logging.WARNING)
+            finally:
+                logger.removeHandler(handler)
+                settings.change_setting("LOG_FORMAT", None)
+                settings.change_setting("LOG_LEVEL", None)
+                settings.apply_logging()
+
+
+@unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
+class Addresses(unittest.TestCase):
+    """ADM-444: an address the card writes into .env reads back the same through both data layers' rules."""
+
+    def test_database_addresses(self):
+        for url in ("postgres://opendmtq@192.168.1.20:5432/opendmtq",
+                    "mysql://odq%40x@db.example.test:3307/odq?tls=verify&ca=/srv/certs%20x/ca.pem&connect_timeout=9",
+                    "mariadb://u@[fd00::2]:3306/n?tls=on&cert=/c/client.pem&key=/c/client.key&statement_timeout=0",
+                    "postgres://u@h:5432/n?schema=odq&lock_timeout=7"):
+            s = data_settings.parse(url)
+            again = data_settings.parse(database_card.url_of(s))
+            for field in ("dialect", "host", "port", "name", "user", "tls", "ca", "cert", "key", "schema", "connect_timeout",
+                          "lock_timeout", "statement_timeout"):
+                self.assertEqual(getattr(again, field), getattr(s, field), (url, field))
+        # A password kept in the address only where it was there.
+        s = data_settings.parse("mysql://u:p%40ss@h/n")
+        self.assertNotIn("p%40ss", database_card.url_of(s))
+        self.assertEqual(data_settings.parse(database_card.url_of(s, password=s.password)).password, "p@ss")
+
+    def test_cache_addresses(self):
+        for url in ("redis://192.168.1.30:6379/0", "rediss://opendmtq@cache.example.test:6380/2?prefix=odq2:",
+                    "rediss://h/1?tls=on&ca=/x/ca.pem&cert=/x/c.pem&key=/x/c.key"):
+            s = data_cache.parse(url)
+            again = data_cache.parse(cache_card.url_of(s))
+            for field in ("host", "port", "db", "user", "tls", "ca", "cert", "key", "prefix"):
+                self.assertEqual(getattr(again, field), getattr(s, field), (url, field))
+
+
+@unittest.skipUnless(HAVE_FLASK and OPENSSL, "needs Flask and openssl (in the tools image)")
+class Certificates(unittest.TestCase):
+    """ADM-445: what the card says of a certificate, and what it refuses."""
+
+    def test_lines_and_refusals(self):
+        with Place() as place, tempfile.TemporaryDirectory() as folder:
+            files = certificates(folder)
+            with admin.app.test_request_context():
+                text = {}
+                for name, path in files.items():
+                    with open(path, encoding="ascii") as f:
+                        text[name] = f.read()
+                c = settings.describe_cert(text["client.pem"])
+                self.assertEqual(c["subject"], "CN=odq_x509")
+                self.assertEqual(c["issuer"], "CN=Settings Test CA, O=OpenDMTQ tests")
+                self.assertEqual(c["names"], ["db.example.test", "192.168.1.20"])
+                self.assertRegex(c["fingerprint"], r"^([0-9A-F]{2}:){31}[0-9A-F]{2}$")
+                line = settings.cert_line(files["client.pem"])
+                self.assertIn("CN=odq_x509, valid until", str(line["words"]))
+                self.assertFalse(line["bad"])
+                ended = settings.cert_line(files["ended.pem"])
+                self.assertTrue(ended["bad"])
+                self.assertIn("ended on 2020-01-0", str(ended["words"]))
+                # A key where a certificate was asked for, an ended one, a key that is not the certificate's, an
+                # encrypted key without its password and with it.
+                for pem, what, words in ((text["client.key"], "cert", "holds no certificate"),
+                                         (text["ended.pem"], "cert", "ended on"),
+                                         (text["client.pem"], "key", "holds no private key")):
+                    with self.assertRaises(admin.core.Refused) as e:
+                        settings.check_pem(pem, what, "x.pem")
+                    self.assertIn(words, str(e.exception.words))
+                with self.assertRaises(admin.core.Refused) as e:
+                    settings.check_pair(files["client.pem"], files["other.key"], "")
+                self.assertIn("not the certificate's", str(e.exception.words))
+                with self.assertRaises(admin.core.Refused) as e:
+                    settings.check_pair(files["client.pem"], files["client-enc.key"], "")
+                self.assertIn("encrypted", str(e.exception.words))
+                settings.check_pair(files["client.pem"], files["client-enc.key"], "sekrit")
+                # An upload is kept in data/secrets under a name of its contents, its key readable by its owner alone.
+                from werkzeug.datastructures import FileStorage, MultiDict
+                with open(files["client.key"], "rb") as f:
+                    upload = MultiDict({"key_file": FileStorage(f, filename="client.key")})
+                    kept = settings.pem_from_form({}, upload, "key", "key", "database-key")
+                self.assertTrue(kept.startswith(place.path("data/secrets/database-key-")))
+                if os.name == "posix":
+                    self.assertEqual(os.stat(kept).st_mode & 0o077, 0)
+
+
+@unittest.skipUnless(HAVE_FLASK and OPENSSL and PHP, "needs Flask, openssl and PHP's command line (the tools image with "
+                                                     "the server's check)")
+class HttpsCheck(unittest.TestCase):
+    """ADM-455: a certificate of the owner's held to what the server's HTTPS takes (server/edge/check.php), said in the
+    group's words: one that passes with what it is, and each refusal."""
+
+    def test_check(self):
+        with Place("docker") as place, tempfile.TemporaryDirectory() as folder:
+            if https_card.check_command() is None:
+                self.skipTest("no server/edge/check.php beside these tools")
+            files = certificates(folder)
+            # A certificate for the server's address (192.168.1.10), signed by the test authority.
+            with open(os.path.join(folder, "srv.ext"), "w", encoding="ascii") as f:
+                f.write("subjectAltName=DNS:play.example.test,IP:192.168.1.10\n")
+            openssl(folder, "req", "-newkey", "rsa:2048", "-nodes", "-keyout", "srv.key", "-out", "srv.csr", "-subj",
+                    "/CN=play.example.test")
+            openssl(folder, "x509", "-req", "-in", "srv.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial",
+                    "-out", "srv.pem", "-days", "10", "-extfile", "srv.ext")
+            path = lambda name: os.path.join(folder, name)
+            with admin.app.test_request_context():
+                good = https_card.check({"cert_path": path("srv.pem"), "key_path": path("srv.key"), "ca_path": files["ca.pem"]})
+                self.assertTrue(good["ok"], good)
+                self.assertEqual((good["certificate"]["subject"], good["certificate"]["names"], good["certificate"]["authority"]),
+                                 ("CN=play.example.test", ["play.example.test", "192.168.1.10"], "owner"))
+                self.assertIn("This certificate can be used: CN=play.example.test, issued by CN=Settings Test CA", str(good["words"]))
+                for given, why, words in (
+                        ({"cert_path": files["client.pem"], "key_path": files["client.key"], "ca_path": files["ca.pem"]},
+                         "names", "its names do not cover the server's address, 192.168.1.10"),
+                        ({"cert_path": path("srv.pem"), "key_path": files["other.key"], "ca_path": files["ca.pem"]},
+                         "key_mismatch", "the key is not the certificate's"),
+                        ({"cert_path": path("srv.pem"), "key_path": files["client-enc.key"]}, "key_encrypted",
+                         "the server's HTTPS takes a key without a password"),
+                        ({"cert_path": path("srv.pem"), "key_path": path("srv.key")}, "chain", "the chain does not end"),
+                        ({"cert_path": files["client.key"], "key_path": path("srv.key")}, "not_certificate", "holds none")):
+                    out = https_card.check(given)
+                    self.assertEqual((out["ok"], out["why"]), (False, why), given)
+                    self.assertIn(words, str(out["words"]), given)
+            # The same through the page's form, in place, and through the API.
+            place.sign_in()
+            r = place.client.post("/opendmtq/admin/server/settings/https/check", follow_redirects=True,
+                                  data={"csrf": place.csrf, "cert_path": path("srv.pem"), "key_path": path("srv.key"),
+                                        "ca_path": files["ca.pem"]})
+            self.assertIn("This certificate can be used:", r.get_data(as_text=True))
+            r = place.ask("POST", "/server/https/check", place.token(), json={"cert": path("srv.pem"), "key": files["other.key"]})
+            self.assertEqual((r.status_code, r.get_json()["ok"], r.get_json()["why"]), (200, False, "key_mismatch"))
+
+
+@unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
+class TheCard(unittest.TestCase):
+    """ADM-446 to ADM-450: the card on the Server page, its Monitoring Save, the Database group's Test, the groups where
+    the command line changes them."""
+
+    def test_four_groups_in_both_languages(self):
+        # ADM-446: the database's rows (SQLite, as a new server has it), the cache's none, monitoring's rows with their
+        # sources and its scrape at this server's address, HTTPS on a host install; every line in the page's language.
+        with Place() as place:
+            place.sign_in()
+            html = place.page("en")
+            for words in ("Settings", "Database", "Connected", "SQLite, a file on this PC", "Cache",
+                          "None: every replica works out its own", "Monitoring", "On: This PC and the local network",
+                          f"http://{HOST}/opendmtq/metrics", f'targets: [&#34;{HOST}&#34;]', "Not set: the default",
+                          "HTTPS", "This install answers on plain HTTP alone", "Move to another database", "Use a cache"):
+                self.assertIn(words, html)
+            self.assertEqual(len(re.findall(r'class="set-group"', html)), 4)
+            ko = place.page("ko")
+            for words in ("설정", "데이터베이스", "연결됨", "SQLite, 이 PC의 파일", "캐시", "없음: 각 복제본이 직접 계산합니다",
+                          "모니터링", "켜짐: 이 PC와 로컬 네트워크", "설정 안 함: 기본값", "이 설치는 일반 HTTP로만 응답합니다"):
+                self.assertIn(words, ko)
+            # One primary button on the page: the repair's.
+            self.assertEqual(html.count("btn-primary"), 1)
+
+    def test_monitoring_save_says_what_changed(self):
+        # ADM-447: kept, said in the page's words, nothing changed said so too; a setting the environment sets shows its
+        # value and source and no field.
+        with Place(env={"LOG_LEVEL": "debug"}) as place:
+            csrf = place.sign_in()
+            r = place.client.post("/opendmtq/admin/server/settings/monitoring", follow_redirects=True,
+                                  data={"csrf": csrf, "metrics": "on", "metrics_from": "token", "log_format": "json"})
+            html = r.get_data(as_text=True)
+            self.assertIn("Who may read the figures now: Anywhere, with an API token that reads figures.", html)
+            self.assertIn("The logs are json lines for a log collector from now, at everything.", html)
+            self.assertEqual(settings.value_of("METRICS_FROM"), ("token", "db"))
+            self.assertIn('<p class="set-fixed" id="mon-log_level">Everything', html)
+            self.assertNotIn('name="log_level"', html)
+            r = place.client.post("/opendmtq/admin/server/settings/monitoring", follow_redirects=True,
+                                  data={"csrf": csrf, "metrics": "on", "metrics_from": "token", "log_format": "json"})
+            self.assertIn("Nothing changed.", r.get_data(as_text=True))
+            # The scrape for a token's figures names the token's file.
+            self.assertIn("credentials_file: /etc/prometheus/opendmtq-token", r.get_data(as_text=True))
+            settings.apply_logging("text", "info")
+
+    def test_the_database_test_says_how_it_answered(self):
+        # ADM-448: the server's own, and a typed one that answers nothing.
+        with Place() as place:
+            csrf = place.sign_in()
+            r = place.client.post("/opendmtq/admin/server/settings/db/test", data={"csrf": csrf}, follow_redirects=True)
+            self.assertRegex(r.get_data(as_text=True), r"The database answered in \d+ ms: SQLite [\d.]+, [\d.]+ KB\.")
+            r = place.client.post("/opendmtq/admin/server/settings/db/test", follow_redirects=True,
+                                  data={"csrf": csrf, "which": "move", "kind": "pgsql", "host": "127.0.0.1", "port": "9",
+                                        "name": "odq", "user": "odq"})
+            self.assertIn("The database did not answer: nothing answers at 127.0.0.1:9", r.get_data(as_text=True))
+
+    def test_the_command_line_changes_it_on_docker_and_kubernetes(self):
+        # ADM-449: no Change, Move or Use there: the commands, and the forms refused with them.
+        with Place("docker") as place:
+            csrf = place.sign_in()
+            html = place.page()
+            self.assertIn("./opendmtq db move &lt;address&gt;", html)
+            self.assertIn("./opendmtq cache use &lt;redis://address:6379/0&gt;", html)
+            self.assertNotIn('id="set-db-move"', html)
+            r = place.client.post("/opendmtq/admin/server/settings/db/move", data={"csrf": csrf, "url": "sqlite:/x.db3"},
+                                  follow_redirects=True)
+            self.assertIn("This server's database is set in .env. To move it, run on the server PC:", r.get_data(as_text=True))
+        with Place("kubernetes") as place:
+            place.sign_in()
+            html = place.page()
+            self.assertIn("database.driver=", html)
+            self.assertIn("Set by the Helm chart's values", html)
+
+    def test_change_writes_env_with_the_password_in_a_file_and_restarts(self):
+        # ADM-450: the same database reached another way: tested, .env written (DATABASE_URL with the new options, the
+        # password in data/secrets that DATABASE_PASSWORD_FILE names, never in .env), the restart asked for.
+        with Place(env={"DATABASE_URL": "postgres://odq@192.168.1.20:5432/odq", "DATABASE_PASSWORD": "old"}) as place:
+            place.write(".env", place.read(".env") + "DATABASE_URL=postgres://odq@192.168.1.20:5432/odq\nDATABASE_PASSWORD=old\n")
+            csrf = place.sign_in()
+            answered = {"ok": True, "words": "answered", "dialect": "pgsql", "has_data": True}
+            with mock.patch.object(database_card, "look", return_value={"state": "ok", "dialect": "pgsql", "timeouts": [5, 5, 30]}), \
+                    mock.patch.object(database_card, "test", return_value=answered), \
+                    mock.patch.object(database_card, "RESTART_AFTER", 0.01):
+                r = place.client.post("/opendmtq/admin/server/settings/db/change", data={
+                    "csrf": csrf, "password": "n3w pass", "tls": "verify", "ca_path": "", "cert_path": "", "key_path": "",
+                    "connect_timeout": "9", "lock_timeout": "5", "statement_timeout": "30", "persistent": "yes"})
+                self.assertEqual(r.status_code, 200)
+                self.assertIn("restart-wait", r.get_data(as_text=True))
+                time.sleep(0.3)
+            env = place.env_file()
+            self.assertEqual(env["DATABASE_URL"], "postgres://odq@192.168.1.20:5432/odq?tls=verify&connect_timeout=9")
+            self.assertEqual(env["DATABASE_PASSWORD"], "")
+            self.assertEqual(env["DATABASE_PERSISTENT"], "yes")
+            with open(env["DATABASE_PASSWORD_FILE"], encoding="utf-8") as f:
+                self.assertEqual(f.read(), "n3w pass\n")
+            self.assertNotIn("n3w pass", place.read(".env"))
+            self.assertTrue(os.path.exists(place.path("run/restart.request")))
+            # Settings with which the database does not answer: nothing changes, and the page says why.
+            os.remove(place.path("run/restart.request"))
+            before = place.read(".env")
+            refused = {"ok": False, "why": "login", "detail": "", "words": "did not answer", "dialect": "pgsql"}
+            with mock.patch.object(database_card, "test", return_value=refused):
+                r = place.client.post("/opendmtq/admin/server/settings/db/change", follow_redirects=True,
+                                      data={"csrf": csrf, "tls": "off", "ca_path": "", "cert_path": "", "key_path": ""})
+            self.assertIn("Nothing changed: with these settings the database did not answer: the user or the password is not right",
+                          r.get_data(as_text=True))
+            self.assertEqual(place.read(".env"), before)
+            time.sleep(0.1)
+            self.assertFalse(os.path.exists(place.path("run/restart.request")))
+
+
+@unittest.skipUnless(HAVE_FLASK and PHP, "needs Flask and PHP's command line (the tools image with the server's runner)")
+class MoveOnSqlite(unittest.TestCase):
+    """ADM-451, ADM-452: a move to another SQLite file through the page, end to end: the target prepared by setup-db.php,
+    every row copied and compared, .env and the restart, and on the new database the landing's notice once, the
+    maintenance notice off again."""
+
+    def test_move_and_landing(self):
+        with Place() as place:
+            # Something to move: a player and an account.
+            db = dbm.Database.connect(data_settings.parse("sqlite:" + place.db), "test")
+            try:
+                db.execute("INSERT INTO Member (id, nickname, guid, udid) VALUES (1, '민호', '1', 'device-1')")
+                db.execute("INSERT INTO ServerState (name, value, changed_at) VALUES ('notice', '{\"text\": \"hi\"}', 1)")
+            finally:
+                db.close()
+            csrf = place.sign_in()
+            target = place.path("data/elsewhere/moved.db3")
+            os.makedirs(os.path.dirname(target))
+            with mock.patch.object(database_card, "RESTART_AFTER", 0.01):
+                r = place.client.post("/opendmtq/admin/server/settings/db/move",
+                                      data={"csrf": csrf, "kind": "sqlite", "file": target})
+                self.assertEqual(r.status_code, 302)
+                job = r.headers["Location"].split("job=")[1]
+                for _ in range(600):
+                    if admin.jobs._jobs[job]["state"] != "running":
+                        break
+                    time.sleep(0.05)
+                said = admin.jobs._jobs[job]
+                self.assertEqual(said["state"], "done", said["log"])
+                time.sleep(0.2)
+            log = "\n".join(said["log"])
+            for step in ("Testing the new database", "Checking this server's data", "Maintenance on", "Preparing the new database",
+                         "Copying", "Comparing the two databases", "Switching to the new database and restarting"):
+                self.assertIn(step, log)
+            # The rows there, the move's record beside them, .env and the restart.
+            self.assertEqual(rows_of(target, "SELECT nickname FROM Member"), [("민호",)])
+            record = json.loads(rows_of(target, "SELECT value FROM ServerState WHERE name = 'db_move'")[0][0])
+            self.assertEqual((record["from"], record["to"], record["said"]), (place.db, target, False))
+            self.assertEqual(place.env_file()["DATABASE_URL"], "sqlite:" + target)
+            self.assertTrue(os.path.exists(place.path("run/restart.request")))
+            self.assertTrue(admin.songs.maintenance()[0])
+            # The source as it was (nothing written there by the move).
+            self.assertEqual(rows_of(place.db, "SELECT COUNT(*) FROM ServerState WHERE name = 'db_move'"), [(0,)])
+            # ADM-452: the server started on the new file: its page says where the data is, once, and the maintenance
+            # notice is off again (it was off before the move).
+            with mock.patch.dict(os.environ, {"DATABASE_URL": "sqlite:" + target}):
+                first = place.page()
+                self.assertIn(f"The server now keeps its data in {target}. The data in {place.db} stays as it was.", first)
+                self.assertNotIn("now keeps its data", place.page())
+            self.assertFalse(admin.songs.maintenance()[0])
+
+
+@unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
+class CacheAndHttps(unittest.TestCase):
+    """ADM-453, ADM-454: the Cache group with no cache; the HTTPS group on each install."""
+
+    def test_no_cache(self):
+        with Place() as place:
+            csrf = place.sign_in()
+            r = place.client.post("/opendmtq/admin/server/settings/cache/empty", data={"csrf": csrf}, follow_redirects=True)
+            self.assertIn("None: every replica works out its own", r.get_data(as_text=True))
+            # A store that answers nothing: Use refused, .env untouched.
+            r = place.client.post("/opendmtq/admin/server/settings/cache/use", follow_redirects=True,
+                                  data={"csrf": csrf, "host": "127.0.0.1", "port": "9", "db": "0", "tls": "off"})
+            self.assertIn("Nothing changed: the cache did not answer:", r.get_data(as_text=True))
+            self.assertNotIn("CACHE_URL", place.read(".env"))
+
+    def test_https_on_each_install(self):
+        with Place("host"):
+            self.assertEqual(https_card.look()["state"], "host")
+        with Place("kubernetes"):
+            self.assertEqual(https_card.look()["state"], "helm")
+        with Place("docker") as place:
+            self.assertEqual(https_card.look()["state"], "plain")
+            if OPENSSL:
+                certificates(place.path("https"))
+                shutil.copy(place.path("https/ca.pem"), place.path("https/ca.crt"))
+                look = https_card.look()
+                self.assertEqual((look["state"], look["authority"], look["certificate"]["subject"]),
+                                 ("own", "own", "CN=Settings Test CA, O=OpenDMTQ tests"))
+            # The edge answering with the owner's certificate, as its check described it (W4's edge-owner).
+            ends = int(time.time()) + 10 * 86400
+            place.write("https/edge-owner", json.dumps({"ok": True, "subject": "CN=play.example.test", "issuer": "CN=Owner CA",
+                                                         "names": ["play.example.test"], "fingerprint": "AB:CD", "begins": 1,
+                                                         "ends": ends, "authority": "owner", "chain": 2}))
+            with admin.app.test_request_context():
+                v = https_card.view()
+            self.assertEqual((v["look"]["state"], v["lamp"]), ("owner", "wait"))
+            self.assertIn("which ends on", str(v["state"]))
+            self.assertIn("./opendmtq https use <chain.pem> <key.pem> [--ca <ca.pem>]", v["commands"])
+
+
+@unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
+class Routes(unittest.TestCase):
+    """API-340 to API-349: the Settings card's routes, each answering and refused as the table says."""
+
+    def test_settings(self):
+        with Place(env={"LOG_FORMAT": "json"}) as place:
+            token, reader = place.token("write"), place.token("read")
+            r = place.ask("GET", "/settings", reader)
+            listed = {s["key"]: s for s in r.get_json()["settings"]}
+            self.assertEqual((listed["LOG_FORMAT"]["value"], listed["LOG_FORMAT"]["source"], listed["LOG_FORMAT"]["may_change"]),
+                             ("json", "env", False))
+            self.assertEqual(listed["DATABASE_PASSWORD"]["value"], "")
+            r = place.ask("PUT", "/settings/METRICS", token, json={"value": "off"})
+            self.assertEqual(r.get_json(), {"key": "METRICS", "value": "off", "source": "db"})
+            self.assertEqual(place.ask("PUT", "/settings/METRICS", reader, json={"value": "on"}).status_code, 403)
+            r = place.ask("PUT", "/settings/LOG_FORMAT", token, json={"value": "text"})
+            self.assertEqual((r.status_code, r.get_json()["error"]["code"]), (409, "setting_fixed"))
+            r = place.ask("DELETE", "/settings/METRICS", token)
+            self.assertEqual(r.get_json(), {"key": "METRICS", "value": "on", "source": "default"})
+            r = place.ask("DELETE", "/settings/NOPE", token)
+            self.assertEqual((r.status_code, r.get_json()["error"]["code"]), (404, "no_setting"))
+
+    def test_database(self):
+        with Place() as place:
+            token = place.token()
+            r = place.ask("GET", "/server/database", token)
+            got = r.get_json()
+            self.assertEqual((got["dialect"], got["state"], got["source"], got["schema"] == got["code_schema"]),
+                             ("sqlite", "ok", "default", True))
+            r = place.ask("POST", "/server/database/test", token)
+            self.assertTrue(r.get_json()["ok"])
+            r = place.ask("POST", "/server/database/test", token, json={"url": "postgres://u@127.0.0.1:9/n"})
+            self.assertEqual((r.get_json()["ok"], r.get_json()["why"]), (False, "refused"))
+            r = place.ask("POST", "/server/database/test", token, json={"url": "oracle://x"})
+            self.assertEqual((r.status_code, r.get_json()["error"]["code"]), (400, "bad_address"))
+            r = place.ask("PUT", "/server/database", token, json={"tls": "verify"})
+            self.assertEqual((r.status_code, r.get_json()["error"]["code"]), (409, "sqlite"))
+            r = place.ask("POST", "/server/database/move", token, json={"url": "sqlite:" + place.db})
+            self.assertEqual((r.status_code, r.get_json()["error"]["code"]), (409, "same_database"))
+            r = place.ask("GET", "/server/database/dump", token)
+            self.assertEqual(r.status_code, 200)
+            first = r.get_data(as_text=True).splitlines()[0]
+            r.close()
+            self.assertTrue(first.startswith("{"))
+            # The dump's file goes once it has been sent.
+            self.assertEqual([n for n in os.listdir(place.path("data/backups")) if n.startswith(".opendmtq-dump-")], [])
+        with Place("docker") as place:
+            token = place.token()
+            r = place.ask("POST", "/server/database/move", token, json={"url": "sqlite:/elsewhere.db3"})
+            self.assertEqual((r.status_code, r.get_json()["error"]["code"]), (409, "by_command"))
+            self.assertIn("./opendmtq db move <address>", r.get_json()["error"]["message"])
+
+    def test_cache_and_https(self):
+        with Place() as place:
+            token = place.token()
+            got = place.ask("GET", "/server/cache", token).get_json()
+            self.assertEqual((got["kind"], got["state"], got["source"]), ("none", "none", "default"))
+            r = place.ask("POST", "/server/cache/test", token)
+            self.assertEqual((r.get_json()["ok"], r.get_json()["why"]), (False, "none"))
+            r = place.ask("POST", "/server/cache/empty", token)
+            self.assertEqual((r.status_code, r.get_json()["error"]["code"]), (409, "cache_unreachable"))
+            r = place.ask("PUT", "/server/cache", token, json={"url": "redis://127.0.0.1:9/0"})
+            self.assertEqual((r.status_code, r.get_json()["error"]["code"]), (409, "cache_unreachable"))
+            self.assertEqual(place.ask("GET", "/server/https", token).get_json()["state"], "host")
+        with Place("docker") as place:
+            token = place.token()
+            r = place.ask("DELETE", "/server/cache", token)
+            self.assertEqual((r.status_code, r.get_json()["error"]["code"]), (409, "by_command"))
+
+    def test_every_route_of_the_card_has_its_handler(self):
+        for name in ("settings_get", "settings_put", "settings_delete", "server_database_get", "server_database_put",
+                     "server_database_test", "server_database_move", "server_database_migrate", "server_database_dump",
+                     "server_cache_get", "server_cache_test", "server_cache_put", "server_cache_delete",
+                     "server_cache_empty", "server_https_get"):
+            self.assertIn(name, api.HANDLERS)
+            self.assertIn(name, admin.api_routes.by_name())
+
+
+class Words(unittest.TestCase):
+    """The card's lines are in the pages' one table, in both languages."""
+
+    def test_merged(self):
+        from opendmtq_tools import strings_settings
+        for lang, table in strings_settings.STRINGS.items():
+            for key, words in table.items():
+                self.assertEqual(strings.STRINGS[lang][key], words, key)
+        self.assertEqual(set(strings_settings.STRINGS["en"]), set(strings_settings.STRINGS["ko"]))
+        # No key of the card's is in the pages' own table too (the merge would hide one of them): the card's groups are
+        # its own.
+        with open(strings.__file__, encoding="utf-8") as f:
+            own = set(re.findall(r'^\s+"((?:set|db|cache|mon|https)\.[\w.]+)":', f.read(), re.M))
+        self.assertEqual(own, set())
+        self.assertTrue(all(k.split(".")[0] in ("set", "db", "cache", "mon", "https") for k in strings_settings.STRINGS["en"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
