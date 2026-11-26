@@ -266,22 +266,32 @@ def use(form, files):
     store does not answer (nothing changed). Returns the words of what it did."""
     refuse_unless_here()
     s, password, key_password = target_from_form(form, files)
+    # The same store changed another way (its prefix, its encryption) with no password typed: the one set now stays, as
+    # the database's Change keeps its own; another store takes only what its form gives.
+    now, _ = current()
+    same = now is not None and now.kind != "none" and (now.host, now.port) == (s.host, s.port)
+    keep_password = same and not password and s.password_from != "url" and bool(now.password)
+    keep_key_password = same and not key_password and bool(now.key_password)
+    if keep_password:
+        s.password = now.password
+    if keep_key_password:
+        s.key_password = now.key_password
     out = test(s)
     if not out.get("ok"):
         raise Refused(409, "cache_unreachable", t("cache.not_used", why=why_words(out.get("why"), out.get("detail", ""), s)))
     updates = {"CACHE_URL": url_of(s)}
-    # A password typed (or in the address) goes into a file of its own; with none, nothing names one.
+    # A password typed (or in the address) goes into a file of its own; with none, nothing names one, but the one kept.
     password = password or (s.password if s.password_from == "url" else None)
     if password:
         updates["CACHE_PASSWORD_FILE"] = settings.keep_secret("cache-password", (password + "\n").encode())
-    else:
-        updates["CACHE_PASSWORD_FILE"] = ""
-    updates["CACHE_PASSWORD"] = ""
+        updates["CACHE_PASSWORD"] = ""
+    elif not keep_password:
+        updates.update({"CACHE_PASSWORD_FILE": "", "CACHE_PASSWORD": ""})
     if key_password:
         updates["CACHE_KEY_PASSWORD_FILE"] = settings.keep_secret("cache-key-password", (key_password + "\n").encode())
-    else:
-        updates["CACHE_KEY_PASSWORD_FILE"] = ""
-    updates["CACHE_KEY_PASSWORD"] = ""
+        updates["CACHE_KEY_PASSWORD"] = ""
+    elif not keep_key_password:
+        updates.update({"CACHE_KEY_PASSWORD_FILE": "", "CACHE_KEY_PASSWORD": ""})
     setup.save_env(updates)
     changed("server_settings:cache", s.shown())
     database_card.restart_soon()

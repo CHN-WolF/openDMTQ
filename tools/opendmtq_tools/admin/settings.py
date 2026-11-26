@@ -55,6 +55,14 @@ CHOICE_WORDS = {
 # The words of each place a value comes from (DESIGN 10.2 set.source_*), by its key.
 SOURCE_WORDS = {"env_file": "set.source_env_file", "env": "set.source_env", "helm": "set.source_helm",
                 "db": "set.source_db", "default": "set.source_default"}
+# The behaviour settings as settings.json's rows have them, for a tools image without server/schema (the images copy it
+# from 0.12.0 on): their kind, default, choices and what a change needs. The file's own rows come first where it is there.
+BUILT_IN = [
+    {"key": "METRICS", "kind": "behaviour", "default": "on", "choices": ["on", "off"], "change": "nothing"},
+    {"key": "METRICS_FROM", "kind": "behaviour", "default": "lan", "choices": ["local", "lan", "token"], "change": "nothing"},
+    {"key": "LOG_FORMAT", "kind": "behaviour", "default": "text", "choices": ["text", "json"], "change": "reload"},
+    {"key": "LOG_LEVEL", "kind": "behaviour", "default": "info", "choices": ["info", "debug", "warning"], "change": "reload"},
+]
 # The registry read once, and again when its file changes (a host install's update brings a new one).
 _registry = {"at": None, "settings": []}
 _registry_lock = threading.Lock()
@@ -68,15 +76,19 @@ def registry_path():
 
 def registry():
     """Every server setting the registry names, as its rows: key, kind (connection or behaviour), default, choices,
-    change (nothing, reload, restart), parts, words, secret, about. [] where its file is not there (an image of before
-    0.12.0's schema folder): the card then shows what the environment says."""
+    change (nothing, reload, restart), parts, words, secret, about; with the behaviour settings' built-in rows where its
+    file is not there or lacks them (BUILT_IN)."""
+    return file_registry() + [row for row in BUILT_IN if row["key"] not in {r.get("key") for r in file_registry()}]
+
+
+def file_registry():
+    """settings.json's rows, read again only when the file changed (the card asks on every look); [] without it."""
     path = registry_path()
     try:
         mtime = os.stat(path).st_mtime_ns
     except OSError:
         return []
     with _registry_lock:
-        # Read again only when the file changed: the card asks for it on every look.
         if _registry["at"] != (path, mtime):
             try:
                 with open(path, encoding="utf-8") as f:

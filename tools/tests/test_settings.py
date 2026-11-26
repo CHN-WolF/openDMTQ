@@ -201,6 +201,18 @@ class WhereValuesComeFrom(unittest.TestCase):
             for key in settings.BEHAVIOUR:
                 self.assertEqual(sorted(settings.entry(key)["choices"]), sorted(settings.CHOICE_WORDS[key]), key)
 
+    def test_the_behaviour_settings_without_the_registrys_file(self):
+        # ADM-459: a tools image without server/schema (before the images copy it): the four behaviour settings keep their
+        # defaults and choices, the card shows them, and Save keeps them.
+        with Place() as place, mock.patch.object(settings, "registry_path", lambda: place.path("no/settings.json")):
+            self.assertEqual([s["key"] for s in settings.registry()], list(settings.BEHAVIOUR))
+            self.assertEqual(settings.value_of("METRICS_FROM"), ("lan", "default"))
+            csrf = place.sign_in()
+            self.assertIn("<td>Who may read them</td><td>This PC and the local network</td>", place.page())
+            r = place.client.post("/opendmtq/admin/server/settings/monitoring", follow_redirects=True,
+                                  data={"csrf": csrf, "metrics": "on", "metrics_from": "local", "log_format": "text"})
+            self.assertIn("Who may read the figures now: This PC only.", r.get_data(as_text=True))
+
     def test_each_source_on_each_install(self):
         # ADM-441: .env on a host install (handed to the parts in their environment too), the environment where .env does
         # not have it, Docker Compose's environment as .env's, the chart's on Kubernetes, these pages, the default.
@@ -589,6 +601,36 @@ class CacheAndHttps(unittest.TestCase):
                                   data={"csrf": csrf, "host": "127.0.0.1", "port": "9", "db": "0", "tls": "off"})
             self.assertIn("Nothing changed: the cache did not answer:", r.get_data(as_text=True))
             self.assertNotIn("CACHE_URL", place.read(".env"))
+
+    def test_a_change_of_the_same_store_keeps_its_password(self):
+        # ADM-458: the same store reached another way (a new prefix) with no password typed: tested with the password set
+        # now, which .env keeps naming; another store gets none it was not given.
+        env = {"CACHE_URL": "redis://cache.example.test:6379/0", "CACHE_PASSWORD_FILE": ""}
+        with Place(env=env) as place:
+            with open(place.path("data/cache-password"), "w", encoding="utf-8") as f:
+                f.write("kept-pass\n")
+            env_file = f"CACHE_URL=redis://cache.example.test:6379/0\nCACHE_PASSWORD_FILE={place.path('data/cache-password')}\n"
+            place.write(".env", place.read(".env") + env_file)
+            csrf = place.sign_in()
+            tested = []
+            answered = lambda s: tested.append(s) or {"ok": True, "words": "answered"}
+            with mock.patch.dict(os.environ, {"CACHE_PASSWORD_FILE": place.path("data/cache-password")}), \
+                    mock.patch.object(cache_card, "test", answered), \
+                    mock.patch.object(database_card, "restart_soon", lambda after=None: None):
+                r = place.client.post("/opendmtq/admin/server/settings/cache/use", data={
+                    "csrf": csrf, "which": "use", "host": "cache.example.test", "port": "6379", "db": "0", "prefix": "odq2:",
+                    "tls": "off", "password": "", "ca_path": "", "cert_path": "", "key_path": ""})
+                self.assertIn("restart-wait", r.get_data(as_text=True))
+                self.assertEqual(tested[-1].password, "kept-pass")
+                after = place.env_file()
+                self.assertEqual(after["CACHE_URL"], "redis://cache.example.test:6379/0?prefix=odq2:")
+                self.assertEqual(after["CACHE_PASSWORD_FILE"], place.path("data/cache-password"))
+                # Another store: no password of the old one's.
+                r = place.client.post("/opendmtq/admin/server/settings/cache/use", data={
+                    "csrf": csrf, "which": "use", "host": "other.example.test", "port": "6379", "db": "0", "tls": "off",
+                    "password": "", "ca_path": "", "cert_path": "", "key_path": ""})
+                self.assertEqual(tested[-1].password, "")
+                self.assertEqual(place.env_file()["CACHE_PASSWORD_FILE"], "")
 
     def test_https_on_each_install(self):
         with Place("host"):
