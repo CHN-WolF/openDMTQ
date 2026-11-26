@@ -56,11 +56,13 @@ disabled or loses its rights, its tokens stop; they work again once it has them 
 tokens. A new password for the account leaves its tokens as they are. A token revoked on the Accounts page, or with
 `DELETE /tokens/{token}`, ends for good.
 
-A restore leaves the tokens as they are now, on the Backups page, through `POST /backups/{backup}/restore` and with
-`./opendmtq restore`: a token revoked since the backup stays revoked, and one made since keeps working. The accounts
-come back as the backup has them, and their tokens follow them: an account's token works after a restore while the
-restored accounts have that account, enabled and with admin rights. The owner's tokens follow the password in `.env`.
-Where the live database was too damaged to copy and was set aside, its tokens are lost with it.
+A restore, on the Backups page, through `POST /backups/{backup}/restore` and with `./opendmtq restore`, leaves the
+tokens as they are now: a token revoked since the backup stays revoked, and one made since keeps working. It leaves the
+accounts as they are now too, so each token goes on following its account. A server with nothing of its own yet (no
+webhook, account, player or play: a new PC, or the new database of a move by a backup and its restore) takes the
+backup's tokens instead, beside any made on it since, so the owner's tokens go on working after such a move; one with
+no account yet takes the backup's accounts. The owner's tokens follow the password in `.env`. Where the live database
+was too damaged to copy and was set aside, the backup's tokens and accounts are the ones that stay.
 
 The token is looked at first, and a token that works is never held back. A wrong one counts as a failed sign-in of the
 admin pages: after five in ten minutes from one address, wrong tokens from there are answered `429` (with
@@ -987,12 +989,12 @@ Refusals:
 
 ### Settings
 
-The Server page's Settings card: every server setting, its value and where it comes from; the Monitoring group's settings, which these pages keep.
+The Server page's Settings card: every server setting, its value and where it comes from; the Monitoring tile's settings, which these pages keep.
 
 | Route | Scope | What it does |
 |:---|:---:|:---|
 | [`GET /settings`](#get-settings) | read | Every server setting, its value and where it comes from. |
-| [`PUT /settings/{name}`](#put-settingsname) | write | Keeps a behaviour setting, as the Monitoring group's Save does. |
+| [`PUT /settings/{name}`](#put-settingsname) | write | Keeps a behaviour setting, as Save in the Monitoring tile's Set the figures does. |
 | [`DELETE /settings/{name}`](#delete-settingsname) | write | A behaviour setting back to its default. |
 
 #### `GET /settings`
@@ -1003,7 +1005,7 @@ Answer: `200` with [SettingList](#settinglist).
 
 #### `PUT /settings/{name}`
 
-Keeps a behaviour setting, as the Monitoring group's Save does. METRICS (on, off), METRICS_FROM (local, lan, token), LOG_FORMAT (text, json) and LOG_LEVEL (info, debug, warning), kept in the database for every part (./opendmtq settings set NAME VALUE). The figures' settings count at the next request; the logs' at once in the admin service. A setting the environment, .env or the chart sets counts over these pages and is not changed here.
+Keeps a behaviour setting, as Save in the Monitoring tile's Set the figures does. METRICS (on, off), METRICS_FROM (local, lan, token), LOG_FORMAT (text, json) and LOG_LEVEL (info, debug, warning), kept in the database for every part (./opendmtq settings set NAME VALUE). The figures' settings count at the next request; the logs' at once in the admin service. A setting the environment, .env or the chart sets counts over these pages and is not changed here.
 
 Parameters:
 
@@ -1042,26 +1044,26 @@ Refusals:
 
 ### Database
 
-The Settings card's Database group: which database the server keeps its data in, a test, a change of how it is reached, a move to another, the migrations, a dump.
+The Settings card's Database tile: which database the server keeps its data in, a test, a change of how it is reached, a move to another, the migrations, a dump.
 
 | Route | Scope | What it does |
 |:---|:---:|:---|
-| [`GET /server/database`](#get-serverdatabase) | read | The server's database, as the Database group shows it. |
-| [`PUT /server/database`](#put-serverdatabase) | write | Reaches the same database another way, as the Database group's Change does. |
-| [`POST /server/database/test`](#post-serverdatabasetest) | write | Tests the server's database, or another, as the Database group's Test does. |
-| [`POST /server/database/move`](#post-serverdatabasemove) | write | Moves the server's data to another database, as the Database group's Move does. |
+| [`GET /server/database`](#get-serverdatabase) | read | The server's database, as the Database tile shows it. |
+| [`PUT /server/database`](#put-serverdatabase) | write | Reaches the same database another way, as the Database tile's Change the database does with How this database is reached. |
+| [`POST /server/database/test`](#post-serverdatabasetest) | write | Tests the server's database, or another, as Test the connection in the Database tile's details does, and the check in Change the database's steps. |
+| [`POST /server/database/move`](#post-serverdatabasemove) | write | Moves the server's data to another database, as the Database tile's Change the database does with Move to another database. |
 | [`POST /server/database/migrate`](#post-serverdatabasemigrate) | write | Runs the migrations on the server's database. |
 | [`GET /server/database/dump`](#get-serverdatabasedump) | write | The server's database as a canonical dump. |
 
 #### `GET /server/database`
 
-The server's database, as the Database group shows it. ./opendmtq db: which kind and version, where it is, how it is reached (never a password), its state and why it cannot be reached, its size, plays and players.
+The server's database, as the Database tile shows it. ./opendmtq db: which kind and version, where it is, how it is reached (never a password), its state and why it cannot be reached, its size, plays and players.
 
 Answer: `200` with [Database](#database).
 
 #### `PUT /server/database`
 
-Reaches the same database another way, as the Database group's Change does. A host install and the Windows bundle only (./opendmtq db set elsewhere). Its password, its encryption, the authority's certificate, a client certificate and its key (paths on the server PC, "" to take one away), the key's password, the time limits, the game server's connections: tested first, written to .env (a password into a file of data/secrets that .env names), and the server restarts with them. The fields left out stay as they are.
+Reaches the same database another way, as the Database tile's Change the database does with How this database is reached. A host install and the Windows bundle only (./opendmtq db set elsewhere). Its password, its encryption, the authority's certificate, a client certificate and its key (paths on the server PC, "" to take one away), the key's password, the time limits, the game server's connections: tested first, written to .env (a password into a file of data/secrets that .env names), and the server restarts with them. The fields left out stay as they are.
 
 Body (JSON):
 
@@ -1088,7 +1090,7 @@ Refusals:
 
 #### `POST /server/database/test`
 
-Tests the server's database, or another, as the Database group's Test does. Without url, the server's own: whether it answers, and how fast. With url (DATABASE_URL's forms: sqlite:, mysql://, mariadb://, postgres://), whether that database answers and could take this server's data: its version, the account's rights (making, changing and dropping a table there), whether it takes writes and what it holds (./opendmtq db test [URL]).
+Tests the server's database, or another, as Test the connection in the Database tile's details does, and the check in Change the database's steps. Without url, the server's own: whether it answers, and how fast. With url (DATABASE_URL's forms: sqlite:, mysql://, mariadb://, postgres://), whether that database answers and could take this server's data: its version, the account's rights (making, changing and dropping a table there), whether it takes writes and what it holds (./opendmtq db test [URL]).
 
 Body (JSON):
 
@@ -1109,7 +1111,7 @@ Refusals:
 
 #### `POST /server/database/move`
 
-Moves the server's data to another database, as the Database group's Move does. A host install and the Windows bundle only (./opendmtq db move URL elsewhere). A job: the new database tested, this server's data checked (values the new one would refuse stop it before anything is written), the maintenance notice on, the new database prepared by the migrations, every table copied and both held to the same dump (rows that changed meanwhile copied again), DATABASE_URL in .env, and the server restarts on it. The data in the old one stays as it was; whatever stops the move leaves the server on it.
+Moves the server's data to another database, as the Database tile's Change the database does with Move to another database. A host install and the Windows bundle only (./opendmtq db move URL elsewhere). A job: the new database tested, this server's data checked (values the new one would refuse stop it before anything is written), the maintenance notice on, the new database prepared by the migrations, every table copied and both held to the same dump (rows that changed meanwhile copied again), DATABASE_URL in .env, and the server restarts on it. The data in the old one stays as it was; whatever stops the move leaves the server on it.
 
 Body (JSON):
 
@@ -1163,25 +1165,25 @@ Refusals:
 
 ### Cache
 
-The Settings card's Cache group: none, or a Redis-protocol store (Valkey, Redis) the server's parts share.
+The Settings card's Cache tile: none, or a Redis-protocol store (Valkey, Redis) the server's parts share.
 
 | Route | Scope | What it does |
 |:---|:---:|:---|
-| [`GET /server/cache`](#get-servercache) | read | The server's cache, as the Cache group shows it. |
-| [`POST /server/cache/test`](#post-servercachetest) | write | Tests the server's cache, or another, as the Cache group's Test does. |
-| [`PUT /server/cache`](#put-servercache) | write | Uses a cache, as the Cache group's Use does. |
-| [`DELETE /server/cache`](#delete-servercache) | write | Stops using the cache, as the Cache group's Stop does. |
-| [`POST /server/cache/empty`](#post-servercacheempty) | write | Empties the cache, as the Cache group's Empty does. |
+| [`GET /server/cache`](#get-servercache) | read | The server's cache, as the Cache tile shows it. |
+| [`POST /server/cache/test`](#post-servercachetest) | write | Tests the server's cache, or another, as Test the connection in the Cache tile's details does, and the check in Turn on a cache's or Change the cache's steps. |
+| [`PUT /server/cache`](#put-servercache) | write | Uses a cache, as the Cache tile's Turn on a cache (or Change the cache) does. |
+| [`DELETE /server/cache`](#delete-servercache) | write | Stops using the cache, as the Cache tile's Stop using the cache does. |
+| [`POST /server/cache/empty`](#post-servercacheempty) | write | Empties the cache, as Empty the cache in the Cache tile's details does. |
 
 #### `GET /server/cache`
 
-The server's cache, as the Cache group shows it. ./opendmtq cache: none, or the store's kind and version, where it is (never a password), its state, memory, keys and the looks found in it over the last hour.
+The server's cache, as the Cache tile shows it. ./opendmtq cache: none, or the store's kind and version, where it is (never a password), its state, memory, keys and the looks found in it over the last hour.
 
 Answer: `200` with [Cache](#cache).
 
 #### `POST /server/cache/test`
 
-Tests the server's cache, or another, as the Cache group's Test does. Without url, the server's own. With url (CACHE_URL's forms: redis://, rediss://), that store: it answers, and takes and lets go a key under this server's prefix (./opendmtq cache test [URL]).
+Tests the server's cache, or another, as Test the connection in the Cache tile's details does, and the check in Turn on a cache's or Change the cache's steps. Without url, the server's own. With url (CACHE_URL's forms: redis://, rediss://), that store: it answers, and takes and lets go a key under this server's prefix (./opendmtq cache test [URL]).
 
 Body (JSON):
 
@@ -1201,7 +1203,7 @@ Refusals:
 
 #### `PUT /server/cache`
 
-Uses a cache, as the Cache group's Use does. A host install and the Windows bundle only (./opendmtq cache use URL elsewhere). Tested first, then in .env (its passwords in files of data/secrets that .env names), and the server restarts with it.
+Uses a cache, as the Cache tile's Turn on a cache (or Change the cache) does. A host install and the Windows bundle only (./opendmtq cache use URL elsewhere). Tested first, then in .env (its passwords in files of data/secrets that .env names), and the server restarts with it.
 
 Body (JSON):
 
@@ -1223,7 +1225,7 @@ Refusals:
 
 #### `DELETE /server/cache`
 
-Stops using the cache, as the Cache group's Stop does. CACHE_URL and its passwords out of .env, and the server restarts; every replica works out its own again (./opendmtq cache off).
+Stops using the cache, as the Cache tile's Stop using the cache does. CACHE_URL and its passwords out of .env, and the server restarts; every replica works out its own again (./opendmtq cache off).
 
 Answer: `202` with [SettingApplied](#settingapplied).
 
@@ -1233,7 +1235,7 @@ Refusals:
 
 #### `POST /server/cache/empty`
 
-Empties the cache, as the Cache group's Empty does. Every key under this server's prefix goes; nothing is lost: what it held is worked out again as it is asked for (./opendmtq cache empty).
+Empties the cache, as Empty the cache in the Cache tile's details does. Every key under this server's prefix goes; nothing is lost: what it held is worked out again as it is asked for (./opendmtq cache empty).
 
 Answer: `200` with [CacheEmptied](#cacheemptied).
 
@@ -1243,12 +1245,12 @@ Refusals:
 
 ### HTTPS
 
-The Settings card's HTTPS group: the certificate the server answers HTTPS with.
+The Settings card's HTTPS tile: the certificate the server answers HTTPS with.
 
 | Route | Scope | What it does |
 |:---|:---:|:---|
 | [`GET /server/https`](#get-serverhttps) | read | The certificate the server answers HTTPS with. |
-| [`POST /server/https/check`](#post-serverhttpscheck) | write | Checks a certificate of the owner's as the server's HTTPS takes one, as the HTTPS group's Check does. |
+| [`POST /server/https/check`](#post-serverhttpscheck) | write | Checks a certificate of the owner's as the server's HTTPS takes one, as the check in the HTTPS tile's Change the certificate does. |
 
 #### `GET /server/https`
 
@@ -1258,7 +1260,7 @@ Answer: `200` with [Https](#https).
 
 #### `POST /server/https/check`
 
-Checks a certificate of the owner's as the server's HTTPS takes one, as the HTTPS group's Check does. Its chain (the certificate first), its key (not encrypted) and the owner's authority (none for a public one), paths on the server PC, held to what the edge takes (server/edge/check.php): the key the certificate's, the chain whole and ending at that authority or one the system trusts, the names covering the server's address, the dates good. Nothing is kept or put in use (./opendmtq https check; ./opendmtq https use puts one in use).
+Checks a certificate of the owner's as the server's HTTPS takes one, as the check in the HTTPS tile's Change the certificate does. Its chain (the certificate first), its key (not encrypted) and the owner's authority (none for a public one), paths on the server PC, held to what the edge takes (server/edge/check.php): the key the certificate's, the chain whole and ending at that authority or one the system trusts, the names covering the server's address, the dates good. Nothing is kept or put in use (./opendmtq https check; ./opendmtq https use puts one in use).
 
 Body (JSON):
 
@@ -2120,7 +2122,7 @@ Refusals:
 
 #### `POST /backups/{backup}/restore`
 
-Restores a backup while the server runs. The current state is backed up first. Who is broadcasting, the site's accounts, the API's tokens and the webhooks stay as they are now: they are put into the restored database before it takes the current one's place, and nothing of the restored data goes to a chat. A server with no account yet takes the backup's accounts, and one with no webhook, account or player yet the backup's webhooks.
+Restores a backup while the server runs. The current state is backed up first. Who is broadcasting, the site's accounts, the API's tokens, the game's sign-ins and the webhooks stay as they are now: they are put into the restored database before it takes the current one's place, and nothing of the restored data goes to a chat. A server with no account yet takes the backup's accounts; one with nothing of its own yet (no webhook, account, player or play: a new PC, or the new database of a move by a backup and its restore) takes the backup's webhooks, API tokens (beside any made on it since), game sign-ins and broadcast switches and settings too.
 
 Parameters:
 
@@ -2541,7 +2543,7 @@ Work that runs in the background: an app build, an import, a restore, and on the
 - `path` (string, optional): An import's folder or file on the server PC.
 - `backup` (string, optional): A restore's backup.
 - `parts` (list of string, optional): A deletion's parts of the server's data.
-- `target` (string, optional): A move's new database, as the Database group shows it (never a password).
+- `target` (string, optional): A move's new database, as the Database tile shows it (never a password).
 
 #### JobAnswer
 
@@ -3099,10 +3101,10 @@ A behaviour setting kept by these pages, or back to its default.
 
 #### Database
 
-The server's database, as the Database group shows it. Never a password or a key's password: only where each comes from.
+The server's database, as the Database tile shows it. Never a password or a key's password: only where each comes from.
 
 - `dialect` (string): Which kind. One of `sqlite`, `mysql`, `mariadb`, `pgsql`, ``.
-- `shown` (string): Where it is, as the group shows it: the SQLite file, or the address without its password (postgres://opendmtq@192.168.1.20:5432/opendmtq).
+- `shown` (string): Where it is, as the tile shows it: the SQLite file, or the address without its password (postgres://opendmtq@192.168.1.20:5432/opendmtq).
 - `path` (string, or null): SQLite: its file; "" otherwise.
 - `host` (string, or null): Its server's address.
 - `port` (integer, or null): Its server's port.
@@ -3118,7 +3120,7 @@ The server's database, as the Database group shows it. Never a password or a key
 - `timeouts` (list of integer, or null): Its time limits in seconds: connecting, waiting for a lock, a query (0: none).
 - `state` (string): ok; preparing (behind this release's schema: the migrations prepare it); newer (a newer release prepared it); read_only (it takes no writes: scores are not saved); down (it cannot be reached). One of `ok`, `preparing`, `newer`, `read_only`, `down`.
 - `why` (string, or null): Why it cannot be reached (refused, name, timeout, login, no_database, privileges, certificate, tls_needed, no_tls, no_schema, ca, client_cert, client_cert_refused, client_cert_needed, driver, old, other), else null.
-- `why_words` (string, or null): The same, as the group says it.
+- `why_words` (string, or null): The same, as the tile says it.
 - `version` (string, or null): Its server's version.
 - `schema` (integer, or null): The schema's version it is at.
 - `code_schema` (integer, or null): The schema's version this release needs.
@@ -3134,7 +3136,7 @@ A database's test.
 
 - `ok` (boolean): True when it answered (and, for another database, could take this server's data).
 - `why` (string, or null): Why not (Database's why, and for another database also privileges, public, read_only, other_data, newer, old), else null.
-- `message` (string): What the Database group says of it.
+- `message` (string): What the Database tile says of it.
 - `ms` (integer, or null): How long it took to answer.
 - `dialect` (string, or null): Which kind it is.
 - `version` (string, or null): Its server's version.
@@ -3150,7 +3152,7 @@ A change applied: the server restarts with it.
 
 #### Cache
 
-The server's cache, as the Cache group shows it. Never a password.
+The server's cache, as the Cache tile shows it. Never a password.
 
 - `kind` (string, or null): none, or redis (a Redis-protocol store: Valkey, Redis). One of `none`, `redis`.
 - `shown` (string, or null): Where it is, without its password (rediss://opendmtq@192.168.1.30:6379/0).
@@ -3166,7 +3168,7 @@ The server's cache, as the Cache group shows it. Never a password.
 - `password_from` (string, or null): Where its password comes from: file, env, url, "" for none.
 - `state` (string): none (no cache: every replica works out its own), ok, or down (the server works without it). One of `none`, `ok`, `down`.
 - `why` (string, or null): Why it cannot be reached (refused, name, timeout, certificate, client_cert, client_cert_refused, tls, login, permission, busy, full, read_only, redis, other), else null.
-- `why_words` (string, or null): The same, as the group says it.
+- `why_words` (string, or null): The same, as the tile says it.
 - `server` (string, or null): valkey or redis.
 - `version` (string, or null): Its version.
 - `memory` (integer, or null): The memory it uses (bytes).
@@ -3189,7 +3191,7 @@ A cache's test.
 
 - `ok` (boolean): True when it answered and took a key of this server's.
 - `why` (string, or null): Why not (Cache's why), else null.
-- `message` (string): What the Cache group says of it.
+- `message` (string): What the Cache tile says of it.
 - `ms` (number, or null): How long it took.
 - `server` (string, or null): valkey or redis.
 - `version` (string, or null): Its version.
@@ -3198,7 +3200,7 @@ A cache's test.
 
 The cache emptied.
 
-- `message` (string): What the Cache group says of it: the keys that went.
+- `message` (string): What the Cache tile says of it: the keys that went.
 
 #### Https
 
@@ -3227,7 +3229,7 @@ A certificate of the owner's, checked as the server's HTTPS takes one.
 
 - `ok` (boolean): True when the server's HTTPS can use it.
 - `why` (string, or null): Why not: not_certificate, no_key, key_encrypted, key_mismatch, not_yet, expired, names, chain, no_openssl, no_php (this PC has no PHP command line or no server/edge/check.php), other; else null.
-- `message` (string): What the HTTPS group says of it.
+- `message` (string): What the HTTPS tile says of it.
 - `certificate` ([Certificate](#certificate), or null): What it is, when it can be used.
 
 #### Player

@@ -116,7 +116,7 @@ SHAPES = {
         Field("path", "string", "An import's folder or file on the server PC.", optional=True),
         Field("backup", "string", "A restore's backup.", optional=True),
         Field("parts", "[string]", "A deletion's parts of the server's data.", optional=True),
-        Field("target", "string", "A move's new database, as the Database group shows it (never a password).", optional=True)]),
+        Field("target", "string", "A move's new database, as the Database tile shows it (never a password).", optional=True)]),
     "JobAnswer": Shape("A job.", [Field("job", "Job", "The job.")]),
     "JobList": Shape("The jobs this service keeps.", [Field("items", "[Job]", "The last twenty, and every one running, newest first.")]),
     # The Status page.
@@ -440,10 +440,10 @@ SHAPES = {
     "SettingChanged": Shape("A behaviour setting kept by these pages, or back to its default.", [
         Field("key", "string", "Its name."), Field("value", "string", "Its value now."),
         Field("source", "string", "db: kept by these pages; default: nothing sets it now.", enum=["db", "default"])]),
-    "Database": Shape("The server's database, as the Database group shows it. Never a password or a key's password: only "
+    "Database": Shape("The server's database, as the Database tile shows it. Never a password or a key's password: only "
                       "where each comes from.", [
         Field("dialect", "string", "Which kind.", enum=["sqlite", "mysql", "mariadb", "pgsql", ""]),
-        Field("shown", "string", "Where it is, as the group shows it: the SQLite file, or the address without its password "
+        Field("shown", "string", "Where it is, as the tile shows it: the SQLite file, or the address without its password "
               "(postgres://opendmtq@192.168.1.20:5432/opendmtq)."),
         Field("path", "string", "SQLite: its file; \"\" otherwise.", nullable=True),
         Field("host", "string", "Its server's address.", nullable=True),
@@ -469,7 +469,7 @@ SHAPES = {
         Field("why", "string", "Why it cannot be reached (refused, name, timeout, login, no_database, privileges, "
               "certificate, tls_needed, no_tls, no_schema, ca, client_cert, client_cert_refused, client_cert_needed, driver, "
               "old, other), else null.", nullable=True),
-        Field("why_words", "string", "The same, as the group says it.", nullable=True),
+        Field("why_words", "string", "The same, as the tile says it.", nullable=True),
         Field("version", "string", "Its server's version.", nullable=True),
         Field("schema", "integer", "The schema's version it is at.", nullable=True),
         Field("code_schema", "integer", "The schema's version this release needs.", nullable=True),
@@ -483,7 +483,7 @@ SHAPES = {
         Field("ok", "boolean", "True when it answered (and, for another database, could take this server's data)."),
         Field("why", "string", "Why not (Database's why, and for another database also privileges, public, read_only, "
               "other_data, newer, old), else null.", nullable=True),
-        Field("message", "string", "What the Database group says of it."),
+        Field("message", "string", "What the Database tile says of it."),
         Field("ms", "integer", "How long it took to answer.", nullable=True),
         Field("dialect", "string", "Which kind it is.", nullable=True),
         Field("version", "string", "Its server's version.", nullable=True),
@@ -493,7 +493,7 @@ SHAPES = {
     "SettingApplied": Shape("A change applied: the server restarts with it.", [
         Field("message", "string", "What the Settings card says of it."),
         Field("restarting", "boolean", "True: every part stops and starts again within seconds, this API with it.")]),
-    "Cache": Shape("The server's cache, as the Cache group shows it. Never a password.", [
+    "Cache": Shape("The server's cache, as the Cache tile shows it. Never a password.", [
         Field("kind", "string", "none, or redis (a Redis-protocol store: Valkey, Redis).", enum=["none", "redis"], nullable=True),
         Field("shown", "string", "Where it is, without its password (rediss://opendmtq@192.168.1.30:6379/0).", nullable=True),
         Field("host", "string", "Its address.", nullable=True),
@@ -511,7 +511,7 @@ SHAPES = {
               enum=["none", "ok", "down"]),
         Field("why", "string", "Why it cannot be reached (refused, name, timeout, certificate, client_cert, "
               "client_cert_refused, tls, login, permission, busy, full, read_only, redis, other), else null.", nullable=True),
-        Field("why_words", "string", "The same, as the group says it.", nullable=True),
+        Field("why_words", "string", "The same, as the tile says it.", nullable=True),
         Field("server", "string", "valkey or redis.", nullable=True),
         Field("version", "string", "Its version.", nullable=True),
         Field("memory", "integer", "The memory it uses (bytes).", nullable=True),
@@ -527,11 +527,11 @@ SHAPES = {
     "CacheTest": Shape("A cache's test.", [
         Field("ok", "boolean", "True when it answered and took a key of this server's."),
         Field("why", "string", "Why not (Cache's why), else null.", nullable=True),
-        Field("message", "string", "What the Cache group says of it."),
+        Field("message", "string", "What the Cache tile says of it."),
         Field("ms", "number", "How long it took.", nullable=True),
         Field("server", "string", "valkey or redis.", nullable=True),
         Field("version", "string", "Its version.", nullable=True)]),
-    "CacheEmptied": Shape("The cache emptied.", [Field("message", "string", "What the Cache group says of it: the keys that went.")]),
+    "CacheEmptied": Shape("The cache emptied.", [Field("message", "string", "What the Cache tile says of it: the keys that went.")]),
     "Https": Shape("The certificate the server answers HTTPS with, as the edge says it uses it.", [
         Field("state", "string", "own (the server's own authority), owner (a certificate of the owner's, checked before use), "
               "plain (no certificate the edge can use: plain HTTP), none (before the first ./opendmtq up: no certificate yet), "
@@ -556,7 +556,7 @@ SHAPES = {
         Field("why", "string", "Why not: not_certificate, no_key, key_encrypted, key_mismatch, not_yet, expired, names, chain, "
               "no_openssl, no_php (this PC has no PHP command line or no server/edge/check.php), other; else null.",
               nullable=True),
-        Field("message", "string", "What the HTTPS group says of it."),
+        Field("message", "string", "What the HTTPS tile says of it."),
         Field("certificate", "Certificate", "What it is, when it can be used.", nullable=True)]),
     # The Players page.
     "Player": Shape("A player on the Players page.", [
@@ -1002,11 +1002,11 @@ TAGS = [
     ("Webhooks", "The Notices page's Discord and Slack card: the chats the server sends messages to."),
     ("Server", "The Server page: the server's state, stopping and restarting it, the repair, its data, and uninstalling it."),
     ("Settings", "The Server page's Settings card: every server setting, its value and where it comes from; the Monitoring "
-                 "group's settings, which these pages keep."),
-    ("Database", "The Settings card's Database group: which database the server keeps its data in, a test, a change of how it "
+                 "tile's settings, which these pages keep."),
+    ("Database", "The Settings card's Database tile: which database the server keeps its data in, a test, a change of how it "
                  "is reached, a move to another, the migrations, a dump."),
-    ("Cache", "The Settings card's Cache group: none, or a Redis-protocol store (Valkey, Redis) the server's parts share."),
-    ("HTTPS", "The Settings card's HTTPS group: the certificate the server answers HTTPS with."),
+    ("Cache", "The Settings card's Cache tile: none, or a Redis-protocol store (Valkey, Redis) the server's parts share."),
+    ("HTTPS", "The Settings card's HTTPS tile: the certificate the server answers HTTPS with."),
     ("Players", "The Players page."),
     ("Accounts", "The Accounts page: the site's accounts."),
     ("Tokens", "The Accounts page: the API's tokens."),
@@ -1247,14 +1247,14 @@ ROUTES = [
           errors=[(400, "not_confirmed", "confirm is not the word."),
                   (404, "host_only", "Not a host install: ./opendmtq uninstall, or helm uninstall."),
                   (500, "uninstall_failed", "The uninstall could not be asked for (the message says why).")]),
-    # The Server page's Settings card (admin/settings.py and the groups' modules): ./opendmtq settings, db, cache and https
+    # The Server page's Settings card (admin/settings.py and the tiles' modules): ./opendmtq settings, db, cache and https
     # are the command line's twins.
     Route("GET", "/settings", "read", "settings_get", "Settings", "Every server setting, its value and where it comes from.",
           "As ./opendmtq settings lists them: the registry's settings (server/schema/settings.json) with the value each has now "
           "(a secret's as set or not, an address without its password) and its source: the process's environment, .env, the "
           "Helm chart's values, these pages (the behaviour settings they keep in the database), or nothing.",
           answer="SettingList"),
-    Route("PUT", "/settings/{name}", "write", "settings_put", "Settings", "Keeps a behaviour setting, as the Monitoring group's Save does.",
+    Route("PUT", "/settings/{name}", "write", "settings_put", "Settings", "Keeps a behaviour setting, as Save in the Monitoring tile's Set the figures does.",
           "METRICS (on, off), METRICS_FROM (local, lan, token), LOG_FORMAT (text, json) and LOG_LEVEL (info, debug, warning), "
           "kept in the database for every part (./opendmtq settings set NAME VALUE). The figures' settings count at the next "
           "request; the logs' at once in the admin service. A setting the environment, .env or the chart sets counts over "
@@ -1273,11 +1273,11 @@ ROUTES = [
                   (409, "setting_fixed", "The environment, .env or the Helm chart sets it, which counts over these pages."),
                   (500, "not_kept", "The database could not keep it.")],
           parts={"name": ("string", "A setting's key, as GET /settings lists it.")}),
-    Route("GET", "/server/database", "read", "server_database_get", "Database", "The server's database, as the Database group shows it.",
+    Route("GET", "/server/database", "read", "server_database_get", "Database", "The server's database, as the Database tile shows it.",
           "./opendmtq db: which kind and version, where it is, how it is reached (never a password), its state and why it "
           "cannot be reached, its size, plays and players.", answer="Database"),
     Route("PUT", "/server/database", "write", "server_database_put", "Database", "Reaches the same database another way, as the "
-          "Database group's Change does.",
+          "Database tile's Change the database does with How this database is reached.",
           "A host install and the Windows bundle only (./opendmtq db set elsewhere). Its password, its encryption, the "
           "authority's certificate, a client certificate and its key (paths on the server PC, \"\" to take one away), the "
           "key's password, the time limits, the game server's connections: tested first, written to .env (a password into a "
@@ -1302,7 +1302,7 @@ ROUTES = [
                   (409, "db_unreachable", "With these settings the database did not answer (nothing changed; the message says why)."),
                   (409, "another", "These settings reach another database: POST /server/database/move moves the data there.")]),
     Route("POST", "/server/database/test", "write", "server_database_test", "Database", "Tests the server's database, or another, "
-          "as the Database group's Test does.",
+          "as Test the connection in the Database tile's details does, and the check in Change the database's steps.",
           "Without url, the server's own: whether it answers, and how fast. With url (DATABASE_URL's forms: sqlite:, mysql://, "
           "mariadb://, postgres://), whether that database answers and could take this server's data: its version, the "
           "account's rights (making, changing and dropping a table there), whether it takes writes and what it holds "
@@ -1319,7 +1319,7 @@ ROUTES = [
           errors=[(400, "bad_address", "An address that names nothing a server can open (the message says what)."),
                   (400, "bad_pem", "A file that is not a certificate or a key, or a key that is not the certificate's.")]),
     Route("POST", "/server/database/move", "write", "server_database_move", "Database", "Moves the server's data to another "
-          "database, as the Database group's Move does.",
+          "database, as the Database tile's Change the database does with Move to another database.",
           "A host install and the Windows bundle only (./opendmtq db move URL elsewhere). A job: the new database tested, this "
           "server's data checked (values the new one would refuse stop it before anything is written), the maintenance notice "
           "on, the new database prepared by the migrations, every table copied and both held to the same dump (rows that "
@@ -1359,11 +1359,11 @@ ROUTES = [
           "same data when their dumps are the same bytes. It holds the server's secrets too: a write token's alone.",
           download="application/x-ndjson",
           errors=[(409, "db_not_ready", "The database is not at this release's schema, or cannot be reached (the message says which).")]),
-    Route("GET", "/server/cache", "read", "server_cache_get", "Cache", "The server's cache, as the Cache group shows it.",
+    Route("GET", "/server/cache", "read", "server_cache_get", "Cache", "The server's cache, as the Cache tile shows it.",
           "./opendmtq cache: none, or the store's kind and version, where it is (never a password), its state, memory, keys "
           "and the looks found in it over the last hour.", answer="Cache"),
-    Route("POST", "/server/cache/test", "write", "server_cache_test", "Cache", "Tests the server's cache, or another, as the "
-          "Cache group's Test does.",
+    Route("POST", "/server/cache/test", "write", "server_cache_test", "Cache", "Tests the server's cache, or another, as Test "
+          "the connection in the Cache tile's details does, and the check in Turn on a cache's or Change the cache's steps.",
           "Without url, the server's own. With url (CACHE_URL's forms: redis://, rediss://), that store: it answers, and takes "
           "and lets go a key under this server's prefix (./opendmtq cache test [URL]).",
           body=[Field("url", "string", "Another store's address.", optional=True, max_length=2048),
@@ -1375,7 +1375,7 @@ ROUTES = [
           answer="CacheTest",
           errors=[(400, "bad_address", "An address that names no store."),
                   (400, "bad_pem", "A file that is not a certificate or a key, or a key that is not the certificate's.")]),
-    Route("PUT", "/server/cache", "write", "server_cache_put", "Cache", "Uses a cache, as the Cache group's Use does.",
+    Route("PUT", "/server/cache", "write", "server_cache_put", "Cache", "Uses a cache, as the Cache tile's Turn on a cache (or Change the cache) does.",
           "A host install and the Windows bundle only (./opendmtq cache use URL elsewhere). Tested first, then in .env (its "
           "passwords in files of data/secrets that .env names), and the server restarts with it.",
           body=[Field("url", "string", "The store's address (CACHE_URL's forms).", max_length=2048),
@@ -1389,19 +1389,19 @@ ROUTES = [
                   (400, "bad_pem", "A file that is not a certificate or a key, or a key that is not the certificate's."),
                   (409, "by_command", "Docker Compose, Kubernetes, or a setting the environment fixes: the message names the command."),
                   (409, "cache_unreachable", "The store did not answer (nothing changed; the message says why).")]),
-    Route("DELETE", "/server/cache", "write", "server_cache_delete", "Cache", "Stops using the cache, as the Cache group's Stop "
-          "does.", "CACHE_URL and its passwords out of .env, and the server restarts; every replica works out its own again "
+    Route("DELETE", "/server/cache", "write", "server_cache_delete", "Cache", "Stops using the cache, as the Cache tile's Stop "
+          "using the cache does.", "CACHE_URL and its passwords out of .env, and the server restarts; every replica works out its own again "
           "(./opendmtq cache off).", answer="SettingApplied", status=202,
           errors=[(409, "by_command", "Docker Compose, Kubernetes, or a setting the environment fixes: the message names the command.")]),
-    Route("POST", "/server/cache/empty", "write", "server_cache_empty", "Cache", "Empties the cache, as the Cache group's Empty "
-          "does.", "Every key under this server's prefix goes; nothing is lost: what it held is worked out again as it is asked "
+    Route("POST", "/server/cache/empty", "write", "server_cache_empty", "Cache", "Empties the cache, as Empty the cache in the "
+          "Cache tile's details does.", "Every key under this server's prefix goes; nothing is lost: what it held is worked out again as it is asked "
           "for (./opendmtq cache empty).", answer="CacheEmptied",
           errors=[(409, "cache_unreachable", "No cache, or it did not answer (the message says why).")]),
     Route("GET", "/server/https", "read", "server_https_get", "HTTPS", "The certificate the server answers HTTPS with.",
           "As the edge says it uses it: the server's own authority, a certificate of the owner's that its check passed, or "
           "plain HTTP; with the commands that change it (./opendmtq https).", answer="Https"),
     Route("POST", "/server/https/check", "write", "server_https_check", "HTTPS", "Checks a certificate of the owner's as the "
-          "server's HTTPS takes one, as the HTTPS group's Check does.",
+          "server's HTTPS takes one, as the check in the HTTPS tile's Change the certificate does.",
           "Its chain (the certificate first), its key (not encrypted) and the owner's authority (none for a public one), paths "
           "on the server PC, held to what the edge takes (server/edge/check.php): the key the certificate's, the chain whole "
           "and ending at that authority or one the system trusts, the names covering the server's address, the dates good. "
@@ -1633,10 +1633,12 @@ ROUTES = [
           "watches may take away. Keep it where only you can read it.", download="application/gzip",
           errors=[(404, "backup_not_found", "No such backup.")]),
     Route("POST", "/backups/{backup}/restore", "write", "backup_restore", "Backups", "Restores a backup while the server runs.",
-          "The current state is backed up first. Who is broadcasting, the site's accounts, the API's tokens and the webhooks "
-          "stay as they are now: they are put into the restored database before it takes the current one's place, and nothing "
-          "of the restored data goes to a chat. A server with no account yet takes the backup's accounts, and one with no webhook, "
-          "account or player yet the backup's webhooks.",
+          "The current state is backed up first. Who is broadcasting, the site's accounts, the API's tokens, the game's "
+          "sign-ins and the webhooks stay as they are now: they are put into the restored database before it takes the current "
+          "one's place, and nothing of the restored data goes to a chat. A server with no account yet takes the backup's "
+          "accounts; one with nothing of its own yet (no webhook, account, player or play: a new PC, or the new database of a "
+          "move by a backup and its restore) takes the backup's webhooks, API tokens (beside any made on it since), game "
+          "sign-ins and broadcast switches and settings too.",
           answer="JobAnswer", status=202,
           errors=[(404, "backup_not_found", "No such backup."), (409, "busy", "Another restore runs.")]),
     Route("DELETE", "/backups/{backup}", "write", "backup_delete", "Backups", "Deletes a backup.", answer="Deleted",

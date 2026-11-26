@@ -958,6 +958,51 @@ class Routes(unittest.TestCase):
             self.assertIn(name, admin.api_routes.by_name())
 
 
+class RouteWords(unittest.TestCase):
+    """ADM-474: each of the card's routes says which page action it is, in the page's own words, and the restore's says
+    what a server with nothing of its own yet takes from the backup. Before: the card's old groups and their buttons ("as
+    the Database group's Move does"), and a restore that named only the accounts and the webhooks."""
+
+    def setUp(self):
+        # The table alone: it needs nothing but the standard library.
+        spec = importlib.util.spec_from_file_location("api_routes_alone", os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "opendmtq_tools", "admin", "api_routes.py"))
+        self.table = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.table)
+
+    def test_each_route_names_its_page_action_as_the_page_does(self):
+        en = strings.STRINGS["en"]
+        said = {r.name: r.summary for r in self.table.ROUTES}
+        # Each route's page action: the tile's button, and the choice or the button in its sheet or its details.
+        expected = {
+            "settings_put": [en["mon.go"], en["mon.save"]],
+            "server_database_get": ["Database tile"],
+            "server_database_put": [en["db.go"], en["db.what_change"]],
+            "server_database_test": [en["db.test"], en["db.go"]],
+            "server_database_move": [en["db.go"], en["db.move"]],
+            "server_cache_get": ["Cache tile"],
+            "server_cache_test": [en["cache.test"], en["cache.go_on"], en["cache.go_change"]],
+            "server_cache_put": [en["cache.go_on"], en["cache.go_change"]],
+            "server_cache_delete": [en["cache.off"]],
+            "server_cache_empty": [en["cache.empty"]],
+            "server_https_check": [en["https.go"]],
+        }
+        for name, words in expected.items():
+            for w in words:
+                self.assertIn(w, said[name], name)
+        # The card's sections, routes and shapes name no group of the card's any more.
+        with open(self.table.__file__, encoding="utf-8") as f:
+            self.assertNotRegex(f.read(), r"\b(Database|Cache|HTTPS|Monitoring) group\b|as the group (shows|says)")
+
+    def test_the_restore_says_what_a_server_with_nothing_of_its_own_takes(self):
+        restore = self.table.by_name()["backup_restore"].doc
+        for words in ("the API's tokens, the game's sign-ins and the webhooks stay as they are now",
+                      "no webhook, account, player or play",
+                      "takes the backup's webhooks, API tokens (beside any made on it since), game sign-ins and broadcast "
+                      "switches and settings too"):
+            self.assertIn(words, restore)
+
+
 class Parts(unittest.TestCase):
     """ADM-472: the Settings card's parts take no other page's class. A rule of admin.css that starts at a single class (it
     draws that class wherever it is) whose class the card's markup and another page's markup both use draws both: it must
