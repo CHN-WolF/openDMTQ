@@ -1,7 +1,18 @@
 # OpenDMTQ: a self-hosted DJMAX Technika Q server. Drive it with ./opendmtq, not by hand.
 # Each copy of this repository on a machine is one server. A second copy gets its own name in .env
 # (./opendmtq picks one), so the two never touch each other's containers or images.
+# Its data is in a SQLite file in data/state unless .env names a MySQL, MariaDB or PostgreSQL server (DATABASE_URL): one
+# of the owner's, or one of the optional services at the end of this file, started only when .env asks for its profile.
 name: ${COMPOSE_PROJECT_NAME:-opendmtq}
+
+# The optional services the parts that use the database or the cache wait for, once they are healthy: only those whose
+# profile .env asks for (COMPOSE_PROFILES); the others are not there, and nobody waits for them.
+x-database-services: &database-services
+  mariadb: {condition: service_healthy, required: false}
+  postgres: {condition: service_healthy, required: false}
+x-backing-services: &backing-services
+  <<: *database-services
+  valkey: {condition: service_healthy, required: false}
 
 services:
   server:
@@ -44,11 +55,38 @@ services:
       # API open on the server PC (the address's port may be a router's, forwarded to it).
       LISTEN_PORT: ${LISTEN_PORT:-8791}
       TZ: ${TZ:-UTC}
+      # The server's settings beyond its address (server/schema/settings.json names each), from .env; each empty unless
+      # .env sets it, which the parts take as not set: the SQLite file, no cache, the figures and the logs as the admin
+      # pages set them, as before these settings were there. The database: unset, the SQLite file in data/state; else
+      # mysql://, mariadb:// or postgres:// with the server's address (docs/database.md). A certificate or key the address
+      # names (ca=, cert=, key=) is read where data/secrets is mounted below.
+      DATABASE_URL: ${DATABASE_URL:-}
+      # Its password: from the file .env names by its path on this PC (handed in as a secret, below), else from .env
+      # itself, else the address's own; the client certificate's key's password likewise.
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:-}
+      DATABASE_PASSWORD_FILE: ${DATABASE_PASSWORD_FILE:+/run/secrets/database-password}
+      DATABASE_KEY_PASSWORD: ${DATABASE_KEY_PASSWORD:-}
+      DATABASE_KEY_PASSWORD_FILE: ${DATABASE_KEY_PASSWORD_FILE:+/run/secrets/database-key-password}
+      # yes: a database connection kept open in each of Apache's processes instead of one per request.
+      DATABASE_PERSISTENT: ${DATABASE_PERSISTENT:-}
+      # The cache: none unless CACHE_URL names a Valkey or Redis store (redis:// or rediss://, docs/cache.md), its
+      # passwords as the database's.
+      CACHE_URL: ${CACHE_URL:-}
+      CACHE_PASSWORD: ${CACHE_PASSWORD:-}
+      CACHE_PASSWORD_FILE: ${CACHE_PASSWORD_FILE:+/run/secrets/cache-password}
+      CACHE_KEY_PASSWORD: ${CACHE_KEY_PASSWORD:-}
+      CACHE_KEY_PASSWORD_FILE: ${CACHE_KEY_PASSWORD_FILE:+/run/secrets/cache-key-password}
+      # The figures for an outside monitor (on or off, and who may read them) and the logs' form and detail: set in .env,
+      # they are fixed there, and the admin pages say so; else the pages set them.
+      METRICS: ${METRICS:-}
+      METRICS_FROM: ${METRICS_FROM:-}
+      LOG_FORMAT: ${LOG_FORMAT:-}
+      LOG_LEVEL: ${LOG_LEVEL:-}
     # No published port: phones and browsers come in through the edge service below.
     volumes:
       # The client data and song data from `opendmtq import` (the operator's own files), read-only.
       - ./data/content:/srv/content:ro
-      # The only state: accounts and scores.
+      # Accounts and scores: the SQLite file, unless the database is a server of its own.
       - ./data/state:/data
       # Patched APKs, offered to phones at /apk.
       - ./data/apk/out:/srv/apk:ro
@@ -57,6 +95,14 @@ services:
       # The certificate authority's certificate, offered at /ca.crt (./opendmtq up makes it). No
       # key: HTTPS ends in the edge.
       - ./data/https/public:/srv/https:ro
+      # The certificates and keys the database's and the cache's addresses name, kept in data/secrets: at the same path
+      # as on this PC, so that one address serves this PC's command line and the containers alike. The command line names
+      # the folder (OPENDMTQ_SECRETS) when there is one; else an empty file stands in, which nothing reads.
+      - ${OPENDMTQ_SECRETS:-./deploy/compose/no-secret}:${OPENDMTQ_SECRETS:-/run/opendmtq/no-secret}:ro
+    # The passwords' files .env names (the database's, the cache's, their keys'), each a secret at /run/secrets/.
+    secrets: [database-password, database-key-password, cache-password, cache-key-password]
+    # The database or the cache of this PC's own, when .env asks for one, answers before the server starts on it.
+    depends_on: *backing-services
     logging:
       # Apache logs go to stdout; cap what Docker keeps.
       driver: json-file
@@ -144,6 +190,31 @@ services:
       LIVE_DEFAULT: ${LIVE_DEFAULT:-off}
       HOME: /tmp
       TZ: ${TZ:-UTC}
+      # The server's settings beyond its address (server/schema/settings.json names each), from .env; each empty unless
+      # .env sets it, which the parts take as not set: the SQLite file, no cache, the figures and the logs as the admin
+      # pages set them, as before these settings were there. The database: unset, the SQLite file in data/state; else
+      # mysql://, mariadb:// or postgres:// with the server's address (docs/database.md). A certificate or key the address
+      # names (ca=, cert=, key=) is read where data/secrets is mounted below.
+      DATABASE_URL: ${DATABASE_URL:-}
+      # Its password: from the file .env names by its path on this PC (handed in as a secret, below), else from .env
+      # itself, else the address's own; the client certificate's key's password likewise.
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:-}
+      DATABASE_PASSWORD_FILE: ${DATABASE_PASSWORD_FILE:+/run/secrets/database-password}
+      DATABASE_KEY_PASSWORD: ${DATABASE_KEY_PASSWORD:-}
+      DATABASE_KEY_PASSWORD_FILE: ${DATABASE_KEY_PASSWORD_FILE:+/run/secrets/database-key-password}
+      # The cache: none unless CACHE_URL names a Valkey or Redis store (redis:// or rediss://, docs/cache.md), its
+      # passwords as the database's.
+      CACHE_URL: ${CACHE_URL:-}
+      CACHE_PASSWORD: ${CACHE_PASSWORD:-}
+      CACHE_PASSWORD_FILE: ${CACHE_PASSWORD_FILE:+/run/secrets/cache-password}
+      CACHE_KEY_PASSWORD: ${CACHE_KEY_PASSWORD:-}
+      CACHE_KEY_PASSWORD_FILE: ${CACHE_KEY_PASSWORD_FILE:+/run/secrets/cache-key-password}
+      # The figures for an outside monitor (on or off, and who may read them) and the logs' form and detail: set in .env,
+      # they are fixed there, and the admin pages say so; else the pages set them.
+      METRICS: ${METRICS:-}
+      METRICS_FROM: ${METRICS_FROM:-}
+      LOG_FORMAT: ${LOG_FORMAT:-}
+      LOG_LEVEL: ${LOG_LEVEL:-}
     volumes:
       - ./data/state:/data
       - ./data/apk:/apk
@@ -153,6 +224,14 @@ services:
       # The certificate authority's certificate, as the server has it: the installer the admin pages hand out carries it
       # for an address over HTTPS, so the PC client trusts the server's own certificate. No key.
       - ./data/https/public:/srv/https:ro
+      # The certificates and keys the database's and the cache's addresses name, kept in data/secrets: at the same path
+      # as on this PC, so that one address serves this PC's command line and the containers alike. The command line names
+      # the folder (OPENDMTQ_SECRETS) when there is one; else an empty file stands in, which nothing reads.
+      - ${OPENDMTQ_SECRETS:-./deploy/compose/no-secret}:${OPENDMTQ_SECRETS:-/run/opendmtq/no-secret}:ro
+    # The passwords' files, as the server has them.
+    secrets: [database-password, database-key-password, cache-password, cache-key-password]
+    # The database or the cache of this PC's own, when .env asks for one, answers before these pages start on it.
+    depends_on: *backing-services
     entrypoint: ["gunicorn"]
     command: ["-w", "1", "--threads", "8", "-b", "0.0.0.0:8000", "--timeout", "120", "--access-logfile", "-",
               "opendmtq_tools.admin:app"]
@@ -184,9 +263,22 @@ services:
       HOME: /tmp
       # Dates in file names follow the host's zone (the CLI passes it).
       TZ: ${TZ:-UTC}
+      # A database server of its own (as the server's, above) is where one build at a time is agreed with the admin pages'
+      # own builds. The SQLite file is not here: a build then goes on alone, as before.
+      DATABASE_URL: ${DATABASE_URL:-}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:-}
+      DATABASE_PASSWORD_FILE: ${DATABASE_PASSWORD_FILE:+/run/secrets/database-password}
+      DATABASE_KEY_PASSWORD: ${DATABASE_KEY_PASSWORD:-}
+      DATABASE_KEY_PASSWORD_FILE: ${DATABASE_KEY_PASSWORD_FILE:+/run/secrets/database-key-password}
     volumes:
       # Base APK in, patched APK, manifest and QR out; the signing key lives here too.
       - ./data/apk:/apk
+      # The certificates and keys the database's and the cache's addresses name, kept in data/secrets: at the same path
+      # as on this PC, so that one address serves this PC's command line and the containers alike. The command line names
+      # the folder (OPENDMTQ_SECRETS) when there is one; else an empty file stands in, which nothing reads.
+      - ${OPENDMTQ_SECRETS:-./deploy/compose/no-secret}:${OPENDMTQ_SECRETS:-/run/opendmtq/no-secret}:ro
+    secrets: [database-password, database-key-password]
+    depends_on: *database-services
     command: ["opendmtq_tools.builder"]
 
   tools:
@@ -211,6 +303,8 @@ services:
       # apktool and keytool keep caches under HOME; give them a writable one.
       HOME: /tmp
       TZ: ${TZ:-UTC}
+      # No database or cache setting from .env: the command line hands a step its own (the passwords read on this PC, the
+      # files under data/ named by their place in /data here).
     volumes:
       - ./data:/data
       - ./data/apk:/apk
@@ -218,6 +312,7 @@ services:
       - ./data/content:/srv/content:ro
       # The database to restore, read-only (set by `opendmtq restore`).
       - ${IMPORT_FROM:-./data}:/in:ro
+    depends_on: *backing-services
 
   importer:
     # `opendmtq import`: opens the owner's archives with 7-Zip, so it gets no more than the job needs.
@@ -261,6 +356,10 @@ services:
       - /data/backups:size=1m
       - /data/state:size=1m
       - /data/custom:size=1m
+      # The database's and the cache's passwords and keys, and the files of the database services of this PC's own.
+      - /data/secrets:size=1m
+      - /data/mariadb:size=1m
+      - /data/postgres:size=1m
       # All of data/apk; base/ comes back through the mount below.
       - /data/apk:size=1m
     volumes:
@@ -268,3 +367,152 @@ services:
       - ./data/apk/base:/data/apk/base
       # The folder being imported, read-only (set by `opendmtq import`).
       - ${IMPORT_FROM:-./data}:/in:ro
+
+  # A database server on this PC for this server alone, for an owner who wants one instead of the SQLite file: started only
+  # with its profile in .env (COMPOSE_PROFILES=mariadb, which ./opendmtq db use mariadb writes with DATABASE_URL and the
+  # password's file). Its data in data/mariadb, its account's password in data/secrets/db-password (one line). No port on
+  # this PC: the stack's own network only, where the server, the admin pages and the tools reach it as mariadb:3306.
+  mariadb:
+    # MariaDB's newest long-term release, as tested; GPL-2.0, run here, not shipped.
+    image: mariadb:12.3.3
+    container_name: ${COMPOSE_PROJECT_NAME:-opendmtq}-mariadb
+    profiles: ["mariadb"]
+    restart: ${RESTART:-no}
+    # As the invoking user, so that data/mariadb stays theirs; no capabilities; a read-only root filesystem with the
+    # server's socket and its scratch space in memory.
+    user: "${OPENDMTQ_UID:-33}:${OPENDMTQ_GID:-33}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /run/mysqld:mode=1777,size=16m
+      - /tmp:mode=1777,size=256m
+    environment:
+      # The server's database and its account (the image makes them at its first start, with every right on that database
+      # and none elsewhere).
+      MARIADB_DATABASE: opendmtq
+      MARIADB_USER: opendmtq
+      MARIADB_PASSWORD_FILE: /run/secrets/db-password
+      # The administrator's account only from inside the container, with the same password: nothing on the network signs
+      # in as it.
+      MARIADB_ROOT_PASSWORD_FILE: /run/secrets/db-password
+      MARIADB_ROOT_HOST: localhost
+      # A newer image of the same line upgrades the data's system tables at its start.
+      MARIADB_AUTO_UPGRADE: "1"
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ./data/mariadb:/var/lib/mysql
+      - ./data/secrets:/run/secrets:ro
+    # Healthy once it takes connections and its storage engine is up (the image's own check, with the account it makes).
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 120s
+    # Time to write what it holds in memory before it stops.
+    stop_grace_period: 60s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # The same with PostgreSQL (COMPOSE_PROFILES=postgres, ./opendmtq db use postgres): its data in data/postgres (a folder
+  # of each major version, as the image keeps them), its account's password in data/secrets/db-password; postgres:5432 on
+  # the stack's network only.
+  postgres:
+    # PostgreSQL's newest release, as tested; PostgreSQL License, run here, not shipped.
+    image: postgres:19.0
+    container_name: ${COMPOSE_PROJECT_NAME:-opendmtq}-postgres
+    profiles: ["postgres"]
+    restart: ${RESTART:-no}
+    # As the invoking user (the image takes a user it does not know), no capabilities, read-only but its socket and scratch.
+    user: "${OPENDMTQ_UID:-33}:${OPENDMTQ_GID:-33}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /var/run/postgresql:mode=1777,size=16m
+      - /tmp:mode=1777,size=256m
+    environment:
+      # The server's database and its account, its owner, made at the first start.
+      POSTGRES_DB: opendmtq
+      POSTGRES_USER: opendmtq
+      POSTGRES_PASSWORD_FILE: /run/secrets/db-password
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ./data/postgres:/var/lib/postgresql
+      - ./data/secrets:/run/secrets:ro
+    # Healthy once the server itself takes connections over the network: the one the image starts alone for its first
+    # setup answers on its socket only.
+    healthcheck:
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "opendmtq", "-d", "opendmtq"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 120s
+    stop_grace_period: 60s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # A cache on this PC for this server alone (COMPOSE_PROFILES=valkey, ./opendmtq cache use valkey, which writes CACHE_URL
+  # and its password's file): Valkey, whose licence (BSD-3-Clause) is open source, where Redis' newer releases are not.
+  # In memory only: a restart empties it, which loses nothing (docs/cache.md). One account, opendmtq, with its password in
+  # data/secrets/cache-password and the keys under opendmtq: alone; valkey:6379 on the stack's network only.
+  valkey:
+    image: valkey/valkey:8.1.12
+    container_name: ${COMPOSE_PROJECT_NAME:-opendmtq}-valkey
+    profiles: ["valkey"]
+    restart: ${RESTART:-no}
+    user: "${OPENDMTQ_UID:-33}:${OPENDMTQ_GID:-33}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=16m
+    volumes:
+      - ./data/secrets:/run/secrets:ro
+    # The account goes into a settings file in memory, not onto the command line, where any process list would show its
+    # password: the store's own default account off, the server's with every command but the dangerous ones (and INFO,
+    # SELECT, which the cache's figures and database number need), on its own keys. Nothing is written to disk (no
+    # snapshot, no append-only file). At most 256 MB, and nothing evicted when full: a write is then refused, and the
+    # server works from the database (an evicted key could be a lease that keeps one job single).
+    command:
+      - sh
+      - -c
+      - |
+        [ -s /run/secrets/cache-password ] || { echo "valkey: no password in data/secrets/cache-password (./opendmtq cache use valkey makes one)" >&2; exit 1; }
+        umask 077
+        printf 'user default off\nuser opendmtq on >%s ~opendmtq:* +@all -@dangerous +info +select\n' "$$(head -n 1 /run/secrets/cache-password)" > /tmp/valkey.conf
+        exec valkey-server /tmp/valkey.conf --save "" --appendonly no --dir /tmp --maxmemory 256mb --maxmemory-policy noeviction
+    # Healthy once it answers the server's account (the password from the file, into the client's environment: not onto
+    # its command line).
+    healthcheck:
+      test: ["CMD", "sh", "-c", "REDISCLI_AUTH=\"$$(head -n 1 /run/secrets/cache-password)\" valkey-cli --user opendmtq ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+# The passwords' files .env names by their paths on this PC (DATABASE_PASSWORD_FILE and the others: ./opendmtq db use and
+# db move write them), each handed to the server's containers as a secret at /run/secrets/<name>. A setting .env leaves out
+# takes an empty file of this folder instead, as compose wants a file for each; the containers are then told no file, and
+# nothing reads it.
+secrets:
+  database-password:
+    file: ${DATABASE_PASSWORD_FILE:-./deploy/compose/no-secret}
+  database-key-password:
+    file: ${DATABASE_KEY_PASSWORD_FILE:-./deploy/compose/no-secret}
+  cache-password:
+    file: ${CACHE_PASSWORD_FILE:-./deploy/compose/no-secret}
+  cache-key-password:
+    file: ${CACHE_KEY_PASSWORD_FILE:-./deploy/compose/no-secret}
