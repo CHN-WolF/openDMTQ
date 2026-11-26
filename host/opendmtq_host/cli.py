@@ -21,6 +21,9 @@ def main(argv=None):
     s = sub.add_parser("setup", help="first run, or again at any time: settings, game files, server, phone app")
     s.add_argument("--from", dest="from_folder", metavar="FOLDER", help="folder (or file) with your game files")
     s.add_argument("--host", help="the address phones use, if not this computer's own (host:port for another port)")
+    s.add_argument("--database", metavar="URL", help="keep the data in this database instead of a file on this PC: "
+                                                     "mysql://user@host:3306/name, mariadb://, postgres:// (db move's own)")
+    s.add_argument("--password-file", metavar="FILE", help="with --database: a file whose first line is its password")
     songs = s.add_mutually_exclusive_group()
     songs.add_argument("--songs", dest="songs", action="store_true", default=None, help="import the songs too")
     songs.add_argument("--no-songs", dest="songs", action="store_false", help="leave the songs out")

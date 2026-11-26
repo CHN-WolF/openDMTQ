@@ -97,7 +97,7 @@ def why_words(why, detail="", where=None):
         "no_tls": "it offers no encrypted connection",
         "no_schema": "the schema the address names is not there, or this account may not use it",
         "old": (f"the oldest version this server works with is {OLDEST.get(w.get('dialect'), '')}; that one is "
-                f"{w.get('kind', '')} {w.get('version', '')}"),
+                f"{w.get('kind', '')} {version_words(w.get('version', ''))}"),
         "other_data": "it holds tables that are not OpenDMTQ's" + (f" ({detail})" if detail else ""),
         "newer": f"it was prepared by a newer OpenDMTQ (version {w.get('v') or detail})",
         "read_only": "it takes no writes (a replica)",
@@ -136,11 +136,21 @@ def size_words(n):
     return f"{max(1, round(n / 1024))} KB" if n else "0 KB"
 
 
+def version_words(version):
+    """A server's version as people name it: its numbers (MariaDB's without the 5.5.5- its protocol puts in front and
+    the build it puts after: 10.11.19; MySQL's 8.4.13; PostgreSQL's 19.0 without its packager's words)."""
+    text = str(version or "")
+    if text.startswith("5.5.5-"):
+        text = text[len("5.5.5-"):]
+    m = re.match(r"[0-9]+(?:\.[0-9]+)*", text)
+    return m.group(0) if m else text
+
+
 def kind_words(look):
     """The database's kind as the Database group's Kind row says it (db.kind_sqlite, db.kind_server)."""
     if look.get("dialect") == "sqlite":
         return "SQLite, a file on this PC"
-    return f"{KINDS.get(look.get('dialect'), look.get('dialect', ''))} {look.get('version', '')}".strip()
+    return f"{KINDS.get(look.get('dialect'), look.get('dialect', ''))} {version_words(look.get('version'))}".strip()
 
 
 def timeouts_words(timeouts):
@@ -931,7 +941,7 @@ class Commands:
             self.place.ok(f"SQLite {t.get('version', '')}{size}: {self.place.on_this_pc(t.get('path', ''))}.")
         else:
             self.place.ok(f"The database answered in {t.get('ms')} ms: {KINDS.get(t.get('dialect'), '')} "
-                          f"{t.get('version', '')}{size}.")
+                          f"{version_words(t.get('version'))}{size}.")
         if url and t.get("has_data") and t.get("dialect") != "sqlite":
             # What a move there would ask first.
             self.place.say("It holds an OpenDMTQ server's data: a move there replaces it only with --replace.")
@@ -947,15 +957,19 @@ class Commands:
         if not sqlite_alone(url) and self.place.unheard("DATABASE_URL"):
             self.place.die(f"{self.place.unheard('DATABASE_URL')}; nothing changed")
         source = self.runner.run("look", self.place.environ())
-        # A source the copy can read whole: at this release's schema (its snapshot's tables are the target's).
-        if source.get("state") not in ("ok", "read_only"):
-            whys = {"none": "there is no data to move yet: the server's first start makes its database",
-                    "preparing": f"it is not prepared for this version yet: {self.place.cli} db migrate prepares it",
+        # A server with no data yet (no SQLite file before its first start): nothing to copy, the new database is chosen
+        # (the first setup's choice, DESIGN.md 10.2).
+        fresh = source.get("state") == "none"
+        # Else a source the copy can read whole: at this release's schema (its snapshot's tables are the target's).
+        if not fresh and source.get("state") not in ("ok", "read_only"):
+            whys = {"preparing": f"it is not prepared for this version yet: {self.place.cli} db migrate prepares it",
                     "newer": "it was prepared by a newer OpenDMTQ"}
             why = whys.get(source.get("state")) or why_words(source.get("why"), source.get("detail", ""), where_of(source))
             self.place.die(f"The move stopped: this server's own database cannot be copied ({why}). Nothing changed.")
         was = self.place.on_this_pc(where_shown(source))
         env, updates, typed = self.target(url, password_file)
+        if fresh:
+            return self.choose(url, env, updates, typed, replace)
 
         def stopped(why):
             # The one way a move ends early: why, and that nothing changed.
@@ -1033,6 +1047,29 @@ class Commands:
         if report.get("not_utf8"):
             self.place.say(f"{report['not_utf8']} texts that were not UTF-8 were stored as UTF-8.")
         self.place.ok(f"The server now keeps its data in {to}. The data in {was} stays as it was.")
+        return 0
+
+    def choose(self, url, env, updates, typed, replace):
+        """A move on a server with no data yet: the new database tested and prepared now (a problem shows now, not at the
+        first start), and .env naming it; nothing to copy. A SQLite file there already is the server's own data: kept."""
+        self.place.say("Testing the new database")
+        t = self.runner.run("test", env)
+        if not t.get("ok"):
+            self.place.die(f"Nothing changed: the database did not answer: "
+                           f"{why_words(t.get('why'), t.get('detail', ''), where_of(t))}")
+        if t.get("has_data") and t.get("dialect") != "sqlite" and not replace:
+            self.place.die("That database holds another OpenDMTQ server's data. To replace it with this server's: "
+                           f"{self.place.cli} db move {url} --replace")
+        self.place.say("Preparing the new database")
+        code, said = self.place.migrate(env, ["--migrate-only"])
+        if code != 0:
+            self.place.die("Nothing changed: the new database could not be prepared: " + (last_words(said) or f"exit {code}"))
+        if typed:
+            updates["DATABASE_PASSWORD_FILE"] = self.keep_typed(typed)
+        self.place.save({k: v for k, v in updates.items() if v is not None},
+                        drop=PASSWORD_KEYS + tuple(k for k, v in updates.items() if v is None))
+        self.place.ok(f"The server keeps its data in {self.place.on_this_pc(where_shown(t))}.")
+        self.place.restart()
         return 0
 
     def set(self, url, password_file=None):
@@ -1291,7 +1328,8 @@ class Commands:
 
 def add_commands(sub, run):
     """db, cache, settings and metrics on an argparse sub-parser list; run(name, args) runs one (each command line
-    gives its own, with its place and runner)."""
+    gives its own, with its place and runner). Returns the db and cache commands' own sub-parser lists, for a command
+    line's own additions (Docker Compose's db use)."""
     p = sub.add_parser("db", help="the server's database: its state, a test, a move to another, the migrations")
     dsub = p.add_subparsers(dest="db_cmd", metavar="<what>")
     p.set_defaults(fn=lambda a: run("db-show", a))
@@ -1345,6 +1383,7 @@ def add_commands(sub, run):
     p = sub.add_parser("metrics", help="the server's figures, as Prometheus reads them, and a scrape for it")
     p.add_argument("--token-file", metavar="FILE", help="a file holding an API token that reads figures")
     p.set_defaults(fn=lambda a: run("metrics", a))
+    return {"db": dsub, "cache": csub}
 
 
 def dispatch(commands, name, args):

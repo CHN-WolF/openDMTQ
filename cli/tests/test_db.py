@@ -320,13 +320,21 @@ class MoveTest(Case):
         self.assertEqual(self.place.events, [])
         self.assertFalse(os.path.exists(self.place.env_file))
 
-    def test_the_same_database_or_none_yet(self):
-        # CLI-204: a move to where the data is already, and from a server with no data yet, are refused in words.
-        self.assertEqual(self.run_command(self.commands.move, "sqlite:"), 1)
-        self.assertIn("there is no data to move yet", self.place.said())
+    def test_the_same_database_is_refused(self):
+        # CLI-204: a move to where the data is already is refused in words.
         prepared(self.place.default_sqlite())
         self.assertEqual(self.run_command(self.commands.move, f"sqlite://{self.place.default_sqlite()}"), 1)
         self.assertIn(f"The server keeps its data in {self.place.default_sqlite()} already.", self.place.said())
+
+    def test_a_server_with_no_data_yet_chooses_its_database(self):
+        # CLI-221: before the first start (no SQLite file yet) nothing is copied: the new database tested, prepared now,
+        # and named in .env; the first start finds it ready (the first setup's choice).
+        other = os.path.join(self.root, "chosen.db3")
+        self.assertEqual(self.run_command(self.commands.move, f"sqlite://{other}"), 0, self.place.said())
+        self.assertEqual(self.place.events, [f"migrate {other}"])
+        self.assertEqual(self.place.values()["DATABASE_URL"], f"sqlite://{other}")
+        self.assertIn(f"ok The server keeps its data in {other}.", self.place.said())
+        self.assertFalse(os.path.exists(self.place.default_sqlite()))
 
     def test_another_servers_data_needs_replace_and_long_values_stop_it(self):
         # CLI-205, CLI-206: a target that holds another OpenDMTQ server's data is replaced only with --replace; a value
@@ -630,6 +638,16 @@ class WordsTest(unittest.TestCase):
         self.assertEqual(db.why_words("newer", "", where), "it was prepared by a newer OpenDMTQ (version 7)")
         self.assertEqual(db.why_words("other", "Lost connection", where), "Lost connection")
 
+    def test_a_servers_version_is_said_by_its_numbers(self):
+        # CLI-215: as the servers name themselves to the drivers (read from MariaDB 10.11 through PyMySQL, MySQL 8.4,
+        # PostgreSQL 19 from Debian's packages), the numbers people know them by.
+        self.assertEqual(db.version_words("5.5.5-10.11.19-MariaDB-ubu2204-log"), "10.11.19")
+        self.assertEqual(db.version_words("10.11.19-MariaDB-ubu2204-log"), "10.11.19")
+        self.assertEqual(db.version_words("8.4.13"), "8.4.13")
+        self.assertEqual(db.version_words("19.0 (Debian 19.0-2.pgdg13+1)"), "19.0")
+        self.assertEqual(db.kind_words({"dialect": "mariadb", "version": "5.5.5-10.11.19-MariaDB-ubu2204-log"}),
+                         "MariaDB 10.11.19")
+
     def test_a_certificate_is_said_by_its_subject_end_and_fingerprint(self):
         # CLI-216: a made-up authority's certificate, as the Database group shows one in use; a key in its place is said.
         tmp = tempfile.mkdtemp()
@@ -763,6 +781,93 @@ class ComposeTest(unittest.TestCase):
         with mock.patch.object(db.Container, "run", lambda self, step, *args: dict(NOTHING_THERE, ok=True, state="down")):
             self.assertEqual(app.database_problem(), "mariadb://opendmtq@192.168.1.20:3306/opendmtq: nothing answers at "
                                                      "192.168.1.20:3306")
+
+    def bundled_compose(self):
+        """A compose.yaml with the bundled database and cache services under their profiles, and DATABASE_URL and
+        CACHE_URL handed to the server's containers (DESIGN.md 11.2)."""
+        with open(os.path.join(self.root, "compose.yaml"), "w", encoding="utf-8") as f:
+            f.write("services:\n  server:\n    environment:\n      DATABASE_URL: ${DATABASE_URL:-}\n"
+                    "      CACHE_URL: ${CACHE_URL:-}\n  admin:\n    environment:\n      DATABASE_URL: ${DATABASE_URL:-}\n"
+                    "      CACHE_URL: ${CACHE_URL:-}\n  mariadb:\n    profiles: [mariadb]\n  postgres:\n    profiles: [postgres]\n"
+                    "  valkey:\n    profiles: [valkey]\n")
+
+    def test_db_use_starts_the_bundled_database_and_moves_the_data_there(self):
+        # CLI-222: a random password made once into data/secrets (its owner only), the profile in COMPOSE_PROFILES, the
+        # service started and waited for, then the move to it with that password's file; back to SQLite, the bundled
+        # one stopped and its profile out, its data kept.
+        self.bundled_compose()
+        env.save(self.env_file, {"PUBLIC_HOST": "192.168.1.10:8791"})
+        moves = []
+        tests = []
+
+        def fake_run_db(name, args):
+            moves.append((name, args.url, args.password_file))
+            if name == "db-move":
+                env.save(self.env_file, {"DATABASE_URL": args.url} if args.url != "sqlite:" else {})
+                if args.url == "sqlite:":
+                    env.drop(self.env_file, ("DATABASE_URL",))
+            return 0
+
+        with mock.patch.object(app, "run_db", fake_run_db), \
+                mock.patch.object(db.Container, "run", lambda c, step, *a: tests.append((step, a)) or {"ok": True}), \
+                mock.patch.object(app, "time") as clock:
+            clock.sleep = lambda s: None
+            self.assertEqual(app.cmd_db_use(argparse.Namespace(what="mariadb", replace=False)), 0)
+            secret = os.path.join(self.data, "secrets", "db-password")
+            self.assertEqual(stat.S_IMODE(os.stat(secret).st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(secret)).st_mode), 0o700)
+            password = read(secret).strip()
+            self.assertGreaterEqual(len(password), 24)
+            self.assertEqual(env.load(self.env_file)["COMPOSE_PROFILES"], "mariadb")
+            self.assertIn((("--profile", "mariadb", "up", "-d", "mariadb"), {}), [(c[0], {}) for c in self.calls])
+            # Waited for as the server reaches it, with its password.
+            self.assertEqual(tests[0], ("test", ({"DATABASE_URL": "mariadb://opendmtq@mariadb:3306/opendmtq",
+                                                  "DATABASE_PASSWORD": password},)))
+            self.assertEqual(moves[-1], ("db-move", "mariadb://opendmtq@mariadb:3306/opendmtq", secret))
+            # The same password the next time: the service keeps the one it was made with.
+            self.assertEqual(app.cmd_db_use(argparse.Namespace(what="mariadb", replace=True)), 0)
+            self.assertEqual(read(secret).strip(), password)
+            self.assertEqual(app.cmd_db_use(argparse.Namespace(what="sqlite", replace=False)), 0)
+            self.assertEqual(moves[-1], ("db-move", "sqlite:", None))
+            self.assertNotIn("COMPOSE_PROFILES", env.load(self.env_file))
+            self.assertIn(("--profile", "mariadb", "stop", "mariadb"), [c[0] for c in self.calls])
+
+    def test_db_use_needs_the_services_compose_file(self):
+        # CLI-222: a compose.yaml without the bundled service: said, nothing started or written.
+        env.save(self.env_file, {"PUBLIC_HOST": "192.168.1.10:8791"})
+        before = read(self.env_file)
+        out = io.StringIO()
+        with mock.patch("sys.stderr", out), self.assertRaises(SystemExit):
+            app.cmd_db_use(argparse.Namespace(what="postgres", replace=False))
+        self.assertIn("this copy's compose.yaml has no postgres service: update OpenDMTQ first; nothing changed",
+                      out.getvalue())
+        self.assertEqual(read(self.env_file), before)
+        self.assertEqual(self.calls, [])
+
+    def test_cache_use_valkey_starts_the_bundled_cache(self):
+        # CLI-222: the bundled Valkey: its password made, its profile on, waited for, then the cache used with it;
+        # cache off stops it and takes its profile out.
+        self.bundled_compose()
+        env.save(self.env_file, {"PUBLIC_HOST": "192.168.1.10:8791"})
+        used = []
+
+        def dispatch(commands, name, args):
+            used.append((name, args.url if hasattr(args, "url") else None))
+            if name == "cache-use":
+                env.save(self.env_file, {"CACHE_URL": args.url})
+            if name == "cache-off":
+                env.drop(self.env_file, ("CACHE_URL",))
+            return 0
+
+        with mock.patch.object(db, "dispatch", dispatch), \
+                mock.patch.object(db.Container, "run", lambda c, step, *a: {"ok": True}):
+            self.assertEqual(app.run_db("cache-use", argparse.Namespace(url="valkey", password_file=None)), 0)
+            self.assertEqual(used[-1], ("cache-use", "redis://opendmtq@valkey:6379/0"))
+            self.assertTrue(os.path.isfile(os.path.join(self.data, "secrets", "cache-password")))
+            self.assertEqual(env.load(self.env_file)["COMPOSE_PROFILES"], "valkey")
+            self.assertEqual(app.run_db("cache-off", argparse.Namespace()), 0)
+            self.assertNotIn("COMPOSE_PROFILES", env.load(self.env_file))
+            self.assertIn(("--profile", "valkey", "stop", "valkey"), [c[0] for c in self.calls])
 
     def test_the_migrations_run_in_the_servers_image(self):
         # CLI-213: setup-db.php in the server's own image, its /data the state folder (the tools container's

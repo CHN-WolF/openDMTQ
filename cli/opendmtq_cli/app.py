@@ -1457,8 +1457,96 @@ class ComposePlace(db.Place):
 
 
 def run_db(name, args):
-    """One of the database's, the cache's or the settings' commands (db.add_commands' names), for this copy."""
-    return db.dispatch(db.Commands(ComposePlace(), db.Container(system.db_step)), name, args)
+    """One of the database's, the cache's or the settings' commands (db.add_commands' names), for this copy; cache use
+    valkey is the bundled one's (cmd_cache_use_bundled), and cache off stops the bundled one the server used."""
+    if name == "cache-use" and getattr(args, "url", "") == "valkey":
+        return cmd_cache_use_bundled(args)
+    was = env.load(ENV_FILE).get("CACHE_URL", "")
+    status = db.dispatch(db.Commands(ComposePlace(), db.Container(system.db_step)), name, args)
+    if name == "cache-off" and was == BUNDLED["valkey"]:
+        bundled_down("valkey")
+    return status
+
+
+# The database and cache servers compose.yaml offers on this PC, each under a profile of its own, for an owner who wants
+# one beside the server (DESIGN.md 11.2): the service, and where the server's containers reach it on the stack's network.
+# Their password is one made here, in data/secrets (each service reads it from there).
+BUNDLED = {"mariadb": "mariadb://opendmtq@mariadb:3306/opendmtq", "postgres": "postgres://opendmtq@postgres:5432/opendmtq",
+           "valkey": "redis://opendmtq@valkey:6379/0"}
+BUNDLED_SECRETS = {"mariadb": "db-password", "postgres": "db-password", "valkey": "cache-password"}
+
+
+def bundled_password(service):
+    """The bundled service's password: data/secrets/<its file>, made once (random, its owner only) and kept, which the
+    service and the server's containers both read."""
+    import secrets
+    folder = os.path.join(DATA, "secrets")
+    path = os.path.join(folder, BUNDLED_SECRETS[service])
+    if not os.path.isfile(path):
+        os.makedirs(folder, exist_ok=True)
+        os.chmod(folder, 0o700)
+        env.write_private(path, secrets.token_urlsafe(24) + "\n")
+    return path
+
+
+def bundled_up(service):
+    """The bundled service on: its profile among COMPOSE_PROFILES in .env (so that every compose command sees it), the
+    container started, and waited for until it answers as the server would reach it (two minutes at most)."""
+    if not compose_service(service):
+        die(f"this copy's compose.yaml has no {service} service: update OpenDMTQ first; nothing changed")
+    profiles = [p for p in env.load(ENV_FILE).get("COMPOSE_PROFILES", "").split(",") if p]
+    if service not in profiles:
+        env.save(ENV_FILE, {"COMPOSE_PROFILES": ",".join(profiles + [service])})
+    password = bundled_password(service)
+    system.compose("--profile", service, "up", "-d", service)
+    step = "cache-test" if service == "valkey" else "test"
+    key = "CACHE" if service == "valkey" else "DATABASE"
+    first = db.read_first_line(password)
+    for _ in range(120):
+        answer = db.Container(system.db_step).run(step, {f"{key}_URL": BUNDLED[service], f"{key}_PASSWORD": first})
+        if answer.get("ok"):
+            return password
+        time.sleep(1)
+    die(f"the {service} service did not answer within two minutes: "
+        + (answer.get("detail") or answer.get("why") or "") + f"; ./opendmtq logs {service} says more")
+
+
+def bundled_down(service):
+    """The bundled service off, once the server no longer uses it: its profile out of COMPOSE_PROFILES, its container
+    stopped (its data stays in data/)."""
+    profiles = [p for p in env.load(ENV_FILE).get("COMPOSE_PROFILES", "").split(",") if p and p != service]
+    if profiles:
+        env.save(ENV_FILE, {"COMPOSE_PROFILES": ",".join(profiles)})
+    else:
+        env.drop(ENV_FILE, ("COMPOSE_PROFILES",))
+    if compose_service(service):
+        system.compose("--profile", service, "stop", service, check=False)
+
+
+def cmd_db_use(args):
+    """./opendmtq db use mariadb|postgres|sqlite: the server's data moved to a database that runs on this PC in a
+    container of its own (its password made here), or back to the SQLite file; the bundled one stopped when nothing uses
+    it."""
+    import argparse as argparse_module
+    was = env.load(ENV_FILE).get("DATABASE_URL", "")
+    if args.what == "sqlite":
+        status = run_db("db-move", argparse_module.Namespace(url="sqlite:", password_file=None, replace=args.replace))
+    else:
+        password = bundled_up(args.what)
+        status = run_db("db-move", argparse_module.Namespace(url=BUNDLED[args.what], password_file=password,
+                                                             replace=args.replace))
+    # The bundled database the data left: stopped, its files kept (the move says the old data stays as it was).
+    for service in ("mariadb", "postgres"):
+        if was == BUNDLED[service] and env.load(ENV_FILE).get("DATABASE_URL", "") != was:
+            bundled_down(service)
+    return status
+
+
+def cmd_cache_use_bundled(args):
+    """./opendmtq cache use valkey: the bundled Valkey started (its password made here) and the server on it."""
+    import argparse as argparse_module
+    password = bundled_up("valkey")
+    return run_db("cache-use", argparse_module.Namespace(url=BUNDLED["valkey"], password_file=password))
 
 
 def database_problem():
@@ -1590,7 +1678,13 @@ def main(argv=None):
     p.set_defaults(fn=cmd_firewall)
     # The database, the cache and the settings, as the admin pages' Settings card has them (a host install's program has
     # the same ones, in the same words).
-    db.add_commands(sub, run_db)
+    groups = db.add_commands(sub, run_db)
+    # Docker Compose's own: a database or a cache that runs on this PC in a container beside the server (DESIGN.md 11.2).
+    p = groups["db"].add_parser("use", help="keep the data in a database on this PC in its own container (mariadb or "
+                                            "postgres), or back in SQLite's file (sqlite)")
+    p.add_argument("what", choices=["mariadb", "postgres", "sqlite"])
+    p.add_argument("--replace", action="store_true", help="replace another OpenDMTQ server's data there")
+    p.set_defaults(fn=cmd_db_use)
 
     args = ap.parse_args(argv)
     if not getattr(args, "fn", None):

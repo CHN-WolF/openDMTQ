@@ -441,7 +441,12 @@ class OneWordingTest(unittest.TestCase):
     def test_the_host_programs_commands_are_listed_whole(self):
         with open(os.path.join(ROOT, "host", "opendmtq_host", "cli.py"), encoding="utf-8") as f:
             commands = set(re.findall(r'add_parser\("([a-z-]+)"', f.read()))
+        # The database's, the cache's and the settings' commands, which both command lines take from one place
+        # (cli/opendmtq_cli/db.py add_commands: its own top-level parsers, not their sub-commands).
+        with open(os.path.join(ROOT, "cli", "opendmtq_cli", "db.py"), encoding="utf-8") as f:
+            commands |= set(re.findall(r'\bsub\.add_parser\("([a-z-]+)"', f.read()))
         self.assertIn("name", commands)
+        self.assertTrue({"db", "cache", "settings", "metrics"} <= commands, commands)
         # The troubleshooting guide's list of those that are not for Docker Compose only, and the architecture's of the
         # host program's own: each the program's commands, no more and no less.
         lists = {
