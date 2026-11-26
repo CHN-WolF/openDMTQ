@@ -135,7 +135,8 @@ of 145 KB. The game's files (songs, charts, pictures) go as they are, and keep i
 ## The game server
 
 OpenDMTQ's own code, written from the requests client 1.3.4 makes and the replies it reads. Client 1.3.5 asks for one
-more, its FREE PASS, and goes on without it (`rpc.php`). It needs PHP 8.1 or newer with SQLite and mbstring.
+more, its FREE PASS, and goes on without it (`rpc.php`). It needs PHP 8.1 or newer with SQLite (its own module and
+PDO's), mbstring, and PDO's MySQL or PostgreSQL driver for a database server.
 
 | File | What it answers |
 |---|---|
@@ -242,8 +243,9 @@ that line (all difficulties). A player's own best (MAX SCORE, NEW RECORD) and th
 for the site's This month tab and the months before it, which are the game's own board of each month
 (`odq_month_board()`, with the site's read-only database handle). Ties go to the older account, and the server's own
 check account is never ranked. A month's board (TOTAL and the LINE tabs) and the site's totals are worked out once and
-kept in the server's run folder with the number of `BoardStamp`, which triggers raise at every change of `PlayLog`, `Play`
-and `Member`, whoever makes it; while the number stays, a look at a ranking reads what was kept (on a million plays,
+kept in the server's run folder, or in the cache store when there is one, with the number of `BoardStamp`, which
+SQLite's triggers raise at every change of `PlayLog`, `Play` and `Member`, whoever makes it (on a database server the
+data layer raises it, [the database](#the-database)); while the number stays, a look at a ranking reads what was kept (on a million plays,
 1 ms against 100), and the first look after a change works it out again. The site's keyboard counts beside a total and a
 month's score are kept the same way. The count beside a total comes from the index of the bests a keyboard play set
 alone (`Play_keys`). The count beside a month's score starts with one look at the index of the keyboard's plays
