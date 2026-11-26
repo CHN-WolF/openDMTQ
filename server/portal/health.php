@@ -11,7 +11,8 @@ if (in_array(strtolower(trim((string)getenv('ROLE'))), ['', 'all', 'api', 'live'
     live_sweep();
 }
 
-$db = db();
+// Asset replicas have no database of their own: never asked, whatever DATABASE_URL their pod has.
+$db = strtolower(trim((string)getenv('ROLE'))) === 'assets' ? null : db();
 $apk = apk_manifest();
 $host = public_host();
 $status = [
@@ -38,7 +39,8 @@ $part = strtolower(trim((string)getenv('ROLE')));
 $status['role'] = in_array($part, ['game', 'site', 'live', 'assets'], true) ? $part : 'api';
 // The game writes players and scores: a database this server cannot write (data/state owned by another user, a server that
 // is a read-only replica) answers every read and silently loses every save. The data layer says which (DESIGN.md 6.3).
-$reach = site_db();
+// (An asset replica's never: it has none to ask.)
+$reach = $status['role'] === 'assets' ? null : site_db();
 try {
     $status['writable'] = $status['role'] === 'assets' ? null : ($reach !== null && !$reach->readOnly());
 } catch (OdqDbError $e) {
