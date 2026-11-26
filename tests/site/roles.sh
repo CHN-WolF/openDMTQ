@@ -109,6 +109,11 @@ for part in all game site live assets api; do
   expect "SVC-00$n ROLE=$part: /opendmtq/health" 200 "$(code /opendmtq/health)"
   expect "SVC-00$n ROLE=$part: /opendmtq/ready" 200 "$(code /opendmtq/ready)"
   expect "SVC-00$n ROLE=$part: /opendmtq/health.php" 200 "$(code /opendmtq/health.php)"
+  # Its figures for a monitor (when the image has the page that gives them, portal/metrics.php): answered, never 404.
+  if docker exec "$NAME" test -f /opt/opendmtq/portal/metrics.php; then
+    got=$(code /opendmtq/metrics)
+    expect "SVC-010 ROLE=$part: /opendmtq/metrics answers" yes "$([ "$got" != 404 ] && [ "$got" != 000 ] && echo yes || echo "no ($got)")"
+  fi
   n=$((n + 1))
 done
 
