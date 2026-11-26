@@ -1,4 +1,8 @@
 {{- if .Values.networkPolicy.enabled }}
+{{- $full := include "opendmtq.fullname" . }}
+{{- /* Who reads the figures' ports besides (networkPolicy.metricsFrom: a monitoring namespace's Prometheus). */}}
+{{- $scrapers := .Values.networkPolicy.metricsFrom | default list }}
+{{- if not (include "opendmtq.networkDatabase" .) }}
 # Only the router's pods reach the api pod's port 8080. The api takes a visitor's address from X-Forwarded-For when a
 # private address passes it on, as the router does: any other pod of the cluster could otherwise pass on an address of
 # its choosing (past the sign-in throttle, which counts by address). The kubelet's probes come from the pod's own node,
@@ -6,7 +10,7 @@
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ include "opendmtq.fullname" . }}-api
+  name: {{ $full }}-api
   labels: {{- include "opendmtq.labels" (dict "ctx" $ "component" "api") | nindent 4 }}
 spec:
   # The api pod, by the labels its Deployment selects it with.
@@ -21,4 +25,105 @@ spec:
             matchLabels: {{- include "opendmtq.selector" (dict "ctx" $ "component" "router") | nindent 14 }}
       ports:
         - {protocol: TCP, port: 8080}
+    {{- with $scrapers }}
+    # And the figures' readers, to the same port (its /opendmtq/metrics).
+    - from: {{- toYaml . | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: 8080}
+    {{- end }}
+{{- else }}
+{{- /* With a database server, a policy for each part: the router reaches the parts the phones and browsers use; the site's
+       pods and the admin pages' reach each other (the pages pass through the site, the admin pages fetch the site's
+       files); the worker reaches the site (its figures). Every server part takes a visitor's address from a private
+       address that passes it on, and the admin pages from the site's pods: nothing else of the cluster may come in. */}}
+{{- range $part := list "game" "live" "assets" }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-{{ $part }}
+  labels: {{- include "opendmtq.labels" (dict "ctx" $ "component" $part) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "opendmtq.selector" (dict "ctx" $ "component" $part) | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    # From the router's pods of this release, to the server's port.
+    - from:
+        - podSelector:
+            matchLabels: {{- include "opendmtq.selector" (dict "ctx" $ "component" "router") | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 8080}
+    {{- with $scrapers }}
+    - from: {{- toYaml . | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: 8080}
+    {{- end }}
+---
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-site
+  labels: {{- include "opendmtq.labels" (dict "ctx" $ "component" "site") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "opendmtq.selector" (dict "ctx" $ "component" "site") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    # From the router's pods, the admin pages' pods (the site's files the pages show) and the worker (its figures).
+    - from:
+        - podSelector:
+            matchLabels: {{- include "opendmtq.selector" (dict "ctx" $ "component" "router") | nindent 14 }}
+        - podSelector:
+            matchLabels: {{- include "opendmtq.selector" (dict "ctx" $ "component" "admin") | nindent 14 }}
+        - podSelector:
+            matchLabels: {{- include "opendmtq.selector" (dict "ctx" $ "component" "worker") | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 8080}
+    {{- with $scrapers }}
+    - from: {{- toYaml . | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: 8080}
+    {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-admin
+  labels: {{- include "opendmtq.labels" (dict "ctx" $ "component" "admin") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "opendmtq.selector" (dict "ctx" $ "component" "admin") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    # From the site's pods alone, which pass the pages on with the visitor's address (X-Real-IP).
+    - from:
+        - podSelector:
+            matchLabels: {{- include "opendmtq.selector" (dict "ctx" $ "component" "site") | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 8000}
+    {{- with $scrapers }}
+    - from: {{- toYaml . | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: 8000}
+    {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-worker
+  labels: {{- include "opendmtq.labels" (dict "ctx" $ "component" "worker") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "opendmtq.selector" (dict "ctx" $ "component" "worker") | nindent 6 }}
+  policyTypes: [Ingress]
+  # Nobody calls the worker; only the figures' readers come in, to its own port.
+  ingress:
+    {{- with $scrapers }}
+    - from: {{- toYaml . | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: 8001}
+    {{- else }} []
+    {{- end }}
+{{- end }}
 {{- end }}

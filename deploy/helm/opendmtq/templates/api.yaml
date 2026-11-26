@@ -1,5 +1,9 @@
+{{- /* The whole server in one pod on SQLite (database.driver sqlite); with a database server its parts run as Deployments
+       of their own (game.yaml, site.yaml, live.yaml, admin.yaml, worker.yaml). */}}
+{{- if not (include "opendmtq.networkDatabase" .) }}
 {{- $host := include "opendmtq.publicHost" . }}
 {{- $adminPublic := include "opendmtq.adminOnPublicPort" . }}
+{{- $parts := dict "ctx" $ "database" true "cache" true "monitoring" true }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -18,6 +22,9 @@ spec:
       labels: {{- include "opendmtq.selector" (dict "ctx" $ "component" "api") | nindent 8 }}
       annotations:
         checksum/litestream: {{ include (print $.Template.BasePath "/configmap-litestream.yaml") . | sha256sum }}
+        {{- with include "opendmtq.scrapeAnnotations" (dict "ctx" $ "port" 8080 "path" "/opendmtq/metrics") | trim }}
+        {{- . | nindent 8 }}
+        {{- end }}
     spec:
       securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
       automountServiceAccountToken: false
@@ -103,18 +110,24 @@ spec:
             {{- end }}
             # on: a new player's broadcast starts on, until the owner chooses on the Broadcasts page (docs/live.md).
             - {name: LIVE_DEFAULT, value: {{ include "opendmtq.liveDefault" . | quote }}}
+            {{- /* The cache, the figures and the logs, where the values set them (the SQLite file is the image's own). */}}
+            {{- with include "opendmtq.dataEnv" $parts | trim }}
+            {{- . | nindent 12 }}
+            {{- end }}
           ports: [{name: http, containerPort: 8080}]
+          # Ready once the database answers at this release's schema and takes writes, and the game's files are there
+          # (/opendmtq/ready); alive while Apache answers at all, without asking the database (/opendmtq/health).
           startupProbe:
-            httpGet: {path: /opendmtq/health.php, port: http}
+            httpGet: {path: /opendmtq/ready, port: http}
             timeoutSeconds: 3
             periodSeconds: 2
             failureThreshold: 60
           readinessProbe:
-            httpGet: {path: /opendmtq/health.php, port: http}
+            httpGet: {path: /opendmtq/ready, port: http}
             timeoutSeconds: 3
             periodSeconds: 5
           livenessProbe:
-            httpGet: {path: /opendmtq/health.php, port: http}
+            httpGet: {path: /opendmtq/health, port: http}
             timeoutSeconds: 3
             periodSeconds: 10
             failureThreshold: 6
@@ -133,6 +146,9 @@ spec:
             {{- end }}
             - {name: scratch, mountPath: /var/opendmtq}
             - {name: tmp, mountPath: /tmp}
+            {{- with include "opendmtq.secretsMount" $parts | trim }}
+            {{- . | nindent 12 }}
+            {{- end }}
         {{- if .Values.admin.enabled }}
         # Admin pages; reached through the server container at /opendmtq/admin.
         - name: admin
@@ -170,6 +186,10 @@ spec:
             - name: ADMIN_PASSWORD
               valueFrom:
                 secretKeyRef: {name: {{ default (printf "%s-admin" (include "opendmtq.fullname" .)) .Values.admin.existingSecret }}, key: ADMIN_PASSWORD}
+            {{- /* The cache, the figures and the logs, as the server container takes them. */}}
+            {{- with include "opendmtq.dataEnv" $parts | trim }}
+            {{- . | nindent 12 }}
+            {{- end }}
           resources: {{- toYaml .Values.admin.resources | nindent 12 }}
           {{- include "opendmtq.containerSecurity" . | nindent 10 }}
           volumeMounts:
@@ -183,6 +203,9 @@ spec:
             - {name: data, mountPath: /backups, subPath: backups}
             - {name: data, mountPath: /srv/content, subPath: content, readOnly: true}
             - {name: admin-tmp, mountPath: /tmp}
+            {{- with include "opendmtq.secretsMount" $parts | trim }}
+            {{- . | nindent 12 }}
+            {{- end }}
         {{- end }}
         {{- if .Values.litestream.enabled }}
         # Streams every committed change to the object store.
@@ -224,12 +247,19 @@ spec:
         - name: litestream
           configMap: {name: {{ include "opendmtq.fullname" . }}-litestream}
         {{- end }}
+        {{- with include "opendmtq.secretsVolume" $parts | trim }}
+        {{- . | nindent 8 }}
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: {{ include "opendmtq.fullname" . }}-api
-  labels: {{- include "opendmtq.labels" (dict "ctx" $ "component" "api") | nindent 4 }}
+  labels:
+    {{- include "opendmtq.labels" (dict "ctx" $ "component" "api") | nindent 4 }}
+    # Its pod's figures, which the ServiceMonitor reads (servicemonitor.yaml).
+    opendmtq/metrics: "true"
 spec:
   selector: {{- include "opendmtq.selector" (dict "ctx" $ "component" "api") | nindent 4 }}
   ports: [{name: http, port: 8080, targetPort: http}]
+{{- end }}

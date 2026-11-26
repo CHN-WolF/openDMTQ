@@ -1,5 +1,8 @@
 {{- if .Values.builder.enabled }}
 {{- $host := include "opendmtq.publicHost" . }}
+{{- /* With a database server, one build at a time is agreed there with the admin pages' own builds (the build's lease);
+       on SQLite the database is the api pod's own file, and a build goes on alone, as before. */}}
+{{- $parts := dict "ctx" $ "database" true }}
 # Builds the patched app for publicHost after every install or upgrade (a no-op when it is current).
 apiVersion: batch/v1
 kind: Job
@@ -42,13 +45,16 @@ spec:
             {{- with .Values.timeZone }}
             - {name: TZ, value: {{ . | quote }}}
             {{- end }}
+            {{- include "opendmtq.block" (dict "n" 12 "text" (include "opendmtq.dataEnv" $parts)) }}
           resources: {{- toYaml .Values.builder.resources | nindent 12 }}
           {{- include "opendmtq.containerSecurity" . | nindent 10 }}
           volumeMounts:
             - {name: data, mountPath: /apk, subPath: apk}
             - {name: tmp, mountPath: /tmp}
+            {{- include "opendmtq.block" (dict "n" 12 "text" (include "opendmtq.secretsMount" $parts)) }}
       volumes:
         {{- include "opendmtq.dataVolume" . | nindent 8 }}
         - name: tmp
           emptyDir: {sizeLimit: 1Gi}
+        {{- include "opendmtq.block" (dict "n" 8 "text" (include "opendmtq.secretsVolume" $parts)) }}
 {{- end }}

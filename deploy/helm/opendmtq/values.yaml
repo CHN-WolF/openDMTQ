@@ -49,10 +49,17 @@ songs:
 # that reattaches quickly); a claim tied to one node also ties the api to it, and failover ends there.
 # With a claim the size limit is the smaller of the Broadcasts page's cap (20 GB by default) and
 # what fits on the claim, so keep it above the cap.
+# With a database server (database.driver), the live view is a pod of its own, one at a time, and the recordings are
+# on its claim, which the players' site reads and the admin pages manage from their own pods: without a claim they stay
+# in the live view's pod, where neither sees them.
 live:
   # "on": a new player's broadcast starts on until the owner chooses on the admin pages' Broadcasts page, where broadcasts
   # are also turned on for the server at all; "off": new players start off.
   default: "off"
+  # The live view's pod with a database server (its window and the uploads).
+  resources:
+    requests: {cpu: 50m, memory: 96Mi}
+    limits: {memory: 512Mi}
   recordings:
     persistence:
       enabled: false
@@ -98,14 +105,131 @@ assets:
     maxReplicas: 6
     targetCPUUtilizationPercentage: 70
 
-# Game API: SQLite allows one writer, so exactly one replica. The database lives in an emptyDir
-# and is restored from the object store on start, so the pod can come up on any node.
+# Game API on SQLite (database.driver sqlite): SQLite allows one writer, so exactly one replica. The database lives in
+# an emptyDir and is restored from the object store on start, so the pod can come up on any node.
 api:
-  # Seconds before the pod is moved off a node that stopped responding (Kubernetes default: 300).
+  # Seconds before the pod is moved off a node that stopped responding (Kubernetes default: 300). The live view's pod
+  # with a database server leaves as quickly.
   failoverSeconds: 20
   resources:
     requests: {cpu: 100m, memory: 128Mi}
     limits: {memory: 512Mi}
+
+# Where the server keeps its data (docs/database.md). sqlite, the default: the file in the api pod above, replicated by
+# Litestream, nothing more to set up. mysql, mariadb or postgres: a database server of yours (MySQL 8.4, MariaDB 10.11,
+# PostgreSQL 14 or later), on which the game, the players' site and the admin pages each run as many pods as replicas
+# below says, with rolling updates; the live view and the worker (webhooks, the daily backup, the clean-up) run one pod
+# each; a Job prepares the database before every install and upgrade; Litestream is not used (the database server is
+# yours to back up and replicate). Moving the data from one to another: docs/database.md.
+database:
+  driver: sqlite
+  # The database server's address (a name or an IP) and port (empty: 3306 for mysql and mariadb, 5432 for postgres).
+  host: ""
+  port: null
+  # The database and the account the server uses: the account may make, change and drop tables there (on PostgreSQL
+  # 15 and later, the database is the account's own).
+  name: opendmtq
+  user: opendmtq
+  # The account's password: a Secret of yours with key DATABASE_PASSWORD, else this value, which the chart keeps in
+  # "<release>-opendmtq-database" (from before the first pod starts, and on an upgrade that names none). Neither is
+  # needed for an account that signs in by its client certificate alone (tls.clientSecret).
+  existingSecret: ""
+  password: ""
+  tls:
+    # Encryption: empty, on for a server outside the cluster with an address that is not private, else whenever the
+    # server offers it; off; on (its certificate not checked); verify (checked against caSecret's authority or the
+    # system's, and the server's name).
+    mode: ""
+    # A Secret with key ca.crt: the authority that signs the database server's certificate (one or a bundle, PEM).
+    caSecret: ""
+    # A kubernetes.io/tls Secret (tls.crt, tls.key): the client certificate a server asks for (MySQL and MariaDB
+    # REQUIRE X509, PostgreSQL's cert authentication).
+    clientSecret: ""
+    # A Secret with key password: the password of clientSecret's key, when the key is encrypted.
+    keyPasswordSecret: ""
+  # More of DATABASE_URL's options, by name: connect_timeout, lock_timeout, statement_timeout (seconds), schema
+  # (PostgreSQL), persistent (yes: a connection kept open in each of Apache's processes).
+  options: {}
+  # The Job that brings the database to this release's schema before an install or upgrade (the server image's
+  # setup-db.php --migrate-only); the pods then only wait for it. Off: whichever pod starts first does it.
+  migrate:
+    job: true
+    resources:
+      requests: {cpu: 50m, memory: 64Mi}
+      limits: {memory: 256Mi}
+
+# A Valkey or Redis store the server's parts share (docs/cache.md): what each would otherwise work out on its own (the
+# rankings, the pages' figures, sign-in tries, leases). It holds nothing the database cannot give again. Empty: none.
+cache:
+  # redis://host:6379/0, or rediss://host:6380/0 for TLS with the store's certificate checked (an ACL user before the
+  # host: redis://opendmtq@host:6379/0).
+  url: ""
+  # The password: a Secret of yours with key CACHE_PASSWORD, else this value, kept in "<release>-opendmtq-cache".
+  existingSecret: ""
+  password: ""
+  # The start of every key, so that two servers can share one store. Empty: "<release>:".
+  prefix: ""
+  tls:
+    # As database.tls: an authority's Secret (ca.crt), a client certificate's (tls.crt, tls.key: Redis'
+    # tls-auth-clients) and its key's password's (password).
+    caSecret: ""
+    clientSecret: ""
+    keyPasswordSecret: ""
+
+# With a database server: how many pods of each part. The live view and the worker run one each, by design.
+replicas:
+  game: 2
+  site: 2
+  admin: 1
+
+# The game's pods with a database server: the phones' and the PC client's requests.
+game:
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 512Mi}
+
+# The players' site's pods with a database server: their pages and downloads; the admin pages are reached through them.
+site:
+  resources:
+    requests: {cpu: 50m, memory: 96Mi}
+    limits: {memory: 512Mi}
+
+# The worker's pod with a database server: the webhooks, the daily backup and the database's clean-up, once for the
+# whole server. With SQLite it runs inside the admin pages' container.
+worker:
+  resources:
+    requests: {cpu: 20m, memory: 96Mi}
+    limits: {memory: 1Gi}
+
+# The server's figures for an outside monitor (docs/monitoring.md), in Prometheus' format: each server pod at
+# :8080/opendmtq/metrics, the admin pages' pods at :8000/opendmtq/admin/metrics, the worker at :8001/metrics.
+metrics:
+  # true: the figures as the admin pages set them (on by default); false: off, and the pages say the chart set it so.
+  enabled: true
+  # Who may read them, fixed here: local, lan (the local network's and the cluster's private addresses) or token (an
+  # API token that reads figures). Empty: as the admin pages set it (lan by default).
+  from: ""
+  # A ServiceMonitor for Prometheus Operator (monitoring.coreos.com/v1), with these labels for its selector.
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    labels: {}
+  # Prometheus' scrape annotations on each pod instead (prometheus.io/scrape, port, path).
+  podAnnotations: false
+  # A ConfigMap with the Grafana dashboard (deploy/grafana/opendmtq.json), labelled for Grafana's sidecar: in English
+  # (en) or Korean (ko).
+  grafanaDashboard:
+    enabled: false
+    language: en
+    labels: {grafana_dashboard: "1"}
+    annotations: {}
+
+# The logs on each container's standard output. Each empty: as the admin pages set it (text, info).
+logs:
+  # text, or json: JSON lines for a log collector.
+  format: ""
+  # info, debug or warning.
+  level: ""
 
 # Continuous replication of the database to S3-compatible storage (RPO about one second).
 litestream:
@@ -154,9 +278,14 @@ admin:
     limits: {memory: 1536Mi}
 
 # A NetworkPolicy that lets only the router's pods reach the api pod's port 8080, where the api takes a visitor's address
-# from X-Forwarded-For when a private address passes it on. Enforced by the cluster's network plugin.
+# from X-Forwarded-For when a private address passes it on. Enforced by the cluster's network plugin. With a database
+# server: the router reaches the game's, the site's, the live view's and the assets' pods, the site's pods the admin
+# pages' (which take a visitor's address from them), the admin pages and the worker the site's, and nothing else.
 networkPolicy:
   enabled: false
+  # Who else may read the figures' ports (metrics above), as a NetworkPolicy's "from" list: e.g.
+  # [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}}]. Empty: nobody else.
+  metricsFrom: []
 
 # Builds the patched app for publicHost after every install or upgrade.
 builder:

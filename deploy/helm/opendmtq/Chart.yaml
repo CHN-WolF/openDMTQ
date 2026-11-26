@@ -1,6 +1,6 @@
 apiVersion: v2
 name: opendmtq
-description: Self-hosted DJMAX Technika Q server with replicated assets and a continuously backed-up game database.
+description: Self-hosted DJMAX Technika Q server with replicated assets, on a continuously backed-up SQLite database or a MySQL, MariaDB or PostgreSQL server.
 type: application
 version: 0.11.3
 appVersion: "0.11.3"

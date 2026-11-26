@@ -87,7 +87,92 @@ location / {
   proxy_read_timeout 30s;
 }
 {{- end -}}
+
+{{- /* With a database server: each path to its part (DESIGN 6.1, the roles' paths as server/apache/site.conf has them),
+       the same limits and times as above. */}}
+{{- define "opendmtq.routerLocationsSplit" -}}
+client_max_body_size 2m;
+proxy_http_version 1.1;
+proxy_set_header Connection "";
+# As the visitor sent it, port included: a redirect to HTTPS stays on the port they came to.
+proxy_set_header Host $http_host;
+# The address this router saw, replacing whatever the visitor sent, as above.
+proxy_set_header X-Forwarded-For $remote_addr;
+# How the visit came: this router alone says so, whatever the visitor sent.
+proxy_set_header X-Forwarded-Proto $visit;
+# Inside the cluster a healthy pod answers in milliseconds; give up on a dead one fast.
+proxy_connect_timeout 1s;
+
+location = /router-health { access_log off; return 200 "ok\n"; }
+
+# For the start-up probe: answers once this router can reach the asset tier through cluster DNS (as above).
+location = /router-started {
+  access_log off;
+  proxy_pass http://assets/opendmtq/health.php;
+}
+
+# Songs, patterns, patch files, jackets and the client's other files: any healthy asset pod; retry another on failure.
+location ~ ^/(?:DMQ/(?:Songs|Patterns)|patch|viewImg|static)/ {
+  proxy_pass http://assets;
+  proxy_buffering off;
+  proxy_next_upstream error timeout http_502 http_503 http_504;
+  proxy_next_upstream_tries 3;
+}
+
+# The game's requests (its RPC, the platform's sign-in, the game's window, the maintenance's status): any game pod. A
+# request that reached one is never sent to another (nginx retries only what never left, as these are POSTs).
+location ~ ^/(?:DMQ/rpc(?:\.php)?(?:/.*)?|api/.+|accounts/.+|apps/.+|members(?:/.*)?|product/.+|inspection/.+|www/mobile/help(?:\.php)?|score(?:/.*)?|djmaxQ(?:/.*)?)$ {
+  proxy_pass http://game;
+  proxy_buffering off;
+  proxy_read_timeout 30s;
+}
+
+# Admin pages and their API: through the site's pods, whose Apache passes them on to the admin pages' pods with its
+# rules (who may open them, HTTPS, the visitor's address), as on one PC. The limits and times as above.
+location ~ ^/(?:(?:opendmtq/)?admin|opendmtq/api)(?:/|$) {
+  proxy_pass http://site;
+  client_max_body_size 1100m;
+  proxy_request_buffering off;
+  proxy_buffering off;
+  proxy_read_timeout 900s;
+  proxy_send_timeout 900s;
+}
+
+# Live view: its one pod, on the same terms as above (and out of this access log).
+location = /live/upload {
+  access_log off;
+  error_log /dev/stderr crit;
+  proxy_pass http://live;
+  client_max_body_size 4m;
+  proxy_buffering off;
+  proxy_request_buffering off;
+  if ($http_transfer_encoding) { return 411; }
+  proxy_read_timeout 30s;
+}
+location ^~ /live/ {
+  access_log off;
+  error_log /dev/stderr crit;
+  proxy_pass http://live;
+  proxy_buffering off;
+  proxy_read_timeout 30s;
+}
+location ^~ /opendmtq/live-media.php/ {
+  access_log off;
+  proxy_pass http://live;
+  proxy_buffering off;
+  proxy_read_timeout 30s;
+}
+
+# Everything else (the players' site, the app download, the figures): any site pod, streamed as above.
+location / {
+  proxy_pass http://site;
+  proxy_buffering off;
+  proxy_read_timeout 30s;
+}
+{{- end -}}
 {{- $full := include "opendmtq.fullname" . }}
+{{- $split := include "opendmtq.networkDatabase" . }}
+{{- $locations := ternary "opendmtq.routerLocationsSplit" "opendmtq.routerLocations" (ne $split "") }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -147,6 +232,25 @@ data:
       error_log /dev/stderr warn;
       resolver __RESOLVER__ valid=5s ipv6=off;
 
+      {{- if $split }}
+      # With a database server, each part's pods individually (headless Services, the live view's one pod by its
+      # Service), re-resolved as pods change: the router starts and recovers even while cluster DNS is briefly away.
+      upstream game {
+        zone game 64k;
+        server {{ $full }}-game-pods.{{ .Release.Namespace }}.svc.cluster.local:8080 resolve;
+        keepalive 32;
+      }
+      upstream site {
+        zone site 64k;
+        server {{ $full }}-site-pods.{{ .Release.Namespace }}.svc.cluster.local:8080 resolve;
+        keepalive 32;
+      }
+      upstream live {
+        zone live 64k;
+        server {{ $full }}-live.{{ .Release.Namespace }}.svc.cluster.local:8080 resolve;
+        keepalive 16;
+      }
+      {{- else }}
       # The single writer. Resolved at run time ("resolve") like the assets, so the router starts
       # and recovers even while cluster DNS is briefly unavailable.
       upstream api {
@@ -154,6 +258,7 @@ data:
         server {{ $full }}-api.{{ .Release.Namespace }}.svc.cluster.local:8080 resolve;
         keepalive 16;
       }
+      {{- end }}
       # Every asset pod individually (headless Service), re-resolved as pods change.
       upstream assets {
         zone assets 64k;
@@ -168,20 +273,20 @@ data:
         set_real_ip_from 127.0.0.1;
         real_ip_header proxy_protocol;
         set $visit http;
-        {{- include "opendmtq.routerLocations" . | nindent 8 }}
+        {{- include $locations . | nindent 8 }}
       }
       server {
         listen 127.0.0.1:8082 proxy_protocol;
         set_real_ip_from 127.0.0.1;
         real_ip_header proxy_protocol;
         set $visit https;
-        {{- include "opendmtq.routerLocations" . | nindent 8 }}
+        {{- include $locations . | nindent 8 }}
       }
       {{- else }}
       server {
         listen 8080;
         set $visit http;
-        {{- include "opendmtq.routerLocations" . | nindent 8 }}
+        {{- include $locations . | nindent 8 }}
       }
       {{- end }}
     }

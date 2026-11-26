@@ -1,4 +1,5 @@
-{{- if .Values.litestream.enabled }}
+{{- /* Litestream replicates the SQLite file; a database server is its owner's to replicate. */}}
+{{- if and .Values.litestream.enabled (not (include "opendmtq.networkDatabase" .)) }}
 apiVersion: v1
 kind: ConfigMap
 metadata:

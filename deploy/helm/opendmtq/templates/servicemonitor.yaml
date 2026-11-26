@@ -1,0 +1,34 @@
+{{- /* For Prometheus Operator (metrics.serviceMonitor): every pod of this release that has figures, through the Services
+       labelled for it (one each: never a pod twice), each port's own path. The server's parts answer theirs at
+       :8080/opendmtq/metrics (the api pod's on SQLite with the admin pages' merged), the admin pages' pods at
+       :8000/opendmtq/admin/metrics, the worker at :8001/metrics; the router has none. */}}
+{{- if .Values.metrics.serviceMonitor.enabled }}
+{{- if eq (include "opendmtq.word" (dict "v" .Values.metrics.enabled "true" "on" "false" "off")) "off" }}
+{{- fail "metrics.serviceMonitor.enabled reads figures that metrics.enabled false switches off" }}
+{{- end }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "opendmtq.fullname" . }}
+  labels:
+    {{- include "opendmtq.labels" (dict "ctx" $ "component" "metrics") | nindent 4 }}
+    {{- with .Values.metrics.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Chart.Name }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      opendmtq/metrics: "true"
+  endpoints:
+    - port: http
+      path: /opendmtq/metrics
+      interval: {{ .Values.metrics.serviceMonitor.interval }}
+    - port: admin
+      path: /opendmtq/admin/metrics
+      interval: {{ .Values.metrics.serviceMonitor.interval }}
+    - port: worker
+      path: /metrics
+      interval: {{ .Values.metrics.serviceMonitor.interval }}
+{{- end }}

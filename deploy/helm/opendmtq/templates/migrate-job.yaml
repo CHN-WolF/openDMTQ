@@ -1,0 +1,50 @@
+{{- /* The database brought to this release's schema before an install or an upgrade with a database server
+       (database.migrate.job): the server image's migrations' runner, under the lock the whole database shares, so that the
+       new pods find it ready and the old ones go on until they are replaced. A Job that fails stops the install or the
+       upgrade, and stays for its log (NOTES.txt); a pod's own start would only wait for the same lock. */}}
+{{- if and (include "opendmtq.networkDatabase" .) .Values.database.migrate.job }}
+{{- $parts := dict "ctx" $ "database" true }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "opendmtq.fullname" . }}-migrate
+  labels: {{- include "opendmtq.labels" (dict "ctx" $ "component" "migrate") | nindent 4 }}
+  annotations:
+    # After the database's password (weight -10), before everything else of the release.
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  # A database that does not answer yet (it starts beside the release) gets three more tries.
+  backoffLimit: 3
+  # The runner waits ten minutes for another one's lock (setup-db.php --wait 600); a quarter of an hour in all.
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels: {{- include "opendmtq.selector" (dict "ctx" $ "component" "migrate") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      automountServiceAccountToken: false
+      {{- include "opendmtq.block" (dict "n" 6 "text" (include "opendmtq.placement" .)) }}
+      containers:
+        - name: migrate
+          image: {{ include "opendmtq.image" (dict "img" .Values.image.server "ctx" $) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # Not the image's start script: only the migrations, no Apache.
+          command: ["php", "/opt/opendmtq/game/bin/setup-db.php", "--migrate-only"]
+          env:
+            {{- with .Values.timeZone }}
+            - {name: TZ, value: {{ . | quote }}}
+            {{- end }}
+            {{- include "opendmtq.block" (dict "n" 12 "text" (include "opendmtq.dataEnv" $parts)) }}
+          resources: {{- toYaml .Values.database.migrate.resources | nindent 12 }}
+          {{- include "opendmtq.containerSecurity" . | nindent 10 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            {{- include "opendmtq.block" (dict "n" 12 "text" (include "opendmtq.secretsMount" $parts)) }}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+        {{- include "opendmtq.block" (dict "n" 8 "text" (include "opendmtq.secretsVolume" $parts)) }}
+{{- end }}

@@ -1,0 +1,61 @@
+{{- /* The game's part with a database server: the phones' and the PC client's requests, the platform's sign-in and the
+       game's window (ROLE=game), as many pods as replicas.game, any of which may answer any phone. */}}
+{{- if include "opendmtq.networkDatabase" . }}
+{{- $full := include "opendmtq.fullname" . }}
+{{- $parts := dict "ctx" $ "database" true "cache" true "monitoring" true }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}-game
+  labels: {{- include "opendmtq.labels" (dict "ctx" $ "component" "game") | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas.game }}
+  # A new pod takes requests before an old one stops: never fewer pods answering than replicas.game.
+  strategy:
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {{- include "opendmtq.selector" (dict "ctx" $ "component" "game") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "opendmtq.selector" (dict "ctx" $ "component" "game") | nindent 8 }}
+      {{- with include "opendmtq.scrapeAnnotations" (dict "ctx" $ "port" 8080 "path" "/opendmtq/metrics") | trim }}
+      annotations: {{- . | nindent 8 }}
+      {{- end }}
+    spec:
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      automountServiceAccountToken: false
+      {{- include "opendmtq.block" (dict "n" 6 "text" (include "opendmtq.placement" .)) }}
+      {{- include "opendmtq.spread" (dict "ctx" $ "component" "game") | nindent 6 }}
+      initContainers:
+        {{- include "opendmtq.prepareInit" . | nindent 8 }}
+      containers:
+        - name: server
+          image: {{ include "opendmtq.image" (dict "img" .Values.image.server "ctx" $) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            {{- include "opendmtq.block" (dict "n" 12 "text" (include "opendmtq.serverEnv" (dict "ctx" $ "role" "game"))) }}
+            {{- include "opendmtq.block" (dict "n" 12 "text" (include "opendmtq.dataEnv" $parts)) }}
+          ports: [{name: http, containerPort: 8080}]
+          {{- include "opendmtq.serverProbes" . | nindent 10 }}
+          resources: {{- toYaml .Values.game.resources | nindent 12 }}
+          {{- include "opendmtq.containerSecurity" . | nindent 10 }}
+          volumeMounts:
+            {{- include "opendmtq.serverMounts" (dict "ctx" $ "parts" $parts) | nindent 12 }}
+      volumes:
+        {{- include "opendmtq.serverVolumes" (dict "ctx" $ "parts" $parts) | nindent 8 }}
+---
+# Headless: one DNS record per ready pod, for the router's per-pod balancing and retries.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-game-pods
+  labels:
+    {{- include "opendmtq.labels" (dict "ctx" $ "component" "game") | nindent 4 }}
+    # Its pods' figures, which the ServiceMonitor reads (servicemonitor.yaml).
+    opendmtq/metrics: "true"
+spec:
+  clusterIP: None
+  selector: {{- include "opendmtq.selector" (dict "ctx" $ "component" "game") | nindent 4 }}
+  ports: [{name: http, port: 8080, targetPort: http}]
+{{- include "opendmtq.disruptionBudget" (dict "ctx" $ "component" "game" "replicas" .Values.replicas.game) }}
+{{- end }}

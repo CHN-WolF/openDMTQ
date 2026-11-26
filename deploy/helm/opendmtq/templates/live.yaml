@@ -1,0 +1,85 @@
+{{- /* The live view's part with a database server (ROLE=live): the broadcasts' uploads, the live window and the
+       recordings. One pod, and never two during a rollout: its window is its own files (DESIGN 6.1). Who is on air it
+       writes into the database, which the site and the admin pages read. */}}
+{{- if include "opendmtq.networkDatabase" . }}
+{{- $full := include "opendmtq.fullname" . }}
+{{- $parts := dict "ctx" $ "database" true "cache" true "monitoring" true }}
+{{- $rec := .Values.live.recordings.persistence }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}-live
+  labels: {{- include "opendmtq.labels" (dict "ctx" $ "component" "live") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {{- include "opendmtq.selector" (dict "ctx" $ "component" "live") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "opendmtq.selector" (dict "ctx" $ "component" "live") | nindent 8 }}
+      {{- with include "opendmtq.scrapeAnnotations" (dict "ctx" $ "port" 8080 "path" "/opendmtq/metrics") | trim }}
+      annotations: {{- . | nindent 8 }}
+      {{- end }}
+    spec:
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      automountServiceAccountToken: false
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      tolerations:
+        # Leave a dead node quickly, as the api pod does: a broadcast waits for this one pod.
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: {{ .Values.api.failoverSeconds }}}
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: {{ .Values.api.failoverSeconds }}}
+        {{- with .Values.tolerations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      initContainers:
+        {{- include "opendmtq.prepareInit" . | nindent 8 }}
+      containers:
+        - name: server
+          image: {{ include "opendmtq.image" (dict "img" .Values.image.server "ctx" $) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            {{- include "opendmtq.block" (dict "n" 12 "text" (include "opendmtq.serverEnv" (dict "ctx" $ "role" "live"))) }}
+            {{- include "opendmtq.block" (dict "n" 12 "text" (include "opendmtq.dataEnv" $parts)) }}
+          ports: [{name: http, containerPort: 8080}]
+          {{- include "opendmtq.serverProbes" . | nindent 10 }}
+          resources: {{- toYaml .Values.live.resources | nindent 12 }}
+          {{- include "opendmtq.containerSecurity" . | nindent 10 }}
+          volumeMounts:
+            {{- include "opendmtq.serverMounts" (dict "ctx" $ "parts" $parts) | nindent 12 }}
+            {{- if $rec.enabled }}
+            # Over /data's folder of that name: the server then copies segments rather than linking.
+            - {name: recordings, mountPath: /data/live-rec}
+            {{- end }}
+      volumes:
+        {{- include "opendmtq.dataVolume" . | nindent 8 }}
+        # The live window and, without live.recordings.persistence, the recordings (no sizeLimit: they may reach the
+        # recording cap, 20 GB by default), as the api pod keeps them on SQLite.
+        - name: state
+          emptyDir: {}
+        {{- if $rec.enabled }}
+        - name: recordings
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-recordings" $full) $rec.existingClaim }}
+        {{- end }}
+        - name: scratch
+          emptyDir: {sizeLimit: 512Mi}
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+        {{- include "opendmtq.block" (dict "n" 8 "text" (include "opendmtq.secretsVolume" $parts)) }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-live
+  labels:
+    {{- include "opendmtq.labels" (dict "ctx" $ "component" "live") | nindent 4 }}
+    # Its pod's figures, which the ServiceMonitor reads (servicemonitor.yaml).
+    opendmtq/metrics: "true"
+spec:
+  selector: {{- include "opendmtq.selector" (dict "ctx" $ "component" "live") | nindent 4 }}
+  ports: [{name: http, port: 8080, targetPort: http}]
+{{- end }}

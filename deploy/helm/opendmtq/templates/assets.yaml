@@ -16,6 +16,9 @@ spec:
   template:
     metadata:
       labels: {{- include "opendmtq.selector" (dict "ctx" $ "component" "assets") | nindent 8 }}
+      {{- with include "opendmtq.scrapeAnnotations" (dict "ctx" $ "port" 8080 "path" "/opendmtq/metrics") | trim }}
+      annotations: {{- . | nindent 8 }}
+      {{- end }}
     spec:
       securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
       automountServiceAccountToken: false
@@ -51,11 +54,11 @@ spec:
             {{- end }}
           ports: [{name: http, containerPort: 8080}]
           readinessProbe:
-            httpGet: {path: /opendmtq/health.php, port: http}
+            httpGet: {path: /opendmtq/ready, port: http}
             timeoutSeconds: 3
             periodSeconds: 5
           livenessProbe:
-            httpGet: {path: /opendmtq/health.php, port: http}
+            httpGet: {path: /opendmtq/health, port: http}
             timeoutSeconds: 3
             periodSeconds: 10
             failureThreshold: 6
@@ -84,7 +87,11 @@ apiVersion: v1
 kind: Service
 metadata:
   name: {{ include "opendmtq.fullname" . }}-assets
-  labels: {{- include "opendmtq.labels" (dict "ctx" $ "component" "assets") | nindent 4 }}
+  labels:
+    {{- include "opendmtq.labels" (dict "ctx" $ "component" "assets") | nindent 4 }}
+    # Its pods' figures, which the ServiceMonitor reads (servicemonitor.yaml): this Service, not the router's headless one,
+    # so that each pod is read once.
+    opendmtq/metrics: "true"
 spec:
   selector: {{- include "opendmtq.selector" (dict "ctx" $ "component" "assets") | nindent 4 }}
   ports: [{name: http, port: 8080, targetPort: http}]

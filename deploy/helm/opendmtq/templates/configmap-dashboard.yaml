@@ -1,0 +1,24 @@
+{{- /* The Grafana dashboard of the server's figures (metrics.grafanaDashboard), for Grafana's sidecar, which takes every
+       ConfigMap with its label (grafana_dashboard: "1" by default). The file is the chart's copy of
+       deploy/grafana/opendmtq.json or opendmtq.ko.json (the chart test holds them the same). */}}
+{{- if .Values.metrics.grafanaDashboard.enabled }}
+{{- $lang := toString (.Values.metrics.grafanaDashboard.language | default "en") }}
+{{- if not (has $lang (list "en" "ko")) }}
+{{- fail (printf "metrics.grafanaDashboard.language %q must be en or ko" $lang) }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "opendmtq.fullname" . }}-dashboard
+  labels:
+    {{- include "opendmtq.labels" (dict "ctx" $ "component" "metrics") | nindent 4 }}
+    {{- with .Values.metrics.grafanaDashboard.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- with .Values.metrics.grafanaDashboard.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+data:
+  opendmtq.json: |-
+    {{- .Files.Get (ternary "files/opendmtq-dashboard.ko.json" "files/opendmtq-dashboard.json" (eq $lang "ko")) | nindent 4 }}
+{{- end }}
