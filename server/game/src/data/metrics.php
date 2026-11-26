@@ -735,8 +735,17 @@ final class OdqMetrics
         if ($v !== false && trim($v) !== '') {
             return strtolower(trim($v));
         }
+        // An asset replica has no database (DESIGN.md 6.1): its environment or the default, nothing asked of one.
+        if (self::parts() === ['assets']) {
+            return $default;
+        }
         $db = null;
         try {
+            // A command line's SQLite file that is not there yet keeps nothing, and is not made by this look.
+            $settings = OdqDbSettings::current();
+            if (PHP_SAPI === 'cli' && $settings->driver === 'sqlite' && !is_file($settings->path)) {
+                return $default;
+            }
             $db = self::database();
             $raw = $db->value('SELECT value FROM ServerState WHERE name = :n', [':n' => $name]);
             $kept = is_string($raw) ? json_decode($raw, true) : null;

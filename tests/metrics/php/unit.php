@@ -257,6 +257,23 @@ check_same('MON-010 the pages\' value (ServerState)', 'token', OdqMetrics::setti
 putenv('METRICS_FROM=local');
 check_same('MON-010 the environment beats it', 'local', OdqMetrics::setting('METRICS_FROM', 'lan'));
 putenv('METRICS_FROM');
+// MON-065: an asset replica asks no database for it (it has none): its environment or the default; and a command line's
+// look at a SQLite file that is not there makes none.
+putenv('ROLE=assets');
+check_same('MON-065 an asset replica: the default, not the pages\' value', 'lan', OdqMetrics::setting('METRICS_FROM', 'lan'));
+putenv('ROLE');
+$keep = getenv('OPENDMTQ_DB');
+$missing = sys_get_temp_dir() . '/odq-metrics-none-' . getmypid() . '.db3';
+$url = getenv('DATABASE_URL');
+putenv('DATABASE_URL');
+putenv("OPENDMTQ_DB=$missing");
+check_same('MON-065 no SQLite file: the default', 'lan', OdqMetrics::setting('METRICS_FROM', 'lan'));
+check('MON-065 and no file made by the look', !is_file($missing));
+@unlink($missing);
+putenv($keep === false ? 'OPENDMTQ_DB' : "OPENDMTQ_DB=$keep");
+if ($url !== false) {
+    putenv("DATABASE_URL=$url");
+}
 $db->run('INSERT INTO ServerState (name, value, changed_at) VALUES (:n, :v, 1)', [':n' => 'METRICS', ':v' => json_encode('off')]);
 [$status] = OdqMetrics::scrape(server_of('127.0.0.1'));
 check_same('MON-009 off on the pages: 404', 404, $status);
