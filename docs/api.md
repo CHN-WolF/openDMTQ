@@ -985,6 +985,293 @@ Refusals:
 - `404 host_only`: Not a host install: ./opendmtq uninstall, or helm uninstall.
 - `500 uninstall_failed`: The uninstall could not be asked for (the message says why).
 
+### Settings
+
+The Server page's Settings card: every server setting, its value and where it comes from; the Monitoring group's settings, which these pages keep.
+
+| Route | Scope | What it does |
+|:---|:---:|:---|
+| [`GET /settings`](#get-settings) | read | Every server setting, its value and where it comes from. |
+| [`PUT /settings/{name}`](#put-settingsname) | write | Keeps a behaviour setting, as the Monitoring group's Save does. |
+| [`DELETE /settings/{name}`](#delete-settingsname) | write | A behaviour setting back to its default. |
+
+#### `GET /settings`
+
+Every server setting, its value and where it comes from. As ./opendmtq settings lists them: the registry's settings (server/schema/settings.json) with the value each has now (a secret's as set or not, an address without its password) and its source: the process's environment, .env, the Helm chart's values, these pages (the behaviour settings they keep in the database), or nothing.
+
+Answer: `200` with [SettingList](#settinglist).
+
+#### `PUT /settings/{name}`
+
+Keeps a behaviour setting, as the Monitoring group's Save does. METRICS (on, off), METRICS_FROM (local, lan, token), LOG_FORMAT (text, json) and LOG_LEVEL (info, debug, warning), kept in the database for every part (./opendmtq settings set NAME VALUE). The figures' settings count at the next request; the logs' at once in the admin service. A setting the environment, .env or the chart sets counts over these pages and is not changed here.
+
+Parameters:
+
+- `name` (path, string): A setting's key, as GET /settings lists it.
+
+Body (JSON):
+
+- `value` (string, 32 characters at most): Its new value, one of its choices.
+
+Answer: `200` with [SettingChanged](#settingchanged).
+
+Refusals:
+
+- `400 bad_value`: A value the setting does not take.
+- `404 no_setting`: No setting has that name.
+- `409 connection`: A connection setting: its own route changes it (the message names it).
+- `409 setting_fixed`: The environment, .env or the Helm chart sets it, which counts over these pages.
+- `500 not_kept`: The database could not keep it.
+
+#### `DELETE /settings/{name}`
+
+A behaviour setting back to its default. ./opendmtq settings unset NAME.
+
+Parameters:
+
+- `name` (path, string): A setting's key, as GET /settings lists it.
+
+Answer: `200` with [SettingChanged](#settingchanged).
+
+Refusals:
+
+- `404 no_setting`: No setting has that name.
+- `409 connection`: A connection setting: its own route changes it (the message names it).
+- `409 setting_fixed`: The environment, .env or the Helm chart sets it, which counts over these pages.
+- `500 not_kept`: The database could not keep it.
+
+### Database
+
+The Settings card's Database group: which database the server keeps its data in, a test, a change of how it is reached, a move to another, the migrations, a dump.
+
+| Route | Scope | What it does |
+|:---|:---:|:---|
+| [`GET /server/database`](#get-serverdatabase) | read | The server's database, as the Database group shows it. |
+| [`PUT /server/database`](#put-serverdatabase) | write | Reaches the same database another way, as the Database group's Change does. |
+| [`POST /server/database/test`](#post-serverdatabasetest) | write | Tests the server's database, or another, as the Database group's Test does. |
+| [`POST /server/database/move`](#post-serverdatabasemove) | write | Moves the server's data to another database, as the Database group's Move does. |
+| [`POST /server/database/migrate`](#post-serverdatabasemigrate) | write | Runs the migrations on the server's database. |
+| [`GET /server/database/dump`](#get-serverdatabasedump) | write | The server's database as a canonical dump. |
+
+#### `GET /server/database`
+
+The server's database, as the Database group shows it. ./opendmtq db: which kind and version, where it is, how it is reached (never a password), its state and why it cannot be reached, its size, plays and players.
+
+Answer: `200` with [Database](#database).
+
+#### `PUT /server/database`
+
+Reaches the same database another way, as the Database group's Change does. A host install and the Windows bundle only (./opendmtq db set elsewhere). Its password, its encryption, the authority's certificate, a client certificate and its key (paths on the server PC, "" to take one away), the key's password, the time limits, the game server's connections: tested first, written to .env (a password into a file of data/secrets that .env names), and the server restarts with them. The fields left out stay as they are.
+
+Body (JSON):
+
+- `password` (string, optional, 512 characters at most): The account's new password.
+- `tls` (string, optional): Its encryption. One of `prefer`, `off`, `on`, `verify`.
+- `ca` (string, optional, 1024 characters at most): The authority's certificate, a path on the server PC; "" for the system's.
+- `cert` (string, optional, 1024 characters at most): A client certificate, a path on the server PC; "" for none.
+- `key` (string, optional, 1024 characters at most): Its key, a path on the server PC; "" for none.
+- `key_password` (string, optional, 512 characters at most): The key's password, for an encrypted key.
+- `connect_timeout` (integer, optional): Seconds to connect.
+- `lock_timeout` (integer, optional): Seconds to wait for another write.
+- `statement_timeout` (integer, optional): Seconds for one statement of a request (0: none).
+- `persistent` (boolean, optional): True: each of the game server's processes keeps one connection.
+
+Answer: `202` with [SettingApplied](#settingapplied).
+
+Refusals:
+
+- `400 bad_pem`: A file that is not a certificate or a key, an ended certificate, a key that is not the certificate's (the message says which).
+- `409 by_command`: Docker Compose, Kubernetes, or a setting the environment fixes: the message names the command.
+- `409 sqlite`: The server keeps its data in SQLite: nothing of this is a file's.
+- `409 db_unreachable`: With these settings the database did not answer (nothing changed; the message says why).
+- `409 another`: These settings reach another database: POST /server/database/move moves the data there.
+
+#### `POST /server/database/test`
+
+Tests the server's database, or another, as the Database group's Test does. Without url, the server's own: whether it answers, and how fast. With url (DATABASE_URL's forms: sqlite:, mysql://, mariadb://, postgres://), whether that database answers and could take this server's data: its version, the account's rights (making, changing and dropping a table there), whether it takes writes and what it holds (./opendmtq db test [URL]).
+
+Body (JSON):
+
+- `url` (string, optional, 2048 characters at most): Another database's address.
+- `password` (string, optional, 512 characters at most): Its account's password.
+- `tls` (string, optional): Its encryption, where the address names none. One of `prefer`, `off`, `on`, `verify`.
+- `ca` (string, optional, 1024 characters at most): The authority's certificate, a path on the server PC.
+- `cert` (string, optional, 1024 characters at most): A client certificate, a path on the server PC.
+- `key` (string, optional, 1024 characters at most): Its key, a path on the server PC.
+- `key_password` (string, optional, 512 characters at most): The key's password.
+
+Answer: `200` with [DatabaseTest](#databasetest).
+
+Refusals:
+
+- `400 bad_address`: An address that names nothing a server can open (the message says what).
+- `400 bad_pem`: A file that is not a certificate or a key, or a key that is not the certificate's.
+
+#### `POST /server/database/move`
+
+Moves the server's data to another database, as the Database group's Move does. A host install and the Windows bundle only (./opendmtq db move URL elsewhere). A job: the new database tested, this server's data checked (values the new one would refuse stop it before anything is written), the maintenance notice on, the new database prepared by the migrations, every table copied and both held to the same dump (rows that changed meanwhile copied again), DATABASE_URL in .env, and the server restarts on it. The data in the old one stays as it was; whatever stops the move leaves the server on it.
+
+Body (JSON):
+
+- `url` (string, 2048 characters at most): The new database's address (DATABASE_URL's forms; sqlite: alone for this install's own file).
+- `password` (string, optional, 512 characters at most): Its account's password.
+- `tls` (string, optional): Its encryption, where the address names none. One of `prefer`, `off`, `on`, `verify`.
+- `ca` (string, optional, 1024 characters at most): The authority's certificate, a path on the server PC.
+- `cert` (string, optional, 1024 characters at most): A client certificate, a path on the server PC.
+- `key` (string, optional, 1024 characters at most): Its key, a path on the server PC.
+- `key_password` (string, optional, 512 characters at most): The key's password.
+- `replace` (boolean, optional): Replace another OpenDMTQ server's data there (default false).
+
+Answer: `202` with [JobAnswer](#jobanswer).
+
+Refusals:
+
+- `400 bad_address`: An address that names nothing a server can open.
+- `400 bad_pem`: A file that is not a certificate or a key, or a key that is not the certificate's.
+- `409 by_command`: Docker Compose, Kubernetes, or a setting the environment fixes: the message names the command.
+- `409 db_source`: The server's own database cannot be copied now (the message says why).
+- `409 same_database`: The server keeps its data there already.
+- `409 db_unreachable`: The new database did not answer (the message says why).
+- `409 db_login`: The user or the password is not right.
+- `409 db_privileges`: The account may not make tables there.
+- `409 db_version`: An older server than this release works with.
+- `409 db_newer`: A newer release prepared it.
+- `409 db_read_only`: It takes no writes (a replica).
+- `409 db_other_data`: It holds tables that are not OpenDMTQ's.
+- `409 db_not_empty`: It holds another OpenDMTQ server's data: replace makes the move replace it.
+- `409 move_running`: A move, a restore or a backup works with the server's data now.
+
+#### `POST /server/database/migrate`
+
+Runs the migrations on the server's database. A job: setup-db.php --migrate-only, as every part's start runs it (./opendmtq db migrate).
+
+Answer: `202` with [JobAnswer](#jobanswer).
+
+Refusals:
+
+- `409 no_php`: PHP's command line, which prepares a database, is not on this PC.
+
+#### `GET /server/database/dump`
+
+The server's database as a canonical dump. Every table of the schema in its key's order, one JSON line a row (./opendmtq db dump FILE): two databases hold the same data when their dumps are the same bytes. It holds the server's secrets too: a write token's alone.
+
+Answer: `200` with the file itself (`application/x-ndjson`).
+
+Refusals:
+
+- `409 db_not_ready`: The database is not at this release's schema, or cannot be reached (the message says which).
+
+### Cache
+
+The Settings card's Cache group: none, or a Redis-protocol store (Valkey, Redis) the server's parts share.
+
+| Route | Scope | What it does |
+|:---|:---:|:---|
+| [`GET /server/cache`](#get-servercache) | read | The server's cache, as the Cache group shows it. |
+| [`POST /server/cache/test`](#post-servercachetest) | write | Tests the server's cache, or another, as the Cache group's Test does. |
+| [`PUT /server/cache`](#put-servercache) | write | Uses a cache, as the Cache group's Use does. |
+| [`DELETE /server/cache`](#delete-servercache) | write | Stops using the cache, as the Cache group's Stop does. |
+| [`POST /server/cache/empty`](#post-servercacheempty) | write | Empties the cache, as the Cache group's Empty does. |
+
+#### `GET /server/cache`
+
+The server's cache, as the Cache group shows it. ./opendmtq cache: none, or the store's kind and version, where it is (never a password), its state, memory, keys and the looks found in it over the last hour.
+
+Answer: `200` with [Cache](#cache).
+
+#### `POST /server/cache/test`
+
+Tests the server's cache, or another, as the Cache group's Test does. Without url, the server's own. With url (CACHE_URL's forms: redis://, rediss://), that store: it answers, and takes and lets go a key under this server's prefix (./opendmtq cache test [URL]).
+
+Body (JSON):
+
+- `url` (string, optional, 2048 characters at most): Another store's address.
+- `password` (string, optional, 512 characters at most): Its password.
+- `ca` (string, optional, 1024 characters at most): The authority's certificate, a path on the server PC.
+- `cert` (string, optional, 1024 characters at most): A client certificate, a path on the server PC.
+- `key` (string, optional, 1024 characters at most): Its key, a path on the server PC.
+- `key_password` (string, optional, 512 characters at most): The key's password.
+
+Answer: `200` with [CacheTest](#cachetest).
+
+Refusals:
+
+- `400 bad_address`: An address that names no store.
+- `400 bad_pem`: A file that is not a certificate or a key, or a key that is not the certificate's.
+
+#### `PUT /server/cache`
+
+Uses a cache, as the Cache group's Use does. A host install and the Windows bundle only (./opendmtq cache use URL elsewhere). Tested first, then in .env (its passwords in files of data/secrets that .env names), and the server restarts with it.
+
+Body (JSON):
+
+- `url` (string, 2048 characters at most): The store's address (CACHE_URL's forms).
+- `password` (string, optional, 512 characters at most): Its password.
+- `ca` (string, optional, 1024 characters at most): The authority's certificate, a path on the server PC.
+- `cert` (string, optional, 1024 characters at most): A client certificate, a path on the server PC.
+- `key` (string, optional, 1024 characters at most): Its key, a path on the server PC.
+- `key_password` (string, optional, 512 characters at most): The key's password.
+
+Answer: `202` with [SettingApplied](#settingapplied).
+
+Refusals:
+
+- `400 bad_address`: An address that names no store.
+- `400 bad_pem`: A file that is not a certificate or a key, or a key that is not the certificate's.
+- `409 by_command`: Docker Compose, Kubernetes, or a setting the environment fixes: the message names the command.
+- `409 cache_unreachable`: The store did not answer (nothing changed; the message says why).
+
+#### `DELETE /server/cache`
+
+Stops using the cache, as the Cache group's Stop does. CACHE_URL and its passwords out of .env, and the server restarts; every replica works out its own again (./opendmtq cache off).
+
+Answer: `202` with [SettingApplied](#settingapplied).
+
+Refusals:
+
+- `409 by_command`: Docker Compose, Kubernetes, or a setting the environment fixes: the message names the command.
+
+#### `POST /server/cache/empty`
+
+Empties the cache, as the Cache group's Empty does. Every key under this server's prefix goes; nothing is lost: what it held is worked out again as it is asked for (./opendmtq cache empty).
+
+Answer: `200` with [CacheEmptied](#cacheemptied).
+
+Refusals:
+
+- `409 cache_unreachable`: No cache, or it did not answer (the message says why).
+
+### HTTPS
+
+The Settings card's HTTPS group: the certificate the server answers HTTPS with.
+
+| Route | Scope | What it does |
+|:---|:---:|:---|
+| [`GET /server/https`](#get-serverhttps) | read | The certificate the server answers HTTPS with. |
+| [`POST /server/https/check`](#post-serverhttpscheck) | write | Checks a certificate of the owner's as the server's HTTPS takes one, as the HTTPS group's Check does. |
+
+#### `GET /server/https`
+
+The certificate the server answers HTTPS with. As the edge says it uses it: the server's own authority, a certificate of the owner's that its check passed, or plain HTTP; with the commands that change it (./opendmtq https).
+
+Answer: `200` with [Https](#https).
+
+#### `POST /server/https/check`
+
+Checks a certificate of the owner's as the server's HTTPS takes one, as the HTTPS group's Check does. Its chain (the certificate first), its key (not encrypted) and the owner's authority (none for a public one), paths on the server PC, held to what the edge takes (server/edge/check.php): the key the certificate's, the chain whole and ending at that authority or one the system trusts, the names covering the server's address, the dates good. Nothing is kept or put in use (./opendmtq https check; ./opendmtq https use puts one in use).
+
+Body (JSON):
+
+- `cert` (string, 1024 characters at most): The certificate chain, a path on the server PC.
+- `key` (string, 1024 characters at most): Its key, a path on the server PC.
+- `ca` (string, optional, 1024 characters at most): The owner's authority, a path on the server PC.
+
+Answer: `200` with [HttpsCheck](#httpscheck).
+
+Refusals:
+
+- `400 bad_pem`: No certificate or no key named, or a file larger than a certificate's can be.
+
 ### Players
 
 The Players page.
@@ -2244,7 +2531,7 @@ A refusal.
 Work that runs in the background: an app build, an import, a restore, and on the admin pages a backup made, a change to the songs, a repair or a deletion of the server's data, and Play on this PC.
 
 - `id` (string): Its id, for GET /jobs/{job}.
-- `kind` (string): What it does. One of `build`, `import`, `restore`, `backup`, `songs`, `repair`, `delete-data`, `pc-client`.
+- `kind` (string): What it does. One of `build`, `import`, `restore`, `backup`, `songs`, `repair`, `delete-data`, `pc-client`, `db-move`, `db-migrate`.
 - `state` (string): Where it is. One of `running`, `done`, `failed`.
 - `started` (integer): When it started (Unix time).
 - `log` (list of string): Its last 200 lines of output.
@@ -2253,6 +2540,7 @@ Work that runs in the background: an app build, an import, a restore, and on the
 - `path` (string, optional): An import's folder or file on the server PC.
 - `backup` (string, optional): A restore's backup.
 - `parts` (list of string, optional): A deletion's parts of the server's data.
+- `target` (string, optional): A move's new database, as the Database group shows it (never a password).
 
 #### JobAnswer
 
@@ -2779,6 +3067,167 @@ An uninstall asked for.
 
 - `uninstalling` (boolean): True: the server stops, then its program removes itself.
 - `keep_data` (boolean): True when the data folder and .env stay.
+
+#### SettingList
+
+Every server setting.
+
+- `settings` (list of [Setting](#setting)): In the registry's order (server/schema/settings.json).
+
+#### Setting
+
+A server setting, its value and where it comes from.
+
+- `key` (string): Its name, as .env and the environment write it.
+- `kind` (string): connection: read at a part's start; behaviour: read as the server runs. One of `connection`, `behaviour`.
+- `value` (string): Its value now; a secret's is "set" or "" (never itself); an address without its password.
+- `source` (string): Where the value comes from: the process's environment (env), .env (env_file), the Helm chart's values (helm), these pages (db, behaviour settings only), or nothing (default). One of `env`, `env_file`, `helm`, `db`, `default`.
+- `default` (string): Its value when nothing sets it.
+- `choices` (list of string, or null): The values it takes, where it is one of a few.
+- `change` (string): What a change needs: nothing, a reload of the parts that read it, or a restart. One of `nothing`, `reload`, `restart`.
+- `parts` (list of string): The parts that read it.
+- `may_change` (boolean): True where this API changes it: a behaviour setting nothing outside these pages sets (PUT /settings/{name}); a connection setting on a host install or the Windows bundle (its own route).
+
+#### SettingChanged
+
+A behaviour setting kept by these pages, or back to its default.
+
+- `key` (string): Its name.
+- `value` (string): Its value now.
+- `source` (string): db: kept by these pages; default: nothing sets it now. One of `db`, `default`.
+
+#### Database
+
+The server's database, as the Database group shows it. Never a password or a key's password: only where each comes from.
+
+- `dialect` (string): Which kind. One of `sqlite`, `mysql`, `mariadb`, `pgsql`, ``.
+- `shown` (string): Where it is, as the group shows it: the SQLite file, or the address without its password (postgres://opendmtq@192.168.1.20:5432/opendmtq).
+- `path` (string, or null): SQLite: its file; "" otherwise.
+- `host` (string, or null): Its server's address.
+- `port` (integer, or null): Its server's port.
+- `name` (string, or null): The database's name on its server.
+- `user` (string, or null): The account the server signs in with.
+- `tls` (string, or null): Its encryption: prefer (when the server offers it, its certificate not checked), off, on (its certificate not checked), verify (checked against the authority or the system's, and its name). One of `prefer`, `off`, `on`, `verify`.
+- `ca` (string, or null): The authority's certificate its certificate is checked against (a path), "" for the system's.
+- `cert` (string, or null): The client certificate the server signs in with (a path), "" for none.
+- `key` (string, or null): That certificate's key (a path), "" for none.
+- `password_from` (string, or null): Where its password comes from: file (DATABASE_PASSWORD_FILE), env (DATABASE_PASSWORD), url (in the address), "" for none.
+- `key_password_from` (string, or null): Where the key's password comes from: file, env, "" for none.
+- `persistent` (boolean, or null): True when each of the game server's processes keeps one connection.
+- `timeouts` (list of integer, or null): Its time limits in seconds: connecting, waiting for another write, one statement of a request (0: none).
+- `state` (string): ok; preparing (behind this release's schema: the migrations prepare it); newer (a newer release prepared it); read_only (it takes no writes: scores are not saved); down (it cannot be reached). One of `ok`, `preparing`, `newer`, `read_only`, `down`.
+- `why` (string, or null): Why it cannot be reached (refused, name, timeout, login, no_database, privileges, certificate, tls_needed, no_tls, no_schema, ca, client_cert, client_cert_refused, client_cert_needed, driver, old, other), else null.
+- `why_words` (string, or null): The same, as the group says it.
+- `version` (string, or null): Its server's version.
+- `schema` (integer, or null): The schema's version it is at.
+- `code_schema` (integer, or null): The schema's version this release needs.
+- `size` (integer, or null): Its size in bytes.
+- `plays` (integer, or null): The plays it holds.
+- `players` (integer, or null): The players it holds.
+- `source` (string): Where DATABASE_URL comes from (as Setting's source). One of `env`, `env_file`, `helm`, `default`.
+- `may_change` (boolean): True where this API changes it (PUT /server/database, POST /server/database/move): a host install and the Windows bundle, unless the environment sets it.
+
+#### DatabaseTest
+
+A database's test.
+
+- `ok` (boolean): True when it answered (and, for another database, could take this server's data).
+- `why` (string, or null): Why not (Database's why, and for another database also privileges, public, read_only, other_data, newer, old), else null.
+- `message` (string): What the Database group says of it.
+- `ms` (integer, or null): How long it took to answer.
+- `dialect` (string, or null): Which kind it is.
+- `version` (string, or null): Its server's version.
+- `size` (integer, or null): Its size in bytes.
+- `has_data` (boolean, or null): For another database: true when it holds another OpenDMTQ server's data (a move replaces it only with replace).
+
+#### SettingApplied
+
+A change applied: the server restarts with it.
+
+- `message` (string): What the Settings card says of it.
+- `restarting` (boolean): True: every part stops and starts again within seconds, this API with it.
+
+#### Cache
+
+The server's cache, as the Cache group shows it. Never a password.
+
+- `kind` (string, or null): none, or redis (a Redis-protocol store: Valkey, Redis). One of `none`, `redis`.
+- `shown` (string, or null): Where it is, without its password (rediss://opendmtq@192.168.1.30:6379/0).
+- `host` (string, or null): Its address.
+- `port` (integer, or null): Its port.
+- `db` (integer, or null): Its database number.
+- `user` (string, or null): Its ACL user, "" for none.
+- `prefix` (string, or null): This server's key prefix.
+- `tls` (string, or null): Its encryption: off, on (its certificate not checked), verify. One of `off`, `on`, `verify`.
+- `ca` (string, or null): The authority's certificate (a path), "" for the system's.
+- `cert` (string, or null): The client certificate (a path), "" for none.
+- `key` (string, or null): Its key (a path), "" for none.
+- `password_from` (string, or null): Where its password comes from: file, env, url, "" for none.
+- `state` (string): none (no cache: every replica works out its own), ok, or down (the server works without it). One of `none`, `ok`, `down`.
+- `why` (string, or null): Why it cannot be reached (refused, name, timeout, certificate, client_cert, client_cert_refused, tls, login, permission, busy, full, read_only, redis, other), else null.
+- `why_words` (string, or null): The same, as the group says it.
+- `server` (string, or null): valkey or redis.
+- `version` (string, or null): Its version.
+- `memory` (integer, or null): The memory it uses (bytes).
+- `max_memory` (integer, or null): The most it may use (bytes), 0 for no limit.
+- `keys` (integer, or null): Its keys under this server's prefix.
+- `hits_last_hour` ([CacheLooks](#cachelooks), or null): Its looks over the last hour, where the worker counts them in this service.
+- `source` (string): Where CACHE_URL comes from (as Setting's source). One of `env`, `env_file`, `helm`, `default`.
+- `may_change` (boolean): True where this API changes it (PUT and DELETE /server/cache).
+
+#### CacheLooks
+
+The cache's looks over the last hour.
+
+- `rate` (number, or null): The share found in it, in percent.
+- `looks` (integer): How many looks.
+
+#### CacheTest
+
+A cache's test.
+
+- `ok` (boolean): True when it answered and took a key of this server's.
+- `why` (string, or null): Why not (Cache's why), else null.
+- `message` (string): What the Cache group says of it.
+- `ms` (number, or null): How long it took.
+- `server` (string, or null): valkey or redis.
+- `version` (string, or null): Its version.
+
+#### CacheEmptied
+
+The cache emptied.
+
+- `message` (string): What the Cache group says of it: the keys that went.
+
+#### Https
+
+The certificate the server answers HTTPS with, as the edge says it uses it.
+
+- `state` (string): own (the server's own authority), owner (a certificate of the owner's, checked before use), plain (no certificate the edge can use: plain HTTP), host (a host install or the Windows bundle: plain HTTP), helm (the chart's router.tls). One of `own`, `owner`, `plain`, `host`, `helm`.
+- `certificate` ([Certificate](#certificate), or null): The certificate (the owner's) or the authority (the server's own) in use.
+- `authority` (string, or null): What /ca.crt hands out: own, owner (the owner's authority), public (nothing: a public authority signed it). One of `own`, `owner`, `public`.
+- `commands` (list of string): The commands that change it, on the server PC or the cluster.
+
+#### Certificate
+
+A certificate.
+
+- `subject` (string): Its subject (CN=..., O=...).
+- `issuer` (string, or null): Who signed it.
+- `names` (list of string, or null): The names and addresses it covers.
+- `fingerprint` (string): Its SHA-256 fingerprint (AB:CD:...).
+- `begins` (integer, or null): When it begins (Unix time).
+- `ends` (integer, or null): When it ends (Unix time).
+- `authority` (string, optional): A checked certificate's: owner (it ends at the owner's authority) or public. One of `owner`, `public`.
+
+#### HttpsCheck
+
+A certificate of the owner's, checked as the server's HTTPS takes one.
+
+- `ok` (boolean): True when the server's HTTPS can use it.
+- `why` (string, or null): Why not: not_certificate, no_key, key_encrypted, key_mismatch, not_yet, expired, names, chain, no_openssl, no_php (this PC has no PHP command line or no server/edge/check.php), other; else null.
+- `message` (string): What the HTTPS group says of it.
+- `certificate` ([Certificate](#certificate), or null): What it is, when it can be used.
 
 #### Player
 
