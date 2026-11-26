@@ -43,7 +43,7 @@ class TestCasesTest(unittest.TestCase):
 
     def test_every_stage_is_one_the_document_explains(self):
         for row in self.rows:
-            self.assertIn(row[4], ("unit", "ui", "qa", "hand"), row[0])
+            self.assertIn(row[4], ("unit", "ui", "db", "qa", "hand"), row[0])
 
     def test_only_what_a_person_does_may_point_at_nothing(self):
         for row in self.rows:
