@@ -13,9 +13,9 @@ processes, and the admin pages' and the worker's figures with them. On Kubernete
 
 | Part | Where |
 | :--- | :--- |
-| The game, the site, the live view, the assets | `:8080/opendmtq/metrics` on each pod |
-| The admin pages | `:8000/opendmtq/admin/metrics` on each pod |
-| The worker (with a database server) | `:8001/metrics` |
+| The server: the api pod with SQLite; the game's, the site's, the live view's and the assets' pods with a database server | `:8080/opendmtq/metrics` on each pod |
+| The admin pages (and the worker inside them with SQLite) | `:8000/opendmtq/admin/metrics` on each pod |
+| The worker's pod (with a database server) | `:8001/metrics` |
 
 Who may read them is `METRICS_FROM`:
 
