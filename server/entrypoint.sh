@@ -127,10 +127,14 @@ if [ "${ADMIN_LOCAL:-}" = gateway ] && [ "${EDGE_DOORS:-yes}" = yes ]; then
 fi
 if [ -n "${ADMIN_URL:-}" ]; then
     cat > "$PASS" <<CONF
-# The visitor's real address for the admin's sign-in throttle; any client-sent value is replaced.
-RequestHeader set X-Real-IP "expr=%{REMOTE_ADDR}"
-# Nothing behind the server takes a visit for the server PC's by a header: one a visitor sends with that name goes.
-RequestHeader unset X-Server-PC
+# The visitor's real address for the admin's sign-in throttle; any client-sent value is replaced. On the paths passed to
+# the admin service alone: the server's own pages take a visit with that header for one a proxy passed on, and the
+# figures (/opendmtq/metrics) are then refused to a scrape from the local network.
+<LocationMatch "^/(?:opendmtq/admin|admin|opendmtq/api)">
+    RequestHeader set X-Real-IP "expr=%{REMOTE_ADDR}"
+    # Nothing behind the server takes a visit for the server PC's by a header: one a visitor sends with that name goes.
+    RequestHeader unset X-Server-PC
+</LocationMatch>
 # Sign-in forms are tiny; uploads (songs, backups) go to their own pages.
 <LocationMatch "^/(opendmtq/)?admin/login">
     LimitRequestBody 8192

@@ -205,6 +205,14 @@ start site "CACHE_URL=redis://$NAME-cache:6379/0"
 expect "SVC-021 a cache that answers: ok, and ready" yes \
   "$(curl -s "http://127.0.0.1:$PORT/opendmtq/ready" | grep -q '"ready":true,.*"cache":"ok"' && echo yes || echo no)"
 docker rm -f "$NAME-cache" >/dev/null 2>&1 || true
+# The site as Docker Compose and the chart run it, with the admin pages passed on (ADMIN_URL: the admin service's address,
+# which nothing need answer here): a scrape from the local network (the stack's gateway, as this PC's curl reaches the
+# container) still reads the figures, the visitor's address for the admin pages being set on their own paths alone; one a
+# proxy passed on (its header) is still refused.
+start site "ADMIN_URL=http://192.0.2.1:8000"
+expect "SVC-029 behind the admin pages' door, the figures answer a scrape from the local network" 200 "$(code /opendmtq/metrics)"
+expect "SVC-029 and refuse one a proxy passed on" 403 \
+  "$(curl -s -o /dev/null -m 10 -H 'X-Real-IP: 192.0.2.9' -w '%{http_code}' "http://127.0.0.1:$PORT/opendmtq/metrics" || true)"
 
 # The figures (DESIGN.md 8), read as the server PC reads them (loopback, inside the container), each after a moment for
 # Apache's log reader, which writes its sums four times a second: one sample by its whole name, 0 when it is not there.
