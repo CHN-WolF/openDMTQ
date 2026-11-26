@@ -18,6 +18,26 @@ esac
 # The writable folder for the settings made below and Apache's own files.
 mkdir -p /var/opendmtq/run
 
+# The start's own lines: JSON lines for a log collector when the environment asks for them (LOG_FORMAT=json, as Docker
+# Compose's .env and the Helm chart set it), else as always. The admin pages' own setting is in the database, which this
+# start prepares first: Apache's logs follow it from their start (logs.conf, below).
+LOGS=/opt/opendmtq/game/src/data/logs.php
+case "$(printf '%s' "${LOG_FORMAT:-}" | tr -d ' ' | tr '[:upper:]' '[:lower:]')" in
+    json) START_JSON=yes ;;
+    *) START_JSON=no ;;
+esac
+# say <line> [warning]: one line of the start's, a problem's on standard error as before (JSON lines all go to standard
+# output, where a collector reads them).
+say() {
+    if [ "$START_JSON" = yes ]; then
+        printf '%s\n' "$1" | php "$LOGS" --lines "${2:-info}"
+    elif [ "${2:-info}" = warning ]; then
+        printf '%s\n' "$1" >&2
+    else
+        printf '%s\n' "$1"
+    fi
+}
+
 # The parts this Apache serves, for site.conf (opendmtq.conf includes this file before the doors): every one for all.
 ROLES=/var/opendmtq/run/roles.conf
 {
@@ -33,9 +53,9 @@ ROLES=/var/opendmtq/run/roles.conf
 # Without the client data the game cannot start (it downloads the images of its screens from here): say what to do. A
 # server without songs works: the game starts with an empty song list.
 if ! ls "${OPENDMTQ_CONTENT:-/srv/content}"/web/patch/phone_new/*/android/patch_new.csv.lz4 >/dev/null 2>&1; then
-    echo "opendmtq: no client data yet; import it with ./opendmtq import <folder with your game files>"
+    say "opendmtq: no client data yet; import it with ./opendmtq import <folder with your game files>"
 elif [ ! -s "${OPENDMTQ_CONTENT:-/srv/content}/songs.json" ]; then
-    echo "opendmtq: no songs yet; add them with ./opendmtq import --songs <folder> or on the admin pages"
+    say "opendmtq: no songs yet; add them with ./opendmtq import --songs <folder> or on the admin pages"
 fi
 
 # The edge doors (8081 for plain HTTP, 8443 for decrypted HTTPS, opendmtq.conf) take each visitor's
@@ -286,9 +306,9 @@ CONF
     } > "$PLAIN_ADMIN"
     # Which certificate the edge answers with as this start finds it (the owner's, when the edge last said so).
     if [ -f /srv/https/edge-owner ]; then
-        echo "opendmtq: HTTPS on the public port too (the owner's certificate); /opendmtq/admin and /opendmtq/api over HTTPS only, but from localhost on the server PC"
+        say "opendmtq: HTTPS on the public port too (the owner's certificate); /opendmtq/admin and /opendmtq/api over HTTPS only, but from localhost on the server PC"
     elif [ -f /srv/https/ca.crt ]; then
-        echo "opendmtq: HTTPS on the public port too (own certificate); /opendmtq/admin and /opendmtq/api over HTTPS only, but from localhost on the server PC"
+        say "opendmtq: HTTPS on the public port too (own certificate); /opendmtq/admin and /opendmtq/api over HTTPS only, but from localhost on the server PC"
     fi
 fi
 
@@ -301,14 +321,28 @@ mkdir -p /data/logs 2>/dev/null || true
 # migrations, under a lock the whole database shares, so that the parts starting at once migrate once
 # (game/bin/setup-db.php). Every part that uses the database; asset replicas never touch it.
 if [ "$PART" != assets ]; then
-    php /opt/opendmtq/game/bin/setup-db.php
+    if [ "$START_JSON" = yes ]; then
+        # Its lines as JSON lines too, its exit status kept through the pipe: a start that cannot prepare the database
+        # stops, as before.
+        # (The status is taken in a list, which set -e leaves alone: a failing command alone would end the pipe's side
+        # before its status is written.)
+        { php /opt/opendmtq/game/bin/setup-db.php 2>&1 && code=0 || code=$?; echo "$code" > /var/opendmtq/run/setup-db.exit; } \
+            | php "$LOGS" --lines info
+        prepared=$(cat /var/opendmtq/run/setup-db.exit 2>/dev/null || echo 1)
+        if [ "$prepared" != 0 ]; then
+            say "opendmtq: the database could not be prepared (setup-db.php ended with $prepared)" warning
+            exit "$prepared"
+        fi
+    else
+        php /opt/opendmtq/game/bin/setup-db.php
+    fi
 fi
 
 # The live view's window: nothing in it outlives a restart (a stream would have stopped anyway). The
 # recordings stay, as links to the same files; ones a restart left open are closed by the sweep. The live view's own.
 if [ "$PART" = all ] || [ "$PART" = live ]; then
     mkdir -p /data/live /data/live-rec 2>/dev/null && find /data/live -mindepth 1 -delete 2>/dev/null \
-        || echo "opendmtq: could not prepare data/state/live; the live view cannot store video" >&2
+        || say "opendmtq: could not prepare data/state/live; the live view cannot store video" warning
     # And in the database, which the site and the admin pages read who is on air from: every stream of before ended.
     php -r 'require "/opt/opendmtq/portal/live_lib.php"; live_window_cleared();'
 fi
@@ -335,7 +369,16 @@ if [ "$PART" != assets ] && [ -n "$SQLITE_FILE" ]; then
     ' "$SQLITE_FILE" &
 fi
 
-echo "opendmtq: $PART serving http://$PUBLIC_HOST/ as uid $(id -u)"
+# The logs' form and detail (LOG_FORMAT, LOG_LEVEL: the environment, else what the admin pages keep in the database):
+# Apache's logging written from them (game/src/data/logs.php: lines as always, or JSON lines for a log collector), and a
+# watcher that writes it again and has Apache restart gracefully within ten seconds of a change on the pages.
+php "$LOGS" --conf /var/opendmtq/run/logs.conf
+php "$LOGS" --watch /var/opendmtq/run/logs.conf &
 
+say "opendmtq: $PART serving http://$PUBLIC_HOST/ as uid $(id -u)"
+
+# The container's standard error, kept open for Apache as descriptor 3: its own descriptor 2 becomes its error log (a pipe
+# to the JSON lines' reader while they are asked for), and the lines as always go back here after a change from JSON.
+exec 3>&2
 # Apache (or the command compose passed) becomes PID 1.
 exec docker-php-entrypoint "$@"

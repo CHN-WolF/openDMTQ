@@ -66,11 +66,11 @@ expect() {
 code() {
   curl -s -o /dev/null -m 10 -H 'Accept: text/html' -w '%{http_code}' "http://127.0.0.1:$PORT$1" || true
 }
-# Starts the server as one part ($1), with one more setting of the environment ($2, NAME=value) if given, on the same
-# folders each time, and waits for its health.
+# Starts the server as one part ($1), with more settings of the environment after it (NAME=value each) if given, on the
+# same folders each time, and waits for its health.
 start() {
-  local extra=()
-  [ -z "${2:-}" ] || extra=(-e "$2")
+  local extra=() setting
+  for setting in "${@:2}"; do extra+=(-e "$setting"); done
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   # Docker may hold the port of the container just removed for a moment: a few tries, a second apart.
   local try
@@ -291,6 +291,86 @@ start assets "DATABASE_URL=mysql://opendmtq:none@192.0.2.1:3306/opendmtq"
 for _ in 1 2 3; do code /opendmtq/health.php >/dev/null; done
 expect "SVC-028 an asset replica's health check asks no database" 0 \
   "$(docker logs "$NAME" 2>&1 | grep -c 'cannot reach its database' || true)"
+
+# The server's logs (DESIGN.md 8.3): LOG_FORMAT and LOG_LEVEL as the environment says them, or the admin pages' setting in
+# the database where it says none, from the part's start (MON-054 to MON-057), read by tests/site/logs_check.py.
+logs_check() { python3 "$ROOT/tests/site/logs_check.py" "$@"; }
+# The part's standard output and its standard error since its start, each alone.
+out_of() { docker logs "$NAME" 2>/dev/null; }
+# shellcheck disable=SC2069  # Its standard error alone: the errors into the pipe, the output to nothing.
+err_of() { docker logs "$NAME" 2>&1 >/dev/null; }
+# A page with a query, a referrer and an agent that holds a quote and Korean, then one more with the database's file
+# unreadable (the site's own line in the log), then a moment for the logs' readers.
+some_lines() {
+  curl -s -o /dev/null -m 10 -A 'Agent "q" 한글' -H 'Referer: http://192.168.1.10:8791/opendmtq/' \
+    "http://127.0.0.1:$PORT/opendmtq/login.php?from=logs" || true
+  local mode
+  mode=$(docker exec "$NAME" stat -c %a /data/dmtq.db3)
+  docker exec -u 0 "$NAME" chmod 000 /data/dmtq.db3
+  code /opendmtq/login.php >/dev/null
+  docker exec -u 0 "$NAME" chmod "$mode" /data/dmtq.db3
+  sleep 1
+}
+# A setting as the admin pages keep it (ServerState: its key, its JSON text): through the running part's own PHP, or a
+# container of the image's own while none runs.
+KEEP_SETTING='$d = new PDO("sqlite:/data/dmtq.db3");
+  $d->prepare("INSERT OR REPLACE INTO ServerState (name, value, changed_at) VALUES (?, ?, ?)")->execute([$argv[1], $argv[2], time()]);'
+pages_set() {
+  if [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null || true)" = true ]; then
+    docker exec "$NAME" php -r "$KEEP_SETTING" "$1" "$2"
+  else
+    docker run --rm -u 33:33 -v "$DATA/state:/data" --entrypoint php "$IMAGE" -r "$KEEP_SETTING" "$1" "$2"
+  fi
+}
+# Nothing set: the lines as always, the requests in Apache's combined format on standard output, PHP's on standard error.
+start site
+some_lines
+expect "MON-055 nothing set: the requests in Apache's combined lines" yes "$(out_of | logs_check combined /opendmtq/login.php)"
+expect "MON-055 and the site's own line on standard error, as PHP writes it" yes \
+  "$(err_of | grep -q '^\[[0-9][0-9]-[A-Za-z]*-[0-9]* [0-9:]* [^]]*\] opendmtq: the site cannot reach its database' && echo yes || echo no)"
+# LOG_FORMAT=json: every line on standard output a JSON object (the start's own too), none on standard error; a request's
+# with its fields, the site's own line as a warning of PHP's, the health checks left out as the admin pages' copy has it.
+start site LOG_FORMAT=json
+some_lines
+expect "MON-054 json: every line a JSON object with its time, level, part, logger and message" yes "$(out_of | logs_check json)"
+expect "MON-054 and nothing on standard error" 0 "$(err_of | grep -c . || true)"
+req=$(out_of | logs_check find logger=access path=/opendmtq/login.php query=from=logs)
+expect "MON-054 a request's line, with its fields" "200 GET site site_page http://192.168.1.10:8791/opendmtq/ Agent \"q\" 한글" \
+  "$(printf '%s' "$req" | python3 -c 'import json, sys; r = json.load(sys.stdin); print(r["status"], r["method"], r["part"], r["route"], r["referrer"], r["agent"])' 2>/dev/null || true)"
+expect "MON-054 the site's own line, a warning of PHP's" yes \
+  "$(out_of | logs_check find logger=php level=warning | grep -q 'the site cannot reach its database' && echo yes || echo no)"
+expect "MON-054 the health checks left out" "" "$(out_of | logs_check find logger=access path=/opendmtq/health)"
+# LOG_LEVEL: warning, the problems only (a page answered 200 has no line, the site's own line stays); debug, everything
+# (the health checks too).
+start site LOG_FORMAT=json LOG_LEVEL=warning
+some_lines
+expect "MON-056 warning: a page answered 200 has no line" "" "$(out_of | logs_check find logger=access path=/opendmtq/login.php)"
+expect "MON-056 and the site's own line stays" yes \
+  "$(out_of | logs_check find logger=php level=warning | grep -q 'the site cannot reach its database' && echo yes || echo no)"
+start site LOG_FORMAT=json LOG_LEVEL=debug
+code /opendmtq/login.php >/dev/null
+sleep 1
+expect "MON-056 debug: the health checks too" yes "$(out_of | logs_check find logger=access path=/opendmtq/health | grep -q . && echo yes || echo no)"
+# The admin pages' json with nothing in the environment: JSON lines from the part's start; their change back to text
+# holds within ten seconds (the start's watcher writes Apache's logging again and has it restart gracefully).
+docker rm -f "$NAME" >/dev/null 2>&1 || true
+pages_set LOG_FORMAT '"json"'
+start site
+code /opendmtq/login.php >/dev/null
+sleep 1
+expect "MON-057 the pages' json: a request's line JSON from the start" yes \
+  "$(out_of | logs_check find logger=access path=/opendmtq/login.php | grep -q . && echo yes || echo no)"
+pages_set LOG_FORMAT '"text"'
+back=no
+for _ in $(seq 1 25); do
+  code /opendmtq/login.php >/dev/null
+  if [ "$(out_of | logs_check combined /opendmtq/login.php)" = yes ]; then back=yes; break; fi
+  sleep 1
+done
+expect "MON-057 and the lines as always within ten seconds of the pages' change back" yes "$back"
+expect "MON-057 the part kept answering through it" 200 "$(code /opendmtq/health)"
+docker rm -f "$NAME" >/dev/null 2>&1 || true
+pages_set LOG_FORMAT '"text"'
 
 [ "$failed" -eq 0 ] && echo "PASS the server's parts" || echo "FAIL the server's parts"
 exit "$failed"
