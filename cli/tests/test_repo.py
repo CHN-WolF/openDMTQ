@@ -1554,7 +1554,8 @@ class OwnerIdRuleTest(unittest.TestCase):
         with open(os.path.join(ROOT, "cli", "opendmtq_cli", "env.py"), encoding="utf-8") as f:
             cli = re.search(r'^OWNER_ID = r"(.*)"$', f.read(), re.M).group(1)
         with open(os.path.join(ROOT, "server", "portal", "auth.php"), encoding="utf-8") as f:
-            site = re.search(r"preg_match\('/\^(.*?)\$/', \$lines\[0\]\)", f.read()).group(1)
+            # The owner's account is a row of the database now (the site reads it as $kept), no more owner.pass's lines.
+            site = re.search(r"preg_match\('/\^(.*?)\$/', \$kept\['name'\]\)", f.read()).group(1)
         self.assertEqual({tools, cli, site}, {"[A-Za-z0-9._-]{1,40}"})
 
 
