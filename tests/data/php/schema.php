@@ -62,8 +62,8 @@ function sqlite_shape(string $path): array
 
 // ---------------------------------------------------------------------------------------------------------- SQLite
 
-// A start: setup-db.php on a new file (its folder its state folder, for the address it notes) makes the database at the
-// code's version, and notes the address.
+// A start: setup-db.php on a new file (its folder its state folder) makes the database at the code's version, and notes
+// the address it serves in the database (ServerState 'address', {"host"}: the game's src/config.php odq_note_address()).
 mkdir("$dir/start");
 $cmd = 'OPENDMTQ_STATE=' . escapeshellarg("$dir/start") . ' ' . escapeshellarg(PHP_BINARY) . ' '
     . escapeshellarg(ODQ_REPO . '/server/game/bin/setup-db.php') . ' ' . escapeshellarg("$dir/start/dmtq.db3") . ' 2>&1';
@@ -71,7 +71,7 @@ exec($cmd, $said, $code);
 $started = OdqDb::open(OdqDbSettings::parse(['DATABASE_URL' => "sqlite:$dir/start/dmtq.db3"])->forTool(), 'opendmtq-test');
 check('DB-009 setup-db.php makes a new database at the code\'s version', $code === 0 && $started->schemaVersion() === $schema->version(),
     implode(' ', $said));
-check('DB-009 and notes the address it serves', is_file("$dir/start/address.json"));
+check('DB-009 and notes the address it serves', is_array(json_decode((string)$started->value("SELECT value FROM ServerState WHERE name = 'address'"), true)));
 // A start on an older database (step 0's below) still deletes the plays and purchases older than a year, as it did.
 $started->run("INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at) VALUES (1, 1, 1, 'A', 1, 0, :t)",
     [':t' => time() - 400 * 86400]);
@@ -90,7 +90,9 @@ mkdir("$dir/options");
 exec("$setup " . escapeshellarg("$dir/options/dmtq.db3") . ' --check 2>&1', $said, $code);
 check_same('DB-009 --check on a file that is not there: behind (3), and no file made', [3, false], [$code, is_file("$dir/options/dmtq.db3")]);
 exec('OPENDMTQ_STATE=' . escapeshellarg("$dir/options") . " $setup " . escapeshellarg("$dir/options/dmtq.db3") . ' --migrate-only 2>&1', $said, $code);
-check_same('DB-009 --migrate-only migrates and notes no address', [0, false], [$code, is_file("$dir/options/address.json")]);
+$options = OdqDb::open(OdqDbSettings::parse(['DATABASE_URL' => "sqlite:$dir/options/dmtq.db3"])->forTool(), 'opendmtq-test');
+check_same('DB-009 --migrate-only migrates and notes no address', [0, null], [$code, $options->value("SELECT value FROM ServerState WHERE name = 'address'")]);
+$options->close();
 exec("$setup " . escapeshellarg("$dir/options/dmtq.db3") . ' --check 2>&1', $said, $code);
 check_same('DB-009 --check at the code\'s version: 0', 0, $code);
 exec("$setup --no-such-option 2>&1", $said, $code);
