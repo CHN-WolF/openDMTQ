@@ -47,7 +47,8 @@ fi
 
 if [ -z "${NO_BUILD:-}" ]; then
   docker build -q -t "$NEW_SERVER" "$ROOT/server" >/dev/null
-  docker build -q -t "$NEW_TOOLS" "$ROOT/tools" >/dev/null
+  # From the repository's root: the image takes the server's migrations' runner and schema too (tools/Dockerfile).
+  docker build -q -t "$NEW_TOOLS" -f "$ROOT/tools/Dockerfile" "$ROOT" >/dev/null
 fi
 
 # True when an image is here already, or can be pulled.

@@ -193,7 +193,7 @@ while [ ! -e "$QUIET" ] && kill -0 "$client_lane" 2>/dev/null; do
 done
 rm -f "$QUIET"
 # The images every step runs, built once from this tree (the steps take them with NO_BUILD and TAG).
-if ! { docker build -q -t "opendmtq-server:$TAG" server && docker build -q -t "opendmtq-tools:$TAG" tools; } > "$REPORT/images.log" 2>&1; then
+if ! { docker build -q -t "opendmtq-server:$TAG" server && docker build -q -t "opendmtq-tools:$TAG" -f tools/Dockerfile .; } > "$REPORT/images.log" 2>&1; then
   IMAGES_FAILED=yes
   echo "qa: the images did not build: see $REPORT/images.log"
 fi

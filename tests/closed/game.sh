@@ -59,7 +59,8 @@ docker network rm "$NET" >/dev/null 2>&1
 docker network create --internal --subnet 192.168.99.0/24 "$NET" >/dev/null
 
 # The app, built with no network at all, the runtime from the zip a release hands out, in a copy of what it needs.
-docker build -q -t "$TOOLS_IMAGE" "$ROOT/tools" >/dev/null
+# From the repository's root: the image takes the server's migrations' runner and schema too (tools/Dockerfile).
+docker build -q -t "$TOOLS_IMAGE" -f "$ROOT/tools/Dockerfile" "$ROOT" >/dev/null
 docker build -q -t "$SERVER_IMAGE" "$ROOT/server" >/dev/null
 mkdir -p "$WORK/state" "$WORK/apk/out" "$WORK/apk/base" "$WORK/avd/odq.avd"
 if [ -n "${CLIENT:-}" ]; then

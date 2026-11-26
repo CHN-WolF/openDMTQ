@@ -136,9 +136,14 @@ release_tools_image() {
   local context=$KIT/tools-context
   rm -rf "$context"
   mkdir -p "$context"
-  tar -C "$ROOT/tools" --exclude=__pycache__ --exclude=./tests -cf - . | tar -C "$context" -xf -
-  cp "$KIT/$ZIP" "$context/opendmtq_tools/"
-  docker build -q -t "$TOOLS_IMAGE" "$context" >/dev/null
+  # The repository's layout the image is built from (tools/Dockerfile copies the server's runner and schema too).
+  mkdir -p "$context/tools" "$context/server/game" "$context/server/edge"
+  tar -C "$ROOT/tools" --exclude=__pycache__ --exclude=./tests -cf - opendmtq_tools | tar -C "$context/tools" -xf -
+  cp -r "$ROOT/server/schema" "$context/server/"
+  cp -r "$ROOT/server/game/bin" "$ROOT/server/game/src" "$context/server/game/"
+  cp "$ROOT/server/edge/check.php" "$context/server/edge/"
+  cp "$KIT/$ZIP" "$context/tools/opendmtq_tools/"
+  docker build -q -t "$TOOLS_IMAGE" -f "$ROOT/tools/Dockerfile" "$context" >/dev/null
 }
 
 # What a built app has when the runtime came with it. <list> is the app's file names, one per line.

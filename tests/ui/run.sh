@@ -56,7 +56,8 @@ fi
 
 if [ -z "${NO_BUILD:-}" ]; then
   docker build -q -t "opendmtq-server:$TAG" "$ROOT/server" >/dev/null
-  docker build -q -t "opendmtq-tools:$TAG" "$ROOT/tools" >/dev/null
+  # From the repository's root: the image takes the server's migrations' runner and schema too (tools/Dockerfile).
+  docker build -q -t "opendmtq-tools:$TAG" -f "$ROOT/tools/Dockerfile" "$ROOT" >/dev/null
 fi
 
 # A fresh report; the browser's user writes into it.

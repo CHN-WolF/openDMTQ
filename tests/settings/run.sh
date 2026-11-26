@@ -61,7 +61,8 @@ if [ -z "${KEEP:-}" ]; then
 fi
 
 if [ -z "${NO_BUILD:-}" ]; then
-  docker build -q -t "$NAME_PREFIX-toolsbase:$TAG" "$ROOT/tools" >/dev/null
+  # From the repository's root: the image takes the server's migrations' runner and schema too (tools/Dockerfile).
+  docker build -q -t "$NAME_PREFIX-toolsbase:$TAG" -f "$ROOT/tools/Dockerfile" "$ROOT" >/dev/null
   docker build -q -t "$TOOLS" --build-arg "BASE=$NAME_PREFIX-toolsbase:$TAG" -f "$HERE/tools.Dockerfile" "$HERE" >/dev/null
 fi
 

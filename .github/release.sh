@@ -290,7 +290,7 @@ images() {
     -t "$REGISTRY/opendmtq-server:$VERSION" -t "$REGISTRY/opendmtq-server:latest" server
   docker buildx build --builder "$BUILDER" --platform linux/amd64 ${push[@]+"${push[@]}"} \
     --label "org.opencontainers.image.source=$SOURCE" --build-arg "OPENDMTQ_VERSION=$VERSION" \
-    -t "$REGISTRY/opendmtq-tools:$VERSION" -t "$REGISTRY/opendmtq-tools:latest" tools
+    -t "$REGISTRY/opendmtq-tools:$VERSION" -t "$REGISTRY/opendmtq-tools:latest" -f tools/Dockerfile .
 }
 if [ -n "$DRY" ]; then
   step images images
