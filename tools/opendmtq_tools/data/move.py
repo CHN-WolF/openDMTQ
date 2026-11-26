@@ -1,0 +1,863 @@
+"""Backups, restores and moves are one path: a backup's database is always a SQLite snapshot at the schema's
+version, made here from any database; a restore loads a snapshot into whichever database the server uses, keeping what
+the live server keeps (its tokens, accounts, webhooks, sign-ins, broadcast switches and settings, its own state); a move
+is a snapshot of every table, a load into the new database, and the two canonical dumps compared byte for byte.
+
+    snapshot(db, path)           a SQLite file of the backup's tables (every table but the process' own with whole=True)
+    load(db, path)               a snapshot's rows into db, every other row of those tables gone (a move's copy)
+    restore_into(db, path)       a backup restored into a network database in one transaction, today's rows kept
+    read_kept(db), put_kept()    the restore's rules: what of the live server a restored database keeps
+    dump(db, out), digests(db)   the canonical dump: every table in its key's order, each row as JSON of its schema types
+    check_source(db, dialect)    the values a target would refuse (texts longer than a key takes, numbers that are none)
+    check_target(settings)       whether a database can take this server's data (it answers, its version, its rights)
+    copy(source, target)         a move's copy: snapshot, load, the dumps compared
+
+The keep rules live here once: the admin pages' restore (admin/backups.py) and ./opendmtq restore
+(cli/opendmtq_cli/keep_tokens.py) are calls of read_kept() and put_kept().
+"""
+
+import contextlib
+import hashlib
+import json
+import os
+import secrets
+import sqlite3
+import tempfile
+import time
+import urllib.parse
+
+from . import db as db_module
+from . import schema as schema_module
+from .db import DbError
+
+# Rows read or written in one go (batches of 5,000: no table is ever held whole), and rows in one INSERT on a network
+# database.
+READ_BATCH = 5000
+INSERT_ROWS = 500
+
+# How far a restore moves the rankings' change number past the live database's (admin/backups.py STAMP_MARGIN): more
+# saves than a server takes in the time a restore takes, so that no board kept before it is taken for the restored data.
+STAMP_MARGIN = 1_000_000
+
+# The game player the server's own check plays as (admin/core.py CHECK_UDID): nobody's player.
+CHECK_UDID = "opendmtq-check"
+
+# ServerState's row that a restore takes from the backup (the site's notice); every other row stays today's.
+BACKUP_STATE = ("notice",)
+
+# The dump's first line: what it is and which schema it is of.
+DUMP_FORMAT = 1
+
+
+class MoveError(Exception):
+    """A move or a restore that stopped. why: differ (the dumps differ: table names the first), too_long, bad_value,
+    newer, older (the database is not at the schema's version), not_sqlite; rows: the rows a check names."""
+
+    def __init__(self, why, detail="", table="", rows=None):
+        super().__init__(f"{why}: {detail}" if detail else why)
+        self.why = why
+        self.detail = detail
+        self.table = table
+        self.rows = rows or []
+
+
+def schema_of(db):
+    """The schema a handle renders with (loaded once)."""
+    return db._schema()
+
+
+def copied_tables(schema, whole):
+    """The tables a snapshot or a load carries: a backup's (backup: true), or for a move every table but the process'
+    own (the guards' rows, the leases, the jobs: the running server's, never its data)."""
+    out = []
+    for table in schema.tables:
+        # The guards' rows, the leases and the jobs are never copied: the server that starts on the copy makes its own.
+        if table.name in schema_module.PROCESS_TABLES:
+            continue
+        # A backup leaves out the secrets, sessions and throttles; a move copies them too (it is the same server).
+        if whole or table.backup:
+            out.append(table)
+    return out
+
+
+def select_sql(db, table, columns, after):
+    """A batch's SELECT of table's columns in its key's order, after the last key read (keyset paging: every batch
+    reads on from where the last stopped, in the database's own order of the key)."""
+    q = db.q
+    key = table.order("sqlite")
+    names = ", ".join("rowid" if c == "rowid" and db.dialect == "sqlite" else q(c) for c in columns)
+    keys = ["rowid" if k == "rowid" and db.dialect == "sqlite" else q(k) for k in key]
+    mark = "?" if db.dialect == "sqlite" else "%s"
+    where = ""
+    if after is not None:
+        if len(keys) == 1:
+            where = f" WHERE {keys[0]} > {mark}"
+        else:
+            where = f" WHERE ({', '.join(keys)}) > ({', '.join(mark for _ in keys)})"
+    return f"SELECT {names} FROM {q(table.name)}{where} ORDER BY {', '.join(keys)} LIMIT {READ_BATCH}"
+
+
+def read_rows(db, table, columns=None):
+    """table's rows from db in batches (lists of tuples in columns' order, SQLite's types), in its key's order on
+    db."""
+    columns = columns or table.data_columns(db.dialect if db.dialect != "sqlite" else "sqlite")
+    key = table.order("sqlite")
+    # Where the key's columns are in a row, to read the last key of a batch.
+    places = [columns.index(k) for k in key]
+    after = None
+    while True:
+        statement = select_sql(db, table, columns, after)
+        # The first batch has no key to read on from.
+        values = list(after) if after is not None else None
+        if db.dialect == "sqlite":
+            try:
+                batch = [tuple(r) for r in db.raw.execute(statement, values or ())]
+            except sqlite3.Error as e:
+                raise db._error(e) from e
+        else:
+            raw = db._raw(statement, values)
+            batch = [tuple(db_module.plain(v) for v in r) for r in raw.fetchall()]
+        if not batch:
+            return
+        yield batch
+        if len(batch) < READ_BATCH:
+            return
+        after = tuple(batch[-1][p] for p in places)
+
+
+def board_stamp(db):
+    """The rankings' change number in db: the sum of BoardStamp's rows (one on SQLite, sixteen elsewhere), 0 without
+    one."""
+    try:
+        return int(db.value("SELECT SUM(n) FROM BoardStamp") or 0)
+    except DbError:
+        return 0
+
+
+@contextlib.contextmanager
+def consistent_read(db):
+    """One read with one consistent view of a network database: every table as it stood at one moment,
+    writers going on meanwhile. SQLite reads its own snapshot (the online backup)."""
+    if db.dialect == "sqlite":
+        yield
+        return
+    if db.dialect == "pgsql":
+        db._raw("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+    else:
+        db._raw("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        db._raw("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+    # Its reads are the transaction's (none of them breaks a write: there is none), from a clean state and back to one.
+    db._broken = None
+    db._depth = 1
+    try:
+        yield
+    finally:
+        db._depth = 0
+        db._broken = None
+        try:
+            db.raw.commit()
+        finally:
+            if db.dialect != "pgsql":
+                db._raw("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED")
+
+
+def sqlite_file(path):
+    """A connection of the layer to a new SQLite file at path (a file there already is replaced)."""
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        if os.path.exists(path + suffix):
+            os.remove(path + suffix)
+    from .settings import DbSettings
+    return db_module.Database.connect(DbSettings("sqlite", path=path), "move", timed=False, create=True)
+
+
+def insert_sqlite(target, table, columns, rows):
+    """rows into a SQLite table, SQLite's own row number among the columns where the table keeps it."""
+    names = ", ".join(columns)
+    marks = ", ".join("?" for _ in columns)
+    try:
+        target.raw.executemany(f"INSERT INTO {table.name} ({names}) VALUES ({marks})", rows)
+    except sqlite3.Error as e:
+        raise target._error(e) from e
+
+
+def snapshot(db, path, whole=False, progress=None):
+    """A SQLite file at path holding db's data at the schema's version: a backup's tables (whole: every table but the
+    process' own, as a move copies them). From SQLite, the online backup, as today, without the rows of the tables a
+    backup leaves out (the keys, the sessions, the throttles), their bytes overwritten with zeros (secure_delete) so that
+    none stays in the file; from the network databases, one consistent read into a file made from the schema's SQLite
+    rendering, the change
+    number's sixteen rows as their sum. Ends with SQLite's own check of the file. Returns the rows copied by table."""
+    schema = schema_of(db)
+    tables = copied_tables(schema, whole)
+    counts = {}
+    if db.dialect == "sqlite":
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            if os.path.exists(path + suffix):
+                os.remove(path + suffix)
+        out = sqlite3.connect(path)
+        try:
+            with out:
+                db.raw.backup(out)
+            names = {r[0] for r in out.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            if not whole:
+                # The tables a backup leaves out: their rows go, their bytes overwritten with zeros (secure_delete), so
+                # that no key or session stays in the file's free pages.
+                out.execute("PRAGMA secure_delete = ON")
+                with out:
+                    for table in schema.tables:
+                        if not table.backup and table.name in names:
+                            out.execute(f"DELETE FROM {table.name}")
+            for table in tables:
+                if table.name in names:
+                    counts[table.name] = out.execute(f"SELECT COUNT(*) FROM {table.name}").fetchone()[0]
+            if out.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok":
+                raise MoveError("damaged", path)
+        finally:
+            out.close()
+        return counts
+    version = db.schema_version()
+    if version != schema.version:
+        raise MoveError("older" if (version or 0) < schema.version else "newer", str(version))
+    target = sqlite_file(path)
+    try:
+        # The tables and their first rows (BoardStamp's one), the indexes and triggers after the rows (faster, and the
+        # triggers would count every copied row of the boards' tables).
+        for statement in schema.create("sqlite", tables=[t.name for t in tables], indexes=False, triggers=False):
+            target.raw.execute(statement)
+        with consistent_read(db):
+            for table in tables:
+                if table.name == "BoardStamp":
+                    # The sixteen rows as one: their sum is the number.
+                    target.raw.execute("UPDATE BoardStamp SET n = ?", (board_stamp(db),))
+                    counts[table.name] = 1
+                    continue
+                columns = table.data_columns("sqlite")
+                n = 0
+                target.raw.execute("BEGIN")
+                for batch in read_rows(db, table, columns):
+                    insert_sqlite(target, table, columns, batch)
+                    n += len(batch)
+                    # The job's page shows the rows copied so far.
+                    if progress:
+                        progress(table.name, n)
+                # One transaction a table: SQLite writes its file once for all its rows.
+                target.raw.execute("COMMIT")
+                counts[table.name] = n
+        for statement in schema.create("sqlite", tables=[t.name for t in tables], tables_too=False, seeds=False):
+            target.raw.execute(statement)
+        if target.raw.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise MoveError("damaged", path)
+    finally:
+        target.close()
+    return counts
+
+
+def network_insert(db, table, columns, rows):
+    """rows into a network database's table in INSERTs of INSERT_ROWS rows each, ids and row numbers included."""
+    q = db.q
+    names = ", ".join(q(c) for c in columns)
+    one = "(" + ", ".join("%s" for _ in columns) + ")"
+    for start in range(0, len(rows), INSERT_ROWS):
+        part = rows[start:start + INSERT_ROWS]
+        statement = f"INSERT INTO {q(table.name)} ({names}) VALUES " + ", ".join(one for _ in part)
+        db._raw(statement, [v for r in part for v in r])
+
+
+def set_identities(db, tables):
+    """PostgreSQL's identities past the highest id each table holds after rows with their own ids came in (else the next
+    id would be one a copied row holds). MySQL's AUTO_INCREMENT follows explicit ids by itself."""
+    if db.dialect != "pgsql":
+        return
+    for table in tables:
+        column = table.auto().name if table.auto() else ("rowid" if table.has_rowid_column("pgsql") else None)
+        if column is None:
+            continue
+        name, col = db.q(table.name), db.q(column)
+        db._raw(f"SELECT setval(pg_get_serial_sequence(%s, %s), COALESCE((SELECT MAX({col}) FROM {name}), 0) + 1, false)",
+                [name, column])
+
+
+def snapshot_tables(snap):
+    """The tables a snapshot file holds."""
+    return {r[0] for r in snap.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+
+
+def fill(db, snap, tables, progress=None):
+    """Every row of tables in db made exactly the snapshot's (snap: a sqlite3 connection to the snapshot): each table's
+    rows deleted (DELETE: MySQL's TRUNCATE commits) and the snapshot's put in, ids and row numbers included; BoardStamp
+    the snapshot's number (on its first row elsewhere, the others 0). In the caller's transaction."""
+    have = snapshot_tables(snap)
+    counts = {}
+    for table in tables:
+        if table.name not in have:
+            raise MoveError("not_in_snapshot", table.name, table=table.name)
+        if table.name == "BoardStamp":
+            n = snap.execute("SELECT SUM(n) FROM BoardStamp").fetchone()[0] or 0
+            if db.dialect == "sqlite":
+                db._raw_sqlite("DELETE FROM BoardStamp")
+                db.raw.execute("INSERT INTO BoardStamp (n) VALUES (?)", (int(n),))
+            else:
+                db._raw(f"UPDATE {db.q('BoardStamp')} SET {db.q('n')} = CASE WHEN {db.q('slot')} = 0 THEN %s ELSE 0 END",
+                        [int(n)])
+            counts[table.name] = 1
+            continue
+        # The snapshot's columns, named alike on the target (a column only the network databases have, such as a derived
+        # one, keeps its default there).
+        columns = table.data_columns("sqlite")
+        if db.dialect == "sqlite":
+            db._raw_sqlite(f"DELETE FROM {table.name}")
+        else:
+            db._raw(f"DELETE FROM {db.q(table.name)}")
+        cur = snap.execute("SELECT " + ", ".join(columns) + f" FROM {table.name} ORDER BY " +
+                           ", ".join(table.order("sqlite")))
+        n = 0
+        # The snapshot read in batches, so that a table of a million plays never sits in memory whole.
+        while True:
+            batch = [tuple(r) for r in cur.fetchmany(READ_BATCH)]
+            if not batch:
+                break
+            if db.dialect == "sqlite":
+                insert_sqlite(db, table, columns, batch)
+            else:
+                # The same columns in the same order (rowid first where the table keeps it).
+                network_insert(db, table, columns, batch)
+            n += len(batch)
+            # The job's page shows the rows loaded so far.
+            if progress:
+                progress(table.name, n)
+        counts[table.name] = n
+    # The next id each table hands out is past the ones that came in with their own.
+    set_identities(db, tables)
+    return counts
+
+
+def open_snapshot(path):
+    """A read of a snapshot file, its texts read leniently (an older server's name with bytes that are no UTF-8)."""
+    snap = sqlite3.connect(f"file:{urllib.parse.quote(path)}?mode=ro", uri=True)
+    snap.text_factory = lambda raw: raw.decode("utf-8", "replace")
+    return snap
+
+
+def load(db, path, whole=True, progress=None):
+    """A snapshot's rows into db, nothing kept back (a move: the new database becomes this server's data), under the
+    restore guard (every other writer waits). whole: every table but the process' own, else a backup's. Returns the rows
+    by table."""
+    schema = schema_of(db)
+    tables = copied_tables(schema, whole)
+    snap = open_snapshot(path)
+    try:
+        return db.write("restore", lambda tx: fill(tx, snap, tables, progress))
+    finally:
+        snap.close()
+
+
+# ------------------------------------------------------------------------------------------------ the keep rules
+
+def table_rows(db, name, order=None):
+    """Every row of a table as dicts of its columns (rowid with them where the table keeps it), [] when the database
+    has no such table (one from before it)."""
+    schema = schema_of(db)
+    table = schema.table(name)
+    columns = table.data_columns(db.dialect if db.dialect != "sqlite" else "sqlite")
+    names = ", ".join("rowid" if c == "rowid" and db.dialect == "sqlite" else db.q(c) for c in columns)
+    by = f" ORDER BY {order}" if order else ""
+    try:
+        rows = db.rows(f"SELECT {names} FROM {db.q(name)}{by}")
+    except DbError:
+        return []
+    return [dict(zip(columns, tuple(r))) for r in rows]
+
+
+def put_rows(db, name, rows):
+    """A table's rows made exactly rows (dicts of columns; a column a row lacks is NULL): its own deleted first."""
+    schema = schema_of(db)
+    table = schema.table(name)
+    columns = table.data_columns(db.dialect if db.dialect != "sqlite" else "sqlite")
+    db.execute(f"DELETE FROM {db.q(name)}")
+    if not rows:
+        return
+    names = ", ".join("rowid" if c == "rowid" and db.dialect == "sqlite" else db.q(c) for c in columns)
+    marks = ", ".join("?" for _ in columns)
+    db.executemany(f"INSERT INTO {db.q(name)} ({names}) VALUES ({marks})", [tuple(r.get(c) for c in columns) for r in rows])
+
+
+def has_players(db):
+    """True when db holds a player of the game (the server's own check aside); False for none or no such table."""
+    try:
+        return db.value("SELECT 1 FROM Member WHERE udid IS NOT ? AND guid IS NOT NULL LIMIT 1", (CHECK_UDID,)) is not None
+    except DbError:
+        return False
+
+
+def numbers_handed_out(db):
+    """The highest player number db shows was handed out (account.php's odq_numbers_seen: MemberNumber, Member's ids,
+    the numbers sign-ins and site accounts name), 0 for none; a table or a column it does not have counts as nothing."""
+    highest = 0
+    for statement in ("SELECT MAX(last) FROM MemberNumber", "SELECT MAX(id) FROM Member", "SELECT MAX(guid) FROM SignIn",
+                      "SELECT MAX(guid) FROM SiteUser"):
+        try:
+            seen = db.value(statement)
+        except DbError:
+            continue
+        # A number kept as text (Member's columns are text in older databases) counts as the number it is.
+        try:
+            highest = max(highest, int(seen or 0))
+        except (TypeError, ValueError):
+            pass
+    return highest
+
+
+def players_in(db):
+    """db's game players as a sign-in names them: (account, player) pairs, Member's puid and guid as text."""
+    try:
+        return {(str(puid), str(guid)) for puid, guid in
+                db.rows("SELECT puid, guid FROM Member WHERE puid IS NOT NULL AND guid IS NOT NULL")}
+    except DbError:
+        return set()
+
+
+def sign_ins_of(rows, players):
+    """The sign-ins among rows whose player the restored database has: its account there, and once the game's login named
+    the player, that account's player the same. Any other would sign for nobody, or for whoever the server then gives that
+    player's number (admin/backups.py sign_ins_of)."""
+    accounts = {puid for puid, _ in players}
+    kept = []
+    for row in rows:
+        puid, guid = str(row["puid"]), row["guid"]
+        # A sign-in the game's login has not taken yet names its account alone.
+        if puid in accounts and (guid is None or (puid, str(guid)) in players):
+            kept.append(row)
+    return kept
+
+
+def read_kept(live):
+    """What of the live server a restored database keeps, read from live (admin/backups.py's rules): the
+    API's tokens, the accounts (None when there is none: the backup's then stay), the webhooks, whether the server has
+    nothing of its own yet (no webhook, account or player: it keeps the backup's webhooks then), the game's sign-ins in
+    their order, the broadcast switches and settings, ServerState's rows but the notice, the highest player number handed
+    out, the change number, and every table a backup leaves out (the keys, the sessions: a restore signs nobody out)."""
+    schema = schema_of(live)
+    tokens = table_rows(live, "ApiToken")
+    accounts = table_rows(live, "SiteUser") or None
+    hooks = table_rows(live, "Webhook")
+    private = {t.name: table_rows(live, t.name) for t in schema.tables
+               if not t.backup and t.name not in schema_module.PROCESS_TABLES and t.on(live.dialect)}
+    return {
+        "tokens": tokens,
+        "accounts": accounts,
+        "webhooks": hooks,
+        "empty": not hooks and accounts is None and not has_players(live),
+        "sign_ins": table_rows(live, "SignIn", order="rowid" if live.dialect == "sqlite" else live.q("rowid")),
+        "switches": table_rows(live, "LiveSwitch"),
+        "settings": table_rows(live, "LiveSetting"),
+        "state": [r for r in table_rows(live, "ServerState") if r["name"] not in BACKUP_STATE],
+        "number": numbers_handed_out(live),
+        "stamp": board_stamp(live),
+        "private": private,
+    }
+
+
+# What a damaged live database (set aside) leaves to keep: nothing; the backup's accounts and webhooks then stay.
+KEPT_NOTHING = {"tokens": [], "accounts": None, "webhooks": [], "empty": True, "sign_ins": [], "switches": [],
+                "settings": [], "state": [], "number": 0, "stamp": 0, "private": {}}
+
+
+def put_tokens(db, kept):
+    """The API's tokens today's, and only them: an old backup brings back no token revoked since and ends none made since."""
+    put_rows(db, "ApiToken", kept["tokens"])
+
+
+def put_accounts(db, kept):
+    """The site's accounts today's (an account deleted since stays deleted, a password changed since stays changed); a
+    server with none (a new PC, a damaged database set aside) keeps the backup's, or a move would leave every player out."""
+    if kept["accounts"]:
+        put_rows(db, "SiteUser", kept["accounts"])
+
+
+def put_webhooks(db, kept):
+    """The webhooks today's (a webhook deleted since posts nothing more), or the backup's on a server with nothing of
+    its own yet; the loop's memory and queue gone either way, so that nothing restored is sent again."""
+    if not kept["empty"]:
+        put_rows(db, "Webhook", kept["webhooks"])
+    for name in ("WebhookMessage", "WebhookState", "WebhookTop"):
+        db.execute(f"DELETE FROM {db.q(name)}")
+
+
+def put_sign_ins(db, kept):
+    """The game's sign-ins today's, of the players the restored database has (sign_ins_of), in their order: every game
+    signed in goes on signing as it did, and none signs for a player the backup does not have."""
+    put_rows(db, "SignIn", sign_ins_of(kept["sign_ins"], players_in(db)))
+
+
+def put_numbers(db, kept):
+    """The highest player number handed out never taken back: the larger of the restored database's and today's
+    (MemberNumber), so that a number handed out since is never handed out again."""
+    highest = max(numbers_handed_out(db), int(kept["number"] or 0))
+    db.execute("DELETE FROM MemberNumber")
+    db.execute("INSERT INTO MemberNumber (last) VALUES (?)", (highest,))
+
+
+def put_live(db, kept):
+    """Who is shown live, and the broadcasts' settings, today's: an old backup starts nobody broadcasting and never turns
+    broadcasts on."""
+    put_rows(db, "LiveSwitch", kept["switches"])
+    put_rows(db, "LiveSetting", kept["settings"])
+
+
+def put_state(db, kept):
+    """ServerState today's (the address records, the admin pages' settings, the database's id), the backup's notice
+    with them."""
+    # The restored rows but the backup's own (the notice) go; today's take their place.
+    db.execute("DELETE FROM ServerState WHERE name <> ?", BACKUP_STATE)
+    db.executemany("INSERT INTO ServerState (name, value, changed_at) VALUES (?, ?, ?)",
+                   [(r["name"], r["value"], r["changed_at"]) for r in kept["state"]])
+
+
+def put_private(db, kept):
+    """The tables a backup leaves out, today's: the keys, the admin pages' sessions, the throttles, the one-time links and
+    values (a restore signs nobody out and brings back no key). Only where the restored copy replaces the live file
+    (SQLite): a network database's restore never touches them."""
+    for name, rows in kept["private"].items():
+        put_rows(db, name, rows)
+
+
+def move_stamp(db, kept):
+    """The rankings' change number past every number the live database used: every row set past it (SQLite's one;
+    elsewhere the sum is then higher still), so that no board the server kept before the restore is taken for the
+    restored data (ranking.php odq_kept())."""
+    db.execute("UPDATE BoardStamp SET n = max(n, ?) + ?", (int(kept["stamp"] or 0), STAMP_MARGIN))
+
+
+def put_kept(db, kept, in_place=False):
+    """The restored database given what the live server keeps (read_kept()): in db's transaction. in_place: db is the
+    live database itself (a network database's restore), whose tables a backup leaves out were never touched."""
+    # Each rule on its own (the SQLite path calls some of them again at its swap's lock: backups.py's last look).
+    put_tokens(db, kept)
+    put_accounts(db, kept)
+    put_webhooks(db, kept)
+    # After the accounts and before the numbers: the sign-ins kept are those of the restored database's players.
+    put_sign_ins(db, kept)
+    put_numbers(db, kept)
+    put_live(db, kept)
+    put_state(db, kept)
+    if not in_place:
+        put_private(db, kept)
+    move_stamp(db, kept)
+
+
+def restore_into(db, path, progress=None):
+    """A backup's snapshot (already brought to the schema's version: php setup-db.php --snapshot) restored into a
+    network database, in one transaction under the restore guard: today's rows to keep read, every backup table's rows
+    replaced by the snapshot's, today's put back by the keep rules, the tables a backup leaves out untouched, the
+    identities and the change number past the live ones. Every other writer waits at its own guard meanwhile. Returns
+    the rows by table."""
+    if db.dialect == "sqlite":
+        raise MoveError("not_network", "a SQLite restore swaps the file (admin/backups.py)")
+    schema = schema_of(db)
+    version = db.schema_version()
+    if version != schema.version:
+        # Every table the keep rules read must be there: the database is migrated first (the server's start does it).
+        raise MoveError("older" if (version or 0) < schema.version else "newer", str(version))
+    tables = copied_tables(schema, whole=False)
+    snap = open_snapshot(path)
+
+    def work(tx):
+        # Today's rows read under the restore guard: nothing writes between this look and the restore's end.
+        kept = read_kept(tx)
+        counts = fill(tx, snap, tables, progress)
+        put_kept(tx, kept, in_place=True)
+        # Again: the keep rules put rows back with their own ids (the sign-ins' row numbers).
+        set_identities(tx, tables)
+        return counts
+
+    try:
+        return db.write("restore", work)
+    finally:
+        snap.close()
+
+
+# ------------------------------------------------------------------------------------------------ the canonical dump
+
+def sort_key(row, places):
+    """A row's place in the dump: its key's values compared as SQLite orders values of mixed kinds (NULL, then numbers,
+    then texts by their code points, which is their UTF-8 bytes' order, then bytes)."""
+    out = []
+    for p in places:
+        v = row[p]
+        # Each value as (its kind's rank, itself): values of two kinds never meet in a comparison.
+        if v is None:
+            out.append((0, 0))
+        elif isinstance(v, (int, float)):
+            out.append((1, v))
+        elif isinstance(v, str):
+            out.append((2, v))
+        else:
+            out.append((3, bytes(v)))
+    return tuple(out)
+
+
+def typed(table, columns, row):
+    """A row in the schema's types for the dump: a real column's whole numbers as floats (SQLite keeps 5 as 5.0 there,
+    a driver may give 5), bytes as text of their UTF-8 (read leniently)."""
+    out = []
+    for name, v in zip(columns, row):
+        # The rowid is no column of the schema's: an int as it is.
+        col = table.column(name)
+        if col is not None and col.is_real() and isinstance(v, int) and not isinstance(v, bool):
+            v = float(v)
+        elif isinstance(v, (bytes, bytearray, memoryview)):
+            v = bytes(v).decode("utf-8", "replace")
+        out.append(v)
+    return out
+
+
+def dumped_tables(schema):
+    """The tables a dump holds: the schema's, but the process' own."""
+    return [t for t in schema.tables if t.name not in schema_module.PROCESS_TABLES]
+
+
+def dump_lines(db):
+    """The canonical dump's lines, table by table: the dump's own first line, then for each table a line naming it and
+    its columns, then its rows, each as JSON (ints as ints, reals as reals, text as UTF-8 text, NULL as null), in its
+    key's order (a whole-number key in the database's order, which is every database's; any other sorted here, so
+    that no collation's order counts); BoardStamp as its sum."""
+    schema = schema_of(db)
+    yield json.dumps({"opendmtq-dump": DUMP_FORMAT, "schema": db.schema_version()})
+    for table in dumped_tables(schema):
+        if table.name == "BoardStamp":
+            yield json.dumps({"table": "BoardStamp", "sum": board_stamp(db)})
+            continue
+        columns = table.data_columns("sqlite")
+        yield json.dumps({"table": table.name, "columns": columns})
+        key = table.order("sqlite")
+        places = [columns.index(k) for k in key]
+        numbers = all(k == "rowid" or (table.column(k) is not None and table.column(k).is_int()) for k in key)
+        if numbers:
+            for batch in read_rows(db, table, columns):
+                for row in batch:
+                    yield json.dumps(typed(table, columns, row), ensure_ascii=False, separators=(",", ":"))
+            continue
+        rows = [row for batch in read_rows(db, table, columns) for row in batch]
+        rows.sort(key=lambda r: sort_key(r, places))
+        for row in rows:
+            yield json.dumps(typed(table, columns, row), ensure_ascii=False, separators=(",", ":"))
+
+
+def dump(db, out):
+    """The canonical dump written to out (a text file), one line each; two databases hold the same data when their dumps
+    are byte-identical. Returns the lines written."""
+    n = 0
+    with consistent_read(db):
+        for line in dump_lines(db):
+            out.write(line + "\n")
+            n += 1
+    return n
+
+
+def digests(db):
+    """The dump's SHA-256 by table ("" for the dump's first line), and its rows by table: what a move compares."""
+    hashes, rows = {}, {}
+    current, h = None, None
+    with consistent_read(db):
+        for line in dump_lines(db):
+            # A line of the dump's own or a table's starts a part (an object); a row is an array.
+            if line.startswith("{"):
+                if current is not None:
+                    hashes[current] = h.hexdigest()
+                current = json.loads(line).get("table", "")
+                h = hashlib.sha256()
+                rows[current] = 0
+            else:
+                rows[current] += 1
+            h.update(line.encode("utf-8") + b"\n")
+    hashes[current] = h.hexdigest()
+    return hashes, rows
+
+
+def compare(source, target):
+    """Raises MoveError(differ) naming the first table whose dump differs between the two databases."""
+    a, a_rows = digests(source)
+    b, b_rows = digests(target)
+    for name in list(a) + [n for n in b if n not in a]:
+        if a.get(name) != b.get(name):
+            raise MoveError("differ", f"{name}: {a_rows.get(name)} rows against {b_rows.get(name)}", table=name or "-")
+    return a_rows
+
+
+# ------------------------------------------------------------------------------------------------ a move's checks
+
+def check_source(db, dialect):
+    """The values a database of dialect would refuse or keep otherwise, in db (a SQLite source: the network databases
+    take only values of their columns' types): texts longer than their key's length (the move stops before anything is
+    written, the rows named), numbers that are none (a text in a number's column), and the texts that are no UTF-8 (stored
+    with U+FFFD for each bad byte, as the start's own repair does for names: counted for the move's log). Returns
+    {"too_long": [(table, column, key, start)], "bad_value": [(table, column, key, start)], "not_utf8": n}."""
+    report = {"too_long": [], "bad_value": [], "not_utf8": 0}
+    if db.dialect != "sqlite":
+        return report
+    schema = schema_of(db)
+    have = {r[0] for r in db.raw.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    # The file read again with texts as their bytes, so that a text that is no UTF-8 is seen as such.
+    raw = sqlite3.connect(f"file:{urllib.parse.quote(db.settings.path)}?mode=ro", uri=True)
+    raw.text_factory = bytes
+    try:
+        for table in copied_tables(schema, whole=True):
+            if table.name not in have:
+                continue
+            key = ", ".join(table.order("sqlite"))
+            for col in table.columns_on("sqlite"):
+                if col.is_derived():
+                    continue
+                limit = col.max_length()
+                if limit and dialect != "sqlite":
+                    for row in raw.execute(f"SELECT {key}, {col.name} FROM {table.name} WHERE length({col.name}) > ?",
+                                           (limit,)):
+                        report["too_long"].append((table.name, col.name, start_of(row[:-1]), start_of([row[-1]])))
+                if col.is_int() or col.is_real():
+                    allowed = ("'integer'", "'null'") if col.is_int() else ("'integer'", "'real'", "'null'")
+                    for row in raw.execute(f"SELECT {key}, {col.name} FROM {table.name} "
+                                           f"WHERE typeof({col.name}) NOT IN ({', '.join(allowed)})"):
+                        report["bad_value"].append((table.name, col.name, start_of(row[:-1]), start_of([row[-1]])))
+                if col.is_text():
+                    for (value,) in raw.execute(f"SELECT {col.name} FROM {table.name} WHERE typeof({col.name}) = 'text'"):
+                        try:
+                            value.decode("utf-8")
+                        except UnicodeDecodeError:
+                            report["not_utf8"] += 1
+    finally:
+        raw.close()
+    return report
+
+
+def start_of(values):
+    """A row's key or a value as the move's check names it: its first characters, bytes read leniently."""
+    parts = []
+    for v in values:
+        if isinstance(v, bytes):
+            v = v.decode("utf-8", "replace")
+        parts.append(str(v)[:40])
+    return ", ".join(parts)
+
+
+def check_target(target_settings):
+    """Whether a database can take this server's data (a move's first step, and the Database card's Test): it answers within
+    the connect time limit, its version is supported, the account may make, change and drop a table there (and, on
+    PostgreSQL, a function and citext), it takes writes, and it is empty or holds only OpenDMTQ's tables at this schema's
+    version or an older one. Returns {"ok", "why", "detail", "dialect", "version", "ms", "schema_version", "has_data"}:
+    why one of the pages' reasons (refused, name, timeout, login, no_database, certificate, tls_needed, no_tls, old,
+    privileges, public, read_only, other_data, newer), has_data whether another OpenDMTQ server's data is there (the move
+    replaces it only after the page or the command line asks)."""
+    out = {"ok": False, "why": None, "detail": "", "dialect": target_settings.dialect, "version": "", "ms": None,
+           "schema_version": None, "has_data": False}
+    if target_settings.dialect == "sqlite":
+        # A move back to SQLite makes its file from the snapshot; a file there already is kept aside.
+        out["ok"] = True
+        out["has_data"] = os.path.exists(target_settings.path)
+        out["version"] = sqlite3.sqlite_version
+        return out
+    started = time.perf_counter()
+    try:
+        db = db_module.Database.connect(target_settings, "move", timed=False)
+    except DbError as e:
+        # Every connect failure has its reason (other when nothing says more).
+        out["why"] = e.why or "other"
+        out["detail"] = str(e)
+        return out
+    try:
+        out["ms"] = round((time.perf_counter() - started) * 1000)
+        out["dialect"] = db.dialect
+        out["version"] = db.server_version
+        if not db.supported():
+            out["why"] = "old"
+            return out
+        if db.dialect == "sqlite":
+            out["ok"] = True
+            return out
+        if db.read_only():
+            out["why"] = "read_only"
+            return out
+        why = probe_rights(db)
+        if why:
+            out["why"] = why
+            return out
+        schema = schema_of(db)
+        # What the database holds besides OpenDMTQ's own tables: another program's data is never replaced.
+        names = set(table_names(db))
+        ours = {t.name for t in schema.tables}
+        others = sorted(n for n in names if n not in ours)
+        if others:
+            out["why"] = "other_data"
+            out["detail"] = ", ".join(others[:10])
+            return out
+        version = db.schema_version() if "OdqSchema" in names else None
+        out["schema_version"] = version
+        if version is not None and version > schema.version:
+            out["why"] = "newer"
+            out["detail"] = str(version)
+            return out
+        out["has_data"] = any(table_has_rows(db, t) for t in names if t not in ("OdqSchema", "BoardStamp", "OdqLock"))
+        out["ok"] = True
+        return out
+    finally:
+        db.close()
+
+
+def table_names(db):
+    """The tables of the database db names (its own schema or search path)."""
+    if db.dialect == "pgsql":
+        return [r[0] for r in db._raw("SELECT table_name FROM information_schema.tables WHERE table_schema = "
+                                      "current_schema() AND table_type = 'BASE TABLE'").fetchall()]
+    return [r[0] for r in db._raw("SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() "
+                                  "AND table_type = 'BASE TABLE'").fetchall()]
+
+
+def table_has_rows(db, name):
+    """True when a table of the target holds a row."""
+    return bool(db._raw(f"SELECT 1 FROM {db.q(name)} LIMIT 1").fetchall())
+
+
+def probe_rights(db):
+    """Makes, changes and drops a table of its own on the target (and on PostgreSQL a function and citext, which the
+    schema needs): None when the account may, else privileges, or public on PostgreSQL 15 and later for a database the
+    account does not own (CREATE in its public schema refused)."""
+    name = "odq_probe_" + secrets.token_hex(4)
+    q = db.q
+    try:
+        db._raw(f"CREATE TABLE {q(name)} (x BIGINT)")
+        try:
+            db._raw(f"ALTER TABLE {q(name)} ADD COLUMN y BIGINT")
+            db._raw(f"CREATE INDEX {q(name + '_x')} ON {q(name)} (x)")
+            db._raw(f"INSERT INTO {q(name)} (x, y) VALUES (1, 2)")
+            db._raw(f"DELETE FROM {q(name)}")
+        finally:
+            db._raw(f"DROP TABLE {q(name)}")
+        if db.dialect == "pgsql":
+            db._raw(f"CREATE OR REPLACE FUNCTION {name}() RETURNS bigint LANGUAGE sql IMMUTABLE AS $$ SELECT 1::bigint $$")
+            db._raw(f"DROP FUNCTION {name}()")
+            db._raw("CREATE EXTENSION IF NOT EXISTS citext")
+    except DbError as e:
+        if db.dialect == "pgsql" and e.state == "42501" and (db.settings.schema or "public") == "public":
+            owner = db._raw("SELECT pg_catalog.pg_get_userbyid(datdba) = current_user FROM pg_database "
+                            "WHERE datname = current_database()").fetchone()
+            return "public" if owner and not owner[0] else "privileges"
+        return "privileges"
+    return None
+
+
+def copy(source, target, progress=None, work=None):
+    """A move's copy: the source's snapshot of every table but the process' own, loaded into
+    the target (already at the schema's version: its migration ran), the two canonical dumps compared. Raises MoveError
+    (differ) when they are not identical; the source is never written. work: a folder for the snapshot (beside the
+    backups: a database may be larger than /tmp). Returns the rows copied by table."""
+    folder = tempfile.mkdtemp(prefix=".moving-", dir=work)
+    path = os.path.join(folder, "dmtq.db3")
+    try:
+        snapshot(source, path, whole=True, progress=progress)
+        counts = load(target, path, whole=True, progress=progress)
+        compare(source, target)
+        return counts
+    finally:
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            if os.path.exists(path + suffix):
+                os.remove(path + suffix)
+        os.rmdir(folder)

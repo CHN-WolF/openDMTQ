@@ -1,0 +1,338 @@
+"""Backups, restores and moves through the data layer (opendmtq_tools/data/move.py): the canonical dump, snapshots from
+SQLite and from a network database, a move there and back with identical dumps, the move's checks of the source and the
+target, the identities after a load, and the restore's keep rules on SQLite and, in one transaction, on a network
+database while a phone writes."""
+
+import io
+import os
+import shutil
+import sqlite3
+import tempfile
+import threading
+import time
+import unittest
+
+from opendmtq_tools.data import db as dbm
+from opendmtq_tools.data import move
+from opendmtq_tools.data import settings as st
+
+from .test_data_common import FreshDatabases, backend_settings, make_schema, schema_or_skip, sqlite_settings
+
+
+def dump_text(d):
+    """A database's canonical dump as text."""
+    out = io.StringIO()
+    move.dump(d, out)
+    return out.getvalue()
+
+
+def seed(d, plays=60, start=1700000000):
+    """Made-up data with the values a move must keep exactly: Korean and trailing-space names, a second phone's row with
+    no id, a NULL score and the 32-bit cap, reals, case-free names that MySQL's own order puts otherwise (a_b, a-b), a
+    webhook, sign-ins, the server's own state."""
+    rows = [(i, f"player {i}", str(i), str(i), f"phone {i}", f"c{i}") for i in range(1, 21)]
+    rows += [(9001, "김하늘", "9001", "9001", "k", "c9001"), (9002, "Zoë ", "9002", "9002", "t", "c9002"),
+             (None, "second phone", "9001", "9003", "n", None)]
+    d.executemany("INSERT INTO Member (id, nickname, guid, puid, udid, code) VALUES (?, ?, ?, ?, ?, ?)", rows)
+    d.executemany("INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at, keys) "
+                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                  [(1 + i % 20, i % 7, (i * 7919) % 1000001, "SABCD"[i % 5], i % 1001, i % 2, start + i, i % 2)
+                   for i in range(plays)])
+    d.execute("INSERT INTO Play (pattern_id, user_id, score, grade, isAllCombo, isPerfectPlay, judgement, keys) "
+              "VALUES (77, 9001, NULL, 'A', 'N', 'N', 900, 0), (78, 9001, 2147483647, 'S', 'Y', 'Y', 1000, 1)")
+    d.executemany("INSERT INTO SiteUser (name, pass, note, admin, created_at, off) VALUES (?, ?, ?, ?, ?, 0)",
+                  [("Ann", "p1", "", 0, 1), ("bob", "p2", "n", 1, 2), ("a_b", "p3", "", 0, 3), ("a-b", "p4", "", 0, 4)])
+    d.execute("INSERT INTO Webhook (url, kind, lang, events, made_by, made_at) VALUES (?, 'discord', 'en', '[]', 'Ann', 5)",
+              ("https://chat.example/hooks/1",))
+    d.execute("INSERT INTO WebhookMessage (hook, key, kind, event, made_at, next_at) VALUES (1, 'k1', 'discord', 'e', 6, ?)",
+              (1700000000.123456789,))
+    d.execute("INSERT INTO SignIn (access, puid, at, key, guid) VALUES ('a1', '1', 10, 'k', 1), ('a2', '2', 11, NULL, NULL)")
+    d.execute("INSERT INTO ServerState (name, value, changed_at) VALUES ('notice', ?, 1), ('db_id', ?, 2)",
+              ('{"text": "hello"}', '"made-up-id"'))
+
+
+class Dumps(FreshDatabases):
+    """DB-102: the canonical dump: the same data gives the same bytes whatever order it came in; BoardStamp as its sum;
+    no process table and no derived column in it."""
+
+    def test_same_data_same_bytes(self):
+        a = self.lite
+        seed(a)
+        other = dbm.Database.connect(sqlite_settings(self.folder, "other.db3"), "test", schema=self.schema, create=True)
+        self.addCleanup(other.close)
+        make_schema(other, self.schema)
+        # The same rows, the case-free names and the webhooks in another order.
+        seed(other)
+        other.execute("DELETE FROM SiteUser")
+        other.executemany("INSERT INTO SiteUser (name, pass, note, admin, created_at, off) VALUES (?, ?, ?, ?, ?, 0)",
+                          [("a-b", "p4", "", 0, 4), ("bob", "p2", "n", 1, 2), ("a_b", "p3", "", 0, 3), ("Ann", "p1", "", 0, 1)])
+        other.execute("UPDATE BoardStamp SET n = ?", (a.value("SELECT n FROM BoardStamp"),))
+        self.assertEqual(dump_text(other), dump_text(a))
+        text = dump_text(a)
+        self.assertIn('{"table": "BoardStamp", "sum": ', text)
+        for name in ("OdqLock", "Lease", "Job"):
+            self.assertNotIn(f'"table": "{name}"', text)
+        self.assertNotIn("url_hash", text)
+        self.assertIn('"김하늘"', text)
+
+
+class Snapshots(FreshDatabases):
+    """DB-103, DB-104: a backup's snapshot: from SQLite the online backup without the rows of the tables a backup leaves
+    out (their bytes gone from the file), every table with whole; from a network database one consistent read into a
+    SQLite file with the indexes, the triggers and BoardStamp's one row as the sum."""
+
+    def test_from_sqlite(self):
+        seed(self.lite)
+        secret = "a-made-up-cookie-key-0123456789"
+        self.lite.execute("INSERT INTO ServerKey (name, secret, made_at) VALUES ('site_cookie', ?, 1)", (secret,))
+        path = os.path.join(self.folder, "snap.db3")
+        counts = move.snapshot(self.lite, path)
+        self.assertEqual(counts["Member"], 23)
+        with open(path, "rb") as f:
+            self.assertNotIn(secret.encode(), f.read())
+        with sqlite3.connect(path) as s:
+            self.assertEqual(s.execute("SELECT COUNT(*) FROM ServerKey").fetchone()[0], 0)
+            self.assertEqual(s.execute("SELECT COUNT(*) FROM PlayLog").fetchone()[0], 60)
+        move.snapshot(self.lite, path, whole=True)
+        with sqlite3.connect(path) as s:
+            self.assertEqual(s.execute("SELECT secret FROM ServerKey").fetchone()[0], secret)
+
+    def test_from_a_network_database(self):
+        if self.net is None:
+            self.skipTest("no network database: OPENDMTQ_TEST_DATABASE_URL is not set")
+        seed(self.net, plays=move.READ_BATCH + 7)
+        path = os.path.join(self.folder, "net.db3")
+        counts = move.snapshot(self.net, path, whole=True)
+        self.assertEqual(counts["PlayLog"], move.READ_BATCH + 7)
+        snap = dbm.Database.connect(sqlite_settings(self.folder, "net.db3"), "test", schema=self.schema)
+        self.addCleanup(snap.close)
+        self.assertEqual(dump_text(snap), dump_text(self.net))
+        self.assertEqual(snap.value("SELECT COUNT(*) FROM BoardStamp"), 1)
+        names = {r[0] for r in snap.raw.execute("SELECT name FROM sqlite_master WHERE type IN ('index', 'trigger')")}
+        self.assertIn("PlayLog_board", names)
+        self.assertIn("PlayLog_stamp_insert", names)
+        self.assertEqual(snap.raw.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+
+
+class Moves(FreshDatabases):
+    """DB-105, DB-106: a move to the network database and back to SQLite, the dumps identical at each step; a
+    difference named by its table; the next ids past the copied ones."""
+
+    network = True
+
+    def test_there_and_back(self):
+        seed(self.lite, plays=move.READ_BATCH * 2 + 3)
+        before = dump_text(self.lite)
+        counts = move.copy(self.lite, self.net, work=self.folder)
+        self.assertEqual(counts["PlayLog"], move.READ_BATCH * 2 + 3)
+        self.assertEqual(dump_text(self.net), before)
+        back = os.path.join(self.folder, "back.db3")
+        move.snapshot(self.net, back, whole=True)
+        home = dbm.Database.connect(sqlite_settings(self.folder, "back.db3"), "test", schema=self.schema)
+        self.addCleanup(home.close)
+        self.assertEqual(dump_text(home), before)
+        # New rows after the copy get ids past the copied ones, on the network database as on SQLite.
+        # (Past them, not always right after: MySQL's AUTO_INCREMENT keeps its highest mark of earlier rows.)
+        top = self.net.value("SELECT MAX(id) FROM PlayLog")
+        self.net.execute("INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at) VALUES "
+                         "(1, 1, 1, 'A', 1, 0, 1)")
+        self.assertGreater(self.net.insert_id(), top)
+        self.assertEqual(self.net.value("SELECT MAX(id) FROM PlayLog"), self.net.insert_id())
+        rowid = self.net.q("rowid")
+        copied = self.net.value(f"SELECT MAX({rowid}) FROM Member")
+        self.assertEqual(copied, self.lite.value("SELECT MAX(rowid) FROM Member"))
+        self.net.execute("INSERT INTO Member (id, nickname, guid, puid, udid) VALUES (77, 'new', '77', '77', 'x')")
+        self.assertGreater(self.net.value(f"SELECT MAX({rowid}) FROM Member"), copied)
+
+    def test_a_difference_is_named(self):
+        seed(self.lite)
+        move.copy(self.lite, self.net, work=self.folder)
+        self.net.execute("UPDATE Play SET judgement = 999 WHERE pattern_id = 78")
+        with self.assertRaises(move.MoveError) as caught:
+            move.compare(self.lite, self.net)
+        self.assertEqual((caught.exception.why, caught.exception.table), ("differ", "Play"))
+
+
+class Checks(FreshDatabases):
+    """DB-107, DB-108: the source's values the target would refuse; whether the target can take the data."""
+
+    def test_source(self):
+        self.lite.execute("INSERT INTO SignIn (access, puid, at) VALUES (?, 'p', 1)", ("x" * 70,))
+        self.lite.execute("INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at) "
+                          "VALUES (1, 1, 'lots', 'A', 1, 0, 1)")
+        self.lite.raw.execute("INSERT INTO Member (id, nickname, guid, puid, udid) VALUES (5, CAST(X'4142FF43' AS TEXT), '5', '5', 'x')")
+        report = move.check_source(self.lite, "mysql")
+        self.assertEqual([(t, c) for t, c, _, _ in report["too_long"]], [("SignIn", "access")])
+        self.assertEqual([(t, c) for t, c, _, _ in report["bad_value"]], [("PlayLog", "score")])
+        self.assertEqual(report["not_utf8"], 1)
+        self.assertEqual(move.check_source(self.lite, "sqlite")["too_long"], [])
+
+    def test_target(self):
+        s = backend_settings()
+        if s is None:
+            self.skipTest("no network database: OPENDMTQ_TEST_DATABASE_URL is not set")
+        report = move.check_target(s)
+        self.assertTrue(report["ok"], report)
+        self.assertEqual((report["schema_version"], report["has_data"]), (self.schema.version, False))
+        seed(self.net)
+        self.assertTrue(move.check_target(s)["has_data"])
+        self.net.execute("INSERT INTO OdqSchema (version, name, applied_at, applied_by) VALUES (?, 'later', 1, 'x')",
+                         (self.schema.version + 1,))
+        self.assertEqual(move.check_target(s)["why"], "newer")
+        self.net.execute("DELETE FROM OdqSchema WHERE version > ?", (self.schema.version,))
+        self.net._raw("CREATE TABLE odq_someone_elses (x BIGINT)")
+        try:
+            report = move.check_target(s)
+            self.assertEqual((report["why"], report["detail"]), ("other_data", "odq_someone_elses"))
+        finally:
+            self.net._raw("DROP TABLE odq_someone_elses")
+        wrong = st.DbSettings(s.dialect, host=s.host, port=s.port, name=s.name, user=s.user, password=s.password + "x")
+        self.assertEqual(move.check_target(wrong)["why"], "login")
+        self.assertTrue(move.check_target(sqlite_settings(self.folder, "new.db3"))["ok"])
+
+
+def keep_fixture(live, backup):
+    """Today's server (live) and a backup's database (backup), as the keep rules' test has them."""
+    live.execute("INSERT INTO Member (id, nickname, guid, puid, udid) VALUES (1, 'one', '1', 'p1', 'u1')")
+    live.execute("INSERT INTO ApiToken (id, name, scope, hash, admin, owner, created_at) VALUES ('t1', 'now', 'read', 'h1', "
+                 "'Ann', 0, 5)")
+    live.execute("INSERT INTO SiteUser (name, pass, admin, created_at) VALUES ('Ann', 'new-pass', 1, 1)")
+    live.execute("INSERT INTO Webhook (url, kind, lang, events, made_at) VALUES ('https://chat.example/today', 'slack', "
+                 "'en', '[]', 1)")
+    live.execute("INSERT INTO SignIn (access, puid, at, key, guid) VALUES ('s1', 'p1', 10, 'k1', 1), ('s2', 'p9', 11, 'k2', 9), "
+                 "('s3', 'p1', 12, NULL, NULL)")
+    live.execute("INSERT INTO LiveSwitch (guid, live) VALUES (1, 1)")
+    live.execute("INSERT INTO LiveSetting (name, value) VALUES ('on', '0')")
+    live.execute("INSERT INTO ServerState (name, value, changed_at) VALUES ('notice', '\"today\"', 1), ('db_id', '\"live\"', 1), "
+                 "('address', '\"192.168.1.10:8791\"', 1)")
+    live.execute("INSERT INTO MemberNumber (last) VALUES (50)")
+    live.execute("INSERT INTO ServerKey (name, secret, made_at) VALUES ('site_cookie', 'today-key', 1)")
+    live.execute("INSERT INTO AdminSession (id_hash, who, made_at, until) VALUES ('h', 'Ann', 1, 2)")
+    live.execute("UPDATE BoardStamp SET n = n + 40")
+    backup.execute("INSERT INTO Member (id, nickname, guid, puid, udid) VALUES (1, 'one', '1', 'p1', 'u1'), "
+                   "(2, 'two', '2', 'p2', 'u2')")
+    backup.execute("INSERT INTO ApiToken (id, name, scope, hash, admin, owner, created_at) VALUES ('t0', 'old', 'write', "
+                   "'h0', 'Ann', 0, 1)")
+    backup.execute("INSERT INTO SiteUser (name, pass, admin, created_at) VALUES ('Ann', 'old-pass', 1, 1), ('bob', 'x', 0, 2)")
+    backup.execute("INSERT INTO Webhook (url, kind, lang, events, made_at) VALUES ('https://chat.example/old', 'discord', "
+                   "'en', '[]', 1)")
+    backup.execute("INSERT INTO WebhookMessage (hook, key, kind, event, made_at, next_at) VALUES (1, 'k', 'd', 'e', 1, 1.5)")
+    backup.execute("INSERT INTO SignIn (access, puid, at) VALUES ('old', 'p2', 1)")
+    backup.execute("INSERT INTO LiveSwitch (guid, live) VALUES (2, 1)")
+    backup.execute("INSERT INTO LiveSetting (name, value) VALUES ('on', '1')")
+    backup.execute("INSERT INTO ServerState (name, value, changed_at) VALUES ('notice', '\"backup\"', 1), "
+                   "('db_id', '\"old\"', 1)")
+    backup.execute("INSERT INTO MemberNumber (last) VALUES (10)")
+
+
+def check_kept(test, d, private=True):
+    """The keep rules' outcome in d, the restored database."""
+    rows = lambda text: [tuple(r) for r in d.rows(text)]
+    test.assertEqual(rows("SELECT id, name FROM ApiToken"), [("t1", "now")])
+    test.assertEqual(rows("SELECT name, pass FROM SiteUser"), [("Ann", "new-pass")])
+    test.assertEqual(rows("SELECT url FROM Webhook"), [("https://chat.example/today",)])
+    test.assertEqual(rows("SELECT COUNT(*) FROM WebhookMessage"), [(0,)])
+    test.assertEqual(rows("SELECT access FROM SignIn ORDER BY access"), [("s1",), ("s3",)])
+    test.assertEqual(rows("SELECT guid, live FROM LiveSwitch"), [(1, 1)])
+    test.assertEqual(rows("SELECT value FROM LiveSetting WHERE name = 'on'"), [("0",)])
+    test.assertEqual(rows("SELECT name, value FROM ServerState ORDER BY name"),
+                     [("address", '"192.168.1.10:8791"'), ("db_id", '"live"'), ("notice", '"backup"')])
+    test.assertEqual(rows("SELECT last FROM MemberNumber"), [(50,)])
+    test.assertEqual(rows("SELECT id FROM Member ORDER BY id"), [(1,), (2,)])
+    test.assertGreaterEqual(d.value("SELECT SUM(n) FROM BoardStamp"), 40 + move.STAMP_MARGIN)
+    if private:
+        test.assertEqual(rows("SELECT secret FROM ServerKey"), [("today-key",)])
+        test.assertEqual(rows("SELECT who FROM AdminSession"), [("Ann",)])
+
+
+class KeepRules(FreshDatabases):
+    """DB-110: what of today's server a restored database keeps (admin/backups.py's and keep_tokens.py's rules, once):
+    today's tokens, accounts (the backup's when the server has none), webhooks (the backup's on a server with nothing of
+    its own) with no queue, sign-ins of the players the backup has, broadcast switches and settings, ServerState but the
+    notice, the keys and sessions, the highest player number, and a change number past today's."""
+
+    def test_on_sqlite(self):
+        live = self.lite
+        restored = dbm.Database.connect(sqlite_settings(self.folder, "restored.db3"), "test", schema=self.schema, create=True)
+        self.addCleanup(restored.close)
+        make_schema(restored, self.schema)
+        keep_fixture(live, restored)
+        kept = move.read_kept(live)
+        self.assertFalse(kept["empty"])
+        restored.write("restore", lambda tx: move.put_kept(tx, kept))
+        check_kept(self, restored)
+
+    def test_a_new_server_keeps_the_backups_accounts_and_webhooks(self):
+        restored = dbm.Database.connect(sqlite_settings(self.folder, "fresh.db3"), "test", schema=self.schema, create=True)
+        self.addCleanup(restored.close)
+        make_schema(restored, self.schema)
+        # Today's server is self.lite, empty: the fixture's rows of today go elsewhere, the backup's into restored.
+        keep_fixture(self._scratch(), restored)
+        kept = move.read_kept(self.lite)
+        self.assertTrue(kept["empty"])
+        self.assertIsNone(kept["accounts"])
+        restored.write("restore", lambda tx: move.put_kept(tx, kept))
+        self.assertEqual([r[0] for r in restored.rows("SELECT name FROM SiteUser ORDER BY name")], ["Ann", "bob"])
+        self.assertEqual([r[0] for r in restored.rows("SELECT url FROM Webhook")], ["https://chat.example/old"])
+        self.assertEqual(restored.value("SELECT COUNT(*) FROM WebhookMessage"), 0)
+        self.assertEqual(restored.value("SELECT COUNT(*) FROM ApiToken"), 0)
+        restored.write("restore", lambda tx: move.put_kept(tx, move.KEPT_NOTHING))
+        self.assertEqual(restored.value("SELECT COUNT(*) FROM SignIn"), 0)
+
+    def _scratch(self):
+        """A database the fixture's today's rows go into when today's server is meant to be empty."""
+        scratch = dbm.Database.connect(sqlite_settings(self.folder, "scratch.db3"), "test", schema=self.schema, create=True)
+        self.addCleanup(scratch.close)
+        make_schema(scratch, self.schema)
+        return scratch
+
+
+class NetworkRestore(FreshDatabases):
+    """DB-111, DB-112: a backup restored into a network database in one transaction: the keep rules in place, the tables
+    a backup leaves out untouched, a phone's write meanwhile waiting and kept; a database not at the schema's version
+    refused."""
+
+    network = True
+
+    def test_restore_into(self):
+        backup = dbm.Database.connect(sqlite_settings(self.folder, "backup.db3"), "test", schema=self.schema, create=True)
+        self.addCleanup(backup.close)
+        make_schema(backup, self.schema)
+        keep_fixture(self.net, backup)
+        backup.executemany("INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at) VALUES "
+                           "(1, ?, 1, 'A', 1, 0, 1)", [(p,) for p in range(30)])
+        path = os.path.join(self.folder, "backup-snap.db3")
+        move.snapshot(backup, path)
+        writer = self.connect()
+        done = {}
+
+        def phone():
+            # A phone's save while the restore runs: it waits at the global guard, and its row is there after.
+            time.sleep(0.05)
+            writer.execute("INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at) VALUES "
+                           "(1, 999, 1, 'A', 1, 0, 2)")
+            done["at"] = time.monotonic()
+
+        t = threading.Thread(target=phone)
+        t.start()
+        counts = move.restore_into(self.net, path)
+        restored_at = time.monotonic()
+        t.join(30)
+        self.assertEqual(counts["PlayLog"], 30)
+        check_kept(self, self.net)
+        self.assertEqual(self.net.value("SELECT COUNT(*) FROM PlayLog"), 31)
+        self.assertEqual(self.net.value("SELECT COUNT(*) FROM PlayLog WHERE pattern_id = 999"), 1)
+        self.assertLessEqual(abs(done["at"] - restored_at), 5)
+
+    def test_refused_off_version(self):
+        self.net.execute("DELETE FROM OdqSchema")
+        path = os.path.join(self.folder, "any.db3")
+        with self.assertRaises(move.MoveError) as caught:
+            move.restore_into(self.net, path)
+        self.assertEqual(caught.exception.why, "older")
+        with self.assertRaises(move.MoveError):
+            move.snapshot(self.net, path)
+
+
+if __name__ == "__main__":
+    unittest.main()
