@@ -17,8 +17,10 @@ from .core import Refused, changed, t, tp
 
 # The cache's settings, as .env and the environment name them (data/cache.py NAMES).
 KEYS = data_cache.NAMES
-# The encryption modes of a store, in the order the form offers them (no "prefer": a store is TLS or not).
-TLS_WORDS = {"verify": "db.tls_verify", "on": "db.tls_on", "off": "db.tls_off"}
+# The encryption modes of a store in the order a person reads them (no "prefer": a store is TLS or not); off is the
+# default (redis://).
+TLS_WORDS = {"off": "db.tls_off", "on": "db.tls_on", "verify": "db.tls_verify"}
+TLS_DEFAULT = "off"
 # The store's kinds as the Kind row names them.
 SERVERS = {"valkey": "Valkey", "redis": "Redis"}
 # The default port and prefix, written in no address that keeps them.
@@ -132,7 +134,7 @@ def view():
         row("db.tls", t(TLS_WORDS.get(look_.get("tls"), "db.tls_off")))
         if look_.get("ca"):
             c = settings.cert_line(look_["ca"])
-            row("cache.field_ca", c["words"], c["fingerprint"], c["bad"])
+            row("set.row_ca", c["words"], c["fingerprint"], c["bad"])
         if look_.get("cert"):
             c = settings.cert_line(look_["cert"])
             row("cache.field_cert", c["words"], c["fingerprint"], c["bad"])
@@ -160,7 +162,7 @@ def view():
                                   ("helm" if settings.install_kind() == "kubernetes" else "env_file"))
     return {"look": look_, "state": words, "lamp": lamp, "rows": rows, "here": here, "set": look_["state"] != "none",
             "by_words": t("cache.by_helm") if settings.install_kind() == "kubernetes" else t("cache.by_command", where=where),
-            "commands": commands(), "tls_choices": [(k, t(w)) for k, w in TLS_WORDS.items()],
+            "commands": commands(), "tls_choices": [(k, t(w)) for k, w in TLS_WORDS.items()], "tls_default": TLS_DEFAULT,
             "form": {"host": look_.get("host", ""), "port": look_.get("port") or PORT, "db": look_.get("db", 0),
                      "user": look_.get("user", ""), "prefix": look_.get("prefix") or data_cache.DEFAULT_PREFIX,
                      "tls": look_.get("tls") or "off", "ca": look_.get("ca", ""), "cert": look_.get("cert", ""),

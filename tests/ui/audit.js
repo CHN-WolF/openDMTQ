@@ -776,10 +776,13 @@ async function serverForms(contexts) {
 
 // The Server page's Settings card (settings_card.html): at a laptop's width, a phone's and 200 % (a 1280 px window zoomed in:
 // 640 CSS px at twice the pixels), in both languages, closed and with each panel its button opens, measured whole by the
-// layout and spacing checks; Esc closes the open panel and puts the keyboard's place back on its button; the Monitoring
-// group's Save answers in place with the server's words, and back again. Before: no such card.
+// layout and spacing checks, with one main button on the page (the open panel's own action while a panel is open, the
+// repair's otherwise); Esc closes the open panel and puts the keyboard's place back on its button; the Monitoring group's
+// Save answers in place with the server's words, and back again. Before: no such card; then the panels' actions plain and
+// the repair's lime under an open panel.
 async function settingsCard(contexts) {
   const findings = [];
+  const mains = [];
   let views = 0;
   for (const lang of ['en', 'ko']) {
     for (const [width, height, scale, mobile] of [[1280, 900, 1, false], [360, 740, 2, true], [640, 450, 2, false]]) {
@@ -794,6 +797,12 @@ async function settingsCard(contexts) {
         const found = (await audit(page)).filter(f => /set-|settings|pem|#db-|#cache-|#mon-|#https-/.test(`${f.at} ${f.detail}`));
         views++;
         for (const f of found) findings.push(`${lang}${width}${open ? ' ' + open : ''}: ${f.kind} ${f.at} ${f.detail}`.slice(0, 170));
+        // The main buttons shown, by the panel or the card they are in: the open panel's alone, else the repair's alone.
+        const lime = await page.evaluate(() => [...document.querySelectorAll('.btn-primary')].filter(b => {
+          const s = getComputedStyle(b), r = b.getBoundingClientRect();
+          return !b.disabled && s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+        }).map(b => (b.closest('.set-panel') || b.closest('.card') || {}).id || ''));
+        if (lime.length !== 1 || lime[0] !== (open || 'repair')) mains.push(`${lang}${width}${open ? ' ' + open : ''}: ${lime.join(', ') || 'none'}`);
         if (open && (width === 1280 || width === 360)) {
           await page.$eval(`#${open}`, el => el.scrollIntoView({ block: 'center' }));
           await page.screenshot({ path: path.join(OUT, 'shots', `flows-settings-${open}-${lang}-${width}.jpg`), type: 'jpeg', quality: 72 }).catch(() => {});
@@ -805,6 +814,8 @@ async function settingsCard(contexts) {
   }
   check('the Settings card and its panels are whole at every size', findings.length === 0 && views >= 18,
     `${views} views; ${findings.slice(0, 6).join(' ; ')}`);
+  check("one main button on the Server page: an open panel's own action, the repair's while every panel is closed",
+    mains.length === 0 && views >= 18, mains.slice(0, 6).join(' ; '));
   const page = await contexts.signed.newPage();
   await page.setViewport({ width: 1280, height: 900 });
   await page.setCookie({ name: 'opendmtq_lang', value: 'en', url: A });
@@ -836,7 +847,7 @@ async function settingsCard(contexts) {
   };
   const local = await save('local');
   check("the Monitoring group's Save answers in place with the server's words",
-    /This PC only/.test(local.rows) && /Set in these pages/.test(local.rows) && /Who may read the figures now: This PC only\./.test(local.band),
+    /This PC only/.test(local.rows) && /This page/.test(local.rows) && /Who may read the figures now: This PC only\./.test(local.band),
     JSON.stringify(local));
   const back = await save('lan');
   check('and back to this PC and the local network', /This PC and the local network/.test(back.rows), JSON.stringify(back));

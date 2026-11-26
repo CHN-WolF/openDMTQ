@@ -61,6 +61,11 @@ def rows_of(path, statement, params=()):
         db.close()
 
 
+def place_words(lang, key):
+    """A line of the pages' table in lang, as the page shows it (HTML)."""
+    return strings.STRINGS[lang][key]
+
+
 class Place:
     """A server for the card: its database made from the schema (SQLite), the folders it keeps, and the install it is:
     host (a host install whose .env and run folder these pages have), docker or kubernetes. The machine's own settings in
@@ -234,9 +239,13 @@ class WhereValuesComeFrom(unittest.TestCase):
             settings.keep("LOG_LEVEL", "debug")
             self.assertEqual(settings.value_of("LOG_LEVEL"), ("debug", "db"))
             self.assertEqual(settings.value_of("LOG_FORMAT"), ("text", "default"))
-            # Each place in the page's words, the default in its own.
-            self.assertEqual(str(settings.source_cell("env_file")), "Set in .env")
-            self.assertEqual(str(settings.source_cell("default")), "Not set: the default")
+            # ADM-460: each place one short word in the rows' last cell, the default too, in both languages.
+            places = ("env_file", "env", "helm", "db", "default", None)
+            self.assertEqual([str(settings.source_cell(p)) for p in places],
+                             [".env", "Environment", "Helm", "This page", "Default", "Default"])
+            with admin.app.test_request_context(headers={"Cookie": "opendmtq_lang=ko"}):
+                self.assertEqual([str(settings.source_cell(p)) for p in places],
+                                 [".env", "환경 변수", "Helm", "이 페이지", "기본값", "기본값"])
 
 
 @unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
@@ -431,18 +440,83 @@ class TheCard(unittest.TestCase):
         with Place() as place:
             place.sign_in()
             html = place.page("en")
-            for words in ("Settings", "Database", "Connected", "SQLite, a file on this PC", "Cache",
-                          "None: every replica works out its own", "Monitoring", "On: This PC and the local network",
-                          f"http://{HOST}/opendmtq/metrics", f'targets: [&#34;{HOST}&#34;]', "Not set: the default",
-                          "HTTPS", "This install answers on plain HTTP alone", "Move to another database", "Use a cache"):
+            for words in ("Settings", "Database", "Connected", "SQLite, a file on this PC", "Cache", "Not used", "Monitoring",
+                          "On: This PC and the local network", f"http://{HOST}/opendmtq/metrics", f'targets: [&#34;{HOST}&#34;]',
+                          '<td class="set-from">Default</td>', "HTTPS", "This install answers on plain HTTP alone",
+                          "Move to another database", "Use a cache"):
                 self.assertIn(words, html)
             self.assertEqual(len(re.findall(r'class="set-group"', html)), 4)
             ko = place.page("ko")
-            for words in ("설정", "데이터베이스", "연결됨", "SQLite, 이 PC의 파일", "캐시", "없음: 각 복제본이 직접 계산합니다",
-                          "모니터링", "켜짐: 이 PC와 로컬 네트워크", "설정 안 함: 기본값", "이 설치는 일반 HTTP로만 응답합니다"):
+            for words in ("설정", "데이터베이스", "연결됨", "SQLite, 이 PC의 파일", "캐시", "쓰지 않음", "모니터링",
+                          "켜짐: 이 PC와 로컬 네트워크", '<td class="set-from">기본값</td>', "이 설치는 일반 HTTP로만 응답합니다"):
                 self.assertIn(words, ko)
-            # One primary button on the page: the repair's.
+            # One primary button on the page: the repair's (a panel's own action is the main one while it is open: admin.js).
             self.assertEqual(html.count("btn-primary"), 1)
+
+    def test_each_line_says_one_thing_in_the_products_words(self):
+        # ADM-460: the card's lead holds what the card holds and no more; each row's source one quiet word; the cache's
+        # state with no replicas in it; the scrape's, the logs' format's and level's names as a Korean product names them;
+        # one word for the figures in Korean (지표).
+        with Place() as place:
+            place.sign_in()
+            html, ko = place.page("en"), place.page("ko")
+            self.assertIn('<p class="lead">Where the server keeps its data and its cache, who reads its figures, and how it '
+                          'answers HTTPS.</p>', html)
+            self.assertIn('<p class="lead">서버가 데이터와 캐시를 두는 곳, 지표를 읽을 수 있는 곳, HTTPS로 응답하는 방식입니다.</p>', ko)
+            for page, words in ((html, {"", ".env", "Environment", "Helm", "This page", "Default"}),
+                                (ko, {"", ".env", "환경 변수", "Helm", "이 페이지", "기본값"})):
+                cells = set(re.findall(r'<td class="set-from">(.*?)</td>', page))
+                self.assertTrue(cells and cells <= words, cells)
+            self.assertIn('<p class="set-state"><span class="lamp off"></span><span>Not used</span></p>', html)
+            self.assertIn('<p class="set-state"><span class="lamp off"></span><span>쓰지 않음</span></p>', ko)
+            self.assertNotIn("replica", html)
+            self.assertNotIn("복제본", ko)
+            for page, names in ((html, ("<td>Scrape example</td>", "<td>Log format</td><td>Text</td>",
+                                        "<td>Log level</td><td>Info</td>")),
+                                (ko, ("<td>수집 설정 예시</td>", "<td>로그 형식</td><td>텍스트</td>", "<td>로그 수준</td><td>정보</td>"))):
+                for name in names:
+                    self.assertIn(name, page)
+            # No name made of two (the logs' "Logs · Form" was): the card's rows each name one thing.
+            for page in (html, ko):
+                self.assertNotIn(" · ", page[page.index('id="settings"'):page.index('id="repair"')])
+        from opendmtq_tools import strings_settings
+        korean = strings_settings.STRINGS["ko"]
+        self.assertEqual([k for k, v in korean.items() if "수치" in v or "시험" in v], [])
+        self.assertIn("지표", korean["mon.lead"])
+        # The database's time limits by the names a database gives them (a lock's wait, a query), as the logs' are.
+        english = strings_settings.STRINGS["en"]
+        self.assertEqual((english["db.timeouts_value"], korean["db.timeouts_value"]),
+                         ("connecting {connect} s, waiting for a lock {lock} s, a query {statement} s",
+                          "연결 {connect}초, 잠금 대기 {lock}초, 쿼리 {statement}초"))
+        self.assertEqual((korean["db.field_lock"], korean["db.field_statement"]), ("잠금 대기(초)", "쿼리(초)"))
+
+    def test_the_move_form_reads_as_its_kind(self):
+        # ADM-461: the move's own button says what it does (Move), not the words of the button that opened it; the address
+        # and its port side by side, the port's field its own; the whole address's example the kind's (mariadb:// first, as
+        # MySQL or MariaDB comes first; admin.js swaps it); the encryption's modes from none to the most, the default
+        # marked; the cache's Use the same way. Each panel's action is its main one (data-main), none lime before it opens.
+        with Place() as place:
+            place.sign_in()
+            for lang, opener, go, default in (("en", "Move to another database", "Move", "Default"),
+                                              ("ko", "다른 데이터베이스로 옮기기", "옮기기", "기본값")):
+                page = place.page(lang)
+                move = page[page.index('id="set-db-move"'):page.index('id="set-cache"')]
+                self.assertIn(f'aria-controls="set-db-move" aria-expanded="false">{opener}</a>', page)
+                self.assertIn(f'data-yes="{go}">{go}</button>', move)
+                self.assertNotIn(f">{opener}</button>", move)
+                self.assertRegex(move, r'<div class="set-pair" data-for="mysql pgsql"><div class="field grow">'
+                                       r'<label for="db-m-host">.*?</div><div class="field set-port"><label for="db-m-port">')
+                self.assertIn('placeholder="mariadb://user@host/name" data-examples="mariadb://user@host/name '
+                              'postgres://user@host/name"', move)
+                self.assertEqual(re.findall(r'name="tls" value="(\w+)"', move), ["off", "prefer", "on", "verify"])
+                self.assertIn(f'value="prefer" checked><b>{place_words(lang, "db.tls_prefer")}</b><span>{default}</span>', move)
+                self.assertEqual(move.count(f"<span>{default}</span>"), 1)
+                cache = page[page.index('id="set-cache-use"'):page.index('id="set-mon"')]
+                self.assertEqual(re.findall(r'name="tls" value="(\w+)"', cache), ["off", "on", "verify"])
+                self.assertIn(f'value="off" checked><b>{place_words(lang, "db.tls_off")}</b><span>{default}</span>', cache)
+                self.assertIn(f'>{place_words(lang, "cache.use_go")}</button>', cache)
+                self.assertNotIn(f'>{place_words(lang, "cache.use")}</button>', cache)
+                self.assertEqual(len(re.findall(r'<button class="btn" data-main', page)), 3)
 
     def test_monitoring_save_says_what_changed(self):
         # ADM-447: kept, said in the page's words, nothing changed said so too; a setting the environment sets shows its
@@ -453,9 +527,9 @@ class TheCard(unittest.TestCase):
                                   data={"csrf": csrf, "metrics": "on", "metrics_from": "token", "log_format": "json"})
             html = r.get_data(as_text=True)
             self.assertIn("Who may read the figures now: Anywhere, with an API token that reads figures.", html)
-            self.assertIn("The logs are json lines for a log collector from now, at everything.", html)
+            self.assertIn("From now on the log format is JSON and the log level Debug.", html)
             self.assertEqual(settings.value_of("METRICS_FROM"), ("token", "db"))
-            self.assertIn('<p class="set-fixed" id="mon-log_level">Everything', html)
+            self.assertIn('<p class="set-fixed" id="mon-log_level">Debug', html)
             self.assertNotIn('name="log_level"', html)
             r = place.client.post("/opendmtq/admin/server/settings/monitoring", follow_redirects=True,
                                   data={"csrf": csrf, "metrics": "on", "metrics_from": "token", "log_format": "json"})
@@ -595,7 +669,7 @@ class CacheAndHttps(unittest.TestCase):
         with Place() as place:
             csrf = place.sign_in()
             r = place.client.post("/opendmtq/admin/server/settings/cache/empty", data={"csrf": csrf}, follow_redirects=True)
-            self.assertIn("None: every replica works out its own", r.get_data(as_text=True))
+            self.assertIn("Not used", r.get_data(as_text=True))
             # A store that answers nothing: Use refused, .env untouched.
             r = place.client.post("/opendmtq/admin/server/settings/cache/use", follow_redirects=True,
                                   data={"csrf": csrf, "host": "127.0.0.1", "port": "9", "db": "0", "tls": "off"})

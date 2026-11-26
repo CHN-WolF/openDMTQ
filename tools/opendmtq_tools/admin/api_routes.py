@@ -461,8 +461,8 @@ SHAPES = {
               "(DATABASE_PASSWORD), url (in the address), \"\" for none.", nullable=True),
         Field("key_password_from", "string", "Where the key's password comes from: file, env, \"\" for none.", nullable=True),
         Field("persistent", "boolean", "True when each of the game server's processes keeps one connection.", nullable=True),
-        Field("timeouts", "[integer]", "Its time limits in seconds: connecting, waiting for another write, one statement of a "
-              "request (0: none).", nullable=True),
+        Field("timeouts", "[integer]", "Its time limits in seconds: connecting, waiting for a lock, a query (0: none).",
+              nullable=True),
         Field("state", "string", "ok; preparing (behind this release's schema: the migrations prepare it); newer (a newer "
               "release prepared it); read_only (it takes no writes: scores are not saved); down (it cannot be reached).",
               enum=["ok", "preparing", "newer", "read_only", "down"]),
@@ -1288,7 +1288,7 @@ ROUTES = [
                 Field("key_password", "string", "The key's password, for an encrypted key.", optional=True, max_length=512),
                 Field("connect_timeout", "integer", "Seconds to connect.", optional=True),
                 Field("lock_timeout", "integer", "Seconds to wait for another write.", optional=True),
-                Field("statement_timeout", "integer", "Seconds for one statement of a request (0: none).", optional=True),
+                Field("statement_timeout", "integer", "Seconds for a query (0: none).", optional=True),
                 Field("persistent", "boolean", "True: each of the game server's processes keeps one connection.", optional=True)],
           answer="SettingApplied", status=202,
           errors=[(400, "bad_pem", "A file that is not a certificate or a key, an ended certificate, a key that is not the "

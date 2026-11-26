@@ -1073,7 +1073,7 @@ Body (JSON):
 - `key_password` (string, optional, 512 characters at most): The key's password, for an encrypted key.
 - `connect_timeout` (integer, optional): Seconds to connect.
 - `lock_timeout` (integer, optional): Seconds to wait for another write.
-- `statement_timeout` (integer, optional): Seconds for one statement of a request (0: none).
+- `statement_timeout` (integer, optional): Seconds for a query (0: none).
 - `persistent` (boolean, optional): True: each of the game server's processes keeps one connection.
 
 Answer: `202` with [SettingApplied](#settingapplied).
@@ -3114,7 +3114,7 @@ The server's database, as the Database group shows it. Never a password or a key
 - `password_from` (string, or null): Where its password comes from: file (DATABASE_PASSWORD_FILE), env (DATABASE_PASSWORD), url (in the address), "" for none.
 - `key_password_from` (string, or null): Where the key's password comes from: file, env, "" for none.
 - `persistent` (boolean, or null): True when each of the game server's processes keeps one connection.
-- `timeouts` (list of integer, or null): Its time limits in seconds: connecting, waiting for another write, one statement of a request (0: none).
+- `timeouts` (list of integer, or null): Its time limits in seconds: connecting, waiting for a lock, a query (0: none).
 - `state` (string): ok; preparing (behind this release's schema: the migrations prepare it); newer (a newer release prepared it); read_only (it takes no writes: scores are not saved); down (it cannot be reached). One of `ok`, `preparing`, `newer`, `read_only`, `down`.
 - `why` (string, or null): Why it cannot be reached (refused, name, timeout, login, no_database, privileges, certificate, tls_needed, no_tls, no_schema, ca, client_cert, client_cert_refused, client_cert_needed, driver, old, other), else null.
 - `why_words` (string, or null): The same, as the group says it.

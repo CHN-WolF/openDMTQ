@@ -1191,11 +1191,30 @@ function bandOnTop(stack = document.querySelector('.bar > .said-stack')) {
   const buttons = [...document.querySelectorAll('.set-open[aria-controls]')];
   if (!buttons.length) return;
   const panelOf = b => document.getElementById(b.getAttribute('aria-controls'));
+  // The page's one main (lime) button: while a panel is open its own action (data-main: Apply, Move, Save, Check) is it,
+  // the last opened panel's where two groups' are open, and the page's own main button (the Server page's repair) is
+  // plain meanwhile; once every panel is closed the page's own is the main one again.
+  let opened = [];
+  const mains = () => {
+    opened = opened.filter(p => p.isConnected && p.classList.contains('open'));
+    const top = opened[opened.length - 1];
+    for (const m of document.querySelectorAll('.set-panel [data-main]')) m.classList.toggle('btn-primary', !!top && top.contains(m));
+    if (top) {
+      for (const x of document.querySelectorAll('.btn-primary')) {
+        if (!x.closest('.set-panel')) { x.classList.remove('btn-primary'); x.dataset.wasMain = ''; }
+      }
+    } else {
+      for (const x of document.querySelectorAll('[data-was-main]')) { x.classList.add('btn-primary'); delete x.dataset.wasMain; }
+    }
+  };
   const show = (b, open) => {
     const panel = panelOf(b);
     if (!panel) return;
     panel.classList.toggle('open', open);
     b.setAttribute('aria-expanded', open ? 'true' : 'false');
+    // Opened: the last one, whose action is the main one now.
+    opened = opened.filter(p => p !== panel).concat(open ? [panel] : []);
+    mains();
     // Closed while the address still names it (:target would keep it shown): the address without it.
     if (!open && location.hash === `#${panel.id}`) history.replaceState(null, '', location.pathname + location.search);
   };
@@ -1233,14 +1252,18 @@ function bandOnTop(stack = document.querySelector('.bar > .said-stack')) {
     show(b, false);
     b.focus();
   });
-  // The move's kind of database: the fields of the others hidden (a SQLite file has no address), and the port's example
-  // the kind's own (3306, 5432).
+  // The move's kind of database: the fields of the others hidden (a SQLite file has no address), and the port's and the
+  // whole address's examples the kind's own (3306 and mariadb://, the scheme the server names a MySQL or MariaDB by;
+  // 5432 and postgres://).
   for (const kinds of document.querySelectorAll('select[data-kinds]')) {
     const form = kinds.form;
     const port = form.querySelector('input[data-ports]');
+    const url = form.querySelector('input[data-examples]');
     const apply = () => {
       for (const f of form.querySelectorAll('[data-for]')) f.hidden = !f.dataset.for.split(' ').includes(kinds.value);
-      if (port) port.placeholder = port.dataset.ports.split(' ')[kinds.value === 'pgsql' ? 1 : 0];
+      const which = kinds.value === 'pgsql' ? 1 : 0;
+      if (port) port.placeholder = port.dataset.ports.split(' ')[which];
+      if (url) url.placeholder = url.dataset.examples.split(' ')[which];
     };
     kinds.addEventListener('change', apply);
     apply();

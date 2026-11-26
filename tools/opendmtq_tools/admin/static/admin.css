@@ -1089,12 +1089,17 @@ table.purchases td.r { font-variant-numeric: tabular-nums; white-space: nowrap; 
 .set-state { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0; color: var(--chalk); font-size: var(--t-md); overflow-wrap: anywhere; }
 .set-state .lamp { align-self: center; }
 .set-group-lead { margin: 6px 0 0; }
-/* The rows: the label's column as the Server page's facts have it, the value taking the room, where it comes from at the
-   row's end in the captions' size; a long value (an address, a fingerprint, a scrape) wraps or scrolls in its own cell. */
+/* The rows: the names' column as wide as the widest name of either language in the site's text face, one line each, so
+   that the values start on one line in all four groups and in both languages, as the launcher's forms have it
+   (--set-names: "Game server connections", 146.7 px at 13 px, and the cell's 10 px each side; the widest Korean,
+   "클라이언트 인증서", is 92.4 px); the value taking the room; where it comes from at the row's end, one quiet word in the
+   captions' size, its column as wide as its widest word of either language (--set-from: "Environment", 66.2 px at 12 px,
+   and the cell's room). A long value (an address, a fingerprint, a scrape) wraps or scrolls in its own cell. */
+.settings { --set-names: 13em; --set-from: 7.3em; }
 .set-rows { margin-top: 10px; table-layout: fixed; }
-.set-rows td:first-child { width: 11em; }
+.set-rows td:first-child { width: var(--set-names); white-space: nowrap; }
 .set-rows td:nth-child(2) { color: #fff; }
-.set-rows td.set-from { width: 11.5em; color: var(--ash); font-size: var(--t-xs); text-align: right; }
+.set-rows td.set-from { width: var(--set-from); color: var(--ash); font-size: var(--t-xs); text-align: right; white-space: nowrap; }
 .set-rows tr.bad td:nth-child(2) { color: #ffc4cb; }
 .set-note { display: block; margin-top: 3px; color: var(--ash); font: var(--t-xs)/1.5 var(--mono); overflow-wrap: anywhere; }
 .set-scrape { margin: 0; padding: 9px 11px; overflow-x: auto; color: #fff; background: #0b0e12; font: var(--t-xs)/1.5 var(--mono); white-space: pre; }
@@ -1112,6 +1117,13 @@ table.purchases td.r { font-variant-numeric: tabular-nums; white-space: nowrap; 
 .set-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 12px 16px; }
 .set-fields-in:not([hidden]) { display: contents; }
 .set-fields .set-wide { grid-column: 1 / -1; }
+/* An address and its port side by side over two of the grid's columns, the port's field as wide as a port: the Server
+   page's port field's 11em (R25W-12, 240 px at most), which holds five digits and the widest number's label of either
+   language ("Database number", 105.6 px); the address taking the rest; the cache's database number beside its key
+   prefix the same way. Across the panel where the grid has one column. */
+.set-fields .set-pair { grid-column: span 2; display: flex; gap: 12px 16px; min-width: 0; }
+.set-pair > .grow { flex: 1 1 0; min-width: 0; }
+.set-pair > .set-port { flex: 0 0 11em; }
 /* A certificate's or a key's field: its path, and the button that takes a file from this browser instead, side by side
    (the button under the path where they do not fit). The encryption's modes across the panel, each named in full. */
 .set-fields .pem { grid-column: span 2; }
@@ -1129,10 +1141,17 @@ table.purchases td.r { font-variant-numeric: tabular-nums; white-space: nowrap; 
 /* Where these pages do not change a group: the command on the server PC, a line's room under the rows. */
 .set-by { margin-top: 12px; }
 .set-by .meta { margin: 0; }
-@media (max-width: 760px) { .set-fields .pem { grid-column: 1 / -1; } }
-/* On a phone the rows stack (as the facts' do): the label, the value, then where it comes from, said so. */
+@media (max-width: 760px) { .set-fields .pem, .set-fields .set-pair { grid-column: 1 / -1; } }
+/* On a phone the rows stack (as the facts' do): the name with where its value comes from at that line's end, the value
+   under them across the row. */
 @media (max-width: 520px) {
-  .set-rows td:first-child, .set-rows td.set-from { width: auto; }
-  .set-rows td.set-from { text-align: left; }
+  .set-rows tr { grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
+  .set-rows td:first-child, .set-rows td.set-from { width: auto; grid-row: 1; }
+  .set-rows td:first-child { grid-column: 1; white-space: normal; }
+  .set-rows td.set-from { grid-column: 2; align-self: baseline; }
+  .set-rows td:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
   .set-rows td.set-from:empty { display: none; }
+  /* An address across, its port under it as wide as a port; the cache's database number, then its key prefix across. */
+  .set-pair { flex-wrap: wrap; }
+  .set-pair > .grow { flex-basis: 100%; }
 }

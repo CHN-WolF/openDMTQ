@@ -324,9 +324,9 @@ def run():
     check("the page after the restart says where the data is now",
           any(w == f"The server now keeps its data in {target}. The data in {SQLITE_FILE} stays as it was." for w in words), words)
     rows = text_of(page, "set-db-rows")
-    check("the database's rows: MariaDB, checked encryption, the authority's subject and fingerprint, set in .env",
+    check("the database's rows: MariaDB, checked encryption, the authority's subject and fingerprint, from .env",
           "MariaDB 12.3" in rows and "On, its certificate checked" in rows and "valid until" in rows and "SHA-256" in rows
-          and "Set in .env" in rows, rows)
+          and re.search(r"\.env\b", rows) is not None and "Set in" not in rows, rows)
     check("the data on MariaDB is the data that was on SQLite", job["state"] == "done" and game_dump(token) == before)
     page = server_page(b)
     check("the move is said once", not any("now keeps its data" in w for w in said(page)))
@@ -384,8 +384,7 @@ def run():
     status, got = api("GET", "/server/cache", token)
     check("GET /server/cache", status == 200 and got.get("state") == "ok" and got.get("server") == "valkey", got)
     page, words = apply_and_restart(b, "/server/settings/cache/off", {})
-    check("Stop: no cache again", page is not None and "None: every replica works out its own" in text_of(page, "set-cache-head"),
-          words)
+    check("Stop: no cache again", page is not None and "Not used" in text_of(page, "set-cache-head"), words)
 
     # The figures' and logs' settings, kept in the database as the command line keeps them.
     page = server_page(b)

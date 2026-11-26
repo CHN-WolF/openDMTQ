@@ -52,9 +52,12 @@ CHOICE_WORDS = {
     "LOG_FORMAT": {"text": "mon.format_text", "json": "mon.format_json"},
     "LOG_LEVEL": {"info": "mon.level_info", "debug": "mon.level_debug", "warning": "mon.level_warning"},
 }
-# The words of each place a value comes from (DESIGN 10.2 set.source_*), by its key.
+# The words of each place a value comes from (DESIGN 10.2 set.source_*), by its key, for a sentence that names it; and
+# one short word each for the rows' last cell, quiet beside the value the eye reads.
 SOURCE_WORDS = {"env_file": "set.source_env_file", "env": "set.source_env", "helm": "set.source_helm",
                 "db": "set.source_db", "default": "set.source_default"}
+SOURCE_SHORT = {"env_file": "set.src_env_file", "env": "set.src_env", "helm": "set.src_helm", "db": "set.src_db",
+                "default": "set.src_default"}
 # The behaviour settings as settings.json's rows have them, for a tools image without server/schema (the images copy it
 # from 0.12.0 on): their kind, default, choices and what a change needs. The file's own rows come first where it is there.
 BUILT_IN = [
@@ -172,10 +175,8 @@ def source_words(source):
 
 
 def source_cell(source):
-    """A row's cell of where its value comes from: "Set in .env", or "Not set: the default"."""
-    if source in (None, "", "default"):
-        return t("set.source_none")
-    return t("set.source_value", where=source_words(source))
+    """A row's cell of where its value comes from, one short word: .env, Environment, Helm, These pages, Default."""
+    return t(SOURCE_SHORT.get(source or "default", "set.src_default"))
 
 
 # ------------------------------------------------------------------------------------------------ the database
@@ -394,8 +395,9 @@ def save_monitoring(form):
         said.append(t("mon.saved_from", who=t(CHOICE_WORDS["METRICS_FROM"][moved["METRICS_FROM"]])))
     if "LOG_FORMAT" in moved or "LOG_LEVEL" in moved:
         form_now, level_now = value_of("LOG_FORMAT")[0], value_of("LOG_LEVEL")[0]
-        said.append(t("mon.saved_logs", form=tp(CHOICE_WORDS["LOG_FORMAT"].get(form_now, "mon.format_text")).lower(),
-                      level=tp(CHOICE_WORDS["LOG_LEVEL"].get(level_now, "mon.level_info")).lower()))
+        # The values' own names (Text, JSON; Info, Debug), as the rows show them.
+        said.append(t("mon.saved_logs", form=tp(CHOICE_WORDS["LOG_FORMAT"].get(form_now, "mon.format_text")),
+                      level=tp(CHOICE_WORDS["LOG_LEVEL"].get(level_now, "mon.level_info"))))
         apply_logging()
     return said
 

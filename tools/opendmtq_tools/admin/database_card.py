@@ -33,8 +33,9 @@ OLDEST = {"mysql": "MySQL 8.4", "mariadb": "MariaDB 10.11", "pgsql": "PostgreSQL
 # The settings of the server's database, as .env and the environment name them (data/settings.py NAMES).
 KEYS = ("DATABASE_URL", "DATABASE_PASSWORD", "DATABASE_PASSWORD_FILE", "DATABASE_PERSISTENT", "DATABASE_KEY_PASSWORD",
         "DATABASE_KEY_PASSWORD_FILE")
-# The encryption modes in the order the form offers them, with their words.
-TLS_WORDS = {"prefer": "db.tls_prefer", "verify": "db.tls_verify", "on": "db.tls_on", "off": "db.tls_off"}
+# The encryption modes in the order a person reads them (from none to the most), with their words; prefer is the default.
+TLS_WORDS = {"off": "db.tls_off", "prefer": "db.tls_prefer", "on": "db.tls_on", "verify": "db.tls_verify"}
+TLS_DEFAULT = "prefer"
 # The time limits' defaults (data/settings.py DbSettings): an option equal to its default is not written in the address.
 DEFAULT_TIMEOUTS = {"connect_timeout": 5, "lock_timeout": 5, "statement_timeout": 30}
 # The game player the server's own check plays as (core.CHECK_UDID): no player.
@@ -250,7 +251,7 @@ def view():
         row("db.tls", t(TLS_WORDS.get(look_.get("tls"), "db.tls_prefer")))
         if look_.get("ca"):
             c = settings.cert_line(look_["ca"])
-            row("db.field_ca", c["words"], note=c["fingerprint"], bad=c["bad"])
+            row("set.row_ca", c["words"], note=c["fingerprint"], bad=c["bad"])
         if look_.get("cert"):
             c = settings.cert_line(look_["cert"])
             row("db.field_cert", c["words"], note=c["fingerprint"], bad=c["bad"])
@@ -273,7 +274,7 @@ def view():
             "can_change": here and look_.get("dialect") not in ("", "sqlite", None),
             "by_words": t("db.by_helm") if settings.install_kind() == "kubernetes" else t("db.by_command", where=where),
             "commands": commands(), "move_time": move_minutes(look_),
-            "tls_choices": [(k, t(w)) for k, w in TLS_WORDS.items()],
+            "tls_choices": [(k, t(w)) for k, w in TLS_WORDS.items()], "tls_default": TLS_DEFAULT,
             "form": form_values(look_)}
 
 
