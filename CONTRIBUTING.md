@@ -89,6 +89,13 @@ You do not have to run them all: pick the line for what you changed, and CI runs
 | `server/game/` | `tests/game/protocol.sh`, and PHP's syntax: `docker run --rm -v "$PWD/server:/s:ro" php:8.3-cli sh -c 'for f in $(find /s -name "*.php"); do php -l "$f" >/dev/null \|\| exit 1; done'` | Docker |
 | `server/portal/`, `server/game/pages/`, `tools/opendmtq_tools/admin/` | `tests/ui/run.sh` | Docker on Linux |
 | the database, or what is kept in `data/` | `tests/upgrade/run.sh`: the last release's images used as people use them, then this tree's on the same data | Docker, Python 3, and the last release's images (pulled, or loaded with `docker load`) |
+| a statement, the data layer (`server/game/src/data/`, `tools/opendmtq_tools/data/`) or the schema (`server/schema/`) | `tests/data/run.sh` (SQLite and MariaDB 10.11 and 12.3, MySQL 8.4 and 9.7, PostgreSQL 14 and 19 in containers with an owner's least rights; `--backend pg19` for one, `KEEP=1` to keep them up), `tests/site/run.sh` for the site's lists on the same servers, `.github/sqlscan.py --check` | Docker |
+| the cache (`cache.php`, `resp.php`, `data/cache.py`) | `tests/cache/run.sh` (Valkey 7.2 and 8.1, Redis 7.2 and 8, over TLS too) | Docker |
+| the figures (`metrics.php`, `metrics.py`, `server/schema/metrics.json`) | `tests/metrics/run.sh` (the counts under Apache's processes, read by promtool), and `python3 deploy/grafana/make.py --check` for the dashboard | Docker |
+| the server's parts by role, health and readiness (`server/entrypoint.sh`, `site.conf`, `ready.php`) | `tests/site/roles.sh` | Docker |
+| the owner's HTTPS certificate | `tests/site/https.sh` (the check and the edge), `tests/https/compose.sh` (Docker Compose's commands on the real images) | Docker, and Compose for the second |
+| `compose.yaml`, Docker Compose's own database and cache | `tests/compose/run.sh` | Docker with Compose 2.20 or newer |
+| the Server page's Settings card | `tests/settings/run.sh` (against MariaDB, PostgreSQL and Valkey over TLS, in a browser too) | Docker |
 | who reaches the admin pages (`server/entrypoint.sh`, `host/opendmtq_host/apache.py`) | `tests/access/run.sh`: the server PC's own visit, one through a proxy on it and one from elsewhere, under Docker's settings and a host install's | Docker |
 | how a server starts or updates (`cli/`, `host/`, the port) | `tests/upgrade/compose.sh`, `tests/host/update.sh`, `tests/windows/update.sh`: a server of the last release updated as its owner does it, with Docker Compose, as a host install and as the Windows bundle | Docker with Compose, git |
 | the Server page's commands (`repair`, `delete-data`, `uninstall`) | `tests/lifecycle/compose.sh` | Docker with Compose |
@@ -101,7 +108,7 @@ You do not have to run them all: pick the line for what you changed, and CI runs
 | how a server gets its programs | `tests/closed/run.sh` does [Without internet](docs/closed-network.md) step by step, all but the PC client's installer and its updates, on a network with no way out | Docker on Linux; kind, Helm and root for Kubernetes |
 | `arm32/` | `arm32/build.sh arm64-v8a`, then `arm32/test.sh` on a device (see [arm32/README.md](arm32/README.md)) | Docker, git, adb and a phone or an emulator of the same ABI |
 | `arm32/desktop/`, the player for Windows | `arm32/build.sh`, then `arm32/build_windows.sh arm32run jvmtest audiotest mediatest settingstest livenettest glasstest player` and `arm32/test_windows.sh` (its tests under Wine) | Docker, git |
-| `deploy/helm/` | `helm lint deploy/helm/opendmtq -f deploy/kind/values.yaml --set publicHost=10.0.0.5` | Helm |
+| `deploy/helm/` | `python3 tests/chart/run.py` (every kind of values; `--kubeconform <its program>` against Kubernetes' schemas), `python3 tests/chart/pods.py` (the pods on Docker with MariaDB) | Helm, Docker |
 | a shell script | `shellcheck <the script>`; for `arm32/*.sh`, `shellcheck --severity=warning -x -P arm32 <the script>` | ShellCheck |
 
 CI runs most of these on every pull request, without the game's files: not `tests/closed/run.sh` and `arm32/test.sh`
@@ -131,6 +138,30 @@ A method the server does not know gets the error SVC.05008, which the client han
 `shop.` method, `game.getpreviewplayinfo` or `game.saveplayresult` for a player must carry that player's game's signature
 (the `Fp` header, made with the key the player's own sign-in got), or the whole batch is refused with 403: `protocol.py`
 signs in and signs its requests the way the client does.
+
+## Changing the database
+
+Every statement goes through the data layer: `OdqDb` in PHP (`server/game/src/data/db.php`) and `Database` in Python
+(`tools/opendmtq_tools/data/db.py`), never a driver of its own ([the database](docs/architecture.md#the-database)):
+
+1. Write SQLite's SQL, as the code has it: the layer runs it as written on SQLite and rewrites the forms that have no
+   portable spelling for MySQL, MariaDB and PostgreSQL. The rest is written so that every database reads it the same:
+   a subquery in `FROM` or `JOIN` has an alias; an `UPDATE`'s `SET` lists a column after every expression that reads it
+   (MySQL sets them left to right); a `LIMIT` inside `IN (...)` goes through a derived table; every selected column is
+   grouped or aggregated; a text column is compared with a bound value, never a number written into the statement;
+   `ORDER BY` on a case-free name says `COLLATE NOCASE`; the clock is the program's (`time()`, bound), not the
+   database's.
+2. A write that must not meet another goes in `write($guard, $work)` (Python: `db.write(guard, work)`), which runs the
+   work again on a deadlock or a lock wait: the work holds nothing outside the database. A statement a transaction may
+   lose is `soft()`.
+3. No schema statement outside the migrations: a table, a column or an index goes into `server/schema/schema.json` and
+   a new version of its `migrations` (its steps: `create`, `add_column`, `add_index`, `drop_index`, `sql` for one
+   dialect, `php` for a change of data in `migrate.php`), which raises `version`. No `sqlite_master` or `PRAGMA` outside
+   the SQLite path; a statement that runs on SQLite alone says `odq:sqlite` in a comment right above it.
+4. `python3 .github/sqlscan.py --write` makes `server/schema/corpus.json` again (every statement with its text for each
+   database, which a test in each language renders and compares), and `--check` lists anything left to write by hand.
+5. `tests/data/run.sh` runs the layers' tests on SQLite and on each database server; `tests/data/run.sh --up` starts the
+   servers and prints their addresses, for `OPENDMTQ_TEST_DATABASE_URL=<one of them>` before a tools test of your own.
 
 ## Changing the pages
 

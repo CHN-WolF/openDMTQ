@@ -79,6 +79,8 @@ to hand out. The app holds none of these parts.
 | uber-apk-signer 1.3.0 | Apache License 2.0, inside its jar |
 
 `tools/Dockerfile` fetches them into the tools image, and `host/install.sh` into `.host/`. The app holds none of them.
+A host install takes PHP's and Python's database drivers from the system's packages, and on Debian 12 the newer pg8000
+(BSD 3-clause), scramp (MIT-0) and asn1crypto (MIT License) of `host/requirements-db.txt` into `.host/venv`.
 
 ## In the container images
 
@@ -88,13 +90,23 @@ gunicorn, qrcode, Pillow and lz4. Each keeps its own license: PHP License 3.01, 
 Classpath Exception, PSF License, BSD, MIT and HPND. The packages' copyright files are in each image under
 `/usr/share/doc`.
 
+For the databases and the cache, the server image adds PHP's `pdo_mysql` and `pdo_pgsql` (PHP License 3.01) with libpq,
+PostgreSQL's client library (PostgreSQL License); the tools image adds PHP 8.3's command line with its SQLite, MySQL and
+PostgreSQL drivers (PHP License 3.01), PyMySQL (MIT License), pg8000 (BSD 3-clause) with scramp (MIT License),
+asn1crypto (MIT License) and python-dateutil (Apache License 2.0 or BSD 3-clause), and redis-py (MIT License), all as
+Ubuntu packages them.
+
+Docker Compose can also run a database or a cache of the owner's own on the same PC, from their projects' official
+images, which it downloads and runs and OpenDMTQ does not hand on: MariaDB 12.3 (GPL 2), PostgreSQL 19 (PostgreSQL
+License) and Valkey 8.1 (BSD 3-clause).
+
 ## In the Windows bundle
 
 | Component | License |
 |:---|:---|
 | Apache HTTP Server 2.4.69 (Apache Lounge build) | Apache License 2.0 |
-| PHP 8.3.36 | PHP License 3.01 |
-| Python 3.12.10, with the Microsoft C runtime it ships, and the libraries of `host/windows/requirements.txt` | PSF License; the libraries' own BSD, MIT, PSF, HPND and ZPL licenses |
+| PHP 8.3.36, with the libpq (PostgreSQL's client library) and OpenSSL of its zip | PHP License 3.01; PostgreSQL License; Apache License 2.0 |
+| Python 3.12.10, with the Microsoft C runtime it ships, and the libraries of `host/windows/requirements.txt` (PyMySQL, pg8000, scramp, asn1crypto, python-dateutil, tzdata and redis-py among them) | PSF License; the libraries' own BSD, MIT, MIT-0, PSF, HPND, ZPL and Apache 2.0 licenses |
 | Eclipse Temurin 21.0.13+9 (Java) | GPL v2 with the Classpath Exception, source at github.com/adoptium/jdk21u |
 | 7-Zip 25.01 | GNU LGPL with the unRAR restriction |
 | Apktool 2.12.1 and uber-apk-signer 1.3.0 | Apache License 2.0 |
