@@ -1105,6 +1105,31 @@ class Parts(unittest.TestCase):
                     found.add(names[0])
         return found
 
+    def test_a_list_field_draws_one_arrow_in_every_browser(self):
+        # ADM-476: the list field's chevron is a background image of admin.css's; where the browser draws the list's own
+        # arrow (appearance: base-select, the site's ::picker-icon: Chrome and Edge 135 and later), admin.css takes it off
+        # again and the room it kept (before: two arrows side by side in a current Chrome, the longest name cut short).
+        folder = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "opendmtq_tools", "admin")
+        with open(os.path.join(folder, "static", "admin.css"), encoding="utf-8") as f:
+            css = re.sub(r"/\*.*?\*/", "", f.read(), flags=re.S)
+        start = css.find("@supports (appearance: base-select)")
+        self.assertNotEqual(start, -1, "no rule for the browsers that draw the list's own arrow")
+        # The block's end: its braces counted.
+        depth, end = 0, css.index("{", start)
+        for i in range(end, len(css)):
+            depth += {"{": 1, "}": -1}.get(css[i], 0)
+            if depth == 0:
+                end = i
+                break
+        inside, outside = css[start:end], css[:start] + css[end:]
+        drawn = [body for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", outside)
+                 if re.search(r"(^|,)\s*select\.input\s*($|,)", sel.strip()) and "url(" in body]
+        self.assertTrue(drawn, "the list field's chevron is no longer admin.css's own: this test has nothing to hold")
+        undone = [body for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", inside)
+                  if re.search(r"(^|,)\s*select\.input\s*($|,)", sel.strip()) and "background-image" in body
+                  and "url(" not in body and "padding-right" in body]
+        self.assertTrue(undone, "where the browser draws the arrow, the chevron and its room stay too")
+
     def test_the_cards_parts_take_no_other_pages_class(self):
         # The admin pages' own folder, beside these tests (no Flask needed to read it).
         folder = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "opendmtq_tools", "admin")

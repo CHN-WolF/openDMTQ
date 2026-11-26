@@ -1119,6 +1119,18 @@ select.input {
   cursor: pointer;
 }
 select.input:focus { box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.09), inset -1px -1px 0 rgba(0, 0, 0, 0.42); }
+/* The plays' form on a phone keeps its narrower end, where the longest name a player can have fits (the logs' rule). */
+@media (max-width: 620px) { .plays-filters select.input { padding-right: 28px; background-position: right 10px center, 0 0; } }
+/* Where the browser draws the list's own arrow (appearance: base-select: the site's ::picker-icon, which turns as the list
+   opens), that arrow alone: the key keeps its gradient, and its drawn chevron and the room it kept go. */
+@supports (appearance: base-select) {
+  select.input, .plays-filters select.input {
+    padding-right: 12px;
+    background-image: linear-gradient(180deg, #39424d 0%, #2c333c 100%);
+    background-position: 0 0;
+    background-size: 100% 100%;
+  }
+}
 /* A choice among a few, as a card: raised, its corner cut as the panels', the chosen one edged in the section's colour
    with its check in that corner. */
 .choice {
