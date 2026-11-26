@@ -24,18 +24,16 @@ function visit_is_https(): bool
     return ($_SERVER['HTTPS'] ?? '') === 'on';
 }
 
-// The server's own secret for signing the cookie, made at start (by entrypoint.sh in the image, api only; by the host
-// program on a host install).
-define('DL_SECRET', odq_state_dir() . '/download.key');
-
-/* Key that signs the cookie: from the server's own secret, so that a cookie seen on the network (plain HTTP) lets nobody
-   test password guesses offline, and nobody without the server's files can make one. Empty without the secret: then
-   nobody can be signed in. */
+/* Key that signs the cookie: from the server's own secret (ServerKey site_cookie: 64 hex digits, as download.key held it,
+   which the migrations took in), so that a cookie seen on the network (plain HTTP) lets nobody test password guesses
+   offline, and nobody without the server's database can make one. Made by the first request that needs it, once: every
+   copy of the site takes the one that stayed, so that a cookie one made, another takes. Empty while the database cannot
+   give one: then nobody can be signed in. */
 function dl_key(): string
 {
     static $key = null;
     if ($key === null) {
-        $secret = trim((string)@file_get_contents(DL_SECRET));
+        $secret = trim((string)server_key('site_cookie', fn() => bin2hex(random_bytes(32))));
         $key = $secret !== '' ? hash_hmac('sha256', 'opendmtq-site', $secret, true) : '';
     }
     return $key;

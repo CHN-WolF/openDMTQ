@@ -302,15 +302,6 @@ if [ "$PART" = all ] || [ "$PART" = live ]; then
         || echo "opendmtq: could not prepare data/state/live; the live view cannot store video" >&2
 fi
 
-# The key that signs the download sign-in cookie (with the ID and the password), on the data volume
-# so sign-ins survive restarts. A cookie seen on the network then no longer lets anyone test
-# password guesses offline: they would need this key as well (portal/lib.php, dl_key()).
-if [ "$PART" = all ] && [ ! -s /data/download.key ]; then
-    (umask 077 && head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n' > /data/download.key.new \
-        && mv /data/download.key.new /data/download.key) \
-        || echo "opendmtq: could not write /data/download.key; nobody can sign in to the site until it can be written" >&2
-fi
-
 # One handle kept open for as long as the server runs, on SQLite alone (a network database has no file to fold). Every PHP
 # request opens and closes its own, and in write-ahead mode the last handle to close folds the log into the database and
 # removes it, waiting for the disk: a lone player's save then took as long as without the mode. With this one open that

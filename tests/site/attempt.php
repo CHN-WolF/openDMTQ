@@ -9,6 +9,8 @@
  *   claim ACCOUNT DEVICE     the launcher's link of the account to the device's player (client_claim()): its answer as JSON
  *   rename OLD PASS NEW      MY PAGE's change of the ID (me_rename()): moved, taken or failed
  *   take TOKEN               a one-time link taken (once_take()): its account, or "none"
+ *   cookie NAME              the site's sign-in cookie for the account (dl_cookie()), as a browser would keep it
+ *   who COOKIE               the account a browser with that cookie is signed in as (site_user()), or "nobody"
  */
 
 // The site's library, as a page has it, MY PAGE's (the rename) and the PC client's (the claim).
@@ -34,5 +36,14 @@ switch ($what) {
         break;
     case 'take':
         echo once_take($argv[3])['account'] ?? 'none', "\n";
+        break;
+    case 'cookie':
+        // The cookie as dl_cookie() sets it for the rest of the request, as the browser would send it back.
+        dl_cookie($argv[3]);
+        echo $_COOKIE[DL_COOKIE] ?? '', "\n";
+        break;
+    case 'who':
+        $_COOKIE[DL_COOKIE] = $argv[3];
+        echo site_user() ?? 'nobody', "\n";
         break;
 }

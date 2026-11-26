@@ -36,3 +36,65 @@ function site_db(): ?OdqDb
     return $db;
 }
 
+/*
+ * What the server keeps in the database that two of its parts share (DESIGN.md 6.4), where files beside the database
+ * held it before 0.12.0 (the migrations copied each file in once, server/game/src/data/migrate.php import_files): every
+ * part reads the one row, whichever replica or PC wrote it.
+ *
+ *   ServerState  one named value a row, as JSON (the owner's notice, the in-game maintenance's last change)
+ *   ServerKey    the server's secrets (the cookie's key, the owner's site account, the owner's Sign out everywhere else)
+ */
+
+/* ServerState's value of $name as PHP reads its JSON, or null when there is none (or no database to ask). */
+function server_state(string $name)
+{
+    $db = site_db();
+    try {
+        $value = $db?->value('SELECT value FROM ServerState WHERE name = :n', [':n' => $name]);
+    } catch (OdqDbError $e) {
+        // A database without the table (one the start has not prepared) holds no such value.
+        return null;
+    }
+    return is_string($value) ? json_decode($value, true) : null;
+}
+
+/*
+ * One of the server's secrets (ServerKey), or null when there is none (or no database). With $make, a secret that is
+ * missing is made: $make() gives a new one, written only where no row is (insert-if-absent), then read back, so that two
+ * parts making it at once both take the one that stayed.
+ */
+function server_key(string $name, ?callable $make = null): ?string
+{
+    $db = site_db();
+    if ($db === null) {
+        return null;
+    }
+    try {
+        $secret = $db->value('SELECT secret FROM ServerKey WHERE name = :n', [':n' => $name]);
+        if ($secret === null && $make !== null) {
+            $db->run('INSERT OR IGNORE INTO ServerKey (name, secret, made_at) VALUES (:n, :s, :t)',
+                [':n' => $name, ':s' => (string)$make(), ':t' => time()]);
+            $secret = $db->value('SELECT secret FROM ServerKey WHERE name = :n', [':n' => $name]);
+        }
+    } catch (OdqDbError $e) {
+        error_log("opendmtq: the site cannot read the server's key $name: " . $e->getMessage());
+        return null;
+    }
+    return $secret === null ? null : (string)$secret;
+}
+
+/* Sets one of the server's secrets (ServerKey) to $secret, whether it was there or not. False when the database could not
+   take it. */
+function server_key_set(string $name, string $secret): bool
+{
+    $db = site_db();
+    try {
+        $db?->run('INSERT INTO ServerKey (name, secret, made_at) VALUES (:n, :s, :t)
+                   ON CONFLICT (name) DO UPDATE SET secret = excluded.secret, made_at = excluded.made_at',
+            [':n' => $name, ':s' => $secret, ':t' => time()]);
+    } catch (OdqDbError $e) {
+        error_log("opendmtq: the site cannot write the server's key $name: " . $e->getMessage());
+        return false;
+    }
+    return $db !== null;
+}

@@ -10,6 +10,9 @@
  *   PAGE-311  the launcher's link of an account to its player: two accounts claiming one player at once, one gets it
  *   PAGE-312  MY PAGE's changes of an account: a new ID taken by two at once goes to one; a password changed only while
  *             it is the one checked; Sign out everywhere else
+ *   PAGE-315  the cookie's key, made once in the database: two copies of the site asking for it at once take the one that
+ *             stayed, and a cookie one of them made signs the browser in on the other; a key the migrations took in from
+ *             download.key signs as that file did
  *
  * Usage: DATABASE_URL=... php tests/site/changes.php   (run.php runs it; its lines as the other tests print them)
  */
@@ -129,5 +132,27 @@ $bob = (string)$db->value("SELECT pass FROM SiteUser WHERE name = 'bob'");
 check('PAGE-312 a new password, the one checked still there', me_write_password('bob', $bob, 'pbkdf2_sha256$1000$aa$' . str_repeat('1', 64)));
 check('PAGE-312 and not after another changed it', !me_write_password('bob', $bob, 'pbkdf2_sha256$1000$aa$' . str_repeat('2', 64)));
 check_same('PAGE-312 the first new one stands', 'pbkdf2_sha256$1000$aa$' . str_repeat('1', 64), (string)$db->value("SELECT pass FROM SiteUser WHERE name = 'bob'"));
+
+// ---------------------------------------------------------------------------------------------- PAGE-315 the key
+// Two copies of the site, each with a state folder of its own (as two replicas have), make Ann's cookie at the same
+// moment: a third, with yet another, takes both.
+$states = [odq_test_dir() . '/state-a', odq_test_dir() . '/state-b', odq_test_dir() . '/state-c'];
+foreach ($states as $st) {
+    @mkdir($st, 0777, true);
+}
+$db->run("DELETE FROM ServerKey WHERE name = 'site_cookie'");
+$cookies = at_once(2, fn($i) => ['cookie', 'Ann'], fn($i) => ['OPENDMTQ_STATE' => $states[$i]]);
+check_same('PAGE-315 the key made once, by one of the two', 1, (int)$db->value("SELECT COUNT(*) FROM ServerKey WHERE name = 'site_cookie'"));
+$who = at_once(2, fn($i) => ['who', $cookies[$i]], fn($i) => ['OPENDMTQ_STATE' => $states[2]]);
+check_same('PAGE-315 a cookie of either copy signs the browser in on a third', ['Ann', 'Ann'], $who);
+check('PAGE-315 no file beside the database holds it', !is_file($states[0] . '/download.key') && !is_file($states[2] . '/download.key'));
+// The key of a server from before 0.12.0, as the migrations take download.key's text in: a cookie signed with it as the
+// site of then signed one stays good.
+$db->run("UPDATE ServerKey SET secret = :s WHERE name = 'site_cookie'", [':s' => str_repeat('ab', 32)]);
+$ann = $db->row("SELECT name, pass FROM SiteUser WHERE name = 'Ann'");
+$expires = (string)(time() + 86400);
+$then = $expires . '.' . bin2hex($ann['name']) . '.' . hash_hmac('sha256', "$expires|{$ann['name']}|{$ann['pass']}",
+    hash_hmac('sha256', 'opendmtq-site', str_repeat('ab', 32), true));
+check_same('PAGE-315 a cookie signed with the key of before signs in', ['Ann'], at_once(1, fn($i) => ['who', $then]));
 
 finish();
