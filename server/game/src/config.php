@@ -6,6 +6,9 @@
  * set the variables).
  */
 
+// The data layer: the start's address record lives in the database (odq_note_address()).
+require_once __DIR__ . '/data/db.php';
+
 // The key the official server's login handed every player, which the game signed its requests with until each sign-in got
 // a key of its own (src/signin.php): no request signed with it is taken now.
 const OPENDMTQ_SECRET_KEY = 'DMQGLBlive1';
@@ -143,44 +146,78 @@ function odq_served_file(string $path): ?string
 
 /*
  * A move of the server to another address (another port, another PC): the phones' app calls the old one, so players need
- * the app built for the new one. Noted at each start (bin/setup-db.php): the address the last start served is kept in the
- * state folder (address.json); when this start's differs, address-moved.json says from where, to where and when, and the
- * site's download page says so for a month.
+ * the app built for the new one. Noted at each start (bin/setup-db.php), in the database, which every part and every copy
+ * of the server reads alike (ServerState, DESIGN 6.4): the address the last start served ('address': {"host"}); when this
+ * start's differs, the move ('address_moved': {"from", "to", "at"}), which the site's download page says for a month.
+ * Before 0.12.0 they were address.json and address-moved.json in the state folder, which the first start of 0.12.0 copies
+ * in as they are (the migrations' import_files); 0.12.0 reads them no more.
  */
 const ODQ_MOVED_DAYS = 30;
 
-/* At a start: the address served now noted, and a move noted when the last start served another one. Returns the move,
-   or null. A first start, and the first start of a server from before this was noted, note no move. */
-function odq_note_address(?string $dir = null, ?string $now = null): ?array
+/*
+ * At a start: the address served now noted, and a move noted when the last start served another one. Returns the move,
+ * or null. A first start, and the first start of a server from before this was noted, note no move. $db: the database the
+ * start prepared (setup-db.php's own handle); anything else (the state folder, which setup-db.php named while the record
+ * was a file there) stands for the server's own database. A database that does not take the note leaves it to the next
+ * start, as a file that could not be written did.
+ */
+function odq_note_address($db = null, ?string $now = null): ?array
 {
-    $dir = $dir ?? odq_state_dir();
+    $db = $db instanceof OdqDb ? $db : OdqDb::main();
     $now = $now ?? odq_host();
-    $last = @json_decode((string)@file_get_contents("$dir/address.json"), true);
+    $last = odq_server_state($db, 'address');
     $moved = null;
     if (is_array($last) && is_string($last['host'] ?? null) && $last['host'] !== '' && $last['host'] !== $now) {
         $moved = ['from' => $last['host'], 'to' => $now, 'at' => time()];
-        // Whole before it is there: the site never reads half of it.
-        @file_put_contents("$dir/address-moved.json.new", json_encode($moved, JSON_UNESCAPED_SLASHES));
-        @rename("$dir/address-moved.json.new", "$dir/address-moved.json");
     }
-    if (!is_array($last) || ($last['host'] ?? null) !== $now) {
-        @file_put_contents("$dir/address.json.new", json_encode(['host' => $now], JSON_UNESCAPED_SLASHES));
-        @rename("$dir/address.json.new", "$dir/address.json");
+    try {
+        // The move and the address it was noted at, both or neither (the site never reads half of it).
+        $db->write('', function (OdqDb $db) use ($moved, $last, $now) {
+            if ($moved !== null) {
+                odq_server_state_set($db, 'address_moved', $moved);
+            }
+            if (!is_array($last) || ($last['host'] ?? null) !== $now) {
+                odq_server_state_set($db, 'address', ['host' => $now]);
+            }
+        });
+    } catch (OdqDbError $e) {
+        // Not noted now: the next start notes it.
     }
     return $moved;
 }
 
 /* The last move of the server, while it is recent (ODQ_MOVED_DAYS) and to the address served now: ['from', 'to', 'at'],
-   or null. */
-function odq_address_moved(?string $dir = null, ?string $now = null): ?array
+   or null (none, or a database that cannot say). $db: another handle than the request's own (a test's). */
+function odq_address_moved($db = null, ?string $now = null): ?array
 {
-    $dir = $dir ?? odq_state_dir();
     $now = $now ?? odq_host();
-    $m = @json_decode((string)@file_get_contents("$dir/address-moved.json"), true);
+    $m = odq_server_state($db instanceof OdqDb ? $db : OdqDb::main(), 'address_moved');
     if (!is_array($m) || !is_string($m['from'] ?? null) || ($m['to'] ?? null) !== $now || !is_int($m['at'] ?? null)) {
         return null;
     }
     return time() - $m['at'] < ODQ_MOVED_DAYS * 86400 ? $m : null;
+}
+
+/* One of the server's named values (ServerState: its JSON as PHP reads it), or null when there is none, or no database
+   (or table) to ask. */
+function odq_server_state(OdqDb $db, string $name)
+{
+    try {
+        $value = $db->value('SELECT value FROM ServerState WHERE name = :n', [':n' => $name]);
+    } catch (OdqDbError $e) {
+        // A database that cannot say holds no such value.
+        return null;
+    }
+    return is_string($value) ? json_decode($value, true) : null;
+}
+
+/* Sets one of the server's named values (ServerState) to $value, as JSON, whether it was there or not; throws (OdqDbError)
+   when the database does not take it. */
+function odq_server_state_set(OdqDb $db, string $name, $value): void
+{
+    $db->run('INSERT INTO ServerState (name, value, changed_at) VALUES (:n, :v, :t)
+              ON CONFLICT (name) DO UPDATE SET value = excluded.value, changed_at = excluded.changed_at',
+        [':n' => $name, ':v' => json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), ':t' => time()]);
 }
 
 /* The owner's notice while it is up, as the admin pages keep it beside the database (notice.json, written by their Notices

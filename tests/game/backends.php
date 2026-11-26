@@ -4,8 +4,8 @@
  * results against the same scenario's on SQLite, where the server ran alone before 0.12.0: the request's values compared
  * with the players' text and number columns, a save's best row through a run of saves, the sign-ins' trim, the ban's notice,
  * the live view's marks, the month's board with its ties, the rankings' change number, the transfer code, the platform's
- * login and its numbers, the shop, the achievements' dates, the live view's song, the players' names on the rankings, a
- * chart's price, the items equipped and a name. Each scenario runs the server's own functions in
+ * login and its numbers, the shop, the achievements' dates, the live view's song, the start's address record, the players'
+ * names on the rankings, a chart's price, the items equipped and a name. Each scenario runs the server's own functions in
  * a process of its own on a database made from nothing (SQLite: the start's step 0 and the versions, as a start makes it;
  * a network database: the versions), with a song list and a catalog of its own (made up). tests/data/game.sh runs it on
  * every backend (tests/data/run.sh).
@@ -76,7 +76,7 @@ function scenarios(): void
     require_once ODQ_REPO . '/server/game/src/platform.php';
     $out = [];
     foreach (['compared', 'save', 'trim', 'ban_notice', 'live_marks', 'board', 'stamp', 'transfer', 'login', 'shop',
-              'achievements', 'live_seen', 'profiles', 'chart_price', 'slots_name'] as $name) {
+              'achievements', 'live_seen', 'address', 'profiles', 'chart_price', 'slots_name'] as $name) {
         try {
             $out[$name] = ('scenario_' . $name)(odq_db());
         } catch (Throwable $e) {
@@ -337,6 +337,21 @@ function scenario_live_seen(OdqDb $db): array
     return $out;
 }
 
+/* DB-132: the start's address record: a first start, the same address again, then another one. */
+function scenario_address(OdqDb $db): array
+{
+    $out = [odq_note_address($db, '192.168.1.10:8791'), odq_note_address($db, '192.168.1.10:8791')];
+    $moved = odq_note_address($db, '192.168.1.11:8791');
+    unset($moved['at']);
+    $out[] = $moved;
+    $seen = odq_address_moved($db, '192.168.1.11:8791');
+    unset($seen['at']);
+    $out[] = $seen;
+    $out[] = odq_address_moved($db, '192.168.1.10:8791');
+    $out[] = odq_server_state($db, 'address');
+    return $out;
+}
+
 /* DB-133: the names on the rankings: of two rows of one guid (a transfer), the row whose id is the guid; the level. */
 function scenario_profiles(OdqDb $db): array
 {
@@ -391,6 +406,7 @@ $names = [
     'shop' => 'DB-129 the shop takes and gives what SQLite takes and gives',
     'achievements' => "DB-130 each achievement's date stored once, the first standing, as on SQLite",
     'live_seen' => "DB-131 the live view's song opened by the player's own start and closed by their save, as on SQLite",
+    'address' => "DB-132 the start's address record and a move, as on SQLite",
     'profiles' => "DB-133 the rankings' names and levels, a transfer's two rows the row whose id is the guid, as on SQLite",
     'chart_price' => "DB-134 a chart's price taken as its play starts, never below 0, as on SQLite",
     'slots_name' => "DB-135 the items equipped and the name, on every row of the player, as on SQLite",

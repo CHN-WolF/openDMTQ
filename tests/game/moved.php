@@ -1,9 +1,10 @@
 <?php
 /*
  * A server moved to another address (another port, another PC): tests/game/protocol.sh runs this inside the throwaway
- * server. Each start notes the address it serves (bin/setup-db.php, odq_note_address()); a start at another address than
- * the last notes the move, and the site's download page says, for a month, that phones need the app built for the new
- * address (PAGE-47).
+ * server. Each start notes the address it serves (bin/setup-db.php, odq_note_address()), in the database (ServerState's
+ * address and address_moved, DESIGN 6.4); a start at another address than the last notes the move, and the site's download
+ * page says, for a month, that phones need the app built for the new address (PAGE-47). On the server's own database,
+ * whichever it is, its two rows put back as they were after the noting's own checks.
  *
  * Usage: php tests/game/moved.php <database file> <base address of the server>      (exit status 0 when every check passed)
  */
@@ -19,6 +20,8 @@ if ($zone && in_array($zone, timezone_identifiers_list(), true)) {
 // The server's own code: the image's, or a host install's (OPENDMTQ_APP names its server/ folder).
 $app = getenv('OPENDMTQ_APP') ?: '/opt/opendmtq';
 require_once "$app/game/src/config.php";
+// The data layer, through which the checks read and write the server's own database (src/db.php).
+require_once "$app/game/src/db.php";
 [$_, $path, $base] = $argv;
 
 // One line per check, as protocol.py prints them; the count of failures decides the exit status.
@@ -32,38 +35,40 @@ function check(string $name, bool $ok, string $detail = ''): void
     echo ($ok ? 'PASS ' : 'FAIL ') . $name . ($detail !== '' && !$ok ? " | $detail" : '') . "\n";
 }
 
-// The noting itself, in a folder of its own: a first start, the same address again, then another one.
-$dir = sys_get_temp_dir() . '/moved-' . getmypid();
-@mkdir($dir);
-check('a first start notes its address and no move', odq_note_address($dir, '192.168.1.10') === null
-    && json_decode((string)file_get_contents("$dir/address.json"), true) === ['host' => '192.168.1.10']);
-check('a start at the same address notes no move', odq_note_address($dir, '192.168.1.10') === null
-    && !is_file("$dir/address-moved.json"));
-$moved = odq_note_address($dir, '192.168.1.10:8792');
+// The server's own database, as the server's settings name it (its SQLite file, or DATABASE_URL), through the data layer;
+// its two rows of the record as they are now, put back after the noting's checks.
+$db = OdqDb::main();
+$kept = $db->rows("SELECT name, value, changed_at FROM ServerState WHERE name IN ('address', 'address_moved')");
+$db->run("DELETE FROM ServerState WHERE name IN ('address', 'address_moved')");
+// The noting itself: a first start, the same address again, then another one.
+check('a first start notes its address and no move', odq_note_address($db, '192.168.1.10') === null
+    && odq_server_state($db, 'address') === ['host' => '192.168.1.10']);
+check('a start at the same address notes no move', odq_note_address($db, '192.168.1.10') === null
+    && odq_server_state($db, 'address_moved') === null);
+$moved = odq_note_address($db, '192.168.1.10:8792');
 check('a start at another port notes the move, from where to where', ($moved['from'] ?? '') === '192.168.1.10'
-    && ($moved['to'] ?? '') === '192.168.1.10:8792' && odq_address_moved($dir, '192.168.1.10:8792') !== null);
-check('which the site reads only at the address moved to', odq_address_moved($dir, '192.168.1.11') === null);
+    && ($moved['to'] ?? '') === '192.168.1.10:8792' && odq_address_moved($db, '192.168.1.10:8792') !== null
+    && odq_server_state($db, 'address') === ['host' => '192.168.1.10:8792']);
+check('which the site reads only at the address moved to', odq_address_moved($db, '192.168.1.11') === null);
 // A month on: no longer said.
-$old = json_decode((string)file_get_contents("$dir/address-moved.json"), true);
+$old = odq_server_state($db, 'address_moved');
 $old['at'] -= (ODQ_MOVED_DAYS + 1) * 86400;
-file_put_contents("$dir/address-moved.json", json_encode($old));
-check('and not after a month', odq_address_moved($dir, '192.168.1.10:8792') === null);
-array_map('unlink', glob("$dir/*"));
-@rmdir($dir);
+odq_server_state_set($db, 'address_moved', $old);
+check('and not after a month', odq_address_moved($db, '192.168.1.10:8792') === null);
+// The record as the server had it.
+$db->run("DELETE FROM ServerState WHERE name IN ('address', 'address_moved')");
+foreach ($kept as $row) {
+    $db->run('INSERT INTO ServerState (name, value, changed_at) VALUES (:n, :v, :t)', [':n' => $row['name'], ':v' => $row['value'], ':t' => $row['changed_at']]);
+}
 
 // The download page of this server, as a player signed in sees it after a move to the address it serves now: an account
 // of this check's own, made as the admin pages make one (PBKDF2-SHA256, auth.php).
-$state = dirname($path);
-$db = new SQLite3($path);
-$db->busyTimeout(5000);
 $salt = random_bytes(16);
 $pass = 'pbkdf2_sha256$120000$' . bin2hex($salt) . '$' . hash_pbkdf2('sha256', 'moved-pass', $salt, 120000, 64);
-$db->exec("DELETE FROM SiteUser WHERE name = 'movedcheck'");
-$add = $db->prepare("INSERT INTO SiteUser (name, pass, note, admin, created_at) VALUES ('movedcheck', :pass, '', 0, :at)");
-$add->bindValue(':pass', $pass, SQLITE3_TEXT);
-$add->bindValue(':at', time(), SQLITE3_INTEGER);
-$add->execute();
-file_put_contents("$state/address-moved.json", json_encode(['from' => 'old.example.net:8790', 'to' => odq_host(), 'at' => time()]));
+$db->run("DELETE FROM SiteUser WHERE name = 'movedcheck'");
+$db->run("INSERT INTO SiteUser (name, pass, note, admin, created_at) VALUES ('movedcheck', :pass, '', 0, :at)", [':pass' => $pass, ':at' => time()]);
+$had = odq_server_state($db, 'address_moved');
+odq_server_state_set($db, 'address_moved', ['from' => 'old.example.net:8790', 'to' => odq_host(), 'at' => time()]);
 
 // Signed in as a browser is (the site's cookie), then the page.
 $signin = stream_context_create(['http' => ['method' => 'POST', 'follow_location' => 0, 'ignore_errors' => true,
@@ -93,15 +98,18 @@ check('the home page says the server moved too, with the way to the download pag
     substr(strip_tags($home), 0, 300));
 // The move goes again: the page, still signed in, says none. Then its own account goes: the rest of the run sees the
 // server as it was.
-@unlink("$state/address-moved.json");
+$db->run("DELETE FROM ServerState WHERE name = 'address_moved'");
 $page = (string)@file_get_contents("$base/opendmtq/download.php", false, stream_context_create(['http' => [
     'header' => "Cookie: $cookie; opendmtq_lang=en\r\n", 'ignore_errors' => true]]));
 check('without a move, the page says none', str_contains($page, 'id="install"') && !str_contains($page, 'id="moved"'));
 $home = (string)@file_get_contents("$base/opendmtq/", false, stream_context_create(['http' => [
     'header' => "Cookie: $cookie; opendmtq_lang=en\r\n", 'ignore_errors' => true]]));
 check('nor the home page', str_contains($home, 'id="install"') && !str_contains($home, 'id="moved"'));
-$db->exec("DELETE FROM SiteUser WHERE name = 'movedcheck'");
-$db->close();
+$db->run("DELETE FROM SiteUser WHERE name = 'movedcheck'");
+// The server's own move, when it had one, as it was.
+if ($had !== null) {
+    odq_server_state_set($db, 'address_moved', $had);
+}
 
 /* An address as the page prints it (escaped). */
 function h_like(string $text): string
