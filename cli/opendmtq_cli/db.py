@@ -123,10 +123,15 @@ def why_words(why, detail="", where=None):
 
 
 def where_of(look):
-    """What why_words() names, from a look at a database (step_look's or step_test's answer)."""
-    return {"address": f"{look.get('host', '')}:{look.get('port', '')}", "host": look.get("host", ""),
-            "name": look.get("name", ""), "seconds": (look.get("timeouts") or [5])[0], "dialect": look.get("dialect"),
-            "kind": KINDS.get(look.get("dialect"), ""), "version": look.get("version", ""), "v": look.get("schema")}
+    """What why_words() names, from a look at a database (step_look's or step_test's answer, a step's refusal with the
+    database's description)."""
+    out = {"address": f"{look.get('host', '')}:{look.get('port', '')}", "host": look.get("host", ""),
+           "name": look.get("name", ""), "seconds": (look.get("timeouts") or [5])[0], "dialect": look.get("dialect"),
+           "kind": KINDS.get(look.get("dialect"), ""), "version": look.get("version", ""), "v": look.get("schema")}
+    if not look.get("host"):
+        # An answer that names no server: why_words says "that address" rather than an empty one.
+        del out["address"], out["host"]
+    return out
 
 
 def size_words(n):
@@ -458,7 +463,8 @@ def step_snapshot(env, path):
         return refused
     d, refused = connected(s, "backup")
     if refused:
-        return refused
+        # With the database's description, so that its reason names it (the name not found, nothing answers at ...).
+        return dict(refused, **described(s))
     try:
         return {"ok": True, "rows": data_move.snapshot(d, path)}
     except data_move.MoveError as e:
@@ -480,7 +486,8 @@ def step_restore_into(env, path):
         return refused
     d, refused = connected(s, "restore")
     if refused:
-        return refused
+        # With the database's description, as the backup's (step_snapshot).
+        return dict(refused, **described(s))
     try:
         return {"ok": True, "rows": data_move.restore_into(d, path)}
     except data_move.MoveError as e:

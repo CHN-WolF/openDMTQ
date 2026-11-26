@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from opendmtq_cli import app, backup, keep_tokens
+from opendmtq_cli import app, backup, db, keep_tokens
 
 from .sandbox import REPO, Sandbox, done
 
@@ -540,6 +540,24 @@ class NetworkDatabaseTest(unittest.TestCase):
                 backup.create("manual")
             self.assertIn("database backup failed: nothing answers at that address", sb.output())
             self.assertEqual(sb.backups(), [])
+
+    def test_the_database_a_backup_or_a_restore_cannot_reach_is_named(self):
+        # CLI-235: the step's refusal carries the database's description (as the real step gives it, run here on the
+        # data layer), and the words name it: the name not found, nothing answering at its address (main said "the name
+        # is not found", the name left out, for a backup of the bundled database the stack had taken down).
+        answer = db.step_snapshot({"DATABASE_URL": "mariadb://opendmtq@no-such-name.invalid:3306/opendmtq",
+                                   "DATABASE_PASSWORD": "x"}, "/nonexistent/snap.db3")
+        self.assertFalse(answer["ok"])
+        self.assertEqual((answer["host"], answer["port"]), ("no-such-name.invalid", 3306))
+        with Sandbox(env_text="PUBLIC_HOST=192.168.0.10\nDATABASE_URL=mariadb://opendmtq@mariadb:3306/opendmtq\n") as sb:
+            sb.steps["snapshot"] = lambda args: dict(answer, why="name", host="mariadb")
+            with self.assertRaises(SystemExit):
+                backup.create("manual")
+            self.assertIn("database backup failed: the name mariadb is not found", sb.output())
+            sb.steps["snapshot"] = lambda args: dict(answer, why="refused", host="192.168.1.20", port=3306)
+            with self.assertRaises(SystemExit):
+                backup.create("manual")
+            self.assertIn("database backup failed: nothing answers at 192.168.1.20:3306", sb.output())
 
     def test_a_restore_loads_the_backup_into_the_network_database(self):
         with Sandbox(env_text="PUBLIC_HOST=192.168.0.10\nDATABASE_URL=postgres://opendmtq@192.168.1.20/opendmtq\n") as sb:

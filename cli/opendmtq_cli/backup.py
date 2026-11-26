@@ -64,7 +64,8 @@ def _snapshot_network(dest):
     try:
         answer = db.Container(system.db_step).run("snapshot", database_environ(), f"/data/backups/{name}")
         if not answer.get("ok"):
-            system.die("database backup failed: " + db.why_words(answer.get("why"), answer.get("detail", "")))
+            system.die("database backup failed: " + db.why_words(answer.get("why"), answer.get("detail", ""),
+                                                                db.where_of(answer)))
         shutil.move(here, dest)
     finally:
         # Nothing of the step's own left beside the backups.
@@ -324,7 +325,8 @@ def restore(name, with_key=False):
             remove_restoring()
             if not answer.get("ok"):
                 system.die(f"{os.path.basename(path)} could not be restored: "
-                           + db.why_words(answer.get("why"), answer.get("detail", "")) + "; nothing changed")
+                           + db.why_words(answer.get("why"), answer.get("detail", ""), db.where_of(answer))
+                           + "; nothing changed")
         else:
             # Today's tokens, accounts, webhooks, sign-ins, numbers and keys read from the live database (through its
             # log, which holds the newest) and put in the copy. Then the old database's own log and journal go, as SQLite
