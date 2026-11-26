@@ -225,7 +225,8 @@ as one MPEG-TS file, hide from players, delete, and set the limits.
 
 `data/state/live-rec/<player>/<id>/` (`/data/live-rec`), `id` being the start in epoch seconds: the segments,
 `segs.log`, `songs.log`, and once closed `index.m3u8` (a VOD playlist) and a complete `meta.json` (player,
-started, ended, length, size, songs). `limits.json` next to the player folders holds the limits. Segments are
+started, ended, length, size, songs). The limits are rows of the database (`LiveSetting`'s `rec_cap_gb` and
+`rec_days`); a `limits.json` an older release left next to the player folders is read no more. Segments are
 hard links to the live window's files, so an upload writes each one once; the window's sliding only removes
 the other name. Where a link is impossible (the two folders on different mounts) it copies instead.
 

@@ -16,21 +16,24 @@ game's files, or a run by hand ([testing](testing.md)).
 | :--- | :--- | :--- | :--- |
 | Edge | The server's one port with Docker Compose (`LISTEN_PORT`, 8791 on a new install): plain HTTP for the game and the PC client, HTTPS for browsers | `server/edge` (`nginx.conf`) | its two configurations (CI) |
 | Game server | Every request of the game and of its platform SDK, and each player's game state (currencies, level, items, bans) | `server/game`: `index.php`, then `src/rpc.php` (`odq_methods`); the game state in `src/player.php` | `tests/game/protocol.sh` (CI); `tests/live/run.sh` and `tests/load/run.sh` on the real files (`qa.sh`) |
-| Server's start | The server image's start: the database, the settings, the admin pages' place on the one port, then Apache | `server/entrypoint.sh`, top to bottom | the images' start without game files (CI), `tests/access/run.sh` (CI) |
+| Server's start | The server image's start: its part (`ROLE`), the database, the settings, the admin pages' place on the one port, then Apache ([the services](#the-services)) | `server/entrypoint.sh`, top to bottom | the images' start without game files (CI), `tests/access/run.sh`, `tests/site/roles.sh` (CI) |
 | Routing | Which path goes to which part, for every kind of install | `server/apache/site.conf` | the contract and the pages (CI) |
 | Players' site | Rankings, songs, players, the app's download, live broadcasts, MY PAGE, the owner's notice, and what the PC client asks of the site (`client.php`, `updates.php`) | `server/portal`: `lib.php`, then the page (MY PAGE: `me.php`, `me_lib.php`) | `tests/ui/run.sh`, every page at five widths in both languages (CI) |
 | Live broadcasts | The uploads of phones and PCs, the live window, recordings | `server/game/live`, `server/portal/live.php` | `tests/live/run.sh` (`qa.sh`), the transport stream writer (CI) |
-| Admin pages and API | The setup, app builds and Play on this PC, songs, players and their game state, accounts, recordings, backups, the Notices page (the site's notice, maintenance, Discord and Slack), the Server page (restart, stop, repair, the data, uninstall, the owner's password) ([api.md](api.md)) | `tools/opendmtq_tools/admin`, a module per page (`status.py`, `apps.py` with `this_pc.py`, `song_pages.py`, `players.py` with `game.py` for a player's own page, `accounts.py` with `tokens.py`, `recordings.py`, `backups.py`, `logs.py`, `setup.py`, `lifecycle.py` for the Server page; the Notices page's frame `notices.py` and its cards `notice.py`, `song_pages.py`, `webhooks.py`, whose loop sends the chats' messages); what they share in `core.py` (settings, language, database) and `auth.py` (sign-in); the API in `api.py`, its routes in `api_routes.py`. Start at the page's module, then `core.py` | `tools/tests` (`test_admin.py`, `test_api.py`, `test_setup.py`, and a file for each newer page: `test_lifecycle.py`, `test_game.py`, `test_notice.py`, `test_webhooks.py`, `test_this_pc.py`), the pages, `tests/access/run.sh`, `tests/upgrade/run.sh` (CI); `tests/lifecycle/compose.sh` (by hand) |
+| Admin pages and API | The setup, app builds and Play on this PC, songs, players and their game state, accounts, recordings, backups, the Notices page (the site's notice, maintenance, Discord and Slack), the Server page (restart, stop, repair, the data, uninstall, the owner's password) ([api.md](api.md)) | `tools/opendmtq_tools/admin`, a module per page (`status.py`, `apps.py` with `this_pc.py`, `song_pages.py`, `players.py` with `game.py` for a player's own page, `accounts.py` with `tokens.py`, `recordings.py`, `backups.py`, `logs.py`, `setup.py`, `lifecycle.py` for the Server page with `settings.py`, `database_card.py`, `cache_card.py` and `https_card.py` for its Settings card; the Notices page's frame `notices.py` and its cards `notice.py`, `song_pages.py`, `webhooks.py`, whose loop sends the chats' messages); what they share in `core.py` (settings, language, database) and `auth.py` (sign-in); the API in `api.py`, its routes in `api_routes.py`. Start at the page's module, then `core.py` | `tools/tests` (`test_admin.py`, `test_api.py`, `test_setup.py`, and a file for each newer page: `test_lifecycle.py`, `test_game.py`, `test_notice.py`, `test_webhooks.py`, `test_this_pc.py`), the pages, `tests/access/run.sh`, `tests/upgrade/run.sh` (CI); `tests/lifecycle/compose.sh` (by hand) |
 | App builder | Patches the owner's APK for this server's address, and puts the PC client's installer and its updates beside the app | `tools/opendmtq_tools/builder.py`, `patch_apk.py`; `windows_client.py` and `client_updates.py` for the PC client's files (the tools are plain Python, the one you change is where to start) | `tools/tests` (CI); `test_real_client.py` on the real clients (`qa.sh`); `tests/game/tour.sh` on an emulator (by hand) |
 | Import | Takes the game's data files from the owner's folder or archive | `tools/opendmtq_tools/importer.py` | `tools/tests/test_importer.py` (CI), `tests/host/run.sh` |
 | Song list | The song list and the client's tables, from what was imported and added | `tools/opendmtq_tools/songs.py` | `tools/tests/test_songs.py`, `test_song_files.py` (CI) |
 | arm32 runtime | Runs the 32-bit game on phones without 32-bit support | `arm32/` ([its guide](../arm32/README.md)); handed out by `tools/opendmtq_tools/runtime.py` | built in CI; `arm32/test.sh` on a device (by hand) |
 | PC client | The installer, the launcher and their updates, for Windows PCs | `client/` ([its guide](../client/README.md)): start at `client/opendmtq_client/main.py`; the window in `app.py` and its pages in `pages.py`, the server's calls in `server.py`, the updates in `updates.py`, the connection test in `connection.py`, the report in `report.py` | `client/tests` and its screens (CI), the installer on Windows (CI), `client/tests/windows/e2e.sh` and `setup_e2e.sh`, `tests/release/update.sh` and `update_signed.sh` under Wine (by hand) |
 | Player for Windows | Runs the server's app on Windows: the arm32 runtime on a layer for Windows, a Java VM of its own, ANGLE, WASAPI, Media Foundation, the game's sound mixed as on a phone, the overlay with its sound panel | `arm32/desktop`, `arm32/jvm`, `arm32/src/win`; the installer handed out by `tools/opendmtq_tools/windows_client.py` | `arm32/test_windows.sh` under Wine and `arm32/test_windows.ps1` on Windows, `arm32/tests/host` (CI) |
-| Command line | Setup, import, start and stop, the port, the owner's password, repair, the data, uninstall, deploy, checks, backups | `./opendmtq` with `cli/`: start at `cli/opendmtq_cli/app.py` (`main`); `cli/install.sh` puts it on the PATH and, with `--service`, starts the server at boot; `cli/firewall.ps1` lets phones reach a server in WSL | `cli/tests` (CI); `tests/upgrade/compose.sh` and `tests/lifecycle/compose.sh` (by hand) |
+| Command line | Setup, import, start and stop, the port, the owner's password, repair, the data, uninstall, deploy, checks, backups, the database, the cache, the settings, the figures and HTTPS | `./opendmtq` with `cli/`: start at `cli/opendmtq_cli/app.py` (`main`), the database's, the cache's and the settings' commands in `db.py`, HTTPS's in `https.py`; `cli/install.sh` puts it on the PATH and, with `--service`, starts the server at boot; `cli/firewall.ps1` lets phones reach a server in WSL | `cli/tests` (CI); `tests/upgrade/compose.sh` and `tests/lifecycle/compose.sh` (by hand) |
 | Host install | The same server without containers, and the Windows bundle | `host/`: `get.sh` and `install.sh` for Linux and macOS, `windows/` for the Windows bundle, and the program itself, a package in layers (`paths`, `settings`, `apache`, `server`, `commands`, `setup`): start at `opendmtq_host/server.py` (`Server`) | `tests/host/run.sh`, `tests/windows/wine.sh`, `tests/windows/run.ps1` (CI); `tests/host/update.sh`, `tests/windows/update.sh`, `tests/windows/play_here.sh` (by hand) |
-| Helm chart | The same images on Kubernetes, with a router in front ([kubernetes.md](kubernetes.md)) | `deploy/helm` (`values.yaml`) | the chart against Kubernetes' schemas (CI), `tests/ha/failover.sh` (by hand) |
-| Database | One SQLite file shared by the game server, the site and the admin pages ([below](#the-database)) | `server/game/bin/setup-db.php` | `tests/upgrade/run.sh` (CI) |
+| Helm chart | The same images on Kubernetes, with a router in front, and with a database server the server's parts apart ([kubernetes.md](kubernetes.md)) | `deploy/helm` (`values.yaml`) | `tests/chart/run.py` (every kind of values against Kubernetes' schemas), `tests/chart/pods.py` (the pods on Docker with MariaDB) (CI), `tests/ha/failover.sh` (by hand) |
+| Database | One SQLite file by default, or MySQL, MariaDB or PostgreSQL, shared by the game server, the site and the admin pages through one data layer in each language, with its migrations, moves and backups between them ([below](#the-database), [the database](database.md)) | `server/schema/schema.json`; PHP `server/game/src/data/` (`db.php`, `sql.php`, `migrate.php`), Python `tools/opendmtq_tools/data/` (`db.py`, `sql.py`, `move.py`); `server/game/bin/setup-db.php` | `tests/data/run.sh` on SQLite and on each database server, `tools/tests/test_data_*.py`, `tests/site/run.sh` (CI's db job); `tests/upgrade/run.sh` (CI) |
+| Cache | An optional Valkey or Redis store the server's copies share ([below](#the-cache), [the cache](cache.md)) | `server/game/src/data/cache.php` with its client `resp.php`; `tools/opendmtq_tools/data/cache.py` | `tests/cache/run.sh` against Valkey and Redis (CI) |
+| Monitoring | The figures at `/opendmtq/metrics`, each part's health and readiness ([below](#monitoring), [monitoring](monitoring.md)) | `server/schema/metrics.json`; `server/game/src/data/metrics.php`, `server/portal/metrics.php` and `ready.php`; `tools/opendmtq_tools/metrics.py`; the dashboard `deploy/grafana/make.py` | `tests/metrics/run.sh`, `tests/site/roles.sh`, `tools/tests/test_metrics.py` (CI) |
+| Worker | What the server does by itself, once for the whole server: the webhooks' messages, the daily backup, the database's clean-up | `tools/opendmtq_tools/worker.py` | `tools/tests/test_worker.py` (CI) |
 | Releases | The release's files under their names, their checksums and the project's signature over them ([below](#releases-and-their-signature)) | `.github/release.sh` (a release made, checked and published), `.github/release_assets.py` (`layout`, `check`), `.github/release_notes.py`, `.github/doc_versions.py` (the guides' download lines), `.github/workflows/release.yml`; the signature in `tools/opendmtq_tools/signing.py` | `cli/tests/test_release.py` (CI); `tests/release/update.sh` and `update_signed.sh` under Wine (by hand) |
 | The tests | The tests beyond unit tests: the contract, the pages, who reaches the admin pages, an upgrade, the live server, the host install, the Windows bundle, the updates of each kind of install and of the PC client | `tests/` ([testing.md](testing.md)) | [what runs where](testing.md#what-runs-where) |
 
@@ -41,6 +44,9 @@ How each part runs, with Docker Compose and without containers:
 | Edge | `edge` (nginx), on the one port | none: Apache holds the port, plain HTTP only |
 | Server: the game server, the platform's login, the players' site, live broadcasts, the files the game downloads | `server` (Apache with PHP) | Apache with PHP's module, started by `host/opendmtq_host` |
 | Admin pages and their API | `admin` (Flask on gunicorn) at `admin:8000`, which the server passes `/opendmtq/admin` and `/opendmtq/api` to; no port of its own on the computer | Flask on waitress, on a loopback port the host program picks at each start, which Apache passes them to |
+| Worker | inside `admin` (`WORKER=inside`) | inside the admin pages' program |
+| A database server | none (SQLite's file in `data/state`), or one of the owner's, or `mariadb` or `postgres` under their profiles (`./opendmtq db use`) | none, or one of the owner's |
+| A cache | none, or one of the owner's, or `valkey` under its profile (`./opendmtq cache use valkey`) | none, or one of the owner's |
 | App builder | `builder`, at every start | run at every start |
 | Import | `importer`, one-shot | plain Python |
 | Song list | `tools`, before every start | before every start |
@@ -63,7 +69,9 @@ where their paths do not collide:
 - **The platform SDK:** `/accounts`, `/apps`, `/members`, `/product`.
 - **The maintenance notice:** `/inspection`.
 
-OpenDMTQ adds `/` (sends a visitor to the site), `/opendmtq/` (the site and `health.php`), `/thumbs` (small jackets for
+OpenDMTQ adds `/` (sends a visitor to the site), `/opendmtq/` (the site and `health.php`), `/opendmtq/health`,
+`/opendmtq/ready` and `/opendmtq/metrics` (each part's health, readiness and figures, [monitoring](monitoring.md)),
+`/thumbs` (small jackets for
 the site), `/apk` (the newest app), `/windows` (the PC client's installer, set up for this server; both go on from where
 a broken download stopped), `/updates/` (the PC client's updates this server hands out), `/ca.crt` (the server's own
 certificate authority), `/live/` (the live view's uploads from phones and PCs), `/opendmtq/admin/` (passed to the admin
@@ -74,14 +82,15 @@ The PC client talks to the site through `/opendmtq/client.php`: `?about` says wh
 (its version, name and address, and whether its app is built; no sign-in), `?signin` signs in with a site ID and
 password as the sign-in page does (the same throttle, and the site's cookie back; a banned player's accounts are refused
 with the reason, and an account switched off is told so once its password is right, a try that counts as no failure),
-and `?app` describes the app on offer to a signed-in player, which the client then downloads from
-`/apk`. With that sign-in, `?link` gives a one-time link that signs a browser in to the same account once, within a
-minute, and opens MY PAGE (`/opendmtq/login.php?once=...`, kept beside the database in `signin-links/` by the SHA-256 of
-its token, which is written nowhere; the admin API makes the same for its token's admin, `POST /site/link`), and
-`?records` the account's player's latest plays and best records, each with its place on its chart. At the launcher's
-first PLAY, `?claim` links an account that has no player to the PC's game player, named by the id the PC's game signs
-in by, when that player has no account either (never the owner's account or a banned player; one statement checks
-both and links, and the link goes in the change log). Its updates are under [The PC client](#the-pc-client).
+and `?app` describes the app on offer to a signed-in player, which the client then downloads from `/apk`. With that
+sign-in, `?link` gives a one-time link that signs a browser in to the same account once, within a minute, and opens MY
+PAGE (`/opendmtq/login.php?once=...`, kept in the database's `OneTimeLink` by the SHA-256 of its token, which is written
+nowhere, and taken by deleting its row, so that it signs in once on any copy of the site; the admin API makes the same
+for its token's admin, `POST /site/link`), and `?records` the account's player's latest plays and best records, each
+with its place on its chart. At the launcher's first PLAY, `?claim` links an account that has no player to the PC's game
+player, named by the id the PC's game signs in by, when that player has no account either (never the owner's account or
+a banned player; one statement checks both and links, and the link goes in the change log). Its updates are under [The
+PC client](#the-pc-client).
 
 ## How a request is answered
 
@@ -96,7 +105,8 @@ a host install includes it in the Apache configuration it writes. Its folders co
 (`OPENDMTQ_APP`, `OPENDMTQ_CONTENT`, `OPENDMTQ_CUSTOM` and the others), so one file serves every kind of install.
 
 The admin pages and their API are passed on beside it, on the same doors: the image's start (`server/entrypoint.sh`)
-writes the proxy to `ADMIN_URL` (the compose service `admin:8000`, or the Helm chart's sidecar on the pod's loopback),
+writes the proxy to `ADMIN_URL` (the compose service `admin:8000`, the Helm chart's sidecar on the pod's loopback, or
+with a database server the admin pages' own Service, which the site's pods pass them to),
 and a host install's program writes it to the admin service's loopback port (`host/opendmtq_host/apache.py`), each with
 the rule of who may use them ([Security model](#security-model)).
 
@@ -780,38 +790,116 @@ type.
 
 `server/entrypoint.sh` (the image) and `host/opendmtq_host` (a host install) do the same before Apache starts:
 
-- `server/game/bin/setup-db.php` prepares the database: a new one gets the game's two tables (`Member`, `Play`); every
-  start adds what later versions need (`PlayLog`, `AchievementDate`, `LiveSwitch`, `LiveSetting`, `SiteUser`,
-  `ApiToken`, the players' game state in `PlayerState`, `PlayerItem`, `PlayerUnlock`, `PlayerPurchase`, `PlayerBan` and
-  `GameSetting`, the indexes, the keyboard's column `keys` on `Play` and `PlayLog` with 0 in every older row: where it
-  or the game state cannot be added the server does not start, as every save would fail), merges a player's duplicate
-  score rows on one chart (the best of each), caps scores a forged result left out of range, stores players' names that
-  are no UTF-8 as UTF-8 (read as CP949 where they are that, else with U+FFFD in place of each bad byte), and deletes
-  plays and purchases older than a year. It picks the journal mode the disk allows. Last, it notes the address this
-  start serves (`address.json`): a start at another address than the last notes the move, and the site's download page
-  tells players for a month to install the app built for the new one.
-- The live broadcasts' window (`data/state/live`) starts empty; the recordings stay.
-- The key that signs the site's sign-in cookie (`data/state/download.key`) is made once.
-- A small process keeps one database handle open while the server runs, so that closing a request's handle does not fold
-  the write-ahead log back in each time.
+- `server/game/bin/setup-db.php` prepares the database, wherever `DATABASE_URL` says it is, under a lock the whole
+  database shares (on SQLite a lock on `dmtq.db3.lock` beside the file, on MySQL and MariaDB `GET_LOCK`, on PostgreSQL a
+  session advisory lock), so that parts starting together prepare it once: the second waits, then finds nothing to do,
+  and a start killed while it holds the lock frees it at once (`src/data/migrate.php`).
+  - On SQLite it first does what it did before 0.12.0 (`src/data/sqlite_upgrade.php`): a new file gets the game's two
+    tables (`Member`, `Play`); every start adds what later versions need (`PlayLog`, `AchievementDate`, `LiveSwitch`,
+    `LiveSetting`, `SiteUser`, `ApiToken`, the players' game state in `PlayerState`, `PlayerItem`, `PlayerUnlock`,
+    `PlayerPurchase`, `PlayerBan` and `GameSetting`, the indexes, the keyboard's column `keys` on `Play` and `PlayLog`
+    with 0 in every older row: where it or the game state cannot be added the server does not start, as every save would
+    fail), merges a player's duplicate score rows on one chart (the best of each), caps scores a forged result left out
+    of range, stores players' names that are no UTF-8 as UTF-8 (read as CP949 where they are that, else with U+FFFD in
+    place of each bad byte), and picks the journal mode the disk allows.
+  - On every database it then applies the versions of `server/schema/schema.json` the database lacks, each recorded in
+    `OdqSchema`: version 1 (0.12.0) makes every table the schema has that is missing, on a database server all of them,
+    and on SQLite takes in the files earlier releases kept beside the database ([Data](#data)). A database a newer
+    release prepared is left as it is, and the part does not start.
+  - On SQLite it then runs the clean-ups: plays and purchases older than a year, and the sign-ins, links, tries,
+    leases and jobs that ran out (`src/data/maintenance.php`; on every database the worker runs them once a day).
+  - Last, it notes the address this start serves (`ServerState`'s `address`): a start at another address than the last
+    notes the move (`address_moved`), and the site's download page tells players for a month to install the app built
+    for the new one.
+- The live broadcasts' window (`data/state/live`) starts empty, and every stream the database says is on air ends; the
+  recordings stay. Only where the live view runs (`ROLE` all or live).
+- On SQLite a small process keeps one database handle open while the server runs, so that closing a request's handle
+  does not fold the write-ahead log back in each time. A database server has no such file.
+- An asset part (`ROLE=assets`) touches no database at all.
 
 The image's start script also writes Apache's door settings for this install: whether the edge's doors are there, the
 admin pages and their API on the one port (passed to `ADMIN_URL` from anywhere on a local network address, sent to
 HTTPS where it works, and on an exposed server from the server PC only, [below](#security-model)), and the time zone
 PHP's dates follow.
 
-The admin pages, at their own start, write the owner's sign-in for the players' site beside the database (`owner.pass`,
-the ID and password of `.env`), keep their sign-ins there (`admin-session.key`, `admin-sessions.json`), so that a restart
-signs nobody out, and add their own tables when they first need them (the Notices page's `Webhook` and its queue).
+The admin pages, at their own start, prepare the database as the server's start does (`setup-db.php --migrate-only`,
+whichever part comes first), write the owner's sign-in for the players' site into it (`ServerKey`'s `owner`, the ID and
+password of `.env`), and keep their own sign-ins there (`AdminSession`, the cookie's key in `ServerKey`), so that a
+restart signs nobody out and every copy of them takes the same sign-ins. The keys a part needs (the site's cookie, the
+admin pages') are made once in the database by whichever part asks first, and every other part reads that one.
 
 Before any of this, the command line's `up` and a host install's start move a server set up on port 80 before 0.11.0
 off it, as `port` moves a server, and note the move in `port-moved.json`, from which the start, `status` and the Server
 page each say it once ([the server's port](install.md#the-servers-port) says where it goes and what changes with it).
 
+## The services
+
+The server is parts that share nothing but the database, their volumes and HTTP, so that each can run, restart and,
+with a database server, run as several copies on its own. One PC runs them together, as it always did: one Apache with
+every part of the server image (`ROLE=all`, the default; `api`, the Helm chart's name before, is the same), and the
+admin service with the worker inside it. The Helm chart with a database server runs each apart
+([Kubernetes](kubernetes.md#with-a-database-server)).
+
+| Part | Answers | Runs as | Copies |
+| :--- | :--- | :--- | :--- |
+| router | The one port, HTTPS, and which part each path goes to | nginx: Compose's `edge`, the chart's `router` | 2 or more on Kubernetes |
+| game | `/DMQ/rpc`, `/api/`, `/accounts/`, `/apps/`, `/members`, `/product/`, `/inspection/status.json`, `/score` | the server image, `ROLE=game` | any |
+| site | `/`, `/opendmtq/` but the admin pages, their API and the live media, `/apk`, `/windows`, `/updates/`, `/thumbs`, `/ca.crt` | `ROLE=site` | any |
+| live | `/live/state`, `/live/upload`, `/live/end`, `/opendmtq/live-media.php/` | `ROLE=live` | 1: its window is its own files |
+| assets | `/DMQ/Songs`, `/DMQ/Patterns`, `/viewImg`, `/patch`, `/static` | `ROLE=assets`, which asks no database | any |
+| admin | `/opendmtq/admin`, `/opendmtq/api` | the tools image | any |
+| worker | The webhooks' messages, the daily backup, the clean-ups, the cache's figures for the admin pages | the tools image: inside the admin service (`WORKER=inside`), or `python3 -m opendmtq_tools.worker` on port 8001 | 1, working only while it holds the `worker` lease |
+| builder | The app, the PC client's installer and its updates | the tools image, at every start or as the chart's Job | one build at a time, by the `build` lease |
+| migrate | The database's versions | the server image's `setup-db.php --migrate-only`, as the chart's Job before an install or upgrade | |
+
+The image's start writes `roles.conf` (`Define OPENDMTQ_ROLE_GAME` and the others), and `site.conf` keeps each part's
+paths inside its `<IfDefine>`: a path of another part answers 404 there, a bare visit included, as the router never
+sends one. Every server part answers `/opendmtq/health`, `/opendmtq/ready` and `/opendmtq/metrics`
+([monitoring](monitoring.md)).
+
+Everything two processes shared in files beside the database before 0.12.0 is a table now, so that any copy answers any
+request, and a pod that is replaced loses nothing: the admin pages' sign-ins (`AdminSession`), the limits on wrong
+passwords at every door (`SignInTry`), the jobs (`Job`, so that any copy answers `/jobs/<id>`) and what a form's next
+page shows once (`ShownOnce`), the one-time links (`OneTimeLink`), the keys (`ServerKey`), the notice, the address
+records and the pages' own settings (`ServerState`), the record of changes (`AuditLog`), who is on air (`LiveSwitch`'s
+`stream_at` and `stream_ended`, which the live view writes) and the recordings' limits (`LiveSetting`). One holder at a
+time is a `Lease` row taken by one conditional update and renewed while held: `worker`, `build`, `songs`, `restore`,
+`admin-job`, and one for each running job. A job's work runs in the copy that started it; a copy that stops leaves its
+job's lease to run out, and the next look says the job stopped with it. The volumes that stay files: `content` (read
+only), `custom` (the added songs and the overlay, written by the admin pages under the `songs` lease), `apk` (written by
+the builder), `backups`, and the live view's recordings.
+
 ## The database
 
-One SQLite file, `data/state/dmtq.db3`, shared by the game server, the site and the admin pages. The tables and
-their columns, as `server/game/bin/setup-db.php` and the admin pages create them:
+One SQLite file, `data/state/dmtq.db3`, by default, or the MySQL, MariaDB or PostgreSQL server `DATABASE_URL` names
+([the database](database.md)), shared by the game server, the site and the admin pages.
+
+- **One schema**, `server/schema/schema.json`, which both languages read: the tables in abstract types, their keys and
+  indexes, and their versions (the migrations, [Start-up](#start-up)). It is rendered for SQLite exactly as
+  `setup-db.php` made the tables before 0.12.0, the game's own type names kept; for MySQL and MariaDB with `BIGINT`,
+  `MEDIUMTEXT`, `VARCHAR` keys and binary collations without padding, so that text compares byte for byte as SQLite
+  compares it; for PostgreSQL with the code's names quoted in their case, `citext` for the case-free names and indexes
+  that sort NULLs as SQLite does.
+- **One data layer in each language**, every statement through it: `OdqDb` in PHP (`server/game/src/data/db.php`, on
+  PDO) and `Database` in Python (`tools/opendmtq_tools/data/db.py`, on sqlite3, PyMySQL or pg8000), each giving rows
+  back in SQLite's types. The code writes SQLite's SQL. On SQLite the layer runs it as written; on the other databases a
+  rewriter (`sql.php` and `sql.py`, the same rules) turns the few forms that have no portable spelling into each one's
+  (the names MySQL reserves, `max(a, b)`, `IS NOT`, `CAST(x AS INTEGER)`, `INSERT OR IGNORE`, the upserts,
+  `COLLATE NOCASE`, the place of NULLs in an order), and the rest is written portably by hand.
+  `server/schema/corpus.json` holds every statement of the code with its text for each database: a test renders each in
+  both languages and compares, and `.github/sqlscan.py --write` makes the file again after a change.
+- **Write transactions by what they keep apart** (`write(guard, work)`): a player, an account, the logins' numbering of
+  accounts, the game's and the broadcasts' settings, the webhooks, a restore (which every other writer waits for), the
+  migrations. SQLite keeps `BEGIN IMMEDIATE` on the whole file, as before; MySQL and MariaDB lock a row of `OdqLock` for
+  the transaction, PostgreSQL an advisory lock; each statement reads what was committed before it. A deadlock, a lock
+  wait or a serialization failure runs the work again, up to five times.
+- **The rankings' change number** (`BoardStamp`, the number the kept boards were worked out at): on SQLite one row its
+  triggers raise at every change of `Play`, `PlayLog` or `Member`; on the database servers 16 rows, of which the layer
+  raises one at random once in each transaction that changed those tables, the number being their sum: MySQL and
+  MariaDB with their binary log refuse triggers to an account without `SUPER`, and one row would hold each save back
+  for the commit of the save before it.
+
+The tables and their columns, in SQLite's types, as `server/schema/schema.json` makes them:
 
 ```mermaid
 erDiagram
@@ -991,7 +1079,7 @@ erDiagram
 | `Play` | Each player's best on each chart (one row, `Play_one` keeps it so), with the keyboard's mark of the play that set its score |
 | `PlayLog` | Every saved play, a year of them: the monthly rankings, the site's recent plays and new records; whether each was played with the keyboard |
 | `AchievementDate` | When each player earned each achievement |
-| `BoardStamp` | The rankings' change number, one row: what the kept boards were worked out at |
+| `BoardStamp` | The rankings' change number: what the kept boards were worked out at (one row on SQLite, 16 on a database server) |
 | `LiveSwitch` | The live view's switch per player, the upload token, who is in a song, the notice waiting for the game and its number |
 | `LiveSetting` | The owner's settings for broadcasts as a whole: whether there are any, what new players start with, the quality |
 | `SiteUser` | The site's accounts, made on the admin pages; when an account last signed out everywhere else |
@@ -1001,13 +1089,58 @@ erDiagram
 | `SignIn` | The game's sign-ins, each account's newest eight: the SHA-256 of the access token the platform login handed out, the key the game's login gave for it, the player, and the play that game started last |
 | `MemberNumber` | The highest player number handed out, one row: a new account takes the one after it, never a deleted player's |
 | `Webhook`, `WebhookMessage`, `WebhookState`, `WebhookTop` | The Notices page's Discord and Slack webhooks, the queue of their messages, and what the sending loop knew at its last look that found something new (each chart's #1 among it): a look that finds nothing writes nothing |
+| `PlayerDevice` | The kind of device each account last signed in from (Android or the PC client), for the Accounts page's list of players |
+| `OdqSchema` | The schema's versions applied to this database, one row each |
+| `ServerState` | One named value a row: the site's notice, the address this start serves and the last move, the maintenance's last change, the pages' own settings (the daily backup, the figures and the logs), the database's own id |
+| `ServerKey` | The server's own secrets, each made once by whichever part asks first: the site's and the admin pages' cookie keys, the owner's site account and its last sign-out everywhere else |
+| `AdminSession` | The admin pages' sign-ins: the SHA-256 of the session's id, whose, and until when |
+| `SignInTry` | Refused sign-ins at each door (the site, the admin pages, the API), kept ten minutes, for the limits on wrong passwords |
+| `OneTimeLink` | One-time sign-in links: the SHA-256 of the token, the account, where it leads, until when; taken by deleting the row |
+| `ShownOnce` | What a form's next page shows once (a new account's password, a new API token), by the SHA-256 of its token |
+| `AuditLog` | The record of changes (the Logs page's Changes), its newest 5,000 rows |
+| `Job` | The admin pages' jobs, so that any copy answers for any: their state, times, log and outcome; every running one and the newest twenty that ended |
+| `Lease` | One holder at a time for each name, until a time its holder keeps renewing |
+| `OdqLock` | MySQL and MariaDB only: a row per guard that a write transaction locks |
 
 `Member` and `Play` keep the names and types of the tables earlier DMTQ servers used, so their databases open
-unchanged; `Play`'s one column more, `keys`, comes last, with 0 for every row that was there. The
-database runs in SQLite's write-ahead mode where the disk allows it, tried first on a scratch file in the same folder:
+unchanged; `Play`'s one column more, `keys`, comes last, with 0 for every row that was there. On SQLite the
+database runs in write-ahead mode where the disk allows it, tried first on a scratch file in the same folder:
 a disk that cannot do it (a Windows drive under WSL, some network disks) stays in the older mode, which is slower.
 `dmtq.db3-wal` and `dmtq.db3-shm` belong to it: `./opendmtq backup` and the admin pages copy the database with SQLite's
 own backup, which takes in what they hold, where a copy of `dmtq.db3` alone, made while the server runs, can lack it.
+
+A backup's database is always a SQLite file at the schema's version, from any database: on a database server one read
+in one consistent view, every table a backup holds copied in its key's order (`tools/opendmtq_tools/data/move.py`). A
+restore brings the backup's file to the release's tables by the SQLite path every old database takes (`setup-db.php
+--snapshot`), then swaps it in on SQLite, or loads it into the database server in one transaction under the `restore`
+guard; either way today's tokens, accounts, webhooks, sign-ins, broadcast switches and settings and the tables a backup
+leaves out (the keys, the sessions) stay. A move is a snapshot of every table, a load into the new database, and the
+two databases' canonical dumps compared byte for byte (`move.dump`: every table in its key's order, each row as JSON of
+its schema's types).
+
+## The cache
+
+None unless `CACHE_URL` names a Valkey or Redis store ([the cache](cache.md)). PHP has a client of its own
+(`server/game/src/data/resp.php`, persistent sockets of each Apache process, TLS, both time limits always set; no
+extension the Windows zip lacks), and Python uses redis-py with no retries (`tools/opendmtq_tools/data/cache.py`). Every
+key is `<prefix><the database's id>:<key>`. The store keeps what `odq_kept()` keeps in the run folder without it (the
+month's boards and the site's totals and figures, each with the rankings' change number it was worked out at, made by
+one copy while the others wait under a short `lock:` key), and who is on air or in a song for 15 seconds; the database
+stays the only copy of everything else. A failure of the store is a miss: it is counted, said in the log at most once a
+minute, and a marker in the run folder (`cache-away.<store>`) leaves the store alone for 10 seconds, so that an address
+that stopped answering costs each process one connect's wait every 10 seconds.
+
+## Monitoring
+
+`/opendmtq/metrics` on every server part ([monitoring](monitoring.md)): each PHP request appends one line of what it
+counted (its route and status, its time, the game's calls, sign-ins, saves, purchases, refusals, the data layer's
+statements, transactions, retries and errors, the cache's looks) to a file of its process in the run folder, under a
+lock; Apache's own log of every request goes to `metrics.php --log` through a pipe, for the files Apache serves itself
+and every answer's bytes. A read of the figures folds the files into one base (`server/game/src/data/metrics.php`), so
+the counts are exact across Apache's processes and through a graceful restart. The Python parts keep theirs in memory
+(`tools/opendmtq_tools/metrics.py`); on one PC the site's answer fetches the admin service's figures, signed with the
+server's internal key, and adds them. `server/schema/metrics.json` names every figure once, with its type, help line and
+labels, for both languages and the Grafana dashboard (`deploy/grafana/make.py`).
 
 ## Security model
 
@@ -1049,13 +1182,15 @@ own backup, which takes in what they hold, where a copy of `dmtq.db3` alone, mad
   plain-HTTP request to it is refused (`403 use_https`) and passed on nowhere: its token has gone out in clear already.
   The database keeps a SHA-256 of each token, compared in constant time; a token that works is never throttled, and
   wrong ones count with the sign-in throttle; a token works while its admin can open the pages ([api.md](api.md)).
-- Sign-ins. The admin pages keep theirs beside the database (`admin-sessions.json`, the cookie signed with
-  `admin-session.key`, both readable by the server's user only), so a restart signs nobody out and a sign-out ends one
-  for good. A new owner's password, on the Server page or the command line, ends the owner's other sign-ins; MY PAGE's
-  new password, new ID and Sign out everywhere else end the account's other sign-ins on the site and the admin pages
-  (`SiteUser.signed_out_at`). A one-time sign-in link works once, within a minute, and the server keeps only the SHA-256
-  of its token. A banned player's accounts are refused at the site's and the PC client's sign-in, and a one-time link
-  of one signs nobody in; an account switched off is told so at the site's and the PC client's sign-in, once its
+- Sign-ins. The admin pages keep theirs in the database (`AdminSession`, by the SHA-256 of the session's id; the cookie
+  signed with a key in `ServerKey`), so a restart signs nobody out, every copy of the admin pages takes the same
+  sign-ins, and a sign-out ends one everywhere at once. The limits on wrong passwords count in the database too
+  (`SignInTry`), at each door and from each address, so that two copies of the site or the admin pages give no more
+  tries than one. A new owner's password, on the Server page or the command line, ends the owner's other sign-ins; MY
+  PAGE's new password, new ID and Sign out everywhere else end the account's other sign-ins on the site and the admin
+  pages (`SiteUser.signed_out_at`). A one-time sign-in link works once, within a minute, and the server keeps only the
+  SHA-256 of its token. A banned player's accounts are refused at the site's and the PC client's sign-in, and a one-time
+  link of one signs nobody in; an account switched off is told so at the site's and the PC client's sign-in, once its
   password is right.
 - A webhook's address is a secret, as whoever has it can post to the chat: it stays in the database and leaves it only
   for the chat, and the pages, the API and the log of changes show it masked. One that leads to the server itself or its
@@ -1077,6 +1212,15 @@ own backup, which takes in what they hold, where a copy of `dmtq.db3` alone, mad
   speaks plain HTTP, and the login's reply carries the key), and a play their game made from a result made up and sent
   with their key; what anyone may read (rankings, a player's assets, a song list) stays open. `./opendmtq expose` puts the
   server on the internet ([internet.md](internet.md)).
+- The figures (`/opendmtq/metrics`) answer the server PC and the local network's private addresses by default
+  (`METRICS_FROM=lan`), only the server PC with `local`, and only an API token that reads figures with `token`; a token
+  works from anywhere, a request a proxy passed on counts as neither the PC nor the network, and no label holds a
+  player's name, id or address, an account's name, a device id or a token ([monitoring](monitoring.md)).
+- The database's and the cache's passwords come from a file, a variable or the address, in that order, and the pages,
+  the logs and the commands show an address without its password; a client certificate's key keeps its password apart,
+  never in the address. A connection's encryption is one of four modes, `verify` checking the server's certificate
+  against the owner's authority or the system's and its name ([the
+  database](database.md#encryption-authorities-and-client-certificates)).
 - The signing key's password is random per install and kept next to the key in `data/` (never tracked). keytool reads
   it from its environment, and the signer from a Java argument file only the server's user can read: neither has it on
   its command line, which every user of the machine can see.
@@ -1128,8 +1272,10 @@ A host install (`host/install.sh`, then `./opendmtq setup`) and the Windows bund
 - Apache runs with the system's PHP module (Homebrew's on macOS, the bundle's on Windows); the admin pages run on
   waitress on a loopback port of its own, which this program picks at every start (18791 or the next free one, never
   the server's own) and keeps in `.host/run/admin.port`, and which nobody opens (an `ADMIN_PORT` an earlier version wrote
-  to `.env` is taken out at the start); the database keeper, the song list and the app builder are the same as in the
-  image. If a program stops by itself, it is started again.
+  to `.env` is taken out at the start); the database keeper (on SQLite alone), the song list and the app builder are the
+  same as in the image, and the worker runs inside the admin pages' program. The database's, the cache's, the figures'
+  and the logs' settings in `.env` reach every program in its environment. If a program stops by itself, it is started
+  again.
 - There is no edge, so no HTTPS: the admin pages and their API are on the server's one port from anywhere for a local
   network address, and for an internet one from the server PC only, at `http://localhost:<port>/opendmtq/admin/`.
 - The Server page's Restart, Stop and Uninstall leave `restart.request`, `stop.request` or `uninstall.request` in
@@ -1156,12 +1302,15 @@ A host install (`host/install.sh`, then `./opendmtq setup`) and the Windows bund
 | Path | Contents | Backed up |
 | :--- | :--- | :--- |
 | `data/content/` | What was imported: the client data and the song data, read only | No (import again) |
-| `data/state/dmtq.db3` (and its `-wal`, `-shm`) | Accounts and scores; the players' game state (currencies, levels, items, purchases, bans); the players' broadcast switches and the server's broadcast settings (the admin Broadcasts page); the Notices page's webhooks and their queue | Yes (a restore keeps today's accounts, API tokens and webhooks, and on the admin pages today's switches and settings; a server with nothing of its own yet, a new PC, takes the backup's accounts and webhooks) |
+| `data/state/dmtq.db3` (and its `-wal`, `-shm`), or the database server `DATABASE_URL` names | Accounts and scores; the players' game state (currencies, levels, items, purchases, bans); the players' broadcast switches and the server's broadcast settings and recordings' limits (the admin Broadcasts page); the Notices page's webhooks and their queue, the site's notice and the maintenance's last change; the record of changes; and what the parts share ([the services](#the-services)): the keys, the admin pages' sign-ins, the limits on wrong passwords, the one-time links, the jobs, the leases | Yes, but the keys, the sign-ins, the tries, the links, the jobs and the leases (a restore keeps today's accounts, API tokens and webhooks, and on the admin pages today's switches and settings; a server with nothing of its own yet, a new PC, takes the backup's accounts and webhooks) |
+| `data/state/dmtq.db3.before-move-<time>` | A SQLite file that was there when a move brought the data back to SQLite ([the database](database.md#moving-the-data)) | No |
 | `data/state/live/` | The live view's window: the last segments of each broadcast. Cleared at start | No |
 | `data/state/live-rec/` | Recordings of broadcasts, up to the limits on the admin Broadcasts page | No |
 | `data/state/logs/` | The request log the admin Logs page reads (three files of 10 MB), and a host install's other logs | No |
 | `data/state/admin-cache/` | The admin pages' copies of the site's stylesheet, fonts and icon | No (fetched again) |
-| `data/state/` beside the database | The site's notice (`notice.json`); the owner's sign-in for the site (`owner.pass`); the admin pages' sign-ins (`admin-sessions.json`, `admin-session.key`); the key of the site's sign-in cookie (`download.key`); one-time sign-in links (`signin-links/`); the address the last start served and a move off port 80 (`address.json`, `port-moved.json`) | No |
+| `data/state/` beside the database | A move off port 80 (`port-moved.json`). Before 0.12.0 also the site's notice (`notice.json`), the owner's sign-in for the site (`owner.pass`, `owner-signed-out`), the admin pages' sign-ins and settings (`admin-sessions.json`, `admin-session.key`, `admin-settings.json`), the site's cookie key (`download.key`), one-time sign-in links (`signin-links/`), the address records (`address.json`, `address-moved.json`) and the record of changes (`changes.log`): the first start of 0.12.0 copies them into the database and reads them no more, and they stay for a return to 0.11 | No |
+| `data/secrets/` | The passwords Docker Compose's own database and cache take (`db-password`, `cache-password`), a database password typed at the terminal or on the admin pages (`database-password`), and the authorities, client certificates and keys the database's and the cache's addresses name; readable by their owner only | No |
+| `data/mariadb/`, `data/postgres/` | The files of Docker Compose's own database, when `./opendmtq db use` started one | No (a backup holds its data) |
 | `data/apk/base/` | The owner's APK | No (import again) |
 | `data/apk/out/` | Patched apps (`opendmtq-phone-app-<date>-android-<address>.apk`) with a manifest each, `latest.json` (the one the site offers), `build.json` (the builder's last run), the QR code, the PC client's installer (`OpenDMTQ-Setup.exe`, described in `windows.json`, handed out as `opendmtq-pc-client-<version>-windows-x64-setup-<address>.exe`), and its updates (`updates/`, described in `updates.json`) | No (rebuilt) |
 | `data/apk/OpenDMTQ-Setup.exe` | The PC client's installer, where a server without one beside its code keeps it, with `OpenDMTQ-Setup.exe.version`: fetched from the release of the server's version (else the latest), or put there by hand | No (the app builder fetches it again) |
@@ -1170,7 +1319,7 @@ A host install (`host/install.sh`, then `./opendmtq setup`) and the Windows bund
 | `data/apk/arm32/` | The arm32 runtime bundle | No (the app builder brings it back) |
 | `data/custom/` | Added songs (`songs/`, `ids.json`) and hidden flags (`hidden.json`); the song list, `catalog.json`, the overlay and the site's jackets made from them | The songs and flags; the rest is rebuilt |
 | `data/https/` | The server's certificate authority and certificate, with their keys (Docker Compose) | No (`./opendmtq up` makes a new authority) |
-| `.env` | Address, the one port, passwords | By `./opendmtq backup`, for reference: a restore does not put it back |
+| `.env` | Address, the one port, passwords, the database's and the cache's addresses | By `./opendmtq backup`, for reference: a restore does not put it back |
 | `data/backups/` | Backup archives (`opendmtq-server-backup-<time>-<why>.tar.gz`; backups named before still count), the newest 30 kept, readable by their owner only | |
 
 hls.js, the live and recording pages' video player, is in `server/portal/hls/` (version 1.5.17 as published, Apache

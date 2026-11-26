@@ -83,7 +83,9 @@ is at `/opendmtq/admin/setup`, and the status page leads there until every step 
    own. Its output shows as it goes.
 2. **Address.** The address phones use, which goes into the app: this PC's address on its network, with the server's
    port. A PC with several (wired and Wi-Fi) offers each. A new one is written to `.env`, and the server starts again
-   for it.
+   for it. Under it, where the server keeps its data, a file on this PC unless set otherwise, with **Use another
+   database**: the fields of a MySQL, MariaDB or PostgreSQL server (or its whole address), a test, and **Use this
+   database**, which prepares that database and starts the server on it ([the database](database.md#the-first-setup)).
 3. **Players.** An account for each player, its password shown once with the message to send.
 4. **App.** The app, built for that address, and [**Play on this PC**](#play-on-this-pc) when the setup is open on the
    Windows bundle's server PC itself. Players install the app as [playing on a server](play.md) says; the status page's
@@ -132,8 +134,8 @@ that address leads to the same page at the new one (a permanent redirect, which 
 Sign in with an ID and a password: the owner's account, `ADMIN_USER` (`admin` unless set) and `ADMIN_PASSWORD` from
 `.env` (made by `setup`), which works even with the database damaged, or an account made on the Accounts page with
 admin rights. The owner's ID and password sign in to the players' site too: the admin pages keep a copy of the
-password there as the accounts' table keeps one (`data/state/owner.pass`, readable by the server's user only), made
-again when `.env` changes. An account without admin rights is told it is for the players' site. The owner changes the
+password there as the accounts' table keeps one, in the database (`ServerKey`'s `owner`), made again when `.env`
+changes. An account without admin rights is told it is for the players' site. The owner changes the
 owner's password on the [Server page](#the-server-page), or on the command line, the way in when it is lost:
 `./opendmtq password` (on Windows `OpenDMTQ.exe password`), which asks for it twice or makes one; on Kubernetes the
 chart's Secret.
@@ -144,9 +146,9 @@ admin service's own port, as `kubectl port-forward` makes on Kubernetes, is outs
 the connection's own, and no header a visit brings exempts it. A refused sign-in is in the log of changes whatever the
 reason: a wrong password, too many tries, or an account without admin rights.
 
-A sign-in lasts 12 hours and outlives a restart of the server: the cookie's key and the open sign-ins are kept beside
-the database (`data/state/admin-session.key` and `admin-sessions.json`, readable by the server's user only). Signing out
-ends that sign-in on the server too, so a copied cookie stops working. Forms carry a CSRF token, and the session cookie
+A sign-in lasts 12 hours and outlives a restart of the server: the cookie's key and the open sign-ins are kept in the
+database (`ServerKey`, `AdminSession`), the same for every copy of the admin pages. Signing out ends that sign-in on the
+server too, so a copied cookie stops working. Forms carry a CSRF token, and the session cookie
 is HttpOnly, SameSite=Lax, and Secure when it comes over HTTPS. No page can show these pages in a frame
 (`X-Frame-Options: DENY`), a browser takes each file as the type it is sent as (`X-Content-Type-Options: nosniff`), and
 a link to another site carries no address of these pages (`Referrer-Policy: same-origin`); the API's answers carry the
@@ -175,7 +177,7 @@ at the top of every page, for the site and the admin pages alike, and a cookie r
 | App | The app's name on phones, `TECHNIKA Q (<name>)`: the server's name, set on the Server page, or its address while it has none. Build the app (about 20 seconds, output shown live), download any build, delete one, or all the old ones at once. A build for another address is kept for download and does not replace the one the site offers. The PC client's installer for Windows, its size and its own download, set up for this server, and to which version the server updates the PC clients that play on it ([the PC client's installer](#the-pc-clients-installer)); an installer or updates the server did not take, each with why. Opened on the Windows bundle's server PC itself, [**Play on this PC**](#play-on-this-pc). |
 | Songs | Add a song package, remove added songs, hide or show any song; what takes more than a few seconds shows its progress until it ends. Each song's plays over the last 30 days, against the most played, and when it was last played. Says so when the server has no client data or no songs yet. See [songs.md](songs.md). |
 | Players | Search by name, sort by any column, when each last played, and a row of 14 small cells, one per day of the last two weeks, darker on days with more plays. A spreadsheet of them all. A name leads to [the player's own page](#a-players-page), a banned player's marked. On each row whether their broadcast is on, with its switch (while broadcasts are off for the server, the page says so and a switch that is on is held for then); under More: rename, reset scores, delete (those two ask first and make a backup first, and take the player's achievements with their scores; a deletion takes their game state, ban and game sign-ins too, and their number is never handed out again) ([live.md](live.md)). Under the list, while anyone is banned, the banned players with the reason, the end and the way to lift each ban; then the game for every player: unlimited currency for all of them, and what a new player starts with. |
-| Accounts | The site's accounts, the only way into it: make one (an ID, a password typed or made, whom it is for, the game player it is, admin rights to these pages too), and its password shows once with the message to send; under each account's More: a new password, disable or enable, admin rights, delete. Each with when it was made and last signed in. The lists of game players name each with the kind of device they last signed in from (Android or the PC client) and their last play. Under them the API's tokens: make one (a name and a scope, read or write), shown once; each with whose it is, when it was last used and whether it works; revoke ([api.md](api.md)). |
+| Accounts | The site's accounts, the only way into it: make one (an ID, a password typed or made, whom it is for, the game player it is, admin rights to these pages too), and its password shows once with the message to send; under each account's More: a new password, disable or enable, admin rights, delete. Each with when it was made and last signed in. The lists of game players name each with the kind of device they last signed in from (Android or the PC client) and their last play. Under them the API's tokens: make one (a name and a scope: read, read and write, or figures only, which reads [the figures](monitoring.md) and no route of the API), shown once; each with whose it is, when it was last used and whether it works; revoke ([api.md](api.md)). |
 | Broadcasts | At the top, broadcasts for the whole server: on or off (off until turned on; turning them off while someone is on air asks first), how many players are switched on and on air, what new players start with (off, or on from their first play), and the stream's quality, one of four with what an hour of it takes and what each viewer's connection needs. Under it every broadcast, kept (players see them as past broadcasts): watch, download as one file, hide from players, delete one, selected or all of a player's. Disk used against the two limits (20 GB and 30 days by default), which are set here, and about how many hours of broadcast still fit at the quality chosen. See [live.md](live.md). |
 | Backups | Back up now, download, upload, restore (the server keeps running; the current state is saved first; the accounts, the API's tokens and the Discord and Slack webhooks stay as they are now, a server with no account yet takes the backup's accounts, and one with no webhook, account or player yet the backup's webhooks), delete, each with its date and kind. A backup or a restore that takes more than a few seconds shows its progress until it ends. A daily backup, on unless turned off: one a day while something has changed, the latest seven kept. The page shows the ones kept, each with its day and size, the newest on the right, and when the next one comes. Backups hold neither live video nor recordings, so they stay small. |
 | Notices | The owner's notice on the site, the game's maintenance notice, and messages to Discord and Slack ([the Notices page](#the-notices-page)). |
@@ -385,7 +387,8 @@ to list for it.
 The PC client's **My page on the site** opens MY PAGE in the PC's browser, signed in already: the server makes a link
 for the launcher's sign-in that signs a browser in to the same account once, within a minute
 (`/opendmtq/login.php?once=...`), then opens the page; one used already, or older, leads to the sign-in page, which says
-so. The links are kept beside the database (`data/state/signin-links`), each named by the hash of its token. The API
+so. The links are kept in the database (`OneTimeLink`) by the hash of each one's token, and taken once on any copy of
+the site. The API
 makes one for its token's admin: `POST /site/link` ([api.md](api.md)).
 
 ## Where it runs
