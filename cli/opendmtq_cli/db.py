@@ -161,7 +161,7 @@ def timeouts_words(timeouts):
     """The time limits as db.timeouts_value says them (0 for a statement is none)."""
     connect, lock, statement = timeouts
     one = f"{statement} s" if statement else "none"
-    return f"connecting {connect} s, waiting for another write {lock} s, one statement of a request {one}"
+    return f"connecting {connect} s, waiting for a lock {lock} s, a query {one}"
 
 
 def number(n):
@@ -850,13 +850,13 @@ class Commands:
     # ---------------------------------------------------------------------------------------- reading settings
 
     def source_of(self, key, values=None):
-        """Where a setting comes from (set.source_*): the environment, .env, or not set."""
+        """Where a setting comes from, in the settings card's short words (set.src_*): Environment, .env or Default."""
         values = self.place.values() if values is None else values
         if os.environ.get(key, "") != "":
-            return "the environment"
+            return "Environment"
         if values.get(key, "") != "":
             return ".env"
-        return "not set: the default"
+        return "Default"
 
     def fixed_by_environment(self, keys):
         """The first of keys the process's environment sets: a change in .env would not count over it."""
@@ -1213,7 +1213,7 @@ class Commands:
                              ("Set in", self.source_of("CACHE_URL"))])
             return 1
         if look.get("kind") == "none":
-            self.place.rows([("Cache", "None: every replica works out its own"), ("Set in", self.source_of("CACHE_URL"))])
+            self.place.rows([("Cache", "Not used"), ("Set in", self.source_of("CACHE_URL"))])
             return 0
         test = look.get("test") or {}
         rows = [("Cache", f"{str(test.get('server', '')).capitalize()} {test.get('version', '')}".strip() or "Redis protocol"),
@@ -1268,7 +1268,7 @@ class Commands:
         return 0
 
     def cache_off(self):
-        """./opendmtq cache off: no cache from now on (every replica works out its own again)."""
+        """./opendmtq cache off: no cache from now on."""
         fixed = self.fixed_by_environment(CACHE_KEYS)
         if fixed:
             self.place.die(f"{fixed} is set in the environment, which .env does not change; take it out there")
@@ -1338,8 +1338,10 @@ class Commands:
             self.place.die(f"{name} is a connection setting, kept in .env" +
                            (f": {self.place.cli} {how} changes it" if how else ""))
         where = self.source_of(name)
-        if where != "not set: the default":
-            self.place.die(f"{name} is set in {where}, which counts over what these pages keep: change it there")
+        if where != "Default":
+            # In a sentence the environment is named as one: the short word is the card's column.
+            place = "the environment" if where == "Environment" else where
+            self.place.die(f"{name} is set in {place}, which counts over what these pages keep: change it there")
         if value is not None:
             value = value.strip().lower()
             if entry.get("choices") and value not in entry["choices"]:
@@ -1368,7 +1370,7 @@ class Commands:
         self.place.say(body.rstrip("\n"))
         self.place.say("")
         # The scrape for Prometheus' configuration, at the address phones use (mon.scrape).
-        self.place.say("A scrape for Prometheus:")
+        self.place.say("Scrape example:")
         self.place.say(f"  - job_name: opendmtq\n    metrics_path: /opendmtq/metrics\n    static_configs:\n"
                        f"      - targets: [\"{self.place.address()}\"]")
         return 0

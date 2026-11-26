@@ -188,7 +188,7 @@ NOTHING_THERE = {"ok": False, "why": "refused", "detail": "connecting to 192.168
 class ShowTest(Case):
     def test_the_database_its_state_size_and_where_it_is_set(self):
         # CLI-200: SQLite's file, connected, its size with the plays and the players (the check account not one of
-        # them), the schema's version, and not set: the default.
+        # them), the schema's version, and Default.
         prepared(self.place.default_sqlite(), players=2, plays=3)
         con = sqlite3.connect(self.place.default_sqlite())
         con.execute("INSERT INTO Member (id, udid) VALUES (99, 'opendmtq-check')")
@@ -201,7 +201,7 @@ class ShowTest(Case):
         self.assertIn("State: Connected", said)
         self.assertRegex(said, r"Size: \d+ KB, 3 plays, 2 players")
         self.assertIn("Schema: version 1", said)
-        self.assertIn("Set in: not set: the default", said)
+        self.assertIn("Set in: Default", said)
 
     def test_a_new_install_has_none_until_the_first_start(self):
         # CLI-200: no file yet is no failure: the first start makes it.
@@ -224,7 +224,7 @@ class ShowTest(Case):
         said = self.place.said()
         self.assertIn("Where: mariadb://opendmtq@192.168.1.20:3306/opendmtq", said)
         self.assertIn("Encryption: When the server offers it, its certificate not checked", said)
-        self.assertIn("Time limits: connecting 5 s, waiting for another write 5 s, one statement of a request 30 s", said)
+        self.assertIn("Time limits: connecting 5 s, waiting for a lock 5 s, a query 30 s", said)
         self.assertIn("State: Cannot connect: nothing answers at 192.168.1.20:3306", said)
         self.assertIn("Set in: .env", said)
 
@@ -479,9 +479,9 @@ class SettingsTest(Case):
         self.assertIn("ADMIN_PASSWORD: set  (.env)", said)
         self.assertNotIn("pw-of-the-owner", said)
         self.assertIn("METRICS_FROM: token  (these pages)", said)
-        self.assertIn("LOG_LEVEL: debug  (the environment)", said)
-        self.assertIn("METRICS: on  (not set: the default)", said)
-        self.assertIn("CACHE_URL: (none)  (not set: the default)", said)
+        self.assertIn("LOG_LEVEL: debug  (Environment)", said)
+        self.assertIn("METRICS: on  (Default)", said)
+        self.assertIn("CACHE_URL: (none)  (Default)", said)
         con = sqlite3.connect(self.place.default_sqlite())
         self.assertEqual(con.execute("SELECT value FROM ServerState WHERE name = 'METRICS_FROM'").fetchone()[0], '"token"')
         con.close()
@@ -569,7 +569,7 @@ class CacheTest(Case):
         fake = FakeCache()
         with mock.patch.object(db, "_cache_layer", return_value=fake):
             self.assertEqual(self.run_command(self.commands.cache_show), 0)
-            self.assertIn("Cache: None: every replica works out its own", self.place.said())
+            self.assertIn("Cache: Not used", self.place.said())
             self.place.up = True
             self.assertEqual(self.run_command(self.commands.cache_use, "redis://cachebox:6379/0"), 0, self.place.said())
             self.assertEqual(self.place.values()["CACHE_URL"], "redis://cachebox:6379/0")
