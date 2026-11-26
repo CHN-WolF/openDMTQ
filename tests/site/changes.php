@@ -1,0 +1,133 @@
+<?php
+/*
+ * The site's changes on the database under test (DATABASE_URL, as tests/site/run.php sets it), on tests/site/seed.php's
+ * rows: what the site writes, and what it decides from what is written, as one copy of the site and as several at the same
+ * moment (processes of tests/site/attempt.php started together, as two browsers or two replicas would be).
+ *
+ *   PAGE-310  the sign-in's limit on wrong passwords, counted in the database: ten from one address, thirty at accounts
+ *             with admin rights from everywhere, a right password giving its place back, ten minutes' worth, and no more
+ *             let through by twenty attempts at once
+ *   PAGE-311  the launcher's link of an account to its player: two accounts claiming one player at once, one gets it
+ *   PAGE-312  MY PAGE's changes of an account: a new ID taken by two at once goes to one; a password changed only while
+ *             it is the one checked; Sign out everywhere else
+ *
+ * Usage: DATABASE_URL=... php tests/site/changes.php   (run.php runs it; its lines as the other tests print them)
+ */
+
+// The checks' lines (the data layer's tests' own), then the rows, then the site as a page loads it.
+require_once __DIR__ . '/../data/php/lib.php';
+$seeded = shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/seed.php'));
+check('PAGE-310 the rows for the changes are there', str_starts_with((string)$seeded, 'seeded '), (string)$seeded);
+require __DIR__ . '/../../server/portal/lib.php';
+require_once __DIR__ . '/../../server/portal/me_lib.php';
+require_once __DIR__ . '/../../server/portal/client_lib.php';
+$db = site_db();
+
+/* Starts $n processes of attempt.php ($each($i) gives the i-th's arguments, $env($i) what its environment has besides
+   this one's) at one moment, and returns their answers, one line each, in their order. */
+function at_once(int $n, callable $each, ?callable $env = null): array
+{
+    // Half a second from now: every process is up and waiting by then.
+    $start = (string)(int)(microtime(true) * 1e6 + 500000);
+    $running = [];
+    for ($i = 0; $i < $n; $i++) {
+        $pipes = [];
+        $p = proc_open(array_merge([PHP_BINARY, __DIR__ . '/attempt.php', $start], $each($i)), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes, null, ($env ? $env($i) : []) + getenv());
+        $running[] = [$p, $pipes];
+    }
+    return array_map(fn($p) => trim(odq_test_wait($p)[0]), $running);
+}
+
+/* A made-up account of these tests' own: its name, linked to $guid (or none), with the password "pass-<name>". */
+function account(OdqDb $db, string $name, ?int $guid = null, int $admin = 0): string
+{
+    $salt = substr(hash('sha256', "salt-$name"), 0, 32);
+    $pass = 'pbkdf2_sha256$1000$' . $salt . '$' . hash_pbkdf2('sha256', "pass-$name", hex2bin($salt), 1000, 64);
+    $db->run('INSERT INTO SiteUser (name, pass, note, admin, created_at, off, guid) VALUES (:n, :p, :note, :a, :t, 0, :g)',
+        [':n' => $name, ':p' => $pass, ':note' => '', ':a' => $admin, ':t' => time(), ':g' => $guid]);
+    return $pass;
+}
+
+// ---------------------------------------------------------------------------------------------- PAGE-310 the limit
+$_SERVER['REMOTE_ADDR'] = '192.0.2.10';
+$granted = 0;
+for ($i = 0; $i < 12; $i++) {
+    $granted += dl_attempt_begin('bob') !== null ? 1 : 0;
+}
+check_same('PAGE-310 ten wrong passwords from one address, then no more', 10, $granted);
+check_same('PAGE-310 counted in the database, the site\'s door', 10, (int)$db->value("SELECT COUNT(*) FROM SignInTry WHERE door = 'site' AND address = '192.0.2.10'"));
+$_SERVER['REMOTE_ADDR'] = '192.0.2.11';
+check('PAGE-310 another address still signs in', dl_attempt_begin('bob') !== null);
+// A right password gives its place back: nine more fit after it.
+$right = dl_attempt_begin('bob');
+dl_attempt_succeeded((string)$right);
+$more = 0;
+for ($i = 0; $i < 10; $i++) {
+    $more += dl_attempt_begin('bob') !== null ? 1 : 0;
+}
+check_same('PAGE-310 a right password gives its place back', 9, $more);
+// Refusals older than ten minutes count no more (and go).
+$db->run("INSERT INTO SignInTry (door, address, attempt, at_admin, at) VALUES ('site', '192.0.2.12', 'old', 0, :t)", [':t' => time() - 600]);
+for ($i = 0; $i < 9; $i++) {
+    $db->run("INSERT INTO SignInTry (door, address, attempt, at_admin, at) VALUES ('site', '192.0.2.12', 'old', 0, :t)", [':t' => time() - 700]);
+}
+$_SERVER['REMOTE_ADDR'] = '192.0.2.12';
+check('PAGE-310 ten refusals of more than ten minutes ago count no more', dl_attempt_begin('bob') !== null);
+check_same('PAGE-310 and they are gone', 1, (int)$db->value("SELECT COUNT(*) FROM SignInTry WHERE address = '192.0.2.12'"));
+// Thirty wrong passwords at accounts with admin rights, from thirty addresses: the next one at such an account, from yet
+// another address, is refused; one at another account is not.
+for ($i = 0; $i < 30; $i++) {
+    $_SERVER['REMOTE_ADDR'] = "198.51.100.$i";
+    dl_attempt_begin('Carol');
+}
+$_SERVER['REMOTE_ADDR'] = '198.51.100.99';
+check('PAGE-310 the thirty-first at an account with admin rights is refused, from anywhere', dl_attempt_begin('Carol') === null);
+check('PAGE-310 one at an account without them is not', dl_attempt_begin('bob') !== null);
+// Twenty attempts from one address at the same moment, ten to each of two copies of the site (each with a run folder of
+// its own, as two replicas have): ten are let through in all.
+$runs = [odq_test_dir() . '/run-a', odq_test_dir() . '/run-b'];
+foreach ($runs as $r) {
+    @mkdir($r, 0777, true);
+}
+$answers = at_once(20, fn($i) => ['sign-in', '203.0.113.7', 'bob'], fn($i) => ['OPENDMTQ_RUN' => $runs[$i % 2]]);
+check_same('PAGE-310 twenty attempts at once from one address to two copies of the site: ten let through', 10, count(array_keys($answers, 'granted', true)));
+check_same('PAGE-310 and ten refused', 10, count(array_keys($answers, 'throttled', true)));
+
+// ---------------------------------------------------------------------------------------------- PAGE-311 the claim
+// Players 4, 6, 7 and 11 have no account; each round two new accounts claim one of them at the same moment.
+foreach ([[4, 'dev-4'], [6, 'dev-6'], [7, 'dev-7'], [11, 'dev-11']] as $round => [$guid, $device]) {
+    account($db, "race-$round-a");
+    account($db, "race-$round-b");
+    $answers = array_map(fn($a) => json_decode($a, true), at_once(2, fn($i) => ['claim', "race-$round-" . ($i ? 'b' : 'a'), $device]));
+    $made = array_filter($answers, fn($a) => ($a['linked'] ?? false) && ($a['now'] ?? false));
+    $taken = array_filter($answers, fn($a) => ($a['linked'] ?? true) === false && ($a['why'] ?? '') === 'taken');
+    check_same("PAGE-311 two accounts claim player $guid at once: one is linked now", 1, count($made));
+    check_same("PAGE-311 and the other hears the player is taken", 1, count($taken));
+    check_same("PAGE-311 and the player has one account", 1, (int)$db->value('SELECT COUNT(*) FROM SiteUser WHERE guid = :g', [':g' => $guid]));
+}
+check_same('PAGE-311 a banned player is never claimed', ['linked' => false, 'why' => 'banned'],
+    (function () use ($db) { account($db, 'race-ban'); return client_claim('race-ban', 'dev-5'); })());
+
+// ---------------------------------------------------------------------------------------------- PAGE-312 MY PAGE
+// Two accounts take one new ID at the same moment, in other letters each: one gets it, the other hears it is taken.
+$a = account($db, 'name-a');
+$b = account($db, 'name-b');
+$answers = at_once(2, fn($i) => ['rename', $i ? 'name-b' : 'name-a', $i ? $b : $a, $i ? 'Wanted' : 'wanted']);
+sort($answers);
+check_same('PAGE-312 two renames to one ID at once: one moved, one taken', ['moved', 'taken'], $answers);
+check_same('PAGE-312 one account has the ID, in its own letters', 1, (int)$db->value("SELECT COUNT(*) FROM SiteUser WHERE name = 'wanted'"));
+// Carol's own API token moves with her new ID; the owner's token (owner = 1) stays.
+$carol = (string)$db->value("SELECT pass FROM SiteUser WHERE name = 'Carol'");
+check_same('PAGE-312 an account renamed', 'moved', me_rename('Carol', $carol, 'Carol2'));
+check_same('PAGE-312 its own token under its new ID', ['t1' => 'Carol2', 't2' => 'Carol'],
+    array_column($db->rows('SELECT id, admin FROM ApiToken ORDER BY id'), 'admin', 'id'));
+check('PAGE-312 its sign-ins from before end (their moment is the next second)', (int)$db->value("SELECT signed_out_at FROM SiteUser WHERE name = 'Carol2'") > time() - 2);
+check_same('PAGE-312 a rename with a password changed meanwhile does nothing', 'failed', me_rename('Carol2', 'pbkdf2_sha256$1$00$' . str_repeat('0', 64), 'Carol3'));
+// A password written only while it is the one checked.
+$bob = (string)$db->value("SELECT pass FROM SiteUser WHERE name = 'bob'");
+check('PAGE-312 a new password, the one checked still there', me_write_password('bob', $bob, 'pbkdf2_sha256$1000$aa$' . str_repeat('1', 64)));
+check('PAGE-312 and not after another changed it', !me_write_password('bob', $bob, 'pbkdf2_sha256$1000$aa$' . str_repeat('2', 64)));
+check_same('PAGE-312 the first new one stands', 'pbkdf2_sha256$1000$aa$' . str_repeat('1', 64), (string)$db->value("SELECT pass FROM SiteUser WHERE name = 'bob'"));
+
+finish();

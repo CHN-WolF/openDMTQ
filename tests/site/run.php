@@ -10,7 +10,7 @@
  *   PAGE-303  what the lists must get right, by hand: a second phone's row counted once, the check account and a row with
  *             no guid never listed, a tie to the older account, a forged score capped, a best without a grade counted as
  *             SQLite counts it, the banned player never on air, an account found in any letter case
- *   the tests of the site's changes (tests/site/changes.php), when the file is there
+ *   PAGE-310 and on: the site's changes on this database (tests/site/changes.php)
  *
  * Usage: php tests/site/run.php     (exit status 1 when any check failed)
  */
@@ -112,8 +112,12 @@ check_same('PAGE-303 the banned player is never on air', [1 => true, 2 => true],
 check_same('PAGE-303 an account in other letters is the same account', $sqlite['site_account Ann'] ?? 'none', $sqlite['site_account ANN'] ?? null);
 check('PAGE-303 a second phone\'s device id finds its player', ($sqlite['live_player dev-8']['guid'] ?? null) === 1);
 
-// The site's changes, on this database.
-if (is_file(__DIR__ . '/changes.php')) {
-    echo site_run('changes.php', site_folders('changes'));
-}
+// The site's changes, on this database (its rows seeded again by them): SQLite's own file, else the server under test.
+$target = odq_test_network() ? ['DATABASE_URL' => (string)getenv('OPENDMTQ_TEST_DATABASE_URL')]
+    + (getenv('OPENDMTQ_TEST_DATABASE_PASSWORD') ? ['DATABASE_PASSWORD' => (string)getenv('OPENDMTQ_TEST_DATABASE_PASSWORD')] : [])
+    : ['DATABASE_URL' => 'sqlite:' . odq_test_dir() . '/changes.db3', 'OPENDMTQ_DB' => odq_test_dir() . '/changes.db3'];
+$changes = site_run('changes.php', $target + site_folders('changes') + ['OPENDMTQ_SITE_NOW' => (string)time()]);
+echo $changes;
+// A run that died before its last line (a fatal error) is a failure of its own.
+check('PAGE-310 the changes ran to their end', str_contains($changes, 'PHP warned about nothing'));
 finish();

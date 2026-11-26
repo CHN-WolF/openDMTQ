@@ -353,10 +353,13 @@ function once_take(string $token): ?array
 /* ---------------------------------------------------------------------- wrong passwords
 
    How many guesses a sign-in takes: the sign-in page's (login.php) and the PC client's (client.php) alike, beside the
-   accounts they are guesses at. */
+   accounts they are guesses at. Counted in the database (SignInTry, the site's door: the admin pages count theirs at
+   doors of their own), so that every copy of the site counts the same guesses: two replicas let no more through than
+   one. */
 
-// Sign-in failures of the last ten minutes, for the throttle below, in the server's scratch folder.
-define('DL_ATTEMPTS', odq_run_dir() . '/download-signin.json');
+// The site's door in the server's record of refused sign-ins, and how long a refusal counts (seconds).
+const DL_DOOR = 'site';
+const DL_WINDOW = 600;
 // Failures in ten minutes: from one address, and at accounts with admin rights from all addresses together (as many as
 // the admin pages' own sign-in allows through the server: OVERALL in tools/opendmtq_tools/admin/auth.py).
 const DL_PER_ADDRESS = 10;
@@ -368,65 +371,60 @@ const DL_ADMIN_OVERALL = 30;
    together to DL_ADMIN_OVERALL, and this sign-in must not be the way around that. No such limit on the other accounts:
    the whole site is behind this sign-in, and it would let anyone lock every player out.
 
-   An attempt takes its place in the count before the password is compared, under a lock, so
-   attempts sent at the same moment cannot all pass the check before any is counted; a right
-   password gives the place back (dl_attempt_succeeded()). Returns the attempt's id, or null when
-   this address, or the account's admin rights, is throttled. */
+   An attempt takes its place in the count before the password is compared, in one write transaction under the door's
+   own guard, so that attempts sent at the same moment (to any copy of the site) cannot all pass the check before any is
+   counted; a right password gives the place back (dl_attempt_succeeded()). Returns the attempt's id, or null when this
+   address, or the account's admin rights, is throttled. */
 function dl_attempt_begin(string $name = ''): ?string
 {
-    $ip = (string)($_SERVER['REMOTE_ADDR'] ?? '?');
+    // The address as the record keeps one (an IPv6 address fits; anything longer is cut, never refused).
+    $ip = substr((string)($_SERVER['REMOTE_ADDR'] ?? '?'), 0, 64);
     $id = bin2hex(random_bytes(8));
     // Whether the name typed is an account with admin rights, switched off or not: a guess at its password is one all the same.
     $row = site_account($name);
     $admin = $row !== null && !empty($row['admin']);
-    $granted = false;
-    $counted = dl_attempts(function (array $fails) use ($ip, $id, $admin, &$granted): array {
-        $mine = count(array_filter($fails, fn($f) => ($f[1] ?? '') === $ip));
-        // The failures at accounts with admin rights, from anywhere (entries from before this count carry no such mark).
-        $at_admins = count(array_filter($fails, fn($f) => !empty($f[3])));
-        if ($mine >= DL_PER_ADDRESS || ($admin && $at_admins >= DL_ADMIN_OVERALL)) {
-            return $fails;
-        }
-        $granted = true;
-        $fails[] = [time(), $ip, $id, $admin ? 1 : 0];
-        return $fails;
-    });
-    // Nowhere to count (the run folder is not writable): let it through, as before the throttle.
-    return ($granted || !$counted) ? $id : null;
+    $db = site_db();
+    if ($db === null) {
+        // Nowhere to count (no database: then no account to check either): let it through, as before the throttle.
+        return $id;
+    }
+    try {
+        $granted = $db->write('sign-in-try:' . DL_DOOR, function (OdqDb $db) use ($ip, $id, $admin): bool {
+            $now = time();
+            // The refusals of the last ten minutes count (a refusal made 600 seconds ago no longer does); older ones go.
+            $since = $now - DL_WINDOW + 1;
+            $db->run('DELETE FROM SignInTry WHERE door = :door AND at < :since', [':door' => DL_DOOR, ':since' => $since]);
+            $mine = (int)$db->value('SELECT COUNT(*) FROM SignInTry WHERE door = :door AND address = :ip AND at >= :since',
+                [':door' => DL_DOOR, ':ip' => $ip, ':since' => $since]);
+            if ($mine >= DL_PER_ADDRESS) {
+                return false;
+            }
+            // The failures at accounts with admin rights, from anywhere.
+            if ($admin && (int)$db->value('SELECT COUNT(*) FROM SignInTry WHERE door = :door AND at_admin = 1 AND at >= :since',
+                    [':door' => DL_DOOR, ':since' => $since]) >= DL_ADMIN_OVERALL) {
+                return false;
+            }
+            $db->run('INSERT INTO SignInTry (door, address, attempt, at_admin, at) VALUES (:door, :ip, :id, :admin, :now)',
+                [':door' => DL_DOOR, ':ip' => $ip, ':id' => $id, ':admin' => $admin ? 1 : 0, ':now' => $now]);
+            return true;
+        });
+    } catch (OdqDbError $e) {
+        // A database that cannot count now (read-only, another writer past the wait): let it through, as before when the
+        // count's file could not be used.
+        error_log('opendmtq: the site cannot count a sign-in attempt: ' . $e->getMessage());
+        return $id;
+    }
+    return $granted ? $id : null;
 }
 
 /* The password was right: the attempt is not a failure. */
 function dl_attempt_succeeded(string $id): void
 {
-    dl_attempts(fn(array $fails): array => array_filter($fails, fn($f) => ($f[2] ?? '') !== $id));
-}
-
-/* Runs $change on the failures of the last ten minutes ([[time, address, attempt id, 1 when at an
-   account with admin rights], ...]) and saves what it returns, all under an exclusive lock on the
-   file. False when the file cannot be used. */
-function dl_attempts(callable $change): bool
-{
-    $h = @fopen(DL_ATTEMPTS, 'c+');
-    if (!$h) {
-        return false;
+    try {
+        site_db()?->run('DELETE FROM SignInTry WHERE door = :door AND attempt = :id', [':door' => DL_DOOR, ':id' => $id]);
+    } catch (OdqDbError $e) {
+        // Left counted: it runs out with the others, in ten minutes.
     }
-    if (!flock($h, LOCK_EX)) {
-        fclose($h);
-        return false;
-    }
-    $now = time();
-    // Only entries of the last ten minutes (an older file held bare times, or [time, address]).
-    $fails = array_filter((array)json_decode((string)stream_get_contents($h), true),
-        fn($f) => is_array($f) && $now - (int)($f[0] ?? 0) < 600);
-    $fails = array_values($change(array_values($fails)));
-    // Rewritten in place while the lock is held, so no other attempt reads it half-written.
-    ftruncate($h, 0);
-    rewind($h);
-    fwrite($h, json_encode($fails));
-    fflush($h);
-    flock($h, LOCK_UN);
-    fclose($h);
-    return true;
 }
 
 /* Whether signing in can work at all: the accounts can be read and the server's secret is there. Otherwise the sign-in

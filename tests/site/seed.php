@@ -85,9 +85,10 @@ foreach ($plays as [$guid, $chart, $score, $grade, $judgement, $record, $at, $ke
 }
 
 // The site's accounts (made on the Accounts page): one linked to player 1, one to none, one with admin rights linked to
-// player 3, one switched off linked to player 2, one linked to the banned player 5. Their passwords are made-up hashes
+// player 3, one switched off linked to player 2, one linked to the banned player 5, one more linked to none. Their
+// passwords are made-up hashes
 // of the site's own form (pbkdf2_sha256$rounds$salt$hash) of "pass-<name>", 1,000 rounds to keep the tests quick.
-$accounts = [['Ann', 1, 0, 0], ['bob', null, 0, 0], ['Carol', 3, 1, 0], ['dave', 2, 0, 1], ['eve', 5, 0, 0]];
+$accounts = [['Ann', 1, 0, 0], ['bob', null, 0, 0], ['Carol', 3, 1, 0], ['dave', 2, 0, 1], ['eve', 5, 0, 0], ['fred', null, 0, 0]];
 foreach ($accounts as [$name, $guid, $admin, $off]) {
     $salt = substr(hash('sha256', "salt-$name"), 0, 32);
     $pass = 'pbkdf2_sha256$1000$' . $salt . '$' . hash_pbkdf2('sha256', "pass-$name", hex2bin($salt), 1000, 64);

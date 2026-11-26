@@ -1,0 +1,38 @@
+<?php
+/*
+ * One of the site's changes, made by a process of its own so that tests/site/changes.php can make several at the same
+ * moment, as two browsers (or two copies of the site) would: it waits for the start time it is given, does the one thing,
+ * and prints what came of it.
+ *
+ * Usage: php tests/site/attempt.php <start time, microseconds> <what> [arguments]
+ *   sign-in ADDRESS NAME     a sign-in attempt (dl_attempt_begin()): "granted" or "throttled"
+ *   claim ACCOUNT DEVICE     the launcher's link of the account to the device's player (client_claim()): its answer as JSON
+ *   rename OLD PASS NEW      MY PAGE's change of the ID (me_rename()): moved, taken or failed
+ *   take TOKEN               a one-time link taken (once_take()): its account, or "none"
+ */
+
+// The site's library, as a page has it, MY PAGE's (the rename) and the PC client's (the claim).
+require __DIR__ . '/../../server/portal/lib.php';
+require_once __DIR__ . '/../../server/portal/me_lib.php';
+require_once __DIR__ . '/../../server/portal/client_lib.php';
+
+[, $start, $what] = $argv;
+// The same moment as the others (each process started a little apart).
+while (microtime(true) * 1e6 < (float)$start) {
+    usleep(200);
+}
+switch ($what) {
+    case 'sign-in':
+        $_SERVER['REMOTE_ADDR'] = $argv[3];
+        echo dl_attempt_begin($argv[4]) === null ? 'throttled' : 'granted', "\n";
+        break;
+    case 'claim':
+        echo json_encode(client_claim($argv[3], $argv[4])), "\n";
+        break;
+    case 'rename':
+        echo me_rename($argv[3], $argv[4], $argv[5]), "\n";
+        break;
+    case 'take':
+        echo once_take($argv[3])['account'] ?? 'none', "\n";
+        break;
+}

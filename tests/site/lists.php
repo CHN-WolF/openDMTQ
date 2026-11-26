@@ -69,6 +69,13 @@ foreach ([1, 2, 4, 7] as $g) {
     $out["me_broadcasts $g"] = me_broadcasts($db, $g);
 }
 $out['me_plays 1, page past the last'] = me_plays($db, 1, 9);
+// The PC client's lists of a player (client.php?records), when this tree has them in their library.
+if (is_file($tree . '/server/portal/client_lib.php')) {
+    require_once $tree . '/server/portal/client_lib.php';
+    foreach ([1, 2, 4] as $g) {
+        $out["client_records $g"] = client_records($db, $g);
+    }
+}
 // Accounts by their ID in any letter case, and the owner's absence (no owner set in these tests).
 foreach (['Ann', 'ann', 'ANN', 'bob', 'carol', 'dave', 'nobody', 'eve'] as $name) {
     $out["site_account $name"] = site_account($name);
