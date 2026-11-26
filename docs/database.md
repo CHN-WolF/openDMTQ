@@ -88,7 +88,8 @@ DATABASE_URL=postgres://opendmtq@db.example.com/opendmtq?tls=verify&ca=/srv/open
 ```
 
 On Docker Compose the server's containers see `data/secrets` at its own path on this PC and no other folder: the
-authority, the certificate and the key go there, and the address names them by that path. The Helm chart takes each from
+authority, the certificate and the key go there, and the address names them by that path (the commands refuse one
+elsewhere, or by a relative path, before they ask anything of the database). The Helm chart takes each from
 a Secret ([its values](kubernetes.md#with-a-database-server)).
 
 ## The first setup
