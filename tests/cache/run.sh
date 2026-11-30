@@ -57,6 +57,9 @@ if [ -z "${OUT:-}" ]; then
   OUT=$(mktemp -d "${TMPDIR:-/tmp}/opendmtq-cache-test.XXXXXX")
   made_out=1
 fi
+# Open to the stores, which run as their image's user (999) with this folder as their certificates' (/tls): mktemp's
+# folder is its maker's alone, and a runner that is not root (CI's) leaves them unable to read a certificate.
+chmod 0755 "$OUT"
 mkdir -p "$OUT/run"
 chmod 0777 "$OUT/run"
 
