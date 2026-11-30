@@ -51,10 +51,12 @@ DB_NET=$NAME_PREFIX-data-net
 DB_SERVER=$NAME_PREFIX-data-mariadb1011
 mkdir -p "$DATA/content" "$DATA/state" "$DATA/apk" "$DATA/custom/thumbs" "$DATA/https"
 chmod -R a+rwX "$DATA"
-docker run --rm -u 33:33 -v "$DATA/content:/content" -v "$ROOT/tests/ui:/ui:ro" --entrypoint php "$IMAGE" /ui/make_content.php /content >/dev/null
-# A song's file for the assets, a jacket for the site's /thumbs, and the server's own authority for /ca.crt (made up: any
-# PEM-shaped file serves).
-printf 'song' > "$DATA/content/web/DMQ/Songs/fixture1.mp3"
+# The stand-in game files and a song's file for the assets, in one run as the image's user (www-data, uid 33): the folders
+# make_content.php makes are that user's, which a runner of another user (CI's) may not write in.
+docker run --rm -u 33:33 -v "$DATA/content:/content" -v "$ROOT/tests/ui:/ui:ro" --entrypoint sh "$IMAGE" -c \
+  'php /ui/make_content.php /content >/dev/null && printf song > /content/web/DMQ/Songs/fixture1.mp3'
+# A jacket for the site's /thumbs, and the server's own authority for /ca.crt (made up: any PEM-shaped file serves), in
+# folders the runner made.
 printf 'jpeg' > "$DATA/custom/thumbs/fixture1.jpg"
 printf -- '-----BEGIN CERTIFICATE-----\nMA==\n-----END CERTIFICATE-----\n' > "$DATA/https/ca.crt"
 
