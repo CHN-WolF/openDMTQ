@@ -125,6 +125,26 @@ class DataTest(unittest.TestCase):
             con.close()
         self.assertEqual(counts, {"Member": 0, "Play": 0, "SiteUser": 0, "ApiToken": 1, "BoardStamp": 1})
 
+    def test_the_highest_player_number_stays_so_no_deleted_number_is_handed_out_again(self):
+        # ADM-412: the number a new phone takes comes after the highest ever handed out (MemberNumber); a deletion of the
+        # database keeps it, or the next phone would take a deleted player's number and their kept recordings.
+        con = sqlite3.connect(self.path("state", "dmtq.db3"))
+        try:
+            # The table as the start makes it (server/game/src/account.php), with a number already handed out.
+            con.execute("CREATE TABLE IF NOT EXISTS MemberNumber (last INTEGER NOT NULL)")
+            con.execute("DELETE FROM MemberNumber")
+            con.execute("INSERT INTO MemberNumber (last) VALUES (2)")
+            con.commit()
+        finally:
+            con.close()
+        server_data.delete(self.layout, ["database"], say=lambda line: None)
+        con = sqlite3.connect(self.path("state", "dmtq.db3"))
+        try:
+            kept = con.execute("SELECT last FROM MemberNumber").fetchall()
+        finally:
+            con.close()
+        self.assertEqual(kept, [(2,)])
+
     def test_a_recording_being_made_stays_and_so_do_the_limits(self):
         server_data.delete(self.layout, ["recordings"], say=lambda line: None)
         self.assertFalse(os.path.exists(self.path("state", "live-rec", "1")))

@@ -26,8 +26,10 @@ import time
 PARTS = ("database", "recordings", "songs", "apps", "backups", "logs", "game")
 
 # The database's tables a deletion keeps: the rankings' change number (the server's boards are worked out again past it, as
-# after a restore) and the API's tokens (the owner's own keys to these pages; the Accounts page deletes them).
-KEPT_TABLES = ("BoardStamp", "ApiToken")
+# after a restore), the API's tokens (the owner's own keys to these pages; the Accounts page deletes them), and the highest
+# player number ever handed out: emptied, the next new phone would take a deleted player's number, and the recordings
+# kept under that number would show under the newcomer's name.
+KEPT_TABLES = ("BoardStamp", "ApiToken", "MemberNumber")
 
 # What a backup holds of the custom folder, as the admin pages' backups have it (admin/backups.py, make_backup).
 BACKED_UP = ("songs", "hidden.json", "ids.json")
