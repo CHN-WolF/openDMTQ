@@ -22,7 +22,7 @@ from .programs import programs
 from .settings import (admin_port, admin_url, choose_admin_port, forget_old_admin_port, leave_port_80, listen_port,
                        require_settings, settings, site_url)
 from .folders import php_command, server_env, tool, tools_env
-from .apache import write_configs
+from .apache import check_code_page, write_configs
 
 # The PHP program that keeps one database handle open while the server runs (server/entrypoint.sh says why: a save
 # then waits for the disk once instead of twice).
@@ -487,7 +487,8 @@ def check_address(values):
 
 
 def check_folder():
-    """The install's folder must be writable (data/ is in it); on Windows, better outside OneDrive."""
+    """The install's folder must be writable (data/ is in it), and on Windows its path one PHP can be given; on Windows,
+    better outside OneDrive."""
     probe = os.path.join(ROOT, ".write-test")
     try:
         with open(probe, "w", encoding="ascii") as f:
@@ -496,6 +497,9 @@ def check_folder():
     except OSError:
         die(f"OpenDMTQ cannot write in {ROOT}. Move the OpenDMTQ folder to one of your own (for example "
             "C:\\OpenDMTQ or your Documents) and start it there.")
+    if WINDOWS:
+        # Its letters in the code page PHP reads its extensions' folder in (apache.check_code_page).
+        check_code_page(ROOT)
 
 
 def cmd_run(args, values=None, found=None):

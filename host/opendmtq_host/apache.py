@@ -4,9 +4,10 @@ import os
 import sys
 
 from opendmtq_cli import env
-from .paths import APP, LOGS, RUN, WINDOWS
+from .paths import APP, LOGS, ROOT, RUN, WINDOWS
 from .settings import admin_port, listen_port
 from .folders import make_folders, slashes
+from .output import die
 
 # Apache's modules the site uses (site.conf), by the name each is loaded as and its file.
 MODULES = [
@@ -211,12 +212,46 @@ def php_ini(values, found):
     ]) + "\n"
 
 
+# Python's name for Windows' ANSI code page, the one the system gives programs that are not Unicode (949 on a Korean
+# Windows, 1252 on most Western ones, UTF-8 where that option is set). The tests set another, as a PC of another
+# language has it.
+CODE_PAGE = "mbcs"
+
+
+def check_code_page(folder):
+    """Stops the start, in words, when folder's path has a letter the system's code page lacks: PHP could not be given
+    the folder of its extensions inside it (php_ini_bytes), and would say only "could not find driver" later."""
+    try:
+        # Strict: a letter the code page lacks is an error here, never a look-alike that names another folder.
+        folder.encode(CODE_PAGE)
+    except UnicodeEncodeError:
+        # The bundle's own folder is the one to move (runtime\php\ext inside it is plain letters).
+        die(f"the server cannot start in {ROOT}: Windows gives PHP this folder's path in the language set for programs "
+            "that are not Unicode, which has no letters for some in it. Move the OpenDMTQ folder to one whose path has "
+            "plain letters, such as C:\\OpenDMTQ, and start it there")
+
+
+def php_ini_bytes(values, found):
+    """php.ini as its file holds it. PHP on Windows loads its extensions with the ANSI functions (LoadLibraryA), which
+    read extension_dir's bytes in the system's code page, not in UTF-8: a folder with Korean letters, such as a user
+    folder C:\\Users\\홍길동, written in UTF-8 names a folder that is not there, and not one extension loads. PHP opens
+    php.ini itself and its other paths through Unicode, so only that line matters; everything else in the file is plain
+    letters, which read alike in every code page, so the file is written in the system's code page whole."""
+    check_code_page(found["phpext"])
+    # The time zone comes from .env: a letter the code page lacks there becomes a question mark, which PHP takes for a
+    # zone it does not know (UTC, with a line in the log), rather than stopping the start.
+    return php_ini(values, found).encode(CODE_PAGE, "replace")
+
+
 def write_configs(values, found):
     """Apache's configuration and the admin pages' part of it in the run folder, and on Windows PHP's php.ini."""
     make_folders()
     if WINDOWS and found.get("phpext"):
-        with open(os.path.join(RUN, "php.ini"), "w", encoding="utf-8") as f:
-            f.write(php_ini(values, found))
+        # Bytes, in the code page PHP reads its folder of extensions in (php_ini_bytes), made before the file is opened:
+        # a start stopped there leaves no empty php.ini behind.
+        data = php_ini_bytes(values, found)
+        with open(os.path.join(RUN, "php.ini"), "wb") as f:
+            f.write(data)
     with open(os.path.join(RUN, "admin.conf"), "w", encoding="utf-8") as f:
         f.write(admin_conf(values))
     conf = os.path.join(RUN, "httpd.conf")
