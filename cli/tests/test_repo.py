@@ -1381,8 +1381,8 @@ class HostAptProgressTest(unittest.TestCase):
     that write what Ubuntu 24.04's write (their status lines read once from the real ones)."""
 
     # The stand-in apt-get: the status lines on the file descriptor APT::Status-Fd names (none without it), dpkg's lines
-    # on its output, debconf's note on its errors; with OPENDMTQ_TEST_APT_FAILS, the install refused as a missing package
-    # is.
+    # on its output, debconf's note on its errors; with OPENDMTQ_TEST_APT_FAILS=update the lists not reached, as on a
+    # system with no way to its mirror, =install the install refused as a missing package is.
     APT = r'''#!PYTHON
 import os, sys
 fd = next((int(a.split("=", 1)[1]) for a in sys.argv if a.startswith("APT::Status-Fd=")), None)
@@ -1390,10 +1390,14 @@ def status(line):
     if fd is not None:
         os.write(fd, (line + "\n").encode())
 if "update" in sys.argv:
+    if os.environ.get("OPENDMTQ_TEST_APT_FAILS") == "update":
+        print("E: Failed to fetch http://archive.ubuntu.com/ubuntu/dists/noble/InRelease  Temporary failure resolving "
+              "'archive.ubuntu.com'", file=sys.stderr)
+        sys.exit(100)
     for n in range(1, 5):
         status("dlstatus:%d:%.4f:Retrieving file %d of 4" % (n, (n - 1) * 25.0, n))
     sys.exit(0)
-if os.environ.get("OPENDMTQ_TEST_APT_FAILS"):
+if os.environ.get("OPENDMTQ_TEST_APT_FAILS") == "install":
     print("E: Unable to locate package php-pgsql", file=sys.stderr)
     sys.exit(100)
 for n, pct in ((1, 0.0), (2, 33.3333), (3, 66.6667), (3, 100.0)):
@@ -1405,7 +1409,7 @@ for i, pkg in enumerate(("apache2", "php8.3-cli", "default-jre-headless")):
     status("pmstatus:%s:%.4f:Installed %s (amd64)" % (pkg, i * 33.3333 + 30, pkg))
 '''
 
-    def install_apt(self, fails=False, terminal=False):
+    def install_apt(self, fails=None, terminal=False):
         """install.sh's install_apt with the stand-ins first on the PATH and the Python environment's stand-in in place:
         (exit code, what it said, its .host/apt.log or None)."""
         with tempfile.TemporaryDirectory() as d:
@@ -1427,7 +1431,7 @@ for i, pkg in enumerate(("apache2", "php8.3-cli", "default-jre-headless")):
             script = f'set -euo pipefail; source "{ROOT}/host/install.sh"; LOCAL="{local}"; SUDO=sudo; KIT=""; install_apt'
             env = dict(os.environ, PATH=f"{stubs}:{os.environ['PATH']}")
             if fails:
-                env["OPENDMTQ_TEST_APT_FAILS"] = "1"
+                env["OPENDMTQ_TEST_APT_FAILS"] = fails
             if terminal:
                 # On a terminal of its own, as a person runs the README's line.
                 import pty
@@ -1488,11 +1492,17 @@ for i, pkg in enumerate(("apache2", "php8.3-cli", "default-jre-headless")):
         self.assertEqual(between.count("\n"), 1, repr(between))
 
     def test_a_failure_shows_the_last_of_what_apt_said(self):
-        code, said, kept = self.install_apt(fails=True)
+        code, said, kept = self.install_apt(fails="install")
         self.assertEqual(code, 1, said)
         self.assertIn("E: Unable to locate package php-pgsql", said)
         self.assertIn("apt could not install the system's packages (the lines above; all it said is in ", said)
         self.assertIn("E: Unable to locate package php-pgsql", kept)
+        # The lists not reached: said as what it is, before any package.
+        code, said, kept = self.install_apt(fails="update")
+        self.assertEqual(code, 1, said)
+        self.assertIn("Temporary failure resolving 'archive.ubuntu.com'", said)
+        self.assertIn("apt could not update the list of packages (the lines above; all it said is in ", said)
+        self.assertNotIn("Downloading", said)
 
     def test_homebrews_minutes_are_said_before_they_start(self):
         # macOS: Homebrew reports nothing of how far it is, so the step says what it does and that it takes minutes

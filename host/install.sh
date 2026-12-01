@@ -122,6 +122,9 @@ apt_get() {
       | apt_progress "$log" "$what"; then
     # apt's own words for what went wrong, as it wrote them.
     tail -n 6 "$log" | sed 's/^/        /' >&2
+    if [[ $what == lists ]]; then
+      fail "apt could not update the list of packages (the lines above; all it said is in $log)"
+    fi
     fail "apt could not install the system's packages (the lines above; all it said is in $log)"
   fi
 }
