@@ -43,6 +43,7 @@ CHANGE_WORDS = {
     "backups_auto:on": "change.backup_auto_on", "backups_auto:off": "change.backup_auto_off",
     "backups_page:create": "change.backup_make", "backups_page:upload": "change.backup_upload",
     "backup_action:delete": "change.backup_delete", "backup_action:restore": "change.backup_restore",
+    "backup_action:key": "change.backup_key",
     "songs_page:upload": "change.song_add", "songs_page:hide": "change.song_hide", "songs_page:show": "change.song_show", "songs_page:remove": "change.song_remove",
     "maintenance_page:on": "change.maint_on", "maintenance_page:off": "change.maint_off",
     # The Notices page's notice on the site (notice.py).

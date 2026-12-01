@@ -1614,7 +1614,7 @@ class ChangeLogPageTest(unittest.TestCase):
             with open(os.path.join(templates, name), encoding="utf-8") as f:
                 for action in re.findall(r'name="action" value="([a-z-]+)[ "]', f.read()):
                     # On a saved backup, its own page.
-                    owner = "backup_action" if page == "backups_page" and action in ("delete", "restore") else page
+                    owner = "backup_action" if page == "backups_page" and action in ("delete", "restore", "key") else page
                     # On the Players page, the Game card's start values and a ban lifted from the list: game.py's.
                     owner = {"start": "game_settings", "unban": "player_game"}.get(action, owner) if page == "player_action" else owner
                     self.assertIn(f"{owner}:{action}", admin.logs.CHANGE_WORDS, name)
