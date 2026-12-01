@@ -823,6 +823,41 @@ class BuilderOutcomeTest(unittest.TestCase):
 
 
 class UpTest(unittest.TestCase):
+    def test_a_database_gone_is_noted_and_said_and_a_restore_takes_the_note_away(self):
+        # CLI-262: up with data/state/dmtq.db3 gone while the server's backups are beside it: the server starts (its own
+        # start makes a new, empty database), the terminal says it with the backup to restore, and the admin pages find
+        # the note beside the database (database-lost.json: its time, the backup, "empty"), which a restore takes away.
+        # A new server, a file that is there and a deletion made on purpose ("-before-delete") are no lost database
+        # (main started on an empty database without a word: Status read as a new server's).
+        with Sandbox("PUBLIC_HOST=192.168.0.10\nADMIN_PASSWORD=x\n") as sb:
+            game_data(sb)
+            note = os.path.join(sb.data, "state", "database-lost.json")
+            with mock.patch.object(app.time, "sleep"):
+                self.assertEqual(sb.call(app.cmd_up), 0, sb.output())
+            self.assertFalse(os.path.exists(note))
+            sb.write("data/backups/opendmtq-server-backup-20261126-191900-stop.tar.gz", b"x")
+            with mock.patch.object(app.time, "sleep"):
+                self.assertEqual(sb.call(app.cmd_up), 0, sb.output())
+            self.assertIn("the database data/state/dmtq.db3 was gone: the server starts with a new, empty one. The newest "
+                          "backup, opendmtq-server-backup-20261126-191900-stop.tar.gz, holds the data from before: "
+                          "./opendmtq restore opendmtq-server-backup-20261126-191900-stop.tar.gz puts it back", sb.output())
+            with open(note, encoding="utf-8") as f:
+                written = json.load(f)
+            self.assertEqual((written["backup"], written["empty"]),
+                             ("opendmtq-server-backup-20261126-191900-stop.tar.gz", True))
+            # The restore puts a database back: the note goes.
+            with mock.patch.object(app.backup, "locate", lambda name: name), \
+                    mock.patch.object(app.backup, "create", lambda *a, **k: None), \
+                    mock.patch.object(app.backup, "restore", lambda path, with_key=False: False), \
+                    mock.patch.object(app, "ensure_env", lambda **k: None):
+                self.assertEqual(sb.call(app.cmd_restore, name="x.tar.gz", with_key=False, key_only=False), 0, sb.output())
+            self.assertFalse(os.path.exists(note))
+            # Deleted on purpose: its backup the newest, nothing noted.
+            sb.write("data/backups/opendmtq-server-backup-20261127-080000-before-delete.tar.gz", b"x")
+            with mock.patch.object(app.time, "sleep"):
+                self.assertEqual(sb.call(app.cmd_up), 0, sb.output())
+            self.assertFalse(os.path.exists(note))
+
     def test_a_stopped_edge_is_named(self):
         # The health check goes through the edge proxy; when that one stopped (a certificate it
         # could not use, say), the server's own log shows nothing wrong.

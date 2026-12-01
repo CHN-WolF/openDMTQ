@@ -26,7 +26,7 @@ from .settings import (admin_port, admin_url, choose_admin_port, forget_old_admi
 from .folders import php_command, server_env, tool, tools_env
 from . import apache
 from .apache import check_code_page, log_settings, write_configs
-from .database import database_problem, keeper_file
+from .database import database_problem, keeper_file, lost_at_start
 
 # How often the running server looks at LOG_FORMAT and LOG_LEVEL again (seconds): a change on the admin pages holds
 # within it, as the image's watcher (server/game/src/data/logs.php --watch) has it.
@@ -444,6 +444,14 @@ class Server:
         if problem:
             die(f"the database cannot be used: {problem}. The server keeps its data there (DATABASE_URL in .env); "
                 f"{CLI} db says more")
+        # A SQLite file gone while the server had one: the start goes on with a new, empty one (the admin pages' Backups
+        # page, which needs the server running, puts the data back), and says so here and on the Status page.
+        lost = lost_at_start(self.values, self.found)
+        if lost is not None:
+            logging.warning("the database %s was gone: the server starts with a new, empty one. %s",
+                            os.path.join(DATA, "state", "dmtq.db3"),
+                            f"The newest backup, {lost}, holds the data from before: the admin pages' Backups page restores "
+                            "it." if lost else "No backup of this server's is here to restore it from.")
         # The database, by the migrations' runner: the one the programs' environment names (DATABASE_URL, else the
         # SQLite file OPENDMTQ_DB names: created on a first start, its journal mode picked for this disk, repairs and
         # additions), brought to this release's schema under the lock every part shares.

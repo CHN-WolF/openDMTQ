@@ -120,6 +120,23 @@ class RepairTest(unittest.TestCase):
         from opendmtq_tools import repair
         self.assertEqual(app.REPAIR_DATABASE_MISSING, repair.DATABASE_MISSING)
 
+    def test_a_database_gone_under_a_running_server_is_said_as_such(self):
+        # CLI-263: the file gone while the server runs (by hand, a disk): the server is left running, and the words say it
+        # runs without its database until the restore, which starts it again with the data (main said "The server was not
+        # started" of a server that ran, its health 503 and its site refused).
+        with Sandbox("PUBLIC_HOST=192.168.0.10\nADMIN_PASSWORD=pw\n") as sb:
+            sb.programs[("git", "-C")] = done(128)
+            sb.state = "running"
+            sb.write("data/backups/opendmtq-server-backup-20261126-191900-stop.tar.gz", b"x")
+            sb.tools["repair"] = lambda args, extra: app.REPAIR_DATABASE_MISSING
+            self.assertEqual(sb.call(app.cmd_repair), 1, sb.output())
+            said = " ".join(sb.output().split())
+            self.assertIn("./opendmtq restore opendmtq-server-backup-20261126-191900-stop.tar.gz puts it back and starts the "
+                          "server again with it. Until then the server runs without its database: its players cannot sign "
+                          "in, and the site does not open", said)
+            self.assertNotIn("was not started", said)
+            self.assertEqual(sb.state, "running")
+
 
 class UninstallTest(unittest.TestCase):
     """./opendmtq uninstall (DEP-49)."""

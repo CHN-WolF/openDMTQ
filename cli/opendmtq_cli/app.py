@@ -386,6 +386,14 @@ def cmd_up(args):
     if problem:
         die(f"the database cannot be used: {problem}. The server keeps its data there (DATABASE_URL in .env); "
             "./opendmtq db says more")
+    # The SQLite file gone while the server had one (its backups, its key or its app beside it): the start goes on, the
+    # server's own start making a new, empty one, and says so, here and on the admin pages' Status page.
+    gone = backup.database_gone()
+    if gone is not None:
+        backup.note_lost(gone)
+        warn("the database data/state/dmtq.db3 was gone: the server starts with a new, empty one. " +
+             (f"The newest backup, {gone}, holds the data from before: ./opendmtq restore {gone} puts it back"
+              if gone else "No backup of this server's is here to restore it from"))
     # The song list the server reads (shipped plus songs added on the admin page), rebuilt every time
     # so re-imported game files are picked up. Quick: only missing thumbnails are made.
     if system.tool("songs").returncode != 0:
@@ -514,8 +522,10 @@ def cmd_status(args):
     lines = [("server", (state, "ok") if state == "running" else (state or "not created", "warn"))]
     h = checks.health() if state == "running" else None
     if h:
+        # The players as the database counts them; none to count where the server answers without its database.
+        players = h.get("players")
         lines += [("address", f"http://{h['host']}/"), ("content", f"{h['songs']} songs, patch {h['patch']}"),
-                  ("players", str(h["players"]))]
+                  ("players", str(players) if players is not None else ("not known: no database answers", "warn"))]
     m = apk_manifest()
     apk = m["host"] if m else None
     note = ""
@@ -533,7 +543,11 @@ def cmd_status(args):
     lines.append(("backups", f"{len(files)}{', newest ' + files[0] if files else ''}"))
     # Where the data is, from the settings alone (./opendmtq db asks the database itself): SQLite's file, or the
     # database's address without its password.
-    lines.append(("database", database_line(env.load(ENV_FILE))))
+    # (Its file gone while the server had one: said as such, with the backup that holds its data.)
+    gone = backup.database_gone()
+    lines.append(("database", database_line(env.load(ENV_FILE)) if gone is None else
+                  f"missing: the newest backup, {gone}, holds its data (./opendmtq restore {gone} puts it back)" if gone
+                  else "missing, and no backup of this server's is here to restore it from"))
     # Where to sign in on this PC, as up and the setup's end say it: once there is a server to sign in to.
     if host != "?":
         lines.append(("admin", admin_sign_in(env.load(ENV_FILE))))
@@ -850,6 +864,8 @@ def cmd_restore(args):
     back = True
     try:
         key = backup.restore(path, with_key=args.with_key)
+        # The database is the backup's now: a start's note that it was gone has done its work.
+        backup.clear_lost()
         ok(f"restored {os.path.basename(path)}" + (" and its signing key" if key else ""))
     finally:
         # Whatever happened, leave the server as it was found.
@@ -939,6 +955,13 @@ def cmd_repair(args):
         # The database is gone while the server had one: a start now would make a new, empty one in its place, and nothing
         # would show it was gone. The server is left as it is, with the way back.
         newest = backup.newest_own()
+        if system.container_state() == "running":
+            # Gone under a running server (by hand, a disk): it answers without its database until a backup is restored,
+            # which stops it and starts it again with the data.
+            back = (f"the newest backup, {newest}, holds the server's data: ./opendmtq restore {newest} puts it back and "
+                    "starts the server again with it" if newest else "no backup of this server's is here to restore it from")
+            die(f"the database data/state/dmtq.db3 is missing; {back}. Until then the server runs without its database: "
+                "its players cannot sign in, and the site does not open")
         back = (f"the newest backup, {newest}, holds the server's data: ./opendmtq restore {newest} puts it back, and "
                 "./opendmtq up starts the server with it" if newest else "no backup of this server's is here to restore it from")
         die(f"the database data/state/dmtq.db3 is missing; {back}. The server was not started: its start makes a new, "

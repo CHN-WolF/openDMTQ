@@ -38,6 +38,50 @@ RESTORING = "/data/state/.restoring.db3"
 RESTORING_IN_SERVER = "/data/.restoring.db3"
 # The migrations' runner in the server's image.
 SETUP_DB = "/opt/opendmtq/game/bin/setup-db.php"
+# The note a start leaves beside the database when it found the file gone while the server had one and went on with a new,
+# empty one (tools/opendmtq_tools/repair.py LOST_FILE: the two packages do not import each other): the admin pages' Status
+# page says it while it is there; a restore that succeeds takes it away. Its name, beside the database (DB).
+LOST_FILE = "database-lost.json"
+
+
+def database_gone():
+    """The newest backup's name ("" for none) when the SQLite file is gone while the server had one, as the repair decides
+    it (repair.had_a_database): a backup of its own, the app's signing key or an app it built beside it. None while it is
+    there, on a network database, and on a new server."""
+    if network_database() or os.path.isfile(DB):
+        return None
+    newest = newest_own() or ""
+    # Deleted on purpose (delete-data backs it up first, "-before-delete"): a new database is what was asked for.
+    if "-before-delete" in newest:
+        return None
+    if newest or os.path.isfile(os.path.join(KEYSTORE, "opendmtq.jks")) or os.path.isfile(
+            os.path.join(DATA, "apk", "out", "latest.json")):
+        return newest
+    return None
+
+
+def note_lost(backup):
+    """The start goes on with a new, empty database in the place of one that is gone: noted for the admin pages, whole or
+    not at all, the first note kept. The containers' user owns it, as the rest of data/state."""
+    path = os.path.join(os.path.dirname(DB), LOST_FILE)
+    if os.path.isfile(path):
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, part = tempfile.mkstemp(prefix=".database-lost-", dir=os.path.dirname(path))
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump({"at": int(time.time()), "backup": backup, "empty": True}, f)
+    os.chmod(part, 0o644)
+    if os.getuid() == 0:
+        os.chown(part, *system.run_ids())
+    os.replace(part, path)
+
+
+def clear_lost():
+    """The note taken away once a restore has put a backup's database in place."""
+    try:
+        os.remove(os.path.join(os.path.dirname(DB), LOST_FILE))
+    except OSError:
+        pass
 
 
 def network_database():

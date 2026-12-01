@@ -17,7 +17,7 @@ from .programs import programs
 from .settings import admin_url, leave_port_80, listen_port, require_settings, settings, site_url
 from .folders import make_folders, tool, version
 from .server import health, running_pid, wait_healthy
-from .database import described as database_described
+from .database import described as database_described, lost_now
 
 
 def cmd_start(args):
@@ -124,14 +124,25 @@ def cmd_status(args):
     user = values.get("ADMIN_USER") or "admin"
     # Label and value lines in one column; a state word in its colour (running, missing). One address: the admin pages
     # are on the server's own port.
+    # The database's file gone while the server had one: said as such, with the backup that holds its data.
+    gone = lost_now(values)
+    if gone is None:
+        # Where the data is: SQLite's file, or the database DATABASE_URL names (./opendmtq db says more).
+        database = database_described(values)
+    elif gone:
+        database = f"missing: the newest backup, {gone}, holds its data (the admin pages' Backups page restores it)"
+    else:
+        database = "missing, and no backup of this server's is here to restore it from"
     lines = [("Address", site_url(values)),
              ("Admin pages", f"{admin_url(values)}  (ID {user}, password ADMIN_PASSWORD in .env)"),
              ("Server", ("running", "ok") if h is not None else ("not running", "warn")),
-             # Where the data is: SQLite's file, or the database DATABASE_URL names (./opendmtq db says more).
-             ("Database", database_described(values))]
+             ("Database", database)]
     if h is not None:
+        # The players as the database counts them; none to count where the server answers without its database.
+        players = h.get("players")
         lines += [("Client data", ("yes", "ok") if h.get("game_data") else (f"missing: {CLI} import <folder>", "warn")),
-                  ("Songs", str(h.get("songs", 0))), ("Players", str(h.get("players", 0)))]
+                  ("Songs", str(h.get("songs", 0))),
+                  ("Players", str(players) if players is not None else ("not known: no database answers", "warn"))]
     m = app_manifest()
     b = build_status()
     if not m and not glob.glob(os.path.join(DATA, "apk", "base", "*.apk")):

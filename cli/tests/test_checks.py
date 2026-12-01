@@ -198,6 +198,38 @@ def game_server(host):
     return answer
 
 
+class WithoutItsDatabaseTest(unittest.TestCase):
+    """CLI-264: a server that answers without its database (its file gone under it), in status's and doctor's words."""
+
+    def test_status_says_the_database_missing_and_no_players_none(self):
+        # main: "players  None", and the database line as if its file were there.
+        with Sandbox("PUBLIC_HOST=192.168.0.10\nADMIN_PASSWORD=pw\n") as sb:
+            install(sb)
+            sb.write("data/backups/opendmtq-server-backup-20261126-191900-stop.tar.gz", b"x")
+            answer = json.dumps({"ok": False, "host": "192.168.0.10", "songs": 3, "patch": "1.003.005", "game_data": True,
+                                 "database": False, "players": None, "writable": False}).encode()
+            with mock.patch.object(checks, "http", lambda url, **k: (503, answer)):
+                app.cmd_status(None)
+            said = " ".join(sb.output().split())
+            self.assertIn("players not known: no database answers", said)
+            self.assertNotIn("None", said)
+            self.assertIn("database missing: the newest backup, opendmtq-server-backup-20261126-191900-stop.tar.gz, holds "
+                          "its data (./opendmtq restore opendmtq-server-backup-20261126-191900-stop.tar.gz puts it back)",
+                          said)
+
+    def test_doctor_says_why_the_server_is_unhealthy_in_words(self):
+        # main printed the health page's JSON as the reason ("server unhealthy: {...}").
+        with Sandbox() as sb:
+            install(sb)
+            answer = json.dumps({"ok": False, "host": sb.env()["PUBLIC_HOST"], "songs": 3, "patch": "1.003.005",
+                                 "game_data": False, "database": False, "players": None}).encode()
+            with mock.patch.object(checks, "http", lambda url, **k: (503, answer)):
+                checks.doctor()
+            self.assertIn("server unhealthy: it answers without its database; no client data yet (./opendmtq import "
+                          "<folder>)", sb.output())
+            self.assertNotIn('"players"', sb.output())
+
+
 class EndToEndTest(unittest.TestCase):
     def test_a_working_server_passes_every_step(self):
         # The walk reaches the song files and the download, all on this machine's server.

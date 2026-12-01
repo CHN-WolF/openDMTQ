@@ -2,6 +2,7 @@
 settings .env hands the server's programs, the database keeper on SQLite alone, the start's migrations by the runner on
 whichever database .env names, the setup's look at the accounts, status, and what the install brings for the drivers."""
 
+import json
 import os
 import re
 import sqlite3
@@ -233,6 +234,45 @@ class SetupTest(HostCase):
         line = next(s for s in said if "Database" in s)
         self.assertRegex(line, r"Database\s+postgres://odq@192\.168\.1\.20:5432/opendmtq$")
         self.assertNotIn("secret", " ".join(said))
+
+    def test_a_start_notes_a_database_gone_and_status_says_it(self):
+        # CLI-265: the host program's start (the host install, the Windows zip) with data/state/dmtq.db3 gone while the
+        # server's backups are beside it: noted beside it for the admin pages (database-lost.json) before the runner makes
+        # a new, empty one, and the window says it with the backup and the Backups page; status says the database is
+        # missing in place of the file's description, and no "Players None" while the server answers without it (main
+        # started on an empty database without a word, and status said "Players None").
+        backups = os.path.join(self.data, "backups")
+        os.makedirs(backups)
+        with open(os.path.join(backups, "opendmtq-server-backup-20261126-191900-stop.tar.gz"), "wb") as f:
+            f.write(b"x")
+        found = {"php": "php"}
+        with mock.patch.multiple(self.folders, DATA=self.data):
+            self.assertEqual(self.database.lost_at_start({"PUBLIC_HOST": "192.168.1.10:8791"}, found),
+                             "opendmtq-server-backup-20261126-191900-stop.tar.gz")
+            note = os.path.join(self.data, "state", "database-lost.json")
+            with open(note, encoding="utf-8") as f:
+                self.assertEqual(json.load(f)["backup"], "opendmtq-server-backup-20261126-191900-stop.tar.gz")
+            said = []
+            values = {"PUBLIC_HOST": "192.168.1.10:8791"}
+            answer = {"ok": False, "game_data": True, "songs": 3, "database": False, "players": None}
+            with mock.patch.multiple(self.commands, settings=lambda: values, health=lambda v: answer, say=said.append,
+                                     tell=said.append, app_manifest=lambda: None, build_status=lambda: {}), \
+                    mock.patch.object(self.commands.look, "banner", lambda version: None):
+                self.commands.cmd_status(None)
+            joined = " ".join(" ".join(said).split())
+            self.assertIn("Database missing: the newest backup, opendmtq-server-backup-20261126-191900-stop.tar.gz, holds "
+                          "its data (the admin pages' Backups page restores it)", joined)
+            self.assertIn("Players not known: no database answers", joined)
+            self.assertNotIn("None", joined)
+            # With the file there again (a restore), nothing is lost.
+            with open(self.sqlite, "wb") as f:
+                f.write(b"")
+            self.assertIsNone(self.database.lost_at_start(values, found))
+        # The start looks before the runner makes the database, and says it in the window.
+        source = read("host", "opendmtq_host", "server.py")
+        self.assertLess(source.index("lost = lost_at_start(self.values, self.found)"),
+                        source.index('[os.path.join(APP, "server", "game", "bin", "setup-db.php")],\n                           env=senv'))
+        self.assertIn("the database %s was gone: the server starts with a new, empty one.", source)
 
 
 class InstallTest(unittest.TestCase):

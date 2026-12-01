@@ -18,6 +18,8 @@ import re
 import sqlite3
 import subprocess
 import sys
+import tempfile
+import time
 
 from . import manifest, owner, server_data
 from .data.db import DbError
@@ -30,6 +32,11 @@ NOT_RIGHT = ("bad", "missing")
 # The command's status for that missing database (1 for anything else not right): the command lines then leave the server
 # as it is instead of starting it, which would make a new, empty database in the missing one's place.
 DATABASE_MISSING = 3
+# The note a start leaves beside the SQLite file when it found the file gone while the server had one (missing()) and went
+# on with a new, empty one, as every start makes one: {"at": its Unix seconds, "backup": the newest backup's name or "",
+# "empty": true}. The admin pages' Status page says it while it is there; a restore that succeeds and the database's
+# deletion take it away (clear_lost).
+LOST_FILE = "database-lost.json"
 
 
 def folders(layout):
@@ -70,11 +77,72 @@ def had_a_database(layout):
     return bool(newest_backup(layout.backups)) or os.path.isfile(key) or os.path.isfile(built)
 
 
+def sqlite_file(layout):
+    """The SQLite file the server keeps its data in: the one the settings name (DATABASE_URL's sqlite:, else OPENDMTQ_DB),
+    or None on a network database."""
+    if layout.network:
+        return None
+    return getattr(layout.settings, "path", "") or layout.db
+
+
+def missing(layout):
+    """The newest backup's name ("" for none) when the database's file is gone while the server had one (had_a_database):
+    a start makes a new, empty one in its place. None while it is there, on a network database, and on a new server. Only
+    a look at the files: a start asks it every time."""
+    path = sqlite_file(layout)
+    if path is None or os.path.isfile(path) or not had_a_database(layout):
+        return None
+    newest = newest_backup(layout.backups) or ""
+    # Deleted on purpose (the Server page's or the command line's deletion backs it up first, "-before-delete"): a new
+    # database is what was asked for.
+    return None if "-before-delete" in newest else newest
+
+
+def note_lost(layout, backup):
+    """A start found the database gone (missing()) and goes on with a new, empty one: noted beside it (LOST_FILE) for the
+    admin pages, whole or not at all. One already there stays as it is: the first start that found it gone is the one the
+    note is about. Returns the note's path, or None where it cannot be written."""
+    folder = os.path.dirname(sqlite_file(layout) or layout.db)
+    path = os.path.join(folder, LOST_FILE)
+    if os.path.isfile(path):
+        return path
+    try:
+        os.makedirs(folder, exist_ok=True)
+        fd, part = tempfile.mkstemp(prefix=".database-lost-", dir=folder)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"at": int(time.time()), "backup": backup, "empty": True}, f)
+        # Readable by the admin pages' user as the rest of the state folder (mkstemp makes it the owner's alone).
+        os.chmod(part, 0o644)
+        os.replace(part, path)
+    except OSError:
+        return None
+    return path
+
+
+def lost_note(folder):
+    """The note a start left in the database's folder (LOST_FILE) as a dict, or None."""
+    try:
+        with open(os.path.join(folder, LOST_FILE), encoding="utf-8") as f:
+            note = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return note if isinstance(note, dict) else None
+
+
+def clear_lost(folder):
+    """The note taken away (a restore that succeeded, the database deleted): True when there was one."""
+    try:
+        os.remove(os.path.join(folder, LOST_FILE))
+    except OSError:
+        return False
+    return True
+
+
 def database(layout):
     """SQLite's own full check of the database file; a network database's look: it answers and takes writes (its server
     keeps it whole). A damaged one cannot be put back here: a backup can (the Backups page). A file that is gone while the
-    server had one (had_a_database) is "missing", with the newest backup's name: a start would make a new, empty one in
-    its place."""
+    server had one (missing()) is "missing", with the newest backup's name: a start would make a new, empty one in its
+    place."""
     if layout.network:
         try:
             with server_data.database(layout.environ) as con:
@@ -82,14 +150,16 @@ def database(layout):
         except DbError as e:
             return "bad", str(e)
         return ("bad", "the database takes no writes") if read_only else ("ok", "")
-    if not os.path.isfile(layout.db):
-        if had_a_database(layout):
+    path = sqlite_file(layout)
+    if not os.path.isfile(path):
+        gone = missing(layout)
+        if gone is not None:
             # Gone: the newest backup holds what it had (none: said without one).
-            return "missing", newest_backup(layout.backups) or ""
+            return "missing", gone
         # A new server: the game server makes it at its start.
         return "skip", ""
     try:
-        con = sqlite3.connect(f"file:{layout.db}?mode=ro", uri=True, timeout=30)
+        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
         try:
             # odq:sqlite: SQLite's own check of its own file.
             found = [r[0] for r in con.execute("PRAGMA integrity_check(5)")]
@@ -176,8 +246,58 @@ def files(root, version=""):
     return "bad", ", ".join(left[:8]) + (f" (+{len(left) - 8})" if len(left) > 8 else "")
 
 
+# The command lines' mark for each state, as their own lines have them (cli/opendmtq_cli/look.py tag): the tag, then the
+# words from the eighth column.
+MARKS = {"ok": "ok", "fixed": "ok", "skip": "note", "bad": "error", "missing": "error"}
+
+
+def restore_way(backup):
+    """Where the backup that holds the server's data is put back, by the install that runs this: the Docker command line's
+    restore, else the admin pages' Backups page (a host install and the Windows zip have no command for it)."""
+    if os.environ.get("OPENDMTQ_HOST_INSTALL") == "yes":
+        return "the admin pages' Backups page restores it"
+    return f"./opendmtq restore {backup} puts it back"
+
+
+def words(step, state, detail):
+    """A step's outcome in the command lines' words (each a sentence of its own, not the step's state as a word)."""
+    if step == "database" and state == "missing":
+        return ("the database is missing; " + (f"the newest backup, {detail}, holds the server's data: {restore_way(detail)}"
+                                               if detail else "no backup of this server's is here to restore it from"))
+    said = {
+        ("folders", "ok"): "the server's folders are in place",
+        ("folders", "fixed"): f"the server's folders made again: {detail}",
+        ("folders", "bad"): f"a folder of the server's cannot be made: {detail}",
+        ("database", "ok"): "the database is whole",
+        ("database", "skip"): "no database yet: the server's start makes it",
+        ("database", "bad"): f"the database is damaged ({detail}): a backup puts it back",
+        ("owner", "ok"): "the owner's sign-in for the players' site is in place",
+        ("owner", "fixed"): "the owner's sign-in for the players' site, written again",
+        ("owner", "skip"): "the owner's sign-in for the players' site comes with the admin pages' start",
+        ("owner", "bad"): f"the owner's sign-in for the players' site cannot be written: {detail}",
+        ("songs", "fixed"): "the song list, made again from the game's files",
+        ("songs", "skip"): "no client data yet: the song list comes with the import",
+        ("songs", "bad"): f"the song list cannot be made: {detail}",
+        ("app", "ok"): f"the phone app for this address: {detail}",
+        ("app", "skip"): "no game client yet: the app is built once it is imported",
+        ("app", "fixed"): "the phone app, built again",
+        ("app", "bad"): ("the phone app was built for another address" if detail == "other_address" else
+                         "no phone app for this address" if detail == "missing" else f"the phone app: {detail}"),
+        ("files", "ok"): f"the program's {detail} files as its release has them",
+        ("files", "fixed"): f"program files put back from the release: {detail}",
+        ("files", "bad"): f"program files changed or missing: {detail}",
+    }
+    return said.get((step, state), f"{step}: {state}" + (f" ({detail})" if detail else ""))
+
+
+def line(step, state, detail):
+    """One step's line as the command lines write theirs: its mark, then its words."""
+    return f"  {MARKS.get(state, 'note'):<6}{words(step, state, detail)}"
+
+
 def run(layout, root="", version="", user="", password="", public_host="", say=print):
-    """Every step, in order: {step: (state, detail)}, each said as it ends (an English line)."""
+    """Every step, in order: {step: (state, detail)}, each said as it ends (a line in the command lines' words; nothing
+    for a step with nothing to look at in this install, as the program's own files in a clone or a container)."""
     results = {}
     for step in STEPS:
         if step == "folders":
@@ -193,13 +313,9 @@ def run(layout, root="", version="", user="", password="", public_host="", say=p
         else:
             result = files(root, version)
         results[step] = result
-        if result[0] == "missing":
-            # What to do about it on the command lines, with the backup that holds what it had.
-            say(f"{step}: missing" + (f"; the newest backup, {result[1]}, holds the server's data: the admin pages' "
-                                      f"Backups page restores it (with Docker Compose also ./opendmtq restore {result[1]})"
-                                      if result[1] else "; no backup of this server's is here to restore it from"))
+        if step == "files" and result[0] == "skip":
             continue
-        say(f"{step}: {result[0]}" + (f" ({result[1]})" if result[1] else ""))
+        say(line(step, *result))
     return results
 
 
@@ -227,12 +343,10 @@ def main(argv=None):
                   public_host=os.environ.get("PUBLIC_HOST", ""), say=lambda line: print(line, flush=True))
     # --build (the command lines): the app built now when it has to be, as ./opendmtq apk builds it.
     if "--build" in argv and results["app"][0] == "bad":
-        print("app: building it again", flush=True)
+        print("  note  the phone app is built again for this address", flush=True)
         built = subprocess.run([sys.executable, "-m", "opendmtq_tools.builder", "--force"]).returncode == 0
         results["app"] = ("fixed", "") if built else ("bad", "the build failed (see above)")
-        print(f"app: {results['app'][0]}", flush=True)
-    # What was found, as the last line, for whatever runs this.
-    print("result " + json.dumps({step: state for step, (state, _) in results.items()}), flush=True)
+        print(line("app", *results["app"]), flush=True)
     # The database gone while the server had one: a status of its own, so that the command lines do not start the server
     # on a new, empty database in its place (which would leave nothing to see that it was gone).
     if results["database"][0] == "missing":

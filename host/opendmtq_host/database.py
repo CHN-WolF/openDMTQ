@@ -203,6 +203,31 @@ def run(name, args):
             + (", or unpack the newest Windows zip over this folder)" if WINDOWS else ")"))
 
 
+def lost_at_start(values, found):
+    """A start's look at the database before its runner makes or upgrades it: a SQLite file that is gone while the server
+    had one (opendmtq_tools.repair.missing: its backups, its signing key or its app beside it) is noted beside it for the
+    admin pages (database-lost.json, which their Status page says), and its newest backup's name returned ("" for none);
+    None otherwise. The start goes on: the runner makes a new, empty database, and the Backups page, which needs the
+    server running (this install has no restore command), puts the data back."""
+    from opendmtq_tools import repair, server_data
+    from .folders import tools_env
+    layout = server_data.Layout(tools_env(values, found))
+    backup = repair.missing(layout)
+    if backup is None:
+        return None
+    repair.note_lost(layout, backup)
+    return backup
+
+
+def lost_now(values):
+    """The newest backup's name ("" for none) while the SQLite file is gone though the server had one (repair.missing),
+    else None: for status, which says it in place of the file's description."""
+    from opendmtq_tools import repair, server_data
+    from .folders import tools_env
+    from .programs import find_programs
+    return repair.missing(server_data.Layout(tools_env(values, find_programs())))
+
+
 def keeper_file(values=None):
     """The SQLite file the database keeper holds open while the server runs, or None on a network database (the
     keeper is SQLite's alone: a save waits for the disk once instead of twice there)."""

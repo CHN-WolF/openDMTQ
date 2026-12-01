@@ -276,6 +276,20 @@ def players_in_backup(path):
         return None
 
 
+def unhealthy_words(h):
+    """Why the server says it is unhealthy (its health page's answer h), in words: each part it lacks."""
+    why = []
+    if not h.get("database"):
+        why.append("it answers without its database")
+    elif h.get("writable") is False:
+        why.append("it cannot write its database (data/state of another user, or a database that takes no writes)")
+    if not h.get("game_data"):
+        why.append("no client data yet (./opendmtq import <folder>)")
+    if not h.get("host"):
+        why.append("no address (./opendmtq setup)")
+    return "; ".join(why) or "it says so without a reason (./opendmtq logs server)"
+
+
 def lost_database(h):
     """Why the server's database looks lost, with the restore that puts it back, or None. Its SQLite file missing while a
     backup of this server's is there (the server's next start makes a new, empty one in its place); or, while the server
@@ -407,7 +421,7 @@ def doctor():
             fail(f"server container runs but the portal does not answer at {base_url()}; see ./opendmtq logs")
             failures += 1
         elif not h.get("ok"):
-            fail(f"server unhealthy: {json.dumps(h)}")
+            fail(f"server unhealthy: {unhealthy_words(h)}")
             failures += 1
         else:
             ok(f"server healthy: {h['songs']} songs, {h['players']} players, patch {h['patch']}")

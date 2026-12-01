@@ -349,20 +349,70 @@ class RepairStepsTest(unittest.TestCase):
         write(os.path.join(self.root, "apk", "keystore", "opendmtq.jks"), b"k")
         self.assertEqual(repair.database(self.layout), ("missing", ""))
 
-    def test_the_command_says_the_missing_database_and_ends_with_its_own_status(self):
-        # Both command lines start no server on it (the status is theirs to read), and the line names the restore.
-        os.remove(self.layout.db)
+    def run_main(self, host_install):
+        """repair.main() on this layout as a host install's or Docker Compose's command line runs it: (status, lines)."""
         out = io.StringIO()
         with mock.patch.object(repair.server_data, "Layout", return_value=self.layout), \
-                mock.patch.object(repair, "install_root", return_value=""), mock.patch.dict(os.environ, {"ADMIN_PASSWORD": ""}), \
+                mock.patch.object(repair, "install_root", return_value=""), \
+                mock.patch.dict(os.environ, {"ADMIN_PASSWORD": "", "OPENDMTQ_HOST_INSTALL": "yes" if host_install else ""}), \
                 contextlib.redirect_stdout(out):
-            self.assertEqual(repair.main([]), repair.DATABASE_MISSING)
-        self.assertIn("database: missing; the newest backup, opendmtq-20260102-000000-daily.tar.gz, holds the server's "
-                      "data: the admin pages' Backups page restores it (with Docker Compose also ./opendmtq restore "
-                      "opendmtq-20260102-000000-daily.tar.gz)", out.getvalue())
-        self.assertIn('"database": "missing"', out.getvalue())
+            status = repair.main([])
+        return status, out.getvalue().splitlines()
+
+    def test_the_command_says_the_missing_database_and_ends_with_its_own_status(self):
+        # Both command lines start no server on it (the status is theirs to read), and the line names the restore: the
+        # admin pages' Backups page on a host install and the Windows zip, which have no restore command (SRV-330: main
+        # named Docker Compose's restore there too).
+        os.remove(self.layout.db)
+        status, lines = self.run_main(host_install=True)
+        self.assertEqual(status, repair.DATABASE_MISSING)
+        self.assertIn("  error the database is missing; the newest backup, opendmtq-20260102-000000-daily.tar.gz, holds "
+                      "the server's data: the admin pages' Backups page restores it", lines)
+        self.assertNotIn("./opendmtq restore", "\n".join(lines))
+        _, lines = self.run_main(host_install=False)
+        self.assertIn("  error the database is missing; the newest backup, opendmtq-20260102-000000-daily.tar.gz, holds "
+                      "the server's data: ./opendmtq restore opendmtq-20260102-000000-daily.tar.gz puts it back", lines)
         # Nothing of the repair made an empty database in its place.
         self.assertFalse(os.path.exists(self.layout.db))
+
+    def test_each_step_is_said_in_words_with_the_command_lines_marks(self):
+        # SRV-330: a line a step, its mark in the eighth column as the command lines' own lines have it, then words: no
+        # "owner: skip" and no "result {...}" line of JSON (main printed both, raw, on the owner's terminal), nothing for
+        # the program's files where the install keeps no list of them (a clone, a container).
+        _, lines = self.run_main(host_install=True)
+        self.assertIn("  ok    the database is whole", lines)
+        self.assertIn("  note  the owner's sign-in for the players' site comes with the admin pages' start", lines)
+        self.assertIn("  error no phone app for this address", lines)
+        for line in lines:
+            self.assertRegex(line, r"^  (ok    |note  |error )\S")
+            self.assertNotIn("{", line)
+            self.assertNotRegex(line, r"^\s*\w+: (ok|skip|fixed|bad|missing)\b")
+        self.assertFalse(any("program's" in line or "program files" in line for line in lines))
+
+    def test_a_start_notes_a_lost_database_beside_it_once(self):
+        # SRV-331: the start's look (missing(): files only, no check of a whole database at every start) and its note
+        # for the admin pages (database-lost.json beside the file: the time, the newest backup, the start going on with an
+        # empty one), written once; a restore or a deletion takes it away (clear_lost). A deletion made on purpose (its
+        # backup "-before-delete" the newest) is no lost database, nor is a file that is there.
+        self.assertIsNone(repair.missing(self.layout))
+        os.remove(self.layout.db)
+        self.assertEqual(repair.missing(self.layout), "opendmtq-20260102-000000-daily.tar.gz")
+        folder = os.path.dirname(self.layout.db)
+        path = repair.note_lost(self.layout, "opendmtq-20260102-000000-daily.tar.gz")
+        self.assertEqual(path, os.path.join(folder, "database-lost.json"))
+        note = repair.lost_note(folder)
+        self.assertEqual((note["backup"], note["empty"]), ("opendmtq-20260102-000000-daily.tar.gz", True))
+        self.assertLessEqual(abs(note["at"] - time.time()), 5)
+        # The first note stays: a later start that finds the new file gone again says nothing new over it.
+        repair.note_lost(self.layout, "other.tar.gz")
+        self.assertEqual(repair.lost_note(folder)["backup"], "opendmtq-20260102-000000-daily.tar.gz")
+        self.assertEqual([n for n in os.listdir(folder) if n.startswith(".database-lost-")], [])
+        self.assertTrue(repair.clear_lost(folder))
+        self.assertIsNone(repair.lost_note(folder))
+        self.assertFalse(repair.clear_lost(folder))
+        write(os.path.join(self.root, "backups", "opendmtq-20260104-000000-before-delete.tar.gz"))
+        self.assertIsNone(repair.missing(self.layout))
+        self.assertEqual(repair.database(self.layout), ("skip", ""))
 
     def test_the_app_for_this_address_or_not(self):
         write(os.path.join(self.root, "apk", "out", "latest.json"), json.dumps({"file": "OpenDMTQ-x.apk", "host": "192.168.1.10"}).encode())
