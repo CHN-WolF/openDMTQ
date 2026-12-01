@@ -8,7 +8,10 @@
   <pre class="log" id="log" data-job="{{ url_for('job_status', job_id=job) }}" data-done="{{ url_for('songs_page', job=job) }}" data-failed="{{ url_for('songs_page', job=job) }}" data-gone="{{ url_for('songs_page') }}">{{ t('app.starting') }}</pre>
 </section>
 {% endif %}
-{% if no_game_data %}<p class="flash bad" role="status">{{ t('songs.no_game_data_host' if host_install else 'songs.no_game_data') }}</p>
+{# One line for one state: a server waiting for the game's files says so above every page (base.html), with the way to
+   the setup; only a game server that does not answer leaves it to this page. A step to take, not a failure: plain, not
+   red. #}
+{% if no_game_data %}{% if not server_waiting %}<p class="flash note" role="status">{{ t('songs.no_game_data_host' if host_install else 'songs.no_game_data') }}</p>{% endif %}
 {% elif not songs %}<p class="flash note" role="status">{{ t('songs.none_yet_host' if host_install else 'songs.none_yet') }}</p>{% endif %}
 {% if host_install %}
 {# On the server PC itself: the client data and the song data as they were downloaded, imported through the setup's

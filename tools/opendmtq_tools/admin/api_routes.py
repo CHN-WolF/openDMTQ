@@ -178,8 +178,11 @@ SHAPES = {
         Field("daily_failure", "string", "Why the last look could not make the daily backup.", nullable=True)]),
     "AppFacts": Shape("The app on offer, as the status page has it.", [
         Field("on_offer", "Build", "The build the site offers.", nullable=True),
-        Field("build_error", "string", "Why the last build for this address failed.", nullable=True),
-        Field("other_address", "boolean", "True when the app on offer is for another address.")]),
+        Field("build_error", "string", "Why the last build for this address failed; null without a client to build from "
+              "(the builder's try at a new server's first start is the setup's next step, not a failure).", nullable=True),
+        Field("other_address", "boolean", "True when the app on offer is for another address."),
+        Field("client", "boolean", "True when there is a client to build from (the game's Android app, which the setup's "
+              "first step imports).")]),
     "Disk": Shape("The data disk.", [
         Field("total", "integer", "Its size (bytes)."),
         Field("used", "integer", "In use (bytes)."),
@@ -232,7 +235,8 @@ SHAPES = {
         Field("peak", "number", "Highest processor use (percent)."),
         Field("wait", "number", "Waiting for the disk (percent)."),
         Field("mem", "number", "Memory in use (percent).", nullable=True),
-        Field("game", "string", "How the game server answered.", enum=["ok", "warn", "bad"])]),
+        Field("game", "string", "How the game server answered; null while it waited for the game's files (a server being "
+              "set up: nothing to keep yet).", nullable=True, enum=["ok", "warn", "bad"])]),
     # The App page, and what a delete answers anywhere.
     "AppOnOffer": Shape("The app players get.", [
         Field("name", "string", "The app's name on phones: TECHNIKA Q (<server name>)."),

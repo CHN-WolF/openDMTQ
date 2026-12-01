@@ -188,7 +188,10 @@ def offer_state(listed=None):
     listed: builds() when the caller has it already."""
     listed = builds() if listed is None else listed
     offer = next((b for b in listed if b["current"]), None)
-    failed = build_error()
+    # Without a client nothing can be built: a try for want of one is the setup's next step (the page says it with the way
+    # there), not a failure, and the app on offer goes on as it is.
+    from . import setup
+    failed = build_error() if setup.has_base_apk() else None
     if offer is None:
         state = None
     elif failed:
@@ -231,7 +234,10 @@ def app_page():
     updates, refused = pc_updates()
     # Play on this PC, for a visit from the server PC (this_pc.py), and its press while it runs.
     from . import this_pc
+    # The game's Android app the app is made of: without it no build can start, and the page says where it comes from.
+    from . import setup
     return render_template("app.html", offer=offer, state=state, windows=windows_offer(offer), others=[b for b in listed if not b["current"]],
+                           client=setup.has_base_apk(),
                            job=wanted or None, running=jobs.running_build(), host=typed if typed != core.PUBLIC_HOST else "",
                            icon=os.path.isfile(os.path.join(core.APK, "out", "app-icon.png")), updates=updates,
                            updates_size=updates_size(updates), refused=refused, here=this_pc.offer(),

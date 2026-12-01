@@ -323,7 +323,7 @@ def status(args):
         "backups": {"newest": saved[0][0] if saved else None, "newest_at": int(saved[0][1]) if saved else None,
                     "daily": bool(core.settings().get("auto_backup")), "daily_failure": backups.auto_failure() or None},
         "app": {"on_offer": build_view(build) if build else None, "build_error": plain(f["failed"]) if f["failed"] else None,
-                "other_address": (health or {}).get("apk_matches_host") is False},
+                "other_address": (health or {}).get("apk_matches_host") is False, "client": f["client"]},
         "maintenance": f["maintenance"], "recordings": f["recordings"],
         "disk": {"total": usage.total, "used": usage.used, "free": usage.free,
                  "parts": {"recordings": use["recordings"], "backups": use["backups"], "builds": use["builds"], "songs": use["songs"],

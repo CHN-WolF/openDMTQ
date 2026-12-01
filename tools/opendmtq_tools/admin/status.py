@@ -199,8 +199,13 @@ def read_memory():
 
 
 def game_state():
-    """How the game server answered just now: ok, warn (maintenance on) or bad (no answer, or an unwell one)."""
+    """How the game server answered just now: ok, warn (maintenance on) or bad (no answer, or an unwell one); None while
+    it waits for the game's files, a server being set up: its strip starts once they are in, not red from its first
+    minute."""
     health = core.server_health(fresh=True)
+    # Nothing to keep of a server that cannot start a game yet: the half hours stay "no record" until it can.
+    if core.waiting_for_files(health):
+        return None
     if not health or not health.get("ok"):
         return "bad"
     return "warn" if songs.maintenance()[0] else "ok"
@@ -420,11 +425,15 @@ def facts():
     backup_age = time.time() - saved[0][1] if saved else None
     on, _ = songs.maintenance()
     build = next((b for b in apps.builds() if b["current"]), None)
+    # The game's Android app the app is made of (the setup's first step brings it), there or not.
+    from .setup import has_base_apk
+    client = has_base_apk()
     # The players' page asks them to tell the owner when the app could not be built: here is why. A
-    # failed rebuild is shown too, above the earlier app that phones still get.
-    failed = apps.build_error()
+    # failed rebuild is shown too, above the earlier app that phones still get. Without a client nothing can be built:
+    # the builder's try at a new server's first start is the setup's next step, not a failure.
+    failed = apps.build_error() if client else None
     return {"health": health, "counts": counts, "recent": recent, "figures": figures, "usage": usage, "saved": saved,
-            "backup_age": backup_age, "maintenance": on, "build": build, "failed": failed,
+            "backup_age": backup_age, "maintenance": on, "build": build, "failed": failed, "client": client,
             # Counted with the disk's figures (disk_counts): every recording is read at most once a minute for both.
             "recordings": disk_counts()["recording_count"]}
 
@@ -469,7 +478,11 @@ def dashboard():
     # The button is for the owner, from where this page was opened; the message is for a friend, who needs the address all
     # phones use (localhost or a link without a host is no use to them).
     invite_url = f"{core.public_url()}/opendmtq/download.php"
-    return render_template("dashboard.html", health=health, counts=counts, usage=usage,
+    # No play yet on this server, ever (no best record, no play in the list, none in the last 30 days): one card says so
+    # in place of the six that would each say it (the plays by day and by hour, who and which songs most, the latest, the
+    # grades), until the first play.
+    no_plays = bool(counts) and not counts["records"] and not recent and not charts_view.get("days_total")
+    return render_template("dashboard.html", health=health, counts=counts, usage=usage, client=f["client"], no_plays=no_plays,
                            last_backup=saved[0][0] if saved else None, build=build, build_failed=failed,
                            app_other_host=(health or {}).get("apk_matches_host") is False,
                            maintenance=on, recent=recent, recordings=f["recordings"],

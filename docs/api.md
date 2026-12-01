@@ -2641,8 +2641,9 @@ The backups, as the status page counts them.
 The app on offer, as the status page has it.
 
 - `on_offer` ([Build](#build), or null): The build the site offers.
-- `build_error` (string, or null): Why the last build for this address failed.
+- `build_error` (string, or null): Why the last build for this address failed; null without a client to build from (the builder's try at a new server's first start is the setup's next step, not a failure).
 - `other_address` (boolean): True when the app on offer is for another address.
+- `client` (boolean): True when there is a client to build from (the game's Android app, which the setup's first step imports).
 
 #### Disk
 
@@ -2760,7 +2761,7 @@ Five minutes of the machine.
 - `peak` (number): Highest processor use (percent).
 - `wait` (number): Waiting for the disk (percent).
 - `mem` (number, or null): Memory in use (percent).
-- `game` (string): How the game server answered. One of `ok`, `warn`, `bad`.
+- `game` (string, or null): How the game server answered; null while it waited for the game's files (a server being set up: nothing to keep yet). One of `ok`, `warn`, `bad`.
 
 #### AppOnOffer
 

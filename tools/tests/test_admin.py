@@ -397,8 +397,9 @@ class BuildStatusTest(unittest.TestCase):
 
     def test_a_failed_rebuild_shows_with_the_app_phones_still_get(self):
         # The app for this address exists, but the last rebuild (a new patcher, base APK, runtime
-        # bundle or key) failed: every ./opendmtq up stops on it, so the owner must see why.
-        with Install() as inst:
+        # bundle or key) failed: every ./opendmtq up stops on it, so the owner must see why. (With the client it is built
+        # from: without one a build's failure is the setup's step, NewServerPagesTest.)
+        with Install() as inst, mock.patch.object(admin.setup, "has_base_apk", lambda: True):
             inst.app_for(HOST)
             inst.status(state="failed", error="smali: the clipboard read as empty: expected 1 match(es), found 0; unsupported base APK")
             page = self.dashboard(inst)
@@ -469,7 +470,8 @@ class AppPageTest(unittest.TestCase):
         return inst.client.get("/opendmtq/admin/app").get_data(as_text=True)
 
     def test_no_app_yet_says_so_and_offers_a_build(self):
-        with Install() as inst:
+        # With the client to build from (without one, the build waits for it: NewServerPagesTest).
+        with Install() as inst, mock.patch.object(admin.setup, "has_base_apk", lambda: True):
             page = self.page(inst)
             self.assertIn("No app yet. Build one for this server.", page)
             self.assertIn("No other builds.", page)
@@ -529,10 +531,18 @@ class AppPageTest(unittest.TestCase):
     def test_a_failed_rebuild_shows_beside_the_app_players_still_get(self):
         with Install() as inst:
             self.build(inst, "OpenDMTQ-new.apk", HOST, "2026-11-01T08:00:00", offered=True)
-            inst.status(state="failed", error="no base APK")
-            page = self.page(inst)
+            inst.status(state="failed", error="smali: expected 1 match(es), found 0")
+            with mock.patch.object(admin.setup, "has_base_apk", lambda: True):
+                page = self.page(inst)
             self.assertIn('class="lamp wait"', page)
-            self.assertIn("The last build failed (no base APK). Players still get this one.", page)
+            self.assertIn("The last build failed (smali: expected 1 match(es), found 0). Players still get this one.", page)
+            # Its client gone since: the app on offer goes on, and only a new build waits for the client, said as the
+            # setup's app step says it (a plain note, no failure).
+            inst.status(state="failed", error="no base APK in data/apk/base; run ./opendmtq import <folder> first")
+            page = self.page(inst)
+            self.assertNotIn("The last build failed", page)
+            self.assertNotIn("no base APK", page)
+            self.assertIn('<p class="state-line" role="status"><span class="lamp wait"></span><span>No game app to build from yet', page)
 
     def test_the_pc_clients_updates_show_beside_the_installer(self):
         # API-66: what the site hands the launchers that play here, said on the App page as GET /app/windows/updates gives

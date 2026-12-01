@@ -64,7 +64,14 @@
     </div>
   </section>
 
-  {% if counts %}
+  {# A server nobody has played on yet: one card says so beside the invitation, in place of the six that would each say it
+     (the plays by day and by hour, who and which songs most, the latest plays, the grades), until the first play. #}
+  {% if no_plays %}
+  <section class="card" id="plays">
+    <h2>{{ t('dash.plays_title') }}</h2>
+    <p class="empty">{{ t('dash.recent_none') }}</p>
+  </section>
+  {% elif counts %}
   <section class="card chart-card">
     <h2>{{ t('dash.c_days') }} <span class="meta-inline">{{ t('dash.c_days_total', n=chart.days_total) if counts else '' }}</span></h2>
     {% if counts and chart.days_total %}{{ chart.days }}{% else %}<p class="empty">{{ t('dash.recent_none') }}</p>{% endif %}
@@ -90,6 +97,9 @@
      their grades) on one side, the server's files (its disk, then its app) on the other. In rows of two, the shorter of
      each pair was stretched to the taller (the grades' card 131 px empty at its foot, the app's 103 px), and the two rows
      split the width at different places. #}
+  {# With no play yet, the plays' column is the card above; the server's files (its disk, its app) take the row side by
+     side. #}
+  {% if not no_plays %}
   <div class="dash-col">
   <section class="card">
     <h2>{{ t('dash.recent') }} <a class="more" href="{{ url_for('logs_page', tab='plays') }}">{{ t('dash.all_plays') }}</a></h2>
@@ -110,8 +120,9 @@
   </section>
   {% endif %}
   </div>
+  {% endif %}
 
-  <div class="dash-col">
+  {% if not no_plays %}<div class="dash-col">{% endif %}
   {# The disk: the whole, then OpenDMTQ's part at its own scale. #}
   <section class="card chart-card">
     <h2>{{ t('dash.c_disk') }}</h2>
@@ -134,11 +145,18 @@
       {# In the runtime's form above: v, the release, and what follows it. #}
       {% if version %}<tr><td>{{ t('dash.version') }}</td><td>v{{ version }}</td></tr>{% endif %}
     </tbody></table>
-    {% if not build %}<p class="empty">{{ t('dash.no_app') }}</p>{% endif %}
+    {# No client to make it from (the setup's first step brings the game's Android app): the setup's own line and its way
+       there, by a waiting lamp (a step to take, nothing wrong), and nothing to build yet; an app made earlier still works,
+       and only a new one waits for it. #}
+    {% if not client %}
+    <p class="state-line" role="status"><span class="lamp wait"></span><span>{% if build %}{{ t('setup.no_apk_rebuild', url=url_for('setup_page', step='files')) if host_install else t('app.no_base') }}{% else %}{{ t('setup.no_apk', url=url_for('setup_page', step='files')) if host_install else t('app.no_base') }}{% endif %}</span></p>
+    {% elif not build %}<p class="empty">{{ t('dash.no_app') }}</p>{% endif %}
+    {% if build or client %}
     <div class="btn-line">
       {% if build %}<a class="btn btn-primary" href="{{ url_for('app_download', name=build.file) }}">{{ t('btn.download') }}</a><a class="btn" href="{{ url_for('app_page') }}">{{ t('dash.manage_app') }}</a>{% else %}<a class="btn btn-primary" href="{{ url_for('app_page') }}">{{ t('dash.build_app') }}</a>{% endif %}
     </div>
+    {% endif %}
   </section>
-  </div>
+  {% if not no_plays %}</div>{% endif %}
 </div>
 {% endblock %}

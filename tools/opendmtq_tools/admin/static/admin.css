@@ -879,6 +879,11 @@ table.sortable :is(th.r, th.rank)[data-sort]::after { position: absolute; margin
 .setup-address { margin: 12px 0 4px; }
 .setup-address code { font: 700 20px/1.3 var(--mono); color: #fff; background: none; overflow-wrap: anywhere; }
 .setup-state { display: flex; align-items: center; gap: 8px; margin: 10px 0 12px; color: #fff; }
+/* A state in one sentence that may wrap and hold a link (a step still to take, as "no Android app yet"): its lamp beside
+   the first line, at that line's middle, the sentence in a column of its own, plain text and no box around it. */
+.state-line { display: grid; grid-template-columns: 9px minmax(0, 1fr); column-gap: 10px; align-items: start; margin: 12px 0; color: var(--chalk); font-size: var(--t-md); line-height: 1.5; }
+.state-line .lamp { margin-top: calc((1lh - 9px) / 2); }
+.state-line > span:last-child { min-width: 0; max-width: 74ch; text-wrap: pretty; }
 /* The setup's app step: the question about newer phones above its button. */
 /* The build's button a line's room under what stands above it: the lead, the app's state, or the red box that says why it
    waits (it sat against that box's edge). */

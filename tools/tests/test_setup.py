@@ -4,10 +4,12 @@ found and picked on this PC, the import, the address and its restart, the player
 Flask is installed in the tools image only; outside it these tests are skipped (CI runs them there).
 """
 
+import collections
 import json
 import ntpath
 import os
 import re
+import shutil
 import sqlite3
 import tempfile
 import time
@@ -225,12 +227,17 @@ class StepsTest(unittest.TestCase):
         waiting = {"ok": False, "game_data": False, "database": True, "writable": True, "songs": 0, "host": HOST}
         with HostInstall() as inst, mock.patch.object(admin.core, "server_health", lambda fresh=False: waiting):
             inst.sign_in()
-            page = inst.page(BASE + "/")
+            page = inst.page(BASE + "/players")
             self.assertIn("The game cannot start yet:", page)
             self.assertIn(f'href="{BASE}/setup?step=files">Import them in the setup</a>', page)
-            self.assertIn('<span class="num warnc">No game files</span>', page)
             self.assertNotIn("OFFLINE", page)
             self.assertNotIn("site-alert down", page)
+            # The Status page says it once, as the setup's next step with its button, and its tile.
+            page = inst.page(BASE + "/")
+            self.assertIn('<span class="num warnc">No game files</span>', page)
+            self.assertIn("Next step: Game files.", page)
+            self.assertNotIn("The game cannot start yet", page)
+            self.assertNotIn("OFFLINE", page)
             # The setup's own pages say it in their first step.
             self.assertNotIn("The game cannot start yet", inst.page(BASE + "/setup?step=files"))
         # A database that cannot be written is a problem whatever else is missing.
@@ -247,6 +254,147 @@ class StepsTest(unittest.TestCase):
             self.assertFalse(setup.app_ready())
             inst.app_for(HOST)
             self.assertTrue(setup.app_ready())
+
+
+# A game server that answers and waits for the game's files alone: a new server, before its setup's first step.
+WAITING = {"ok": False, "game_data": False, "database": True, "writable": True, "songs": 0, "players": 0,
+           "patch": "1.003.005", "host": HOST}
+
+
+@unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
+class NewServerPagesTest(unittest.TestCase):
+    """A new server's own pages before and through its setup: what each says, once, in the page's words, and nothing
+    offered that cannot work yet (ADM-500 to ADM-503)."""
+
+    def test_a_new_servers_status_page_says_no_app_yet_in_its_words(self):
+        # The builder at a new server's first start, before anything is imported, as it leaves build.json (ADM-500).
+        with HostInstall() as inst, mock.patch.object(admin.core, "server_health", lambda fresh=False: WAITING):
+            inst.status(state="failed", error="no base APK in data/apk/base; run ./opendmtq import <folder> first")
+            inst.sign_in()
+            for lang in ("en", "ko"):
+                inst.client.set_cookie("opendmtq_lang", lang, path="/")
+                page = inst.page(BASE + "/")
+                # Not the builder's English, anywhere on the page, nor a failure's red.
+                self.assertNotIn("no base APK", page)
+                tile = re.search(r'<span class="lbl">(?:App|앱)</span><span class="num([^"]*)">', page)
+                self.assertIsNotNone(tile, page)
+                self.assertEqual(tile.group(1), " warnc")
+                # The App card says where the client comes from, the setup's own line with its way there, and offers no
+                # build that cannot start.
+                self.assertIn(f'href="{BASE}/setup?step=files"', page)
+                self.assertNotIn(f'<a class="btn btn-primary" href="{BASE}/app">', page)
+            inst.client.set_cookie("opendmtq_lang", "en", path="/")
+            page = inst.page(BASE + "/")
+            self.assertIn("No Android app of the game yet: the app is built from it.", page)
+            self.assertEqual(page.count('class="btn btn-primary"'), 1)
+            # The API says the same: no failure, and no client yet.
+            with admin.app.test_request_context():
+                _, token = admin.tokens.make("test", "read", ("admin", True, None))
+            api = {"Authorization": f"Bearer {token}"}
+            facts = inst.client.get("/opendmtq/api/v1/status", headers=api).get_json()
+            self.assertIsNone(facts["app"]["build_error"])
+            self.assertFalse(facts["app"]["client"])
+            # With the client imported the same try says nothing (it was before the client came), and a build that
+            # fails after it is the owner's to know, in red with why.
+            inst.write("apk/base/client.apk", "PK")
+            inst.status(state="failed", error="smali: expected 1 match(es), found 0", time=int(time.time()) + 2)
+            page = inst.page(BASE + "/")
+            tile = re.search(r'<span class="lbl">App</span><span class="num([^"]*)">', page)
+            self.assertEqual(tile.group(1), " badc")
+            self.assertTrue(inst.client.get("/opendmtq/api/v1/status", headers=api).get_json()["app"]["client"])
+
+    def test_the_game_servers_strip_starts_once_the_game_files_are_in(self):
+        # Red from a new server's first minute, and still red at 50 % after its setup: a server waiting for its files is
+        # not a server that does not answer (ADM-501).
+        answers = {"now": WAITING}
+        with HostInstall() as inst, mock.patch.object(admin.core, "server_health", lambda fresh=False: answers["now"]):
+            self.assertIsNone(admin.status.game_state())
+            answers["now"] = dict(WAITING, ok=True, game_data=True)
+            self.assertEqual(admin.status.game_state(), "ok")
+            answers["now"] = None
+            self.assertEqual(admin.status.game_state(), "bad")
+            # A day kept while the files were missing, then an hour of answers: no red, the share counted from the
+            # answers alone.
+            now = time.time()
+            kept = [{"at": int(now - 300 * k), "cpu": 1.0, "peak": 2.0, "wait": 0.0, "mem": 10.0,
+                     "game": "ok" if k < 12 else None} for k in range(60)]
+            answers["now"] = dict(WAITING, ok=True, game_data=True)
+            with mock.patch.dict(admin.status._machine, {"points": collections.deque(kept, maxlen=288), "since": now - 18000}):
+                inst.sign_in()
+                view = admin.status.machine_view(shutil.disk_usage(inst.root))
+            self.assertEqual(view["answered"], 100.0)
+            # The strip's own cells (the key under it names every state): the last hour answered, the rest no record.
+            cells = re.findall(r'<i class="s-([a-z]+)"', str(view["game_strip"]).split("</div>")[0])
+            self.assertEqual(len(cells), 48)
+            self.assertNotIn("bad", cells)
+            self.assertEqual(cells[-2:], ["ok", "ok"])
+            self.assertEqual(set(cells[:-3]), {"none"})
+
+    def test_one_line_for_one_state_on_a_new_servers_pages(self):
+        # Two lines saying the same, one yellow and one red: one line per state, and red only for what failed (ADM-502).
+        with HostInstall() as inst, mock.patch.object(admin.core, "server_health", lambda fresh=False: WAITING):
+            inst.sign_in()
+            status = inst.page(BASE + "/")
+            self.assertIn("The server is not set up yet. Next step: Game files.", status)
+            self.assertNotIn("The game cannot start yet", status)
+            songs_page = inst.page(BASE + "/songs")
+            self.assertEqual(songs_page.count("The game cannot start yet"), 1)
+            self.assertNotIn("No client data yet", songs_page)
+            self.assertNotIn('class="flash bad"', songs_page)
+            # The pages that say nothing of it themselves keep the line above them.
+            self.assertIn("The game cannot start yet", inst.page(BASE + "/players"))
+        # A game server that does not answer: the page's own line, a step to take, plain.
+        with HostInstall() as inst:
+            inst.sign_in()
+            songs_page = inst.page(BASE + "/songs")
+            said = re.search(r'<p class="flash ([a-z]+)" role="status">No client data yet', songs_page)
+            self.assertIsNotNone(said, songs_page)
+            self.assertEqual(said.group(1), "note")
+
+    def test_the_app_page_waits_for_the_games_android_app(self):
+        # Build offered as the page's main button with nothing to build from; the setup's own step waits (ADM-503).
+        with HostInstall() as inst, mock.patch.object(admin.core, "server_health", lambda fresh=False: WAITING):
+            inst.status(state="failed", error="no base APK in data/apk/base; run ./opendmtq import <folder> first")
+            inst.sign_in()
+            page = inst.page(BASE + "/app")
+            self.assertNotIn("no base APK", page)
+            self.assertIn("No Android app of the game yet: the app is built from it.", page)
+            self.assertIn(f'<a href="{BASE}/setup?step=files">Import it in the first step</a>', page)
+            self.assertIn("No app yet.", page)
+            self.assertNotIn("Build one for this server", page)
+            # Both builds wait for it: this server's and another address's.
+            buttons = re.findall(r'<button class="btn[^"]*" data-again data-label="[^"]*"\s*(disabled)?>', page)
+            self.assertEqual(buttons, ["disabled", "disabled"])
+            # In containers the command line brings it: its words, the same wait.
+            with mock.patch.object(setup, "HOST_INSTALL", False):
+                self.assertIn("import the game's Android app first", inst.page(BASE + "/app"))
+            # With the client there, the build is the page's main button again.
+            inst.write("apk/base/client.apk", "PK")
+            page = inst.page(BASE + "/app")
+            self.assertNotIn("No Android app of the game yet", page)
+            self.assertRegex(page, r'<button class="btn btn-primary" data-again data-label="[^"]*" >')
+
+    def test_one_card_says_no_plays_until_the_first_play(self):
+        # Six cards that each said only that there were no plays yet (ADM-504).
+        with HostInstall() as inst:
+            with sqlite3.connect(inst.db) as con:
+                con.execute("INSERT INTO Member (id, nickname, guid, udid) VALUES (7, 'Doyun', '7', 'a')")
+            inst.sign_in()
+            page = inst.page(BASE + "/")
+            self.assertEqual(page.count("No plays yet."), 1)
+            self.assertIn('id="plays"', page)
+            for title in ("Plays, last 30 days", "Best records by grade", "Recent plays"):
+                self.assertNotIn(title, page)
+            # The first play: the plays' cards, each with what it draws.
+            with sqlite3.connect(inst.db) as con:
+                con.execute("INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at) "
+                            "VALUES (7, 101, 900000, 'A', 0, 1, ?)", (int(time.time()) - 60,))
+                con.execute("INSERT INTO Play (pattern_id, user_id, score, grade, isAllCombo, isPerfectPlay, judgement) "
+                            "VALUES (101, 7, 900000, 'A', 'N', 'N', 0)")
+            page = inst.page(BASE + "/")
+            self.assertNotIn('id="plays"', page)
+            for title in ("Plays, last 30 days", "Best records by grade", "Recent plays"):
+                self.assertIn(title, page)
 
 
 @unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
