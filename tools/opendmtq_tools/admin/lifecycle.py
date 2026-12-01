@@ -811,7 +811,8 @@ def settings_db_test():
             target = db.changed_settings(request.form, request.files)[0]
         elif which == "move":
             target = db.target_from_form(request.form, request.files, prefix="target")[0]
-        out = db.test(target)
+        # A move's check refuses the database the server keeps its data in already, as the move does.
+        out = db.test(target, move=which == "move")
         if checking():
             # The flow's checklist: each item passed, stopped there with why, or not reached.
             keep_check(region, out.get("ok"), db.checklist(out, db.described(target) if target else db.look(),
