@@ -661,8 +661,12 @@ final class OdqMetrics
             }
             proc_close($child);
         }
-        $p = @proc_open([PHP_BINARY, __FILE__, '--setting'], [0 => ['file', PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'r'],
-            1 => ['file', PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'w'], 2 => STDERR], $pipes);
+        // This file by its name, in its own folder as the child's: on Windows PHP gives a child its command line in the
+        // system's code page for programs that are not Unicode (949 on a Korean Windows), and this file's path in UTF-8
+        // came out garbled there in a folder with Korean letters ("Could not open input file"); its folder goes over
+        // whole, as the child's working folder.
+        $p = @proc_open([PHP_BINARY, basename(__FILE__), '--setting'], [0 => ['file', PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'r'],
+            1 => ['file', PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'w'], 2 => STDERR], $pipes, __DIR__);
         return is_resource($p) ? $p : null;
     }
 

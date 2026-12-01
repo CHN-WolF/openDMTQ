@@ -399,6 +399,13 @@ if grep -E "PHP (Warning|Notice|Deprecated|Fatal error|Parse error)" data/state/
 else
   pass "PHP said nothing in the server's log"
 fi
+# WIN-492: the figures' reader's child (metrics.php --setting) finds its file in the user folder with Korean letters: PHP
+# gives a child its command line in the code page (949), where the file's path in UTF-8 came out garbled at every start.
+if grep -a "Could not open input file" data/state/logs/server.log data/state/logs/programs.log 2>/dev/null; then
+  fail "WIN-492 a PHP child of the server's could not open its file (above)"
+else
+  pass "WIN-492 every PHP child of the server's found its file in the Korean folder"
+fi
 
 # The logs for a log collector (DESIGN.md 8.3; MON-063): LOG_FORMAT=json set with OpenDMTQ.exe settings (the database,
 # as the admin pages keep it). Within ten seconds the requests are JSON lines in access.jsonl beside access.log, which

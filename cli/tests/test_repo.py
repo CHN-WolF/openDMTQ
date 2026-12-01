@@ -1802,6 +1802,25 @@ class HostDownloadsTest(unittest.TestCase):
         self.assertIn('"$SEVENZIP_GITHUB/${url##*/}"', self.line("7zip"))
 
 
+class FiguresChildTest(unittest.TestCase):
+    """WIN-492: the figures' reader (metrics.php --log, Apache's piped log) starts a child that reads the METRICS setting.
+    On a Windows whose code page for programs that are not Unicode is 949, its own path in UTF-8 reached the child garbled
+    in a folder with Korean letters ("Could not open input file: C:\\Users\\...\\?띻만???쒕쾭\\..."; seen with the bundle's PHP
+    on Windows itself, its code page 949, and under Wine): the child gets the file by its name, in its own folder as its
+    working folder, which goes over whole (the same PHP on the same Windows: the child ran)."""
+
+    def test_the_child_gets_the_file_by_its_name_in_its_folder(self):
+        with open(os.path.join(ROOT, "server", "game", "src", "data", "metrics.php"), encoding="utf-8") as f:
+            source = f.read()
+        start = re.search(r"proc_open\((\[.*?\]), \[0 =>.*?\$pipes(, __DIR__)?\)", source, re.S)
+        self.assertIsNotNone(start)
+        self.assertEqual(start.group(1), "[PHP_BINARY, basename(__FILE__), '--setting']")
+        self.assertEqual(start.group(2), ", __DIR__")
+        # Every child of the server's PHP is started so (this is the one there is).
+        self.assertEqual(len(re.findall(r"proc_open\(", "".join(
+            open(path, encoding="utf-8").read() for path in glob.glob(os.path.join(ROOT, "server", "**", "*.php"), recursive=True)))), 1)
+
+
 @unittest.skipIf(sys.platform in ("win32", "darwin"), "the Linux start with the computer")
 class HostServiceTest(unittest.TestCase):
     """A host install's start with the computer on a Linux without systemd (a container, a system with another init):
