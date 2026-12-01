@@ -845,6 +845,8 @@ STRINGS = {
         "app.address_hint": "address:port",
         "app.build": "Build",
         "app.building": "Building…",
+        # A build followed on its page that failed: its head in place of what it was doing.
+        "app.build_stopped": "The app was not built",
         "app.starting": "Starting…",
         # A job of a page's form that stopped on an error of its own (in the log of this service).
         "job.failed": "That did not work. The server's log has the details: ./opendmtq logs admin",
@@ -2182,6 +2184,7 @@ STRINGS = {
         "app.address_hint": "주소:포트",
         "app.build": "만들기",
         "app.building": "만드는 중…",
+        "app.build_stopped": "앱을 만들지 못했습니다",
         "app.starting": "시작하는 중…",
         "job.failed": "처리하지 못했습니다. 자세한 내용은 서버 로그에 있습니다: ./opendmtq logs admin",
         "job.log": "로그",

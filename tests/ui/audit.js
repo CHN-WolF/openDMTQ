@@ -24,7 +24,8 @@
 //   node audit.js resets   the first run's and the resets' screens of the owner's pages: the questions before the Server
 //                          page's resets, opened and measured alone at a phone's width and a laptop's in both languages;
 //                          the setup's address, its restart's wait, and its last step as it ends (DONE: an admin service
-//                          whose setup is done); a backup's More, where its signing key alone comes back
+//                          whose setup is done); a backup's More, where its signing key alone comes back; a build that
+//                          fails, followed on the App page as it ends
 // Exit status 1 when anything failed. Reads SITE, ADMIN (addresses), PASSWORD and OUT from the environment.
 const puppeteer = require('puppeteer');
 const fs = require('fs');
@@ -878,6 +879,36 @@ async function resetQuestions(contexts) {
       await page.close();
     }
   }
+}
+
+// A build that fails, followed on the App page of a server whose setup is done (run.sh's DONE, with a client in
+// data/apk/base the patcher cannot build from): as it ends the page's head says the app was not built (it went on saying
+// it was building) and the line under the stages says why, the job's own why, with no reload (it said only that the
+// last build failed until the page was opened again) (ADM-561).
+async function failedBuild(contexts) {
+  const done = await contexts.browser.createBrowserContext();
+  const page = await done.newPage();
+  await page.setViewport({ width: 1280, height: 900 });
+  await page.goto(`${process.env.DONE}/opendmtq/admin/login`, { waitUntil: 'domcontentloaded' });
+  await typeId(page, 'input[name=name]', 'admin');
+  await page.type('input[name=password]', PASSWORD);
+  await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded' }), page.keyboard.press('Enter')]);
+  await page.setCookie({ name: 'opendmtq_lang', value: 'en', url: `${process.env.DONE}/` });
+  await page.goto(`${process.env.DONE}/opendmtq/admin/app`, { waitUntil: 'networkidle2' });
+  // This server's build, the page's main button (Build again: an app is on offer).
+  await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded' }), page.click('form:not([action]) button.btn-primary')]);
+  const ended = await page.waitForFunction(() => document.querySelector('.job-wait.failed'), { timeout: 90000 }).then(() => true, () => false);
+  const seen = await page.evaluate(() => {
+    const band = document.getElementById('job-failed');
+    return { head: document.querySelector('.job-head b').textContent, lamp: document.querySelector('.job-head .lamp').className,
+             band: band && !band.hidden ? band.textContent : null };
+  });
+  const id = new URL(page.url()).searchParams.get('job');
+  const why = await page.evaluate(async id => (await (await fetch(`/opendmtq/admin/jobs/${id}`, { headers: { 'X-Requested-With': 'fetch' } })).json()).why, id);
+  check("a failed build says so on its page as it ends: its head that the app was not built, the line under it why",
+    ended && seen.head === 'The app was not built' && /\bbad\b/.test(seen.lamp) && !!why && seen.band === why, JSON.stringify({ seen, why }));
+  await page.screenshot({ path: path.join(OUT, 'shots', 'build-failed-en-1280.png') });
+  await done.close();
 }
 
 // The setup's own screens of a first run (ADM-512): the address step's address on the text's left edge (it stood 6 px
@@ -4071,6 +4102,7 @@ async function myPage(contexts) {
     await resetQuestions(contexts);
     await setupScreens(contexts);
     await backupMore(contexts);
+    await failedBuild(contexts);
   } else if (stage === 'mine') {
     await myPage(contexts);
   } else if (stage === 'patterns') {

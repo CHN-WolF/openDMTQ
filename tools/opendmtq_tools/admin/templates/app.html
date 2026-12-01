@@ -45,7 +45,7 @@
   {# The build by its stages until it finishes, its output behind Details, then the new list (job_wait.html, followJob in
      admin.js). A failed build keeps the stage it stopped at marked, why under it, and the forms ready for another try;
      gone with a restart of this service, the page starts over. #}
-  {% if job %}{{ job_wait(job, 'build', t('setup.app_running'), url_for('app_page', built=job), url_for('app_page'), '', t('alert.build_failed')) }}{% endif %}
+  {% if job %}{{ job_wait(job, 'build', t('setup.app_running'), url_for('app_page', built=job), url_for('app_page'), '', t('alert.build_failed'), t('app.build_stopped')) }}{% endif %}
 </section>
 {# Play on this PC, for a visit from the Windows bundle's own PC alone (this_pc.py): the PC client installed and opened
    here. Elsewhere nothing: how to play from a Windows PC is the docs' (play.md), not a card's. #}

@@ -87,6 +87,23 @@ def reason_words(reason):
     return reason
 
 
+def build_failure(host):
+    """Why a build these pages started for host failed, from its job's lines, as the page says it once it ends (a job's
+    explain: the page following it shows this live, under the stage it stopped at, without a reload). For this server's
+    address the builder's outcome, as the pages read it afterwards (build_error); for another address the patcher's own
+    last words where the pages know them (a lost signing key), else nothing more than the page's line."""
+    def explain(lines):
+        if host == core.PUBLIC_HOST:
+            failed = build_error()
+            if failed:
+                return failed
+        said = next((line.strip() for line in reversed(lines) if line.strip()), "")
+        known = reason_words(said)
+        # Only a reason the pages say in their own words: the patcher's other lines are English, for the log.
+        return known if said and known != said else None
+    return explain
+
+
 def build_error():
     """Why the builder's last run for this address failed (data/apk/out/build.json, which the portal
     and ./opendmtq doctor read too), or None. Also when an app for this address exists: a failed
@@ -196,7 +213,8 @@ def _start_build(typed):
         # Only a build for the server's own address becomes the portal's download.
         cmd.append("--keep-latest")
     changed("app_page:", host)
-    return jobs.start_job("build", cmd, host=host), host
+    # Why it failed, said on the page as it ends (build_failure), as a reload would.
+    return jobs.start_job("build", cmd, explain=build_failure(host), host=host), host
 
 
 def offer_state(listed=None):

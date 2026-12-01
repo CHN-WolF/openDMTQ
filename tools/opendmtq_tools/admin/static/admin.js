@@ -567,6 +567,9 @@ function followJob(log) {
     bar.setAttribute('aria-valuenow', String(share));
     wait.querySelector('.job-head .lamp').className = `lamp ${done ? 'on' : j.state === 'failed' ? 'bad' : 'wait'}`;
     wait.classList.toggle('failed', j.state === 'failed');
+    // Failed: the head says so in place of what it was doing, where the page gave it the words (data-failed-title).
+    const head = wait.querySelector('.job-head');
+    if (j.state === 'failed' && head.dataset.failedTitle) head.querySelector('b').textContent = head.dataset.failedTitle;
   };
   const look = async () => {
     try {

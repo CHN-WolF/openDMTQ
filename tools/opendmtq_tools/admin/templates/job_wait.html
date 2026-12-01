@@ -4,10 +4,12 @@
    Details.
    followJob (admin.js) follows it from its log box: where to ask (data-job), where to go once it is done (data-done) or once
    this service no longer knows it (data-gone); a page that says why itself on a failure goes there (data-failed), else the
-   words under it (job-failed) say why. Imported with the page's context (t, tp, url_for). #}
-{% macro job_wait(job, kind, title, done, gone, failed='', failed_words='') %}
+   words under it (job-failed) say why. failed_title: the words in place of the title once it has failed (an app's build:
+   it was not built), so that its head no longer says what it was doing. Imported with the page's context (t, tp,
+   url_for). #}
+{% macro job_wait(job, kind, title, done, gone, failed='', failed_words='', failed_title='') %}
 <div class="job-wait" data-job-wait="{{ kind }}">
-  <p class="job-head" role="status"><span class="lamp wait" aria-hidden="true"></span><b>{{ title }}</b></p>
+  <p class="job-head" role="status"{% if failed_title %} data-failed-title="{{ failed_title }}"{% endif %}><span class="lamp wait" aria-hidden="true"></span><b>{{ title }}</b></p>
   <div class="job-bar" role="progressbar" aria-label="{{ title }}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
   <ol class="moving job-stages">{% for words in stage_words(kind) %}<li data-stage="{{ loop.index0 }}"{% if loop.first %} class="is-now"{% endif %}><span class="mark" aria-hidden="true"></span><span>{{ words }}</span></li>{% endfor %}</ol>
   <details class="job-log"><summary>{{ t('job.log') }}<svg class="job-more" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6"/></svg></summary>

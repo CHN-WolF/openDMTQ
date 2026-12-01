@@ -607,6 +607,44 @@ class FirstRunPagesTest(unittest.TestCase):
                     self.assertIn(words, page, lang)
                     self.assertNotIn(words, inst.page(f"{BASE}/server"), lang)
 
+    def test_a_failed_builds_why_is_said_as_it_ends(self):
+        # A build stopped by a lost signing key showed only "The last app build failed" while its head still said it was
+        # building, the reason only after a reload (ADM-561): the job's why is the reason in the page's words as it ends,
+        # and the page's head has the words it takes then.
+        key = ("the signing key data/apk/keystore/opendmtq.jks is missing, but the apps in data/apk/out were signed with "
+               "it, and phones only install an update signed with the same key. Put it back from a backup.")
+        with HostInstall() as inst:
+            inst.write("apk/base/client.apk", "PK")
+            inst.app_for(HOST)
+            inst.sign_in()
+            for host, says in ((HOST, key), ("10.0.0.5:8080", key), ("10.0.0.5:8080", "smali: expected 1 match(es), found 0")):
+                # The builder (or the patcher, for another address) as it stops: its last line, and for this server's
+                # address its outcome in build.json, as it writes them.
+                script = f"echo building; echo '{says}' >&2; exit 1"
+                if host == HOST:
+                    inst.status(state="failed", error=says, time=int(time.time()) + 2)
+                with mock.patch.object(admin.core, "PYTHON", ["sh", "-c", script, "sh"]):
+                    job_id, _ = admin.apps.start_build(host)
+                self.assertTrue(admin.jobs._jobs[job_id]["ended"].wait(30))
+                inst.client.set_cookie("opendmtq_lang", "ko", path="/")
+                why = inst.client.get(f"{BASE}/jobs/{job_id}").get_json()["why"]
+                if says == key:
+                    self.assertEqual(why, "휴대폰의 앱에 서명한 키가 없습니다. 백업 페이지에서 백업의 더 보기를 누르고 서명 키만 복원을 "
+                                          "누르면 키가 돌아옵니다", host)
+                else:
+                    # Another address's reason the pages do not know: the page's own line stays, no English.
+                    self.assertIsNone(why)
+            # The page's head takes its words for a failure from the page.
+            with admin.jobs._jobs_lock:
+                admin.jobs._jobs["bld2"] = {"id": "bld2", "kind": "build", "state": "running", "log": [], "started": 0, "stage": 0,
+                                            "host": HOST}
+            try:
+                for url in (BASE + "/app?job=bld2", BASE + "/setup?step=app&job=bld2"):
+                    self.assertIn('<p class="job-head" role="status" data-failed-title="앱을 만들지 못했습니다">', inst.page(url), url)
+            finally:
+                with admin.jobs._jobs_lock:
+                    admin.jobs._jobs.pop("bld2", None)
+
     def test_an_imports_two_disclosures_have_two_names(self):
         # While the import ran, the tiles' Details and the job's own lines both read "자세히", one above the other, and
         # meant two things (ADM-557): the job's lines are its log, named so.

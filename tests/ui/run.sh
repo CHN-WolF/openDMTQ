@@ -399,7 +399,12 @@ if wanted resets; then
     curl -sf -m 3 -o /dev/null "http://127.0.0.1:$DONE_PORT/opendmtq/admin/login" && break
     sleep 1
   done
+  # A file in data/apk/base the patcher cannot build from (the stand-in game files hold no client): the App page's build on
+  # that service starts, and fails as it reads it (audit.js failedBuild). Gone again after the stage, with what the build
+  # left.
+  mkdir -p "$DATA/apk/base" && head -c 2048 /dev/zero > "$DATA/apk/base/client.apk" && chmod -R a+rwX "$DATA/apk/base"
   stage resets
+  rm -f "$DATA/apk/base/client.apk" "$DATA/apk/out/build.json"
   docker rm -f "$ADMIN-done" >/dev/null 2>&1 || true
 fi
 # MY PAGE: the account's own page for an account linked to its player, one that is not and the owner's; its changes.

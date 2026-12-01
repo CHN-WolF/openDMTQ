@@ -27,7 +27,7 @@
    the page again (job_wait.html, followJob in admin.js). Done: the step again, which now says what came in; gone with a
    restart of these pages, the step as it is now. Failed: the stage it stopped at marked, the buttons marked data-again work
    again, and why it failed shows under it. #}
-{% macro follow(job, step) %}{{ job_wait(job, 'import' if step == 'files' else 'build', t('setup.import_running') if step == 'files' else t('setup.app_running'), url_for('setup_page', step=step), url_for('setup_page', step=step), '', t('setup.import_failed') if step == 'files' else t('alert.build_failed')) }}{% endmacro %}
+{% macro follow(job, step) %}{{ job_wait(job, 'import' if step == 'files' else 'build', t('setup.import_running') if step == 'files' else t('setup.app_running'), url_for('setup_page', step=step), url_for('setup_page', step=step), '', t('setup.import_failed') if step == 'files' else t('alert.build_failed'), '' if step == 'files' else t('app.build_stopped')) }}{% endmacro %}
 
 {# The import form for one folder or file: its path, the songs or not, and the button. The choice only where the files
    may hold both the client data and the song data: an app has no songs, the client data alone none either, the songs
