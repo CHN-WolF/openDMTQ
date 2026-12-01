@@ -200,8 +200,17 @@ def ensure_https(host):
             return None
 
     before = current()
-    if system.tool("tls", "--host", host, "--dir", "/data/https").returncode != 0:
+    # What the tool did ("tls: certificates up to date", "tls: made a new ..."), as a line of the command's own; its whole
+    # output where it failed.
+    r = system.tool("tls", "--host", host, "--dir", "/data/https", capture=True)
+    if r.returncode != 0:
+        sys.stdout.write(r.stdout or "")
+        sys.stderr.write(r.stderr or "")
         warn("could not make the HTTPS certificates (see above); the server runs with plain HTTP only")
+    else:
+        for line in (r.stdout or "").splitlines():
+            if line.startswith("tls: "):
+                ok(f"HTTPS: {line[len('tls: '):]}")
     return current() != before
 
 
@@ -942,7 +951,7 @@ def cmd_repair(args):
     owner = system.data_owner_problem()
     if owner:
         die(owner)
-    ok("folders in place")
+    # The folders said in place once, by the repair's own look at them below.
     changed = program_files_changed()
     if changed:
         warn(f"files changed from this folder's commit: {', '.join(changed[:8])}{' ...' if len(changed) > 8 else ''}"
