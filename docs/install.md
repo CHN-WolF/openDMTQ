@@ -190,6 +190,17 @@ and the images built for it. `delete-data` without parts lists them with their s
 accounts), `recordings`, `songs` (added ones), `apps`, `backups`, `logs`, `game` (the imported game files); a backup
 comes first.
 
+Installed again over what `--keep-data` left, the server goes on with that data and those settings. On Windows and on
+Linux or macOS, the install's own lines do it, as the first time. With Docker, the release goes into the folder that
+was kept (`git clone` takes only an empty one):
+
+```sh
+cd openDMTQ
+git init -q && git remote add origin https://github.com/kanggu12/openDMTQ.git
+git fetch origin tag v0.11.4 --depth 1 && git checkout -q v0.11.4
+./opendmtq setup
+```
+
 An update keeps `data` and `.env`. Phones get a newer app on the site when the update brings one. The PC clients that
 play on the server take the update to its version from the server itself: each launcher offers it on its status line
 and its **Launcher** page ([the PC client](windows-player.md#updates)).

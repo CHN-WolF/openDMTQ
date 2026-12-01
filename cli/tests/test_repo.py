@@ -1352,6 +1352,106 @@ class GetScriptTest(unittest.TestCase):
         self.assertNotIn("Downloading", said)
         self.assertFalse(os.path.exists(os.path.join(self.root, "openDMTQ")))
 
+    def test_it_installs_again_over_what_an_uninstall_kept(self):
+        # DEP-351: `uninstall --keep-data` leaves data/ and .env alone in the folder (no .host/, so no update): the same
+        # line installs the release into it, keeps both byte for byte, and goes on to the setup, which takes them.
+        folder = os.path.join(self.root, "openDMTQ")
+        os.makedirs(os.path.join(folder, "data", "state"))
+        kept = {os.path.join("data", "state", "dmtq.db3"): b"SQLite format 3\x00 the players",
+                ".env": b"PUBLIC_HOST=192.168.1.10:8791\nADMIN_PASSWORD=kept\n"}
+        for name, data in kept.items():
+            with open(os.path.join(folder, name), "wb") as f:
+                f.write(data)
+        code, said = self.line(tag="v1.0.0")
+        self.assertEqual(code, 0, said)
+        self.assertIn(f"Downloading OpenDMTQ 1.0.0 into {folder}", said)
+        self.assertNotIn("Updating", said)
+        for name, data in kept.items():
+            with open(os.path.join(folder, name), "rb") as f:
+                self.assertEqual(f.read(), data, name)
+        self.assertTrue(os.path.isfile(os.path.join(folder, "opendmtq")))
+        self.assertTrue(said.rstrip().endswith("opendmtq setup"), said)
+
+
+@unittest.skipUnless(shutil.which("git") and shutil.which("bash"), "needs git")
+class InstallAgainTest(unittest.TestCase):
+    """The install guide's Docker lines for installing again over what `uninstall --keep-data` left (data/ and .env alone
+    in the folder, where the README's clone stops: "already exists and is not an empty directory"), run against a
+    release of the test's own (DEP-351)."""
+
+    def guide_lines(self):
+        """The guide's lines, from its paragraph on installing again over what --keep-data left."""
+        with open(os.path.join(ROOT, "docs", "install.md"), encoding="utf-8") as f:
+            text = f.read()
+        found = re.search(r"\nInstalled again over what `--keep-data` left.*?\n```sh\n(.*?)```", text, re.S)
+        self.assertIsNotNone(found, "the install guide says how to install again over the data --keep-data kept")
+        return found.group(1).strip().splitlines()
+
+    def git(self, *args, cwd, check=True):
+        # A git of its own: none of this machine's settings, a name for the release's commits.
+        env = dict(os.environ, HOME=self.home, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="Test", GIT_AUTHOR_EMAIL="t@example.com",
+                   GIT_COMMITTER_NAME="Test", GIT_COMMITTER_EMAIL="t@example.com")
+        return subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, check=check)
+
+    def test_the_docker_lines_put_the_release_into_the_folder_kept(self):
+        from pathlib import Path
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("doc_versions", os.path.join(ROOT, ".github", "doc_versions.py"))
+        versions = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(versions)
+        version = versions.chart_version(Path(ROOT))
+        lines = self.guide_lines()
+        # In the folder kept, the release's tag at the chart's version (doc_versions.py keeps it so), then the setup.
+        self.assertEqual(lines[0], "cd openDMTQ")
+        self.assertIn(f"git fetch origin tag v{version} --depth 1 && git checkout -q v{version}", lines)
+        self.assertEqual(lines[-1], "./opendmtq setup")
+        with tempfile.TemporaryDirectory() as d:
+            self.home = os.path.join(d, "home")
+            os.makedirs(self.home)
+            # The release: the tree's own ignore rules (data/ and .env are never the source's), a program, its tag.
+            origin = os.path.join(d, "origin")
+            os.makedirs(origin)
+            self.git("init", "-q", cwd=origin)
+            shutil.copy(os.path.join(ROOT, ".gitignore"), origin)
+            with open(os.path.join(origin, "opendmtq"), "w", encoding="utf-8") as f:
+                f.write("#!/bin/sh\n")
+            self.git("add", "-A", cwd=origin)
+            self.git("commit", "-q", "-m", "the release", cwd=origin)
+            self.git("tag", "-a", f"v{version}", "-m", "the release", cwd=origin)
+            # What uninstall --keep-data leaves.
+            folder = os.path.join(d, "openDMTQ")
+            os.makedirs(os.path.join(folder, "data", "state"))
+            kept = {os.path.join("data", "state", "dmtq.db3"): b"SQLite format 3\x00 the players",
+                    ".env": b"PUBLIC_HOST=192.168.1.10:8791\nADMIN_PASSWORD=kept\n"}
+            for name, data in kept.items():
+                with open(os.path.join(folder, name), "wb") as f:
+                    f.write(data)
+            # The README's clone stops there, as it did.
+            clone = self.git("clone", "-q", "--branch", f"v{version}", "--depth", "1", "file://" + origin, "openDMTQ", cwd=d,
+                             check=False)
+            self.assertNotEqual(clone.returncode, 0)
+            self.assertIn("already exists and is not an empty directory", clone.stderr)
+            # The guide's lines, from the folder above it, to the release of the test's own; the setup is the server's.
+            script = "\n".join(["set -e"] + lines[:-1]).replace("https://github.com/kanggu12/openDMTQ.git", "file://" + origin)
+            env = dict(os.environ, HOME=self.home, GIT_CONFIG_NOSYSTEM="1")
+            done = subprocess.run(["bash", "-c", script], cwd=d, env=env, capture_output=True, text=True, timeout=120)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            # The release is in the folder, at its tag, with the data and the settings as they were, and nothing else.
+            self.assertTrue(os.path.isfile(os.path.join(folder, "opendmtq")))
+            self.assertEqual(self.git("describe", "--tags", cwd=folder).stdout.strip(), f"v{version}")
+            for name, data in kept.items():
+                with open(os.path.join(folder, name), "rb") as f:
+                    self.assertEqual(f.read(), data, name)
+            self.assertEqual(self.git("status", "--porcelain", cwd=folder).stdout, "")
+            # And the guide's update works in it later: a newer release's tag, fetched and checked out.
+            with open(os.path.join(origin, "opendmtq"), "a", encoding="utf-8") as f:
+                f.write("# newer\n")
+            self.git("commit", "-q", "-am", "a newer release", cwd=origin)
+            self.git("tag", "-a", "v99.0.0", "-m", "a newer release", cwd=origin)
+            self.git("fetch", "-q", "origin", "tag", "v99.0.0", cwd=folder)
+            self.git("checkout", "-q", "v99.0.0", cwd=folder)
+            self.assertEqual(self.git("describe", "--tags", cwd=folder).stdout.strip(), "v99.0.0")
+
 
 @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("curl") and shutil.which("bash"), "the Linux install")
 class HostDownloadsTest(unittest.TestCase):
