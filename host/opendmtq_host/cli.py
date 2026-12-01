@@ -24,6 +24,12 @@ def main(argv=None):
     s.add_argument("--database", metavar="URL", help="keep the data in this database instead of a file on this PC: "
                                                      "mysql://user@host:3306/name, mariadb://, postgres:// (db move's own)")
     s.add_argument("--password-file", metavar="FILE", help="with --database: a file whose first line is its password")
+    # Another OpenDMTQ server's data there (db move's own choices): used as it is by this new server, or replaced.
+    there = s.add_mutually_exclusive_group()
+    there.add_argument("--use-data", action="store_true", help="with --database: use another OpenDMTQ server's data there "
+                                                              "as it is")
+    there.add_argument("--replace", action="store_true", help="with --database: replace another OpenDMTQ server's data "
+                                                             "there with this server's (a backup of it made first)")
     songs = s.add_mutually_exclusive_group()
     songs.add_argument("--songs", dest="songs", action="store_true", default=None, help="import the songs too")
     songs.add_argument("--no-songs", dest="songs", action="store_false", help="leave the songs out")

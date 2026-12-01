@@ -229,6 +229,22 @@ class ShowTest(Case):
         self.assertIn("Set in: .env", said)
 
 
+class PasswordSourceTest(Case):
+    def test_the_password_named_by_where_the_parts_read_it(self):
+        # DB-160: .env names DATABASE_PASSWORD_FILE; Docker Compose's command line hands the file's line to its steps as
+        # DATABASE_PASSWORD: the Password row names the file, which the server's parts read (before: DATABASE_PASSWORD).
+        env.save(self.place.env_file, {"DATABASE_URL": "mariadb://opendmtq@192.168.1.20:3306/opendmtq",
+                                       "DATABASE_PASSWORD_FILE": "/srv/opendmtq/data/secrets/database-password"})
+        look = dict(NOTHING_THERE, ok=True, state="ok", password_from="env", version="12.3.3", why=None)
+        commands = db.Commands(self.place, Fixed(look=look))
+        self.assertEqual(self.run_command(commands.show), 0)
+        self.assertIn("Password: from its file (DATABASE_PASSWORD_FILE)", self.place.said())
+        # Set in .env alone, it is the variable.
+        env.save(self.place.env_file, {"DATABASE_PASSWORD_FILE": "", "DATABASE_PASSWORD": "pw"})
+        self.assertEqual(self.run_command(commands.show), 0)
+        self.assertIn("Password: DATABASE_PASSWORD", self.place.said())
+
+
 class TestTest(Case):
     def test_the_servers_own_and_one_that_does_not_answer(self):
         # CLI-201: the server's own SQLite file answers; an address where nothing listens is said in the page's words.
@@ -349,22 +365,114 @@ class MoveTest(Case):
         self.assertFalse(os.path.exists(self.place.default_sqlite()))
 
     def test_another_servers_data_needs_replace_and_long_values_stop_it(self):
-        # CLI-205, CLI-206: a target that holds another OpenDMTQ server's data is replaced only with --replace; a value
-        # longer than the target takes stops the move before the server stops, the rows named.
-        prepared(self.place.default_sqlite())
+        # CLI-205, CLI-206: a target that holds another OpenDMTQ server's data is replaced only with --replace (a backup of
+        # it made first, DB-157), on a server with data of its own never used as it is; a value longer than the target
+        # takes stops the move before the server stops, the rows named.
+        prepared(self.place.default_sqlite(), players=2)
         runner = Stand(self.place, target={"ok": True, "dialect": "mariadb", "has_data": True, "shown": "x", "host": "h",
-                                           "port": 3306, "name": "n", "version": "10.11.19", "ms": 3},
+                                           "port": 3306, "name": "n", "version": "10.11.19", "ms": 3,
+                                           "holds": {"players": 6, "plays": 9, "accounts": 1, "webhooks": 0}},
                        check={"ok": True, "too_long": [], "bad_value": [], "not_utf8": 0})
         commands = db.Commands(self.place, runner)
         self.assertEqual(self.run_command(commands.move, "mariadb://opendmtq@h/n"), 1)
-        self.assertIn("That database holds another OpenDMTQ server's data. To replace it with this server's: "
-                      "./opendmtq db move mariadb://opendmtq@h/n --replace", self.place.said())
+        self.assertIn("That database holds another OpenDMTQ server's data (6 players, 9 plays). To replace it with this "
+                      "server's, a backup of it made first: ./opendmtq db move mariadb://opendmtq@h/n --replace",
+                      self.place.said())
+        self.assertEqual(self.run_command(commands.move, "mariadb://opendmtq@h/n", None, False, True), 1)
+        self.assertIn("Nothing changed: only a server with no players, plays, accounts or webhooks of its own takes another "
+                      "server's data as it is", self.place.said())
         runner.answers["check"] = {"ok": True, "too_long": [["SiteUser", "name", "ab", "x" * 40]], "bad_value": [],
                                    "not_utf8": 0}
         self.assertEqual(self.run_command(commands.move, "mariadb://opendmtq@h/n", None, True), 1)
         self.assertIn("The move stopped: 1 values are longer than the new database takes (SiteUser: SiteUser ab: name",
                       self.place.said())
         self.assertEqual(self.place.events, [])
+
+    def test_a_new_server_uses_or_replaces_the_data_there(self):
+        # DB-156, DB-157: a server with no data yet (before its first start: the first setup's choice) whose database
+        # holds another OpenDMTQ server's data: both ways named by what they do; --use-data takes that data as it is
+        # (prepared, named in .env, nothing copied or backed up); --replace keeps it in a backup beside this server's
+        # first, then copies this server's own there (before: --replace kept and used the data there, its words saying
+        # it would replace it; a replace elsewhere kept no copy).
+        url = "mariadb://opendmtq@192.168.1.20/opendmtq"
+        target = {"ok": True, "dialect": "mariadb", "has_data": True, "shown": "mariadb://opendmtq@192.168.1.20:3306/opendmtq",
+                  "host": "192.168.1.20", "port": 3306, "name": "opendmtq", "version": "12.3.3", "ms": 3,
+                  "holds": {"players": 6, "plays": 6, "accounts": 1, "webhooks": 0}}
+
+        def snapshot(env_, path):
+            # The other server's data as a backup's database, where the step is asked to write it.
+            prepared(path, players=6)
+            return {"ok": True, "rows": {"Member": 6}}
+
+        runner = Stand(self.place, target=target, snapshot=snapshot, check={"ok": True, "too_long": [], "bad_value": [],
+                                                                            "not_utf8": 0},
+                       copy={"ok": True, "rows": {"Member": 0}})
+        commands = db.Commands(self.place, runner)
+        self.assertEqual(self.run_command(commands.move, url), 1)
+        self.assertIn("That database holds another OpenDMTQ server's data (6 players, 6 plays). To use that data: "
+                      f"./opendmtq db move {url} --use-data; to replace it with this server's, a backup of it made first: "
+                      f"./opendmtq db move {url} --replace", self.place.said())
+        self.assertFalse(os.path.exists(self.place.env_file))
+        self.assertEqual(self.run_command(commands.move, url, None, True, True), 1)
+        self.assertIn("--replace and --use-data do opposite things", self.place.said())
+        # Used as it is.
+        self.assertEqual(self.run_command(commands.move, url, None, False, True), 0, self.place.said())
+        self.assertEqual(self.place.values()["DATABASE_URL"], url)
+        self.assertNotIn("copy", runner.seen)
+        self.assertNotIn("snapshot", runner.seen)
+        self.assertIn("ok The server now uses the data in mariadb://opendmtq@192.168.1.20:3306/opendmtq: 6 players, 6 "
+                      "plays.", self.place.said())
+        self.assertFalse(os.path.exists(self.place.default_sqlite()))
+        # Replaced: this server's own file made first (as its first start makes it), the data there backed up, then the
+        # copy.
+        os.remove(self.place.env_file)
+        self.place.events.clear()
+        os.makedirs(self.place.work(), exist_ok=True)
+        self.assertEqual(self.run_command(commands.move, url, None, True), 0, self.place.said())
+        self.assertEqual(self.place.events[0], f"migrate {self.place.default_sqlite()}")
+        kept = [n for n in os.listdir(self.place.work()) if n.endswith("-before-replace.tar.gz")]
+        self.assertEqual(len(kept), 1, os.listdir(self.place.work()))
+        self.assertIn(f"The data that was there is in the backup {os.path.join(self.place.work(), kept[0])}.",
+                      self.place.said())
+        import tarfile
+        with tarfile.open(os.path.join(self.place.work(), kept[0])) as tar:
+            tar.extract("dmtq.db3", self.root)
+        con = sqlite3.connect(os.path.join(self.root, "dmtq.db3"))
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM Member").fetchone()[0], 6)
+        con.close()
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.place.work(), kept[0])).st_mode), 0o600)
+        self.assertEqual(sorted(n for n in os.listdir(self.place.work()) if not n.endswith(".tar.gz")), [])
+        self.assertEqual(self.place.values()["DATABASE_URL"], url)
+
+    def test_an_older_releases_database_is_prepared_first(self):
+        # DB-158: a dmtq.db3 an older release left: brought to this release's schema first, as the server's own start
+        # does, then moved (before: "it is not prepared for this version yet: ./opendmtq db migrate prepares it").
+        prepared(self.place.default_sqlite(), players=3)
+        con = sqlite3.connect(self.place.default_sqlite())
+        con.execute("UPDATE OdqSchema SET version = 0")
+        con.commit()
+        con.close()
+        real = self.place.migrate
+
+        def migrate(environ, args):
+            # The runner's upgrade of the older file, stood in for: its version brought to this release's.
+            out = real(environ, args)
+            if environ.get("OPENDMTQ_DB") == self.place.default_sqlite() and not environ.get("DATABASE_URL"):
+                c = sqlite3.connect(self.place.default_sqlite())
+                c.execute("UPDATE OdqSchema SET version = ?", (data_schema.Schema.load().version,))
+                c.commit()
+                c.close()
+            return out
+
+        other = os.path.join(self.root, "other.db3")
+        with mock.patch.object(self.place, "migrate", migrate):
+            self.assertEqual(self.run_command(self.commands.move, f"sqlite://{other}"), 0, self.place.said())
+        self.assertIn("Preparing this server's database for this version", self.place.said())
+        self.assertEqual(self.place.events[0], f"migrate {self.place.default_sqlite()}")
+        self.assertEqual(self.place.values()["DATABASE_URL"], f"sqlite://{other}")
+        con = sqlite3.connect(other)
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM Member").fetchone()[0], 3)
+        con.close()
 
     def test_the_copy_that_differs_stops_it(self):
         # CLI-204: the two dumps not the same: the table named, nothing changed.
@@ -380,8 +488,10 @@ class MoveTest(Case):
         self.assertFalse(os.path.exists(self.place.env_file))
 
     def test_the_password_file_is_named_and_a_typed_one_kept_apart(self):
-        # CLI-208: --password-file: .env names the file, never the password, and the steps get the password itself; a
-        # password typed at the terminal goes into data/secrets/database-password, readable by its owner only.
+        # CLI-208, DB-159: --password-file: the steps get the password itself, and at the switch it is kept in
+        # data/secrets/database-password as a typed one is, which .env names, never the password: a file in a home folder
+        # would not come with data/ and .env to another PC (before: .env named it where it was). A password typed at the
+        # terminal goes there too, readable by its owner only.
         prepared(self.place.default_sqlite())
         secret = os.path.join(self.root, "pw.txt")
         with open(secret, "w", encoding="utf-8") as f:
@@ -394,7 +504,10 @@ class MoveTest(Case):
         self.assertEqual(self.run_command(commands.move, "postgres://x@h/n", secret), 0, self.place.said())
         self.assertEqual(runner.seen["test"][0]["DATABASE_PASSWORD"], "s3cret-word")
         text = read(self.place.env_file)
-        self.assertIn(f"DATABASE_PASSWORD_FILE={secret}", text)
+        kept = os.path.join(self.place.data, "secrets", "database-password")
+        self.assertIn(f"DATABASE_PASSWORD_FILE={kept}", text)
+        self.assertEqual(read(kept), "s3cret-word\n")
+        self.assertNotIn(secret, text)
         self.assertNotIn("s3cret-word", text)
         # Typed: asked on a terminal, kept apart.
         os.remove(self.place.env_file)
@@ -421,7 +534,9 @@ class Stand:
         if step == "look":
             return db.step_look(*args)
         key = {"test": "target", "check": "check", "copy": "copy"}.get(step, step)
-        return self.answers[key]
+        answer = self.answers[key]
+        # An answer made at the call: a step that writes a file where it is asked to (a snapshot).
+        return answer(*args) if callable(answer) else answer
 
 
 class Fixed:
@@ -597,6 +712,21 @@ class CacheTest(Case):
             self.assertEqual(self.run_command(self.commands.cache_off), 0)
             self.assertNotIn("CACHE_URL", self.place.values())
             self.assertIn("ok The server no longer uses a cache.", self.place.said())
+
+    def test_a_password_file_is_kept_in_data_secrets(self):
+        # DB-159: cache use --password-file keeps the password in data/secrets/cache-password, which .env names (before:
+        # .env named the file where it was, a home folder that does not come with data/ and .env to another PC).
+        secret = os.path.join(self.root, "cache-pw.txt")
+        with open(secret, "w", encoding="utf-8") as f:
+            f.write("cache-word\n")
+        with mock.patch.object(db, "_cache_layer", return_value=FakeCache()):
+            self.assertEqual(self.run_command(self.commands.cache_use, "redis://cachebox:6379/0", secret), 0,
+                             self.place.said())
+        kept = os.path.join(self.place.data, "secrets", "cache-password")
+        self.assertEqual(self.place.values()["CACHE_PASSWORD_FILE"], kept)
+        self.assertEqual(read(kept), "cache-word\n")
+        self.assertEqual(stat.S_IMODE(os.stat(kept).st_mode), 0o600)
+        self.assertNotIn("cache-word", read(self.place.env_file))
 
     def test_a_store_that_does_not_answer_changes_nothing(self):
         # CLI-211: the test's words, .env untouched.

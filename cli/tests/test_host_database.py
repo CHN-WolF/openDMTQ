@@ -177,6 +177,32 @@ class SetupTest(HostCase):
                                  app_manifest=lambda: {"host": "192.168.1.10:8791"}):
             self.assertTrue(self.setup.setup_finished({"PUBLIC_HOST": "192.168.1.10:8791"}))
 
+    def test_setup_database_takes_the_moves_two_choices(self):
+        # DB-161: ./opendmtq setup --database URL --use-data (or --replace) hands db move the choice for another server's
+        # data there; neither is none; both together are refused by the command line itself (before: setup had neither,
+        # and its move always went as if neither was given).
+        from opendmtq_host import cli
+        moved = []
+        for extra, replace, use_data in (([], False, False), (["--use-data"], False, True), (["--replace"], True, False)):
+            moved.clear()
+            with mock.patch.object(self.database, "run", lambda name, args: moved.append((name, args)) or 0), \
+                    mock.patch.multiple(self.setup, opening=lambda: None, make_folders=lambda: None, leave_port_80=lambda: None,
+                                        ensure_settings=lambda host: {}, settings=lambda: {}, setup_finished=lambda v: True,
+                                        WINDOWS=False), \
+                    mock.patch.object(self.setup, "summary", lambda values: None, create=True), \
+                    mock.patch.object(cli.os, "geteuid", lambda: 1000, create=True):
+                try:
+                    cli.main(["setup", "--database", "mariadb://opendmtq@192.168.1.20/opendmtq", *extra])
+                except SystemExit:
+                    pass
+            self.assertTrue(moved, extra)
+            name, args = moved[0]
+            self.assertEqual((name, args.url, args.replace, args.use_data),
+                             ("db-move", "mariadb://opendmtq@192.168.1.20/opendmtq", replace, use_data))
+        with self.assertRaises(SystemExit), mock.patch("sys.stderr"), mock.patch.object(cli.os, "geteuid", lambda: 1000,
+                                                                                      create=True):
+            cli.main(["setup", "--database", "mariadb://x@h/n", "--use-data", "--replace"])
+
     def test_status_names_the_database(self):
         # DEP-304: status's Database line: SQLite's file, or the address without its password.
         said = []

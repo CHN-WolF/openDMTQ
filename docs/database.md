@@ -97,8 +97,10 @@ a Secret ([its values](kubernetes.md#with-a-database-server)).
 - **Windows and a host install:** the setup's address step says where the server keeps its data, with **Use another
   database** under it: the database's kind, address, port, name, user and password (or its whole address), its
   encryption and certificates, a test, and **Use this database**. A new server has nothing to copy: the database is
-  prepared, and the server starts on it. On the command line, `./opendmtq setup --database <url> [--password-file
-  <file>]` (`OpenDMTQ.exe setup --database <url>` on Windows).
+  prepared, and the server starts on it. A database that holds another OpenDMTQ server's data is used as it is
+  (**Use the data there**) or replaced with this server's after a backup of it (**Replace it with this server's**). On
+  the command line, `./opendmtq setup --database <url> [--password-file <file>] [--use-data | --replace]`
+  (`OpenDMTQ.exe setup --database <url>` on Windows).
 - **Docker Compose:** `./opendmtq db move <url>` (a database of yours) or `./opendmtq db use mariadb` (one on this PC,
   [below](#a-database-on-this-pc-with-docker-compose)), before the setup or after it.
 - **Kubernetes:** the chart's `database` values ([Kubernetes](kubernetes.md#with-a-database-server)).
@@ -116,18 +118,25 @@ Database tile's **Change the database**, on the admin pages' Server page, does t
 
 1. It tests the new database: it answers, its version is one the server works with, the account may make tables
    there, and it is empty or holds this server's tables and nothing else. Another OpenDMTQ server's data there is
-   replaced only with `--replace`.
+   replaced only with `--replace`, after a backup of it beside this server's backups
+   (`opendmtq-server-backup-<time>-before-replace.tar.gz`, which the Backups page restores); a server with no players,
+   plays, accounts or webhooks of its own yet uses that data as it is with `--use-data` instead. An earlier copy of
+   this server's own data there is replaced without asking. A database another OpenDMTQ server is running on is
+   refused.
 2. It checks this server's data: values longer than the new database takes in a key stop the move before anything is
    written, each named with its table and row; texts that are not UTF-8 are stored as UTF-8, and the move says how
    many.
-3. It stops the server (the admin pages turn the maintenance notice on instead, and the game starts no song meanwhile).
+3. It stops the server (the admin pages turn the maintenance notice on instead where players could start a song, and
+   the game starts no song meanwhile; from their last copy to the restart the old database takes no write, and the
+   server's start on the new one ends the notice).
 4. It prepares the new database, copies every table into it and compares the two databases' dumps, byte for byte.
 5. It writes the new database into `.env` and starts the server on it: "The server now keeps its data in
    mysql://opendmtq@192.168.1.20:3306/opendmtq. The data in `<the old one>` stays as it was."
 
 A move that stops at any step changes nothing: the server keeps its data where it was. The old database keeps its data
-after the move too. Without `--password-file` the command line asks for the password once and keeps it in
-`data/secrets/database-password`, readable by its owner alone, which `.env` names as `DATABASE_PASSWORD_FILE`.
+after the move too. The password, from `--password-file` or asked once when there is none, is kept in
+`data/secrets/database-password`, readable by its owner alone, which `.env` names as `DATABASE_PASSWORD_FILE`: data/ and
+`.env` taken to another PC keep it.
 
 - **Back to SQLite:** `./opendmtq db move sqlite:` (`./opendmtq db use sqlite` from Docker Compose's own database). A
   `dmtq.db3` already in `data/state`, the data from before an earlier move, is kept as `dmtq.db3.before-move-<time>`.

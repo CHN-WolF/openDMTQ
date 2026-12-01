@@ -3,8 +3,10 @@ does, from a terminal, on every install kind.
 
     db                                   which database the server keeps its data in, and its state
     db test [URL] [--password-file F]    whether a database answers and could take this server's data
-    db move URL [--password-file F] [--replace]
-                                         the data copied there, both checked to hold the same, the server started on it
+    db move URL [--password-file F] [--replace | --use-data]
+                                         the data copied there, both checked to hold the same, the server started on it;
+                                         another server's data there replaced after a backup of it, or used as it is by
+                                         a server with nothing of its own
     db set URL [--password-file F]       the same database reached another way: its password, its encryption, the
                                          authority's certificate, a client certificate, the time limits
     db migrate                           the database brought to this release's schema
@@ -63,6 +65,8 @@ PASSWORD_FILES = {"DATABASE_PASSWORD_FILE": "DATABASE_PASSWORD", "DATABASE_KEY_P
 # A password typed at the terminal is kept in data/secrets/<this>, readable by its owner only, and named in .env by
 # DATABASE_PASSWORD_FILE: .env never holds it (as Docker Compose's bundled database's password, DESIGN.md 11.2).
 TYPED_PASSWORD = "database-password"
+# The cache's password given in a file, kept the same way (the admin pages keep theirs under the same name).
+TYPED_CACHE_PASSWORD = "cache-password"
 
 # How the kinds are named on the terminal and in the pages (DESIGN.md 10.2 db.kind_*).
 KINDS = {"sqlite": "SQLite", "mysql": "MySQL", "mariadb": "MariaDB", "pgsql": "PostgreSQL"}
@@ -911,9 +915,9 @@ class Commands:
 
     def target(self, url, password_file=None, ask=True):
         """The database a move, a change or a test names: (the layer's environment for it as the steps see it, .env's
-        lines for it (None: taken out), the password typed for it or None). url sqlite: alone is this install's own
-        file. The password from password_file (named in .env as it is), else the URL's own, else typed at the terminal
-        for an account named without one."""
+        lines for it (None: taken out), the password to keep for it or None). url sqlite: alone is this install's own
+        file. The password from password_file, else the URL's own, else typed at the terminal for an account named
+        without one; one from a file or typed is kept in data/secrets at the switch (keep_typed), which .env names."""
         url = (url or "").strip()
         root = self.place.environ().get("OPENDMTQ_ROOT", "")
         if sqlite_alone(url):
@@ -923,7 +927,8 @@ class Commands:
             # The containers see one SQLite file of the server's: data/state/dmtq.db3.
             self.place.die("On Docker Compose the server's SQLite file is data/state/dmtq.db3: "
                            f"{self.place.cli} db move sqlite: moves the data back there")
-        self.files_check("DATABASE_URL", url, password_file)
+        # The password's file is read here and kept in data/secrets: only the address's own files go to the parts.
+        self.files_check("DATABASE_URL", url)
         env = {"DATABASE_URL": self.place.url_for_steps(url), "OPENDMTQ_ROOT": root}
         updates = {"DATABASE_URL": url}
         typed = None
@@ -931,9 +936,10 @@ class Commands:
             password = read_first_line(password_file)
             if password is None:
                 self.place.die(f"cannot read the password's file {password_file}")
-            # The steps get the password itself; .env names its file, as the owner gave it.
+            # The steps get the password itself; at the switch it is kept in data/secrets, which .env names: a file
+            # elsewhere (a home folder) would not come with data/ and .env to another PC, nor stay where it was.
             env["DATABASE_PASSWORD"] = password
-            updates["DATABASE_PASSWORD_FILE"] = os.path.abspath(password_file)
+            typed = password
         elif ask and re.match(r"^(mysql|mariadb|postgres|postgresql)://[^:@/?]+@", url, re.I):
             # An account named without its password, on a terminal: asked once, kept in a file of its own at the switch.
             typed = ask_password(f"Password for {url.split('://', 1)[1].split('@', 1)[0]} (Enter for none): ")
@@ -941,12 +947,12 @@ class Commands:
                 env["DATABASE_PASSWORD"] = typed
         return env, updates, typed
 
-    def keep_typed(self, password):
-        """A password typed at the terminal, kept in data/secrets/database-password (its owner only): its path on this
-        PC, which .env names."""
+    def keep_typed(self, password, name=TYPED_PASSWORD):
+        """A password typed at the terminal or read from a file given, kept in data/secrets/<name> (database-password,
+        cache-password; its owner only): its path on this PC, which .env names."""
         folder = self.place.secrets_ready()
         from . import env as env_file
-        path = os.path.join(folder, TYPED_PASSWORD)
+        path = os.path.join(folder, name)
         # The file the folder owner's (write_private): the user the server's parts run as.
         env_file.write_private(path, password + "\n")
         return path
@@ -969,8 +975,13 @@ class Commands:
             if look.get("cert"):
                 rows.append(("Client certificate", certificate_words(look["cert"])))
             if look.get("password_from"):
+                # Where the server's parts read it: DATABASE_PASSWORD_FILE counts over DATABASE_PASSWORD (the steps of
+                # Docker Compose's command line get the file's line as DATABASE_PASSWORD: the file is still the source).
+                source = look["password_from"]
+                if source == "env" and self.source_of("DATABASE_PASSWORD_FILE") != "Default":
+                    source = "file"
                 rows.append(("Password", {"file": "from its file (DATABASE_PASSWORD_FILE)", "env": "DATABASE_PASSWORD",
-                                          "url": "in the address"}.get(look["password_from"], look["password_from"])))
+                                          "url": "in the address"}.get(source, source)))
             rows.append(("Time limits", timeouts_words(look.get("timeouts") or [5, 5, 30])))
         state = look.get("state")
         if state == "ok":
@@ -1026,18 +1037,32 @@ class Commands:
             self.place.say("It holds an OpenDMTQ server's data: a move there replaces it only with --replace.")
         return 0
 
-    def move(self, url, password_file=None, replace=False):
+    def move(self, url, password_file=None, replace=False, use_data=False):
         """./opendmtq db move URL: the server's data copied to another database, both checked to hold the same, and the
-        server started on it (DESIGN.md 5.3). The data in the old one stays as it was."""
+        server started on it (DESIGN.md 5.3). The data in the old one stays as it was. Another OpenDMTQ server's data
+        there: replaced with --replace, after a backup of it beside this server's; or, on a server with nothing of its
+        own yet (no player, play, account or webhook), used as it is with --use-data. A copy of this server's own data
+        there (an earlier move) is replaced without asking; a database another running server works on is refused."""
         fixed = self.fixed_by_environment(DATABASE_KEYS)
         if fixed:
             self.place.die(f"{fixed} is set in the environment, which .env does not change; set the new database there")
+        if replace and use_data:
+            self.place.die("--replace and --use-data do opposite things: give one of them")
         # The server's parts must be told the new database at all, before anything is asked of either.
         if not sqlite_alone(url) and self.place.unheard("DATABASE_URL"):
             self.place.die(f"{self.place.unheard('DATABASE_URL')}; nothing changed")
         if not sqlite_alone(url):
-            self.files_check("DATABASE_URL", url, password_file)
+            self.files_check("DATABASE_URL", url)
         source = self.runner.run("look", self.place.environ())
+        if source.get("state") == "preparing":
+            # A database an older release left (its SQLite file, say): brought to this release's schema first, as the
+            # server's own start would at once (the migrations, under their lock).
+            self.place.say("Preparing this server's database for this version")
+            code, said = self.place.migrate(self.place.environ(), ["--migrate-only"])
+            if code != 0:
+                self.place.die("The move stopped: this server's own database could not be prepared for this version"
+                               + (f" ({last_words(said)})" if last_words(said) else "") + ". Nothing changed.")
+            source = self.runner.run("look", self.place.environ())
         # A server with no data yet (no SQLite file before its first start): nothing to copy, the new database is chosen
         # (the first setup's choice, DESIGN.md 10.2).
         fresh = source.get("state") == "none"
@@ -1049,23 +1074,48 @@ class Commands:
             self.place.die(f"The move stopped: this server's own database cannot be copied ({why}). Nothing changed.")
         was = self.place.on_this_pc(where_shown(source))
         env, updates, typed = self.target(url, password_file)
-        if fresh:
-            return self.choose(url, env, updates, typed, replace)
 
         def stopped(why):
             # The one way a move ends early: why, and that nothing changed.
             self.place.die(f"The move stopped: {why}. Nothing changed: the server keeps its data in {was}.")
 
         self.place.say("Testing the new database")
-        t = self.runner.run("test", env)
+        t = self.runner.run("test", env, source.get("db_id"))
         if not t.get("ok"):
             stopped(why_words(t.get("why"), t.get("detail", ""), where_of(t)))
-        if same_database(t, source):
+        if not fresh and same_database(t, source):
             self.place.die(f"The server keeps its data in {was} already.")
         to = self.place.on_this_pc(where_shown(t))
-        if t.get("has_data") and t.get("dialect") != "sqlite" and not replace:
-            self.place.die("That database holds another OpenDMTQ server's data. To replace it with this server's: "
-                           f"{self.place.cli} db move {url} --replace")
+        # Another server's data there (has_data: an earlier copy of this server's own is no one else's).
+        other = bool(t.get("has_data")) and t.get("dialect") != "sqlite"
+        # A server with nothing of its own yet: before its first start, or with no player, play, account or webhook.
+        nothing_own = fresh or not any((source.get("holds") or {}).values())
+        if other:
+            holds = t.get("holds") or {}
+            there = (f"That database holds another OpenDMTQ server's data ({number(holds.get('players', 0))} players, "
+                     f"{number(holds.get('plays', 0))} plays).")
+            replacing = (f"to replace it with this server's, a backup of it made first: {self.place.cli} db move {url} "
+                         "--replace")
+            if use_data and not nothing_own:
+                self.place.die("Nothing changed: only a server with no players, plays, accounts or webhooks of its own "
+                               "takes another server's data as it is; " + replacing)
+            if not (use_data or replace):
+                if nothing_own:
+                    self.place.die(f"{there} To use that data: {self.place.cli} db move {url} --use-data; {replacing}")
+                self.place.die(f"{there} To replace it with this server's, a backup of it made first: "
+                               f"{self.place.cli} db move {url} --replace")
+        if other and use_data:
+            return self.use_there(env, updates, typed, t, to, was)
+        if fresh and not (other and replace):
+            return self.choose(env, updates, typed, t, to)
+        if fresh:
+            # Replaced with this server's, which has none yet: its own file made first (as its first start makes it),
+            # then copied there as any move's.
+            self.place.say("Preparing this server's database")
+            code, said = self.place.migrate(self.place.environ(), ["--migrate-only"])
+            if code != 0:
+                stopped("this server's own database could not be made: " + (last_words(said) or f"exit {code}"))
+            source = self.runner.run("look", self.place.environ())
         self.place.say("Checking this server's data")
         report = self.runner.run("check", self.place.environ(), t.get("dialect"))
         if not report.get("ok"):
@@ -1086,6 +1136,7 @@ class Commands:
         moved = False
         path = self.place.on_this_pc(t.get("path", "")) if t.get("dialect") == "sqlite" else None
         aside = None
+        kept = None
         try:
             if path and os.path.exists(path):
                 # A file there already (the data from before an earlier move) is kept aside, never written over.
@@ -1097,6 +1148,13 @@ class Commands:
             code, said = self.place.migrate(env, ["--migrate-only"])
             if code != 0:
                 stopped("the new database could not be prepared: " + (last_words(said) or f"exit {code}"))
+            if other and replace:
+                # The data another server keeps there, beside this server's backups before anything of it goes: read once
+                # it is at this release's schema (an older one upgraded as its own start would), as every backup.
+                self.place.say("Backing up the data there")
+                kept, why = self.backup_target(env)
+                if why:
+                    stopped(why)
             self.place.say("Copying the data and comparing the two databases")
             copied = self.runner.run("copy", self.place.environ(), env, self.place.work())
             if not copied.get("ok"):
@@ -1105,7 +1163,7 @@ class Commands:
                 stopped(why_words(copied.get("why"), copied.get("detail", ""), where_of(t)))
             self.place.ok(f"{number(sum(copied.get('rows', {}).values()))} rows copied; the two databases hold the same")
             if typed:
-                # The password typed for it, kept apart from .env, which names its file.
+                # The password typed or given for it, kept apart from .env, which names its file.
                 updates["DATABASE_PASSWORD_FILE"] = self.keep_typed(typed)
             # The switch: the new database in .env, every password of the old one out.
             self.place.save({k: v for k, v in updates.items() if v is not None},
@@ -1125,22 +1183,54 @@ class Commands:
                 self.place.start()
         if aside:
             self.place.say(f"The file that was there is kept as {aside}.")
+        if kept:
+            self.place.say(f"The data that was there is in the backup {kept}.")
         if report.get("not_utf8"):
             self.place.say(f"{report['not_utf8']} texts that were not UTF-8 were stored as UTF-8.")
         self.place.ok(f"The server now keeps its data in {to}. The data in {was} stays as it was.")
         return 0
 
-    def choose(self, url, env, updates, typed, replace):
-        """A move on a server with no data yet: the new database tested and prepared now (a problem shows now, not at the
-        first start), and .env naming it; nothing to copy. A SQLite file there already is the server's own data: kept."""
-        self.place.say("Testing the new database")
-        t = self.runner.run("test", env)
-        if not t.get("ok"):
-            self.place.die(f"Nothing changed: the database did not answer: "
-                           f"{why_words(t.get('why'), t.get('detail', ''), where_of(t))}")
-        if t.get("has_data") and t.get("dialect") != "sqlite" and not replace:
-            self.place.die("That database holds another OpenDMTQ server's data. To replace it with this server's: "
-                           f"{self.place.cli} db move {url} --replace")
+    def backup_target(self, env):
+        """The data another server keeps in the database env names, in a backup beside this server's (data/backups,
+        opendmtq-server-backup-<time>-before-replace.tar.gz: that database's snapshot, which a restore takes as any
+        backup), before a move replaces it. Returns (its path on this PC, None), or (None, why it could not be made)."""
+        import tarfile
+        there, here = self.place.scratch(f".replaced-{os.getpid()}.db3")
+        try:
+            out = self.runner.run("snapshot", env, there)
+            if not out.get("ok"):
+                return None, "the data there could not be backed up: " + why_words(out.get("why"), out.get("detail", ""),
+                                                                                    where_of(out))
+            folder = os.path.dirname(here)
+            stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+            path = os.path.join(folder, f"opendmtq-server-backup-{stamp}-before-replace.tar.gz")
+            n = 1
+            while os.path.exists(path):
+                # Two in one second never write over each other.
+                n += 1
+                path = os.path.join(folder, f"opendmtq-server-backup-{stamp}-before-replace-{n}.tar.gz")
+            # Whole or not at all, readable by its owner alone (a backup holds every player's data).
+            partial = path + ".part"
+            fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                with os.fdopen(fd, "wb") as f, tarfile.open(fileobj=f, mode="w:gz") as tar:
+                    tar.add(here, arcname="dmtq.db3")
+            except (OSError, tarfile.TarError) as e:
+                if os.path.exists(partial):
+                    os.remove(partial)
+                return None, f"the data there could not be backed up: {e.strerror or e}"
+            os.replace(partial, path)
+            return path, None
+        finally:
+            # The snapshot of the step's own, whatever happened.
+            for suffix in ("", "-wal", "-shm", "-journal"):
+                if os.path.exists(here + suffix):
+                    os.remove(here + suffix)
+
+    def use_there(self, env, updates, typed, t, to, was):
+        """Another server's data, taken as it is by a server with nothing of its own (--use-data): that database brought
+        to this release's schema now (an older one upgraded as every start does: a problem shows now, not at the start),
+        and .env naming it; nothing copied, the data in the old one as it was."""
         self.place.say("Preparing the new database")
         code, said = self.place.migrate(env, ["--migrate-only"])
         if code != 0:
@@ -1149,7 +1239,24 @@ class Commands:
             updates["DATABASE_PASSWORD_FILE"] = self.keep_typed(typed)
         self.place.save({k: v for k, v in updates.items() if v is not None},
                         drop=PASSWORD_KEYS + tuple(k for k, v in updates.items() if v is None))
-        self.place.ok(f"The server keeps its data in {self.place.on_this_pc(where_shown(t))}.")
+        holds = t.get("holds") or {}
+        self.place.ok(f"The server now uses the data in {to}: {number(holds.get('players', 0))} players, "
+                      f"{number(holds.get('plays', 0))} plays. The data in {was} stays as it was.")
+        self.place.restart()
+        return 0
+
+    def choose(self, env, updates, typed, t, to):
+        """A move on a server with no data yet, to a database that holds none of another server's: the new database
+        prepared now (a problem shows now, not at the first start), and .env naming it; nothing to copy."""
+        self.place.say("Preparing the new database")
+        code, said = self.place.migrate(env, ["--migrate-only"])
+        if code != 0:
+            self.place.die("Nothing changed: the new database could not be prepared: " + (last_words(said) or f"exit {code}"))
+        if typed:
+            updates["DATABASE_PASSWORD_FILE"] = self.keep_typed(typed)
+        self.place.save({k: v for k, v in updates.items() if v is not None},
+                        drop=PASSWORD_KEYS + tuple(k for k, v in updates.items() if v is None))
+        self.place.ok(f"The server keeps its data in {to}.")
         self.place.restart()
         return 0
 
@@ -1229,15 +1336,16 @@ class Commands:
             values = self.place.values()
             env = {k: (os.environ.get(k) or values.get(k, "")) for k in CACHE_KEYS}
             return self.place.for_steps({k: v for k, v in env.items() if v}), {}
-        self.files_check("CACHE_URL", url, password_file)
+        self.files_check("CACHE_URL", url)
         env = {"CACHE_URL": self.place.url_for_steps(url)}
         updates = {"CACHE_URL": url}
         if password_file:
             password = read_first_line(password_file)
             if password is None:
                 self.place.die(f"cannot read the password's file {password_file}")
+            # The steps get the password itself; cache use keeps it in data/secrets, which .env names (as the
+            # database's).
             env["CACHE_PASSWORD"] = password
-            updates["CACHE_PASSWORD_FILE"] = os.path.abspath(password_file)
         return env, updates
 
     @staticmethod
@@ -1315,6 +1423,9 @@ class Commands:
         self.no_cache_layer(t)
         if not t.get("ok"):
             self.place.die(f"Nothing changed: the cache did not answer: {self.cache_why(t)}")
+        if password_file:
+            # Kept in data/secrets, which .env names: it comes with data/ and .env to another PC.
+            updates["CACHE_PASSWORD_FILE"] = self.keep_typed(env["CACHE_PASSWORD"], TYPED_CACHE_PASSWORD)
         self.place.save(updates, drop=CACHE_PASSWORD_KEYS)
         self.place.ok(f"The server now uses the cache at {t.get('shown')}.")
         self.place.restart()
@@ -1447,7 +1558,10 @@ def add_commands(sub, run):
     m.add_argument("url", help="the new database: mysql://user@host:3306/name, mariadb://, postgres://, or sqlite: "
                                "(back to this PC's file)")
     m.add_argument("--password-file", metavar="FILE", help="a file whose first line is the password")
-    m.add_argument("--replace", action="store_true", help="replace another OpenDMTQ server's data there")
+    m.add_argument("--replace", action="store_true", help="replace another OpenDMTQ server's data there with this server's "
+                                                        "(a backup of it made first)")
+    m.add_argument("--use-data", action="store_true", help="use another OpenDMTQ server's data there as it is (a server "
+                                                         "with no players, plays, accounts or webhooks of its own)")
     m.set_defaults(fn=lambda a: run("db-move", a))
     s = dsub.add_parser("set", help="reach the server's own database another way: password, encryption, its "
                                     "certificates, time limits")
@@ -1496,7 +1610,7 @@ def dispatch(commands, name, args):
     table = {
         "db-show": lambda: commands.show(),
         "db-test": lambda: commands.test(args.url, args.password_file),
-        "db-move": lambda: commands.move(args.url, args.password_file, args.replace),
+        "db-move": lambda: commands.move(args.url, args.password_file, args.replace, getattr(args, "use_data", False)),
         "db-set": lambda: commands.set(args.url, args.password_file),
         "db-migrate": lambda: commands.migrate(),
         "db-dump": lambda: commands.dump(args.file),

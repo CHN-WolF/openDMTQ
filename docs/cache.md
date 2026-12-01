@@ -76,8 +76,9 @@ On the server PC, in the install's folder (`OpenDMTQ.exe cache ...` on Windows):
 ./opendmtq cache off
 ```
 
-`cache use` tests the store first, then writes `CACHE_URL` into `.env` and starts the server again; `cache off` takes it
-out and starts the server again. On Windows and a host install the Cache tile's **Turn on a cache**, on the admin pages'
+`cache use` tests the store first, then writes `CACHE_URL` into `.env` and starts the server again, the password from
+`--password-file` kept in `data/secrets/cache-password`, which `.env` names; `cache off` takes it out and starts the
+server again. On Windows and a host install the Cache tile's **Turn on a cache**, on the admin pages'
 Server page, does the same step by step, and its **Details** have the test and **Empty the cache**
 ([the server's settings](admin.md#the-servers-settings)). On Kubernetes the chart's `cache` values set it
 ([Kubernetes](kubernetes.md#with-a-database-server)).

@@ -94,7 +94,8 @@ def cmd_setup(args):
     if getattr(args, "database", None):
         from . import database
         database.run("db-move", argparse.Namespace(url=args.database, password_file=getattr(args, "password_file", None),
-                                                   replace=False))
+                                                   replace=bool(getattr(args, "replace", False)),
+                                                   use_data=bool(getattr(args, "use_data", False))))
         values = settings()
     # Files named on the command line are imported here; otherwise the setup pages find them (or let the owner pick
     # them) in the browser.
