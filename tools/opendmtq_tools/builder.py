@@ -40,7 +40,8 @@ STALE_BUILD = 15 * 60
 
 def write_status(state, host, **details):
     """Record where the run stands in out/build.json: "building", "failed" (with the reason, for the
-    owner) or "done" (with "file" when this run made a new app), and when (Unix seconds). While there
+    owner, and "missing": "client" while there is no client to build from yet) or "done" (with "file"
+    when this run made a new app), and when (Unix seconds). While there
     is no app for the address, the portal says it is being made and looks again while this says
     building, and says plainly otherwise. Not being able to write it never stops a run."""
     status = {"state": state, "host": host, "time": int(time.time()), **details}
@@ -286,7 +287,10 @@ def run_held(args):
         # Players are told the app could not be built; the owner finds why on the admin pages and
         # with ./opendmtq doctor.
         if not (isinstance(e, SystemExit) and e.code in (None, 0)):
-            write_status("failed", args.host or "", error=short_reason(e))
+            # No client to build from yet (a new server before its import): said as what is missing, which the site reads
+            # as no app yet rather than an app that could not be built (lib.php build_state()).
+            missing = {"missing": "client"} if isinstance(e, patch_apk.NoClient) else {}
+            write_status("failed", args.host or "", error=short_reason(e), **missing)
         raise
     # The app is done, said before the installer for Windows: phones can have it now, and that step can take a while. "file":
     # this run made a new app (the command line reports a run with one as built).

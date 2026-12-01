@@ -100,6 +100,38 @@ class BuildTest(unittest.TestCase):
                 noted = json.load(f)
             self.assertEqual((noted["file"], noted["changed"]), (new["file"], ["patcher"]))
 
+    def test_a_build_with_no_client_says_what_it_misses(self):
+        # A new server's first start, before the import brings the game's client: the builder stops for want of one, and
+        # its outcome says that is what it misses ("missing": "client"), which the site reads as no app yet, never as an
+        # app that could not be built. No usable client is the same; a build that fails with the client there names
+        # nothing missing (PAGE-320).
+        other = {"kind": "not the game", "version": None, "hosts": [], "known": False}
+        for case in ("none", "unusable", "patcher"):
+            with tempfile.TemporaryDirectory() as apk:
+                out = os.path.join(apk, "out")
+                os.makedirs(out)
+                os.makedirs(os.path.join(apk, "base"))
+                if case != "none":
+                    with open(os.path.join(apk, "base", "client.apk"), "wb") as f:
+                        f.write(b"PK")
+
+                def patcher(argv):
+                    # The patcher's own stop, the client there: a failure of the build itself.
+                    raise SystemExit("smali: expected 1 match(es), found 0")
+
+                found = {} if case != "patcher" else {"return_value": os.path.join(apk, "base", "client.apk")}
+                with mock.patch.object(builder, "OUT", out), mock.patch.object(builder.patch_apk, "APK_DIR", apk), \
+                        mock.patch.object(builder.patch_apk, "main", patcher), \
+                        mock.patch.object(builder.patch_apk, "inspect", return_value=other), \
+                        mock.patch.object(builder.patch_apk, "find_base", **found) if found else contextlib.nullcontext(), \
+                        mock.patch.object(builder.runtime, "add_or_note"), mock.patch.object(builder, "windows_installer"), \
+                        contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+                    builder.main(["--host", HOST])
+                with open(os.path.join(out, "build.json"), encoding="utf-8") as f:
+                    status = json.load(f)
+                self.assertEqual(status["state"], "failed", case)
+                self.assertEqual(status.get("missing"), None if case == "patcher" else "client", case)
+
 
 if __name__ == "__main__":
     unittest.main()

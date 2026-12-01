@@ -348,13 +348,19 @@ function send_download($f, string $type, string $name, string $tag, string $tail
 
 /* What the builder is doing about the app for this address, from what it last wrote (data/apk/out/build.json):
    'building' while a build for it runs, 'failed' when it gave up on it (or still says building long after any build
-   ends), '' when no build for it is going on (no such file, a build for another address, or one that is done). Only
-   'building' is worth waiting for: the pages say so and look again, and say plainly otherwise. */
+   ends), '' when no build for it is going on (no such file, a build for another address, one that is done, or one that
+   stopped for want of a client to build from). Only 'building' is worth waiting for: the pages say so and look again,
+   and say plainly otherwise. */
 function build_state(): string
 {
     $s = json_decode((string)@file_get_contents(APK_DIR . '/build.json'), true);
     // Another address's build, or none written: nothing is being done for this one.
     if (!is_array($s) || ($s['host'] ?? null) !== public_host()) {
+        return '';
+    }
+    // No client to build from yet (a new server before its import, builder.py "missing"): nothing failed, there is only no
+    // app yet, as the admin pages say it.
+    if (($s['missing'] ?? null) === 'client') {
         return '';
     }
     $state = (string)($s['state'] ?? '');

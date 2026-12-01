@@ -424,6 +424,21 @@ async function noAppYet(contexts) {
   })).catch(e => ({ error: String(e) }));
   check('with no app yet the home page draws its download waiting, the line under it saying why',
     got.link === false && got.waiting && !got.lit && got.why === 'There is no app for this server yet.', JSON.stringify(got));
+  // run.sh leaves the builder's outcome of a new server's first start (no client to build from yet): the download page
+  // says the same, in both languages, and neither page says an app could not be built (PAGE-320).
+  const said = {};
+  for (const lang of ['en', 'ko']) {
+    await page.setCookie({ name: 'opendmtq_lang', value: lang, url: P });
+    await page.goto(`${P}/download.php`, { waitUntil: 'domcontentloaded' });
+    const download = await textOf(page, '#install');
+    await page.goto(`${P}/`, { waitUntil: 'domcontentloaded' });
+    said[lang] = { download, home: await textOf(page, '#install') };
+  }
+  check("before the game's client is in, the home and download pages say there is no app yet, not that it could not be built",
+    said.en.download.includes('There is no app for this server yet.') && said.ko.download.includes('아직 이 서버용 앱이 없습니다.')
+    && said.ko.home.includes('아직 이 서버용 앱이 없습니다.')
+    && ![said.en.download, said.en.home].some(t => t.includes('could not be built'))
+    && ![said.ko.download, said.ko.home].some(t => t.includes('만들지 못했습니다')), JSON.stringify(said));
   await page.close();
 }
 

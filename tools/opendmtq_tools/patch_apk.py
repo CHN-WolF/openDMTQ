@@ -918,6 +918,12 @@ def version_key(version):
     return tuple(int(part) for part in re.findall(r"\d+", version or ""))
 
 
+class NoClient(SystemExit):
+    """No game client in data/apk/base to build from (none there, or none usable): an exit as any other of the patcher's
+    (its words, status 1), which the builder notes as what it misses (build.json "missing": "client"). A new server is in
+    this state until the import brings the client, and the site says no app yet then, never that one failed."""
+
+
 def find_base(base_dir, name=None):
     """The base APK: the named one, or the client in data/apk/base to build from (choose())."""
     if name:
@@ -938,10 +944,10 @@ def find_base(base_dir, name=None):
             # APKs there, but none usable: the import skips such files too, so another copy is needed, not another
             # import of these.
             why = "; ".join(f"{os.path.basename(f)}: {describe(info)}" for f, info in infos.items())
-            raise SystemExit(f"data/apk/base holds no game client to build from ({why}); "
-                             f"import the game's Android app with {CLI} import <folder>")
+            raise NoClient(f"data/apk/base holds no game client to build from ({why}); "
+                           f"import the game's Android app with {CLI} import <folder>")
         # Named as this install runs it: OpenDMTQ.exe import in the Windows bundle's window, ./opendmtq import elsewhere.
-        raise SystemExit(f"no base APK in data/apk/base; run {CLI} import <folder> first")
+        raise NoClient(f"no base APK in data/apk/base; run {CLI} import <folder> first")
     usable = {sha256(f): f for f, info in infos.items() if info["kind"] in ("original", "other server")}
     if len(usable) > 1:
         print(f"data/apk/base holds different clients ({', '.join(os.path.basename(f) for f in sorted(usable.values()))}); "

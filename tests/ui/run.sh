@@ -209,7 +209,13 @@ stage() {
 }
 
 stage self
+# What the app builder leaves at a new server's first start, before the import brings the game's client (builder.py, as
+# its run in the tools image with an empty data/apk/base writes it): no client to build from, which the site's pages say
+# as no app yet, never as an app that could not be built (stage empty, noAppYet). Gone again before the players come.
+printf '{\n  "state": "failed",\n  "host": "%s",\n  "time": %s,\n  "error": "no base APK in data/apk/base; run ./opendmtq import <folder> first",\n  "missing": "client"\n}' \
+  "$HOST" "$(date +%s)" > "$DATA/apk/out/build.json"
 stage empty
+rm -f "$DATA/apk/out/build.json"
 
 # Players and plays. An app, as the builder leaves one: the real thing needs the game's own file.
 docker exec -i "$SITE" php < "$UI/seed.php"
