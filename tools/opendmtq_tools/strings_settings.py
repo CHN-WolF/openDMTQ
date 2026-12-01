@@ -420,8 +420,8 @@ STRINGS = {
         "db.url_cert": "a client certificate goes with its key, and with encryption on",
         # The first setup's ways to another database where the pages do not keep its settings.
         "db.way_server": "A database server you run",
-        "db.way_mariadb": "MariaDB beside the server, on the server PC",
-        "db.way_postgres": "PostgreSQL beside the server, on the server PC",
+        "db.way_mariadb": "MariaDB beside OpenDMTQ, on the server PC",
+        "db.way_postgres": "PostgreSQL beside OpenDMTQ, on the server PC",
         "db.way_helm": "The chart's database values",
         # Plays and players counted, one and more, for the tile, the details, the check and the move's words.
         "db.n_plays_one": "1 play",
@@ -832,8 +832,8 @@ STRINGS = {
         "db.url_value": "전체 주소의 옵션 값을 쓸 수 없습니다: {named}",
         "db.url_cert": "클라이언트 인증서는 그 키와 함께, 암호화를 켠 채로 씁니다",
         "db.way_server": "직접 운영하는 데이터베이스 서버",
-        "db.way_mariadb": "서버 PC에서 서버와 함께 도는 MariaDB",
-        "db.way_postgres": "서버 PC에서 서버와 함께 도는 PostgreSQL",
+        "db.way_mariadb": "서버 PC에서 OpenDMTQ와 함께 도는 MariaDB",
+        "db.way_postgres": "서버 PC에서 OpenDMTQ와 함께 도는 PostgreSQL",
         "db.way_helm": "차트의 데이터베이스 값",
         "db.n_plays_one": "플레이 1회",
         "db.n_plays": "플레이 {n}회",

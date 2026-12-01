@@ -1628,7 +1628,7 @@ class DatabaseChoiceTest(unittest.TestCase):
         with HostInstall() as inst, self.group(self.HERE):
             inst.sign_in()
             page = inst.page(BASE + "/setup?step=address")
-            self.assertIn('<p class="meta">The server keeps its data in a file on the server PC. <a href="#setup-db-sheet" role="button" '
+            self.assertIn('<p class="meta">The data is in a file on the server PC. <a href="#setup-db-sheet" role="button" '
                           'data-sheet="setup-db-sheet" aria-haspopup="dialog">Use another database</a></p>', page)
             # The move's steps in a sheet the words open (the Settings card's, settings_macros.html), sent to the Database
             # group's Test and Move; the old panel's classes are gone (before: the fields all at once in a panel).
@@ -1658,7 +1658,7 @@ class DatabaseChoiceTest(unittest.TestCase):
             self.assertIn(f'href="{BASE}/setup?step=players">Next', page)
             inst.client.get(BASE + "/lang?to=ko&next=" + BASE + "/")
             page = inst.page(BASE + "/setup?step=address")
-            self.assertIn("서버는 서버 PC의 파일에 데이터를 둡니다.", page)
+            self.assertIn("데이터는 서버 PC의 파일에 있습니다.", page)
             self.assertIn("다른 데이터베이스 쓰기", page)
 
     def test_a_test_says_what_came_of_it_on_the_step(self):
@@ -1781,7 +1781,7 @@ class DatabaseChoiceTest(unittest.TestCase):
                 mock.patch.object(admin.settings, "install_kind", lambda: "docker"):
             inst.sign_in()
             page = inst.page(BASE + "/setup?step=address")
-            self.assertIn("The server keeps its data in a file on the server PC.</p>", page)
+            self.assertIn("The data is in a file on the server PC.</p>", page)
             # No sheet to open here: the commands do it (behind their disclosure, ADM-558).
             self.assertNotIn('data-sheet="setup-db-sheet"', page)
             self.assertNotIn('id="setup-db-sheet"', page)
@@ -1790,8 +1790,8 @@ class DatabaseChoiceTest(unittest.TestCase):
             ways = ways[:ways.index("</ul>")]
             self.assertEqual(re.findall(r"<li><span>([^<]+)</span>.*?<code class=\"line\">([^<]+)</code>", ways),
                              [("A database server you run", "./opendmtq db move &lt;address&gt;"),
-                              ("MariaDB beside the server, on the server PC", "./opendmtq db use mariadb"),
-                              ("PostgreSQL beside the server, on the server PC", "./opendmtq db use postgres")])
+                              ("MariaDB beside OpenDMTQ, on the server PC", "./opendmtq db use mariadb"),
+                              ("PostgreSQL beside OpenDMTQ, on the server PC", "./opendmtq db use postgres")])
             self.assertEqual(ways.count("data-copy"), 3)
             self.assertNotIn("db set", page)
 
