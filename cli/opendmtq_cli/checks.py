@@ -607,10 +607,26 @@ def end_to_end():
         else:
             bad(f"game login: {err}")
 
-    # 4. One song and one pattern, through the URLs the server hands out.
-    if guid:
-        urls, _ = rpc("game.getSongUrl", [int(guid), 1, "ANDROID", "1.3.5"])
-        pattern, _ = rpc("game.getPatternUrl", [int(guid), 1, "", "P"])
+    # The list the server serves, which steps 4 and 5 fetch from: the imported songs and the added ones (data/custom), else
+    # the imported list alone.
+    served = os.path.join(DATA, "custom", "songList.json")
+    try:
+        with open(served if os.path.isfile(served) else os.path.join(DATA, "content", "songs.json"),
+                  encoding="utf-8-sig") as f:
+            songs = json.load(f)
+    except (OSError, ValueError):
+        # No songs at all is a server that works: it only has nothing to offer yet.
+        songs = []
+    if not isinstance(songs, list):
+        songs = []
+
+    # 4. The list's first song and its first chart, through the URLs the server hands out. A server with no songs (a setup
+    #    without the song data: --no-songs, or the client data alone) has none to fetch, which is no failure.
+    first = songs[0] if songs and isinstance(songs[0], dict) and "song_id" in songs[0] else None
+    if guid and first:
+        charts = [c for c in first.get("song_patterns") or [] if isinstance(c, dict) and "pattern_id" in c]
+        urls, _ = rpc("game.getSongUrl", [int(guid), int(first["song_id"]), "ANDROID", "1.3.5"])
+        pattern = rpc("game.getPatternUrl", [int(guid), int(charts[0]["pattern_id"]), "", "P"])[0] if charts else None
         fetched = 0
         for u in (urls or {}).get("pmang", []) + ([pattern] if pattern else []):
             local = lan(u)
@@ -622,15 +638,6 @@ def end_to_end():
             ok(f"song and pattern downloads: {fetched} files")
 
     # 5. Every song in the list: archive and jacket (names are case-sensitive on Linux).
-    # The list the server serves: the imported songs and the added ones (data/custom), else the imported list alone.
-    served = os.path.join(DATA, "custom", "songList.json")
-    try:
-        with open(served if os.path.isfile(served) else os.path.join(DATA, "content", "songs.json"),
-                  encoding="utf-8-sig") as f:
-            songs = json.load(f)
-    except (OSError, ValueError):
-        # No songs at all is a server that works: it only has nothing to offer yet.
-        songs = []
     missing = 0
     for s in songs:
         for path in (f"/DMQ/Songs/{s['song_id']}/{s['song_id']}.fpk", f"/viewImg/eye/{s['name']}.png"):

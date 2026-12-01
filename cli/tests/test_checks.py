@@ -211,6 +211,50 @@ class EndToEndTest(unittest.TestCase):
                 self.assertEqual(checks.end_to_end(), 0, sb.output())
             self.assertIn("all 2 songs", sb.output())
 
+    def test_the_walk_fetches_the_served_lists_first_song_and_none_without_songs(self):
+        # CLI-261: the song and chart the walk downloads are the served list's first and its first chart (main asked for
+        # song 1 and chart 1 whatever the list held): a setup without the song data (--no-songs, the client data alone)
+        # ended "error: 3 checks of the self-check failed above" on a server that works.
+        asked = []
+        server = game_server("192.168.0.10")
+
+        def answer(url, data=None, json_body=None, method=None, timeout=10, headers=None):
+            # The URLs the server hands out are those of the song and the chart asked for.
+            if url.endswith("/DMQ/rpc") and json_body[0]["method"] in ("game.getSongUrl", "game.getPatternUrl"):
+                call = json_body[0]
+                asked.append((call["method"], call["params"][1]))
+                n = call["params"][1]
+                result = ({"pmang": [f"http://192.168.0.10/DMQ/Songs/{n}/{n}.fpk"]} if call["method"] == "game.getSongUrl"
+                          else f"http://192.168.0.10/DMQ/Patterns/{n}")
+                return 200, json.dumps([{"id": 1, "result": result}]).encode()
+            if url.endswith(("/DMQ/Songs/2/2.fpk", "/DMQ/Patterns/2001", "/viewImg/eye/neonrain.png")):
+                return 200, b""
+            return server(url, data=data, json_body=json_body, method=method, timeout=timeout, headers=headers)
+
+        def to_sign_in(method, path, *a, **k):
+            # The download behind the site's sign-in, as the server has it.
+            return (302, {"Location": "/opendmtq/login.php?next=%2Fapk"}, b"") if path == "/apk" else (404, {}, b"")
+
+        for listed in ([], None):
+            with Sandbox() as sb:
+                if listed is not None:
+                    sb.write("data/content/songs.json", json.dumps(listed))
+                sb.state = "running"
+                del asked[:]
+                with mock.patch.object(checks, "http", answer), mock.patch.object(checks, "_raw", to_sign_in):
+                    self.assertEqual(checks.end_to_end(), 0, sb.output())
+                self.assertEqual(asked, [])
+                self.assertNotIn("missing file", sb.output())
+        with Sandbox() as sb:
+            sb.write("data/content/songs.json", json.dumps([
+                {"song_id": 2, "name": "neonrain", "song_patterns": [{"pattern_id": 2001, "line": 4}]},
+                {"song_id": 1, "name": "paperplanes", "song_patterns": [{"pattern_id": 1, "line": 4}]}]))
+            sb.state = "running"
+            with mock.patch.object(checks, "http", answer), mock.patch.object(checks, "_raw", to_sign_in):
+                self.assertEqual(checks.end_to_end(), 0, sb.output())
+            self.assertEqual(asked, [("game.getSongUrl", 2), ("game.getPatternUrl", 2001)])
+            self.assertIn("song and pattern downloads: 2 files", sb.output())
+
     def test_lan_address_and_listen_port_must_agree(self):
         # Every request of the walk goes to LISTEN_PORT, so only this check can see it.
         with Sandbox("PUBLIC_HOST=192.168.0.20\nLISTEN_PORT=8790\n") as sb:
