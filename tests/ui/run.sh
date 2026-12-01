@@ -377,6 +377,8 @@ stage maint
 # The owner's notice on the site: put up, on every page, closed for a visit, new words, and the pages left open.
 stage notice
 stage flows
+# The first run's and the resets' screens: the questions before the Server page's resets.
+stage resets
 # MY PAGE: the account's own page for an account linked to its player, one that is not and the owner's; its changes.
 # The stand-in catalog again first, with the names its slots are shown by.
 stand_in_catalog

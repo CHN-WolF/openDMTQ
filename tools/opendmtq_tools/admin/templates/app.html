@@ -63,7 +63,8 @@
    phone, it stays one sentence beside its label). #}
 <section class="card">
   <h2>{{ t('app.builds') }} {% if others %}<span class="meta-inline">{{ t('app.builds_sum', size=others|sum(attribute='size')|human) }}</span>{% endif %}</h2>
-  {% if others and offer %}<form method="post" action="{{ url_for('app_prune') }}" class="btn-line prune" data-ask="{{ tp('app.confirm_prune') }}" data-yes="{{ tp('btn.delete') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-sm">{{ t('app.prune') }}</button></form>{% endif %}
+  {# Its question as for what removes something for good (data-tone): the button itself is a quiet one among the list's. #}
+  {% if others and offer %}<form method="post" action="{{ url_for('app_prune') }}" class="btn-line prune" data-ask="{{ tp('app.confirm_prune') }}" data-yes="{{ tp('btn.delete') }}" data-tone="danger"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-sm">{{ t('app.prune') }}</button></form>{% endif %}
   {% if not others %}<p class="empty">{{ t('app.others_none') }}</p>{% else %}
   <div class="table-scroll"><table class="data">
     <thead><tr><th>{{ t('th.file') }}</th><th>{{ t('app.th_why') }}</th><th>{{ t('app.built') }}</th><th class="r">{{ t('th.size') }}</th><th></th></tr></thead>

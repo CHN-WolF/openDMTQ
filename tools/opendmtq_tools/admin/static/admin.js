@@ -233,8 +233,20 @@ document.addEventListener('submit', e => {
     form.querySelector(`input[name="${need}"]`)?.focus({ preventScroll: true });
     return;
   }
-  ask.querySelector('p').textContent = question.replace('{n}', form.querySelectorAll('input[name=sel]:checked').length);
+  // The question in bold, what it means under it: the words up to the first question mark, then the rest ("Delete the
+  // ticked parts of the server's data? They cannot be brought back but from a backup."); words with no question are all
+  // the question.
+  const words = question.replace('{n}', form.querySelectorAll('input[name=sel]:checked').length);
+  const split = words.match(/^(.*?\?)\s+(\S[\s\S]*)$/);
+  ask.querySelector('.ask-q').textContent = split ? split[1] : words;
+  ask.querySelector('.ask-more').textContent = split ? split[2] : '';
+  // What it is about, by the look of the button pressed (or data-tone="danger" where a plain button deletes): red where it
+  // removes or stops something, its button the red one; amber for a change, its button the page's main colour.
+  const danger = Boolean((button && (button.classList.contains('btn-danger') || button.dataset.tone === 'danger'))
+    || form.dataset.tone === 'danger');
+  ask.querySelector('.lamp').className = `lamp ${danger ? 'bad' : 'wait'}`;
   const yes = ask.querySelector('[value=yes]');
+  yes.className = `btn ${danger ? 'btn-danger' : 'btn-primary'}`;
   yes.textContent = (button && button.dataset.yes) || form.dataset.yes || yes.dataset.word;
   // The word to type, when there is one; otherwise the field stays hidden and the button ready.
   const word = (button && button.dataset.type) || '';

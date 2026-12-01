@@ -21,6 +21,8 @@
 //                          that when this says it is ready, through files in OUT): the word and the sentence come and go
 //   node audit.js mine     MY PAGE: for an account linked to its player, one that is not and the owner's, at every width in
 //                          both languages; the account's changes and the other sign-ins; its JSON twin
+//   node audit.js resets   the first run's and the resets' screens of the owner's pages: the questions before the Server
+//                          page's resets, opened and measured alone at a phone's width and a laptop's in both languages
 // Exit status 1 when anything failed. Reads SITE, ADMIN (addresses), PASSWORD and OUT from the environment.
 const puppeteer = require('puppeteer');
 const fs = require('fs');
@@ -237,7 +239,10 @@ function watch(page, url) {
 function twoPrimaries(page) {
   return page.evaluate(() => {
     if (!location.pathname.startsWith('/opendmtq/admin')) return [];
-    const shown = [...document.querySelectorAll('.btn-primary')].filter(b => {
+    // A question or a sheet open over the page (a modal dialog) leaves the page behind it out of reach: its own main
+    // button is the one the screen has then.
+    const modal = [...document.querySelectorAll('dialog[open]')].find(d => d.matches(':modal'));
+    const shown = [...(modal || document).querySelectorAll('.btn-primary')].filter(b => {
       const s = getComputedStyle(b), r = b.getBoundingClientRect();
       return !b.disabled && s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0;
     }).map(b => {
@@ -771,6 +776,90 @@ async function serverForms(contexts) {
     check(`an answer about the name comes back to its card with its heading clear of the bar and the band (${width}px)`,
       card.at === '#name' && card.heading >= Math.max(card.bar, card.band || 0) + 8, JSON.stringify(card));
     await page.close();
+  }
+}
+
+// The questions before the Server page's resets (ADM-505), as a person meets them, at a phone's width and a laptop's, in both
+// languages: each opened by its own button (the owner's password typed first, a part of the data ticked first), and
+// measured alone (the page behind it out of reach, as a modal dialog leaves it) by the layout's and the spacing's checks:
+// no words cut or past their button, whole and on top; its lamp and the button that goes ahead in the colour of what it is
+// about (red to remove or stop, the main amber for a change); the question in bold apart from what it means; the word to
+// type in a sunk field with the section's ring; on a phone each button across the dialog's text, the one that goes ahead
+// on top; Cancel closes it. A picture of each in OUT/shots (ask-<name>-<lang>-<width>.png). Before: a bare grey box with a
+// white ring round its field, and at 360 px in English the red button's words cut ("Delete the ticked parts" 5.5 px,
+// "Change the password" 3 px).
+async function resetQuestions(contexts) {
+  const asks = [
+    ['restart', '#power form[action$="/server/restart"] button', false, null],
+    ['stop', '#power form[action$="/server/stop"] button', true, null],
+    ['password', '#password .btn-line button', false, async page => {
+      for (const field of ['#owner-password', '#owner-password2']) await page.type(field, 'a-new-owner-pass-1');
+    }],
+    ['delete', '#data .data-go button.btn-danger', true, async page => {
+      await page.$eval('#data input[name=part]', box => { box.checked = true; });
+    }],
+    ['uninstall', '#remove button.btn-danger', true, null],
+  ];
+  for (const [width, height, mobile] of [[360, 780, true], [1280, 900, false]]) {
+    for (const lang of ['en', 'ko']) {
+      const page = await contexts.signed.newPage();
+      await page.setViewport({ width, height, deviceScaleFactor: mobile ? 2 : 1, isMobile: mobile, hasTouch: mobile });
+      await page.setCookie({ name: 'opendmtq_lang', value: lang, url: A });
+      for (const [name, button, danger, before] of asks) {
+        const at = `${name}, ${lang}, ${width}px`;
+        await page.goto(`${A}/server`, { waitUntil: 'domcontentloaded' });
+        if (!(await page.$(button))) {
+          check(`the Server page has its button for the question to ${at}`, false);
+          continue;
+        }
+        if (before) await before(page);
+        await page.$eval(button, b => b.scrollIntoView({ block: 'center' }));
+        await page.click(button);
+        await page.waitForSelector('#ask[open]');
+        // Its motion at rest, then the page behind it out of the measuring, as the dialog leaves it out of reach.
+        await pause(300);
+        await page.evaluate(() => { for (const e of document.body.children) if (e.id !== 'ask' && e.tagName !== 'SCRIPT') e.setAttribute('aria-hidden', 'true'); });
+        const found = (await audit(page)).map(f => `${f.kind} ${f.at}: ${String(f.detail).slice(0, 90)}`);
+        await page.evaluate(() => { for (const e of document.body.children) if (e.id !== 'ask') e.removeAttribute('aria-hidden'); });
+        check(`the question to ${name} is measured whole: no words cut or past their button (${at})`, found.length === 0, found.slice(0, 4).join(' ; '));
+        const words = await wholeOnTop(page, '#ask[open] > p');
+        const keys = await wholeOnTop(page, '#ask[open] > .btn-line');
+        check(`the question to ${name} and its buttons are whole and on top (${at})`, words.ok && keys.ok, `${words.detail} | ${keys.detail}`);
+        const look = await page.evaluate(() => {
+          const ask = document.getElementById('ask'), yes = ask.querySelector('[value=yes]'), no = ask.querySelector('[value=no]');
+          const line = ask.querySelector('.btn-line').getBoundingClientRect(), y = yes.getBoundingClientRect(), n = no.getBoundingClientRect();
+          const field = ask.querySelector('.ask-type:not([hidden]) input');
+          if (field) field.focus();
+          const ring = field ? getComputedStyle(field) : null;
+          // (Each part looked for as it may be missing: a dialog without them fails each check, and the run goes on.)
+          const q = ask.querySelector('.ask-q');
+          return {
+            lamp: ask.querySelector('.lamp')?.className || '', yes: yes.className,
+            question: q ? q.textContent : ask.querySelector('p').textContent, more: ask.querySelector('.ask-more')?.textContent || '',
+            bold: Number(getComputedStyle(q || ask.querySelector('p')).fontWeight),
+            across: Math.abs(y.width - line.width) <= 1 && Math.abs(n.width - line.width) <= 1, yesFirst: y.bottom <= n.top,
+            ring: ring ? `${ring.outlineStyle} ${ring.outlineWidth} ${ring.outlineColor}` : null,
+            accent: getComputedStyle(document.body).getPropertyValue('--accent').trim(),
+            well: ring ? ring.backgroundColor : null,
+          };
+        });
+        check(`the question to ${name} has the lamp and the button of what it is about (${at})`,
+          look.lamp === `lamp ${danger ? 'bad' : 'wait'}` && look.yes === `btn ${danger ? 'btn-danger' : 'btn-primary'}`, JSON.stringify(look));
+        check(`the question to ${name} is in bold, apart from what it means (${at})`,
+          /[?？]$/.test(look.question.trim()) && look.more.trim().length > 0 && look.bold >= 700, JSON.stringify(look));
+        if (mobile) {
+          check(`on a phone each of its buttons is across the dialog, the one that goes ahead on top (${at})`, look.across && look.yesFirst, JSON.stringify(look));
+        }
+        if (look.ring !== null) {
+          check(`the word to type goes in a sunk field with the section's ring (${at})`,
+            look.ring.startsWith('solid 2px') && look.well === 'rgb(11, 15, 19)', JSON.stringify(look));
+        }
+        await page.screenshot({ path: path.join(OUT, 'shots', `ask-${name}-${lang}-${width}.png`) });
+        await page.click('#ask [value=no]');
+        check(`Cancel closes the question to ${name} (${at})`, await page.evaluate(() => !document.getElementById('ask').open));
+      }
+      await page.close();
+    }
   }
 }
 
@@ -3856,6 +3945,9 @@ async function myPage(contexts) {
     await setupFound(contexts);
     await webhookFlows(contexts);
     await repairSaid(contexts);
+  } else if (stage === 'resets') {
+    // The first run's and the resets' screens on the owner's pages: the questions before the Server page's resets.
+    await resetQuestions(contexts);
   } else if (stage === 'mine') {
     await myPage(contexts);
   } else if (stage === 'patterns') {

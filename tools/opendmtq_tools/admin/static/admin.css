@@ -753,11 +753,42 @@ table.sortable :is(th.r, th.rank)[data-sort]::after { position: absolute; margin
 .live-state .lamp.on { background: var(--bad); }
 .auto-line.big { font-size: var(--t-lg); margin-bottom: 14px; }
 /* The one question before what cannot be undone. */
-.ask { max-width: min(460px, calc(100vw - 32px)); padding: 22px 22px 18px; border: 0; color: var(--chalk); background: #2a3138; box-shadow: var(--glass-rim), 0 20px 60px rgba(0, 0, 0, 0.7); }
-.ask::backdrop { background: rgba(5, 7, 9, 0.66); }
-.ask p { margin: 0; font-size: var(--t-md); line-height: 1.55; overflow-wrap: anywhere; }
-.ask .btn-line { justify-content: flex-end; margin-top: 18px; }
-@media (max-width: 600px) { .ask .btn-line > *, .ask .btn-line .btn { flex: 1 1 40%; } }
+/* The question before what cannot be undone, as the launcher draws its dialogs (dialogs.py): a card of frosted glass with
+   its top-right corner cut and a light top edge, over the page darkened behind it; the lamp in
+   a column of its own beside the question's first line, the question in bold, what it means under it in ash, then the
+   word to type and the buttons at its foot, the one that goes ahead last, each as wide as its words. It rises a little as
+   it opens, in the middle of the window. Laid out as a grid only while open: a closed dialog stays hidden. */
+.ask {
+  width: min(480px, calc(100vw - 32px));
+  padding: 26px 28px 24px;
+  border: 0;
+  color: var(--chalk);
+  background-color: rgba(34, 40, 47, 0.94);
+  background-image: var(--glass-sheen);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  backdrop-filter: blur(20px) saturate(1.4);
+  clip-path: polygon(0 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 0 100%);
+}
+.ask[open] { display: grid; grid-template-columns: 9px minmax(0, 1fr); column-gap: 12px; align-items: start; animation: ask-in 0.16s ease-out; }
+.ask::backdrop { background: rgba(5, 7, 9, 0.7); }
+@keyframes ask-in { from { transform: translateY(14px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .ask[open] { animation: none; } }
+/* The lamp at the middle of the question's first line, in the first column (it comes after the words: the words are the
+   dialog's first part, which a look at what it shows takes first). */
+.ask > .lamp { grid-column: 1; grid-row: 1; margin-top: calc((1lh - 9px) / 2); font-size: var(--t-lg); line-height: 1.4; }
+.ask p { grid-column: 2; grid-row: 1; margin: 0; overflow-wrap: anywhere; }
+.ask-q { display: block; color: #fff; font-size: var(--t-lg); font-weight: 700; line-height: 1.4; text-wrap: pretty; }
+.ask-more { display: block; margin-top: 8px; color: var(--ash); font-size: var(--t-md); line-height: 1.55; text-wrap: pretty; }
+.ask-more:empty { display: none; }
+.ask > .ask-type, .ask > .btn-line { grid-column: 2; }
+.ask .btn-line { justify-content: flex-end; margin-top: 24px; }
+/* On a phone each button across the dialog's text column (the site's row of buttons there: style.css), so that no
+   button's words are cut; its lines from the foot up, so that the one that goes ahead is on top and Cancel under it. */
+@media (max-width: 600px) {
+  .ask { padding: 22px 20px 20px; }
+  .ask .btn-line { flex-wrap: wrap-reverse; }
+}
 .prune { justify-content: flex-end; margin: -6px 0 10px; }
 
 /* The Broadcasts page's settings: one choice among a few named ones (what new players start with, the stream's quality),
@@ -917,11 +948,12 @@ table.data-parts .runtime { font-weight: 400; }
 .removes { margin: 0 0 4px; padding-left: 1.2em; color: var(--chalk); font-size: var(--t-sm); line-height: 1.7; }
 .removes code { overflow-wrap: anywhere; }
 /* The word to type before what deletes for good, in the question's own box. */
-.ask-type { display: grid; gap: 7px; margin-top: 16px; font-size: var(--t-sm); color: var(--ash); }
+/* The word to type: its label in ash with the word in the paths' face, the field a well sunk into the card, its focus the
+   section's ring (the pages' own field). */
+.ask-type { display: grid; gap: 8px; margin-top: 18px; font-size: var(--t-sm); color: var(--ash); }
 .ask-type[hidden] { display: none; }
 .ask-type b { color: #fff; font-family: var(--mono); }
-.ask-type input { height: var(--ctl); padding: 0 12px; font: 600 var(--t-md)/1 var(--mono); color: #fff; background: #11161b; border: 1px solid var(--seam); border-radius: 0; }
-.ask-type input:focus-visible { outline: 2px solid var(--chalk); outline-offset: 1px; }
+.ask-type .input { width: 100%; font: 600 var(--t-md)/1 var(--mono); color: #fff; }
 .ask .btn[disabled] { opacity: 0.42; cursor: not-allowed; }
 /* The stopped page's state, its light beside the heading as on the Server page. */
 .server-state .setup-state { color: var(--chalk); }

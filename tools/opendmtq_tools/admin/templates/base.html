@@ -64,11 +64,17 @@
   </div>
   {% block body %}{% endblock %}
 </main>
-{# The one question the page asks before what cannot be undone (admin.js asks it, for a button or form with data-ask). #}
-<dialog id="ask" class="ask">
-  <p></p>
+{# The one question the page asks before what cannot be undone (admin.js asks it, for a button or form with data-ask), drawn
+   as the launcher's dialogs are (dialogs.py): frosted glass with its top-right corner cut, a lamp in the colour of what it
+   is about (red where it removes or stops something, amber for a change), the question in bold beside it and what it
+   means under it, the word to type in a sunk field where one is asked, and the buttons at its foot, the one that goes ahead
+   last (on a phone each across the dialog's text, that one on top). Its words are one paragraph, the question and the rest
+   each on its own line; the lamp comes after them, drawn in its column before them. #}
+<dialog id="ask" class="ask" aria-labelledby="ask-q">
+  <p><b class="ask-q" id="ask-q"></b><span class="ask-more"></span></p>
+  <span class="lamp bad" aria-hidden="true"></span>
   {# For what deletes for good: the word to type, which the button that goes ahead waits for (data-type on the button). #}
-  <label class="ask-type" hidden><span></span><input type="text" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <label class="ask-type" hidden><span></span><input class="input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
   <form method="dialog" class="btn-line"><button class="btn" value="no">{{ t('btn.cancel') }}</button><button class="btn btn-danger" value="yes" data-word="{{ t('btn.continue') }}">{{ t('btn.continue') }}</button></form>
 </dialog>
 {# The footer: what this software is, in two short lines, then the same three as the players' site's footer in the same
