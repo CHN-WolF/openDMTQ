@@ -1320,11 +1320,18 @@ function bandOnTop(stack = document.querySelector('.bar > .said-stack')) {
       if (!value && page.hasAttribute('data-when-unset')) return true;
       return values.split(',').includes(value);
     };
+    // Whether the move's check found another server's data where it goes (its list's data-has-data).
+    const dataThere = () => {
+      const wrap = sheet.querySelector('.check-wrap[data-has-data]');
+      return !!wrap && wrap.dataset.hasData === '1';
+    };
     const onPath = page => {
       if (page.dataset.path === 'job') return !!sheet.dataset.openAt;
       if (sheet.dataset.openAt) return false;
       if (page.dataset.path !== '*' && page.dataset.path !== path()) return false;
       if (!when(page)) return false;
+      // The question about the data there, only where the check found some.
+      if (page.hasAttribute('data-if-data') && !dataThere()) return false;
       return !page.hasAttribute('data-optional') || added.has(page.dataset.page);
     };
     const route = () => pages.filter(onPath);
@@ -1342,6 +1349,11 @@ function bandOnTop(stack = document.querySelector('.bar > .said-stack')) {
       for (const add of sheet.querySelectorAll('[data-add]')) {
         const target = pages.find(p => p.dataset.page === add.dataset.add);
         add.hidden = !target || !when(target) || (added.has(target.dataset.page) && at === target);
+        // On a check's page only where it stopped at encryption or a certificate (its list's data-certs).
+        if (add.hasAttribute('data-certs-only')) {
+          const wrap = add.closest('[data-page]') && add.closest('[data-page]').querySelector('.check-wrap');
+          if (!wrap || wrap.dataset.certs !== '1') add.hidden = true;
+        }
       }
       // An authority's file only for a certificate that is checked.
       for (const part of sheet.querySelectorAll('[data-tls]')) {
@@ -1353,10 +1365,14 @@ function bandOnTop(stack = document.querySelector('.bar > .said-stack')) {
       back.hidden = i <= 0;
       next.textContent = at.dataset.go || (i === steps.length - 1 ? (at.dataset.doneWords || closeWords) : nextWords);
       next.disabled = at.hasAttribute('data-check') && !passed(at);
-      // Another server's data where the move goes: asked about before the move replaces it.
-      const wrap = sheet.querySelector('.check-wrap[data-has-data]');
-      const replace = sheet.querySelector('[data-replace]');
-      if (replace && wrap) replace.hidden = wrap.dataset.hasData !== '1';
+      // What happens, by what the check found and the choice made for it on the page before: another server's data
+      // there used as it is, or replaced; else the plain lines.
+      const form = sheet.querySelector('[data-happens]') && sheet.querySelector('[data-happens]').closest('form');
+      if (form) {
+        const there = form.querySelector('input[name=there]:checked');
+        const mode = !dataThere() ? 'plain' : there && there.value === 'use' ? 'use' : 'replace';
+        for (const li of form.querySelectorAll('[data-happens]')) li.hidden = li.dataset.happens !== mode;
+      }
     };
     // The steps' names where they fit on the sheet's one line; else the step now's alone, the others by their numbers
     // (a long last step, "Use this database", in a sheet as narrow as a laptop's gives it).
