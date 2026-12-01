@@ -131,11 +131,13 @@ docker run --rm -u 33:33 -v "$INSTALL/data:/install/data" -v "$ROOT/server:/serv
 # The admin service as the host program starts it: .env's settings in its environment, this install's folders named.
 start_admin() {
   local env=() key value
+  # .env read as the admin service's user, as the host program and its admin service are one user: the pages write it
+  # readable by its owner alone (it holds passwords), which a runner of another user (CI's is not root) may not read.
   while IFS='=' read -r key value; do
     case "$key" in
       DATABASE_*|CACHE_*|METRICS*|LOG_FORMAT|LOG_LEVEL) [ -n "$value" ] && env+=(-e "$key=$value") ;;
     esac
-  done < "$INSTALL/.env"
+  done < <(docker run --rm -u 33:33 -v "$INSTALL:/install:ro" --entrypoint cat "$TOOLS" /install/.env)
   docker rm -f "$ADMIN" >/dev/null 2>&1 || true
   docker run -d --name "$ADMIN" --network "$NET" --ip "$ADMIN_IP" --cpus 2 --memory 1g -u 33:33 --read-only \
     --tmpfs /tmp:mode=1777 -e OPENDMTQ_HOST_INSTALL=yes -e OPENDMTQ_ENV_FILE=/install/.env -e OPENDMTQ_RUN=/install/run \

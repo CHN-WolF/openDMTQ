@@ -199,7 +199,13 @@ expect "signed out, the site asks to sign in" is 302 "http://127.0.0.1:$PORT/ope
 expect "the sign-in page answers" is 200 "http://127.0.0.1:$PORT/opendmtq/login.php"
 expect "the licenses page answers anyone" is 200 "http://127.0.0.1:$PORT/opendmtq/licenses.php"
 expect "the admin pages answer on the server's one port" is 200 "$A/login"
-expect "the admin service's own port is loopback only" sh -c "! ss -ltn | grep -q '0.0.0.0:$ADMIN '"
+# The admin service's own port: listening on loopback, and on no other address. Read from the kernel's own table of
+# sockets (/proc/net/tcp, as ss reads it; the install runs on this machine's network), so that no tool is needed: a
+# runner without ss made the check pass whatever listened. The first check proves the second looks at a real socket.
+listening() { awk -v want="$1:$(printf '%04X' "$2")" '$2 == want && $4 == "0A" { found = 1 } END { exit !found }' /proc/net/tcp; }
+not_listening() { ! listening "$@"; }
+expect "the admin service's own port listens on loopback ($ADMIN)" listening 0100007F "$ADMIN"
+expect "the admin service's own port is loopback only" not_listening 00000000 "$ADMIN"
 web "$site" -o /dev/null "http://127.0.0.1:$PORT/opendmtq/login.php"
 player=$(web "$site" -o /dev/null -w '%{http_code}' --data-urlencode "user=tester" --data-urlencode "password=$password" \
   -d "next=/opendmtq/" "http://127.0.0.1:$PORT/opendmtq/login.php")
