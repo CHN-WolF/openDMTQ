@@ -178,7 +178,7 @@ class SetupTest(HostCase):
             self.assertTrue(self.setup.setup_finished({"PUBLIC_HOST": "192.168.1.10:8791"}))
 
     def test_setup_database_takes_the_moves_two_choices(self):
-        # DB-161: ./opendmtq setup --database URL --use-data (or --replace) hands db move the choice for another server's
+        # DB-163: ./opendmtq setup --database URL --use-data (or --replace) hands db move the choice for another server's
         # data there; neither is none; both together are refused by the command line itself (before: setup had neither,
         # and its move always went as if neither was given).
         from opendmtq_host import cli

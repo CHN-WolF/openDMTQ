@@ -555,11 +555,11 @@ class Failures(unittest.TestCase):
         self.assertEqual(self.why(st.DbSettings(s.dialect, host="no-such-host.invalid", port=s.port, name=s.name, user=s.user,
                                                 password=s.password)), "name")
         # A wrong password: PostgreSQL says so; MySQL and MariaDB say 1045 alike for it and for an account that takes a
-        # client certificate only, which over TLS (a server that offers it) cannot be told apart (DB-151).
+        # client certificate only, which over TLS (a server that offers it) cannot be told apart (DB-153).
         wrong = st.DbSettings(s.dialect, host=s.host, port=s.port, name=s.name, user=s.user, password=s.password + "-wrong")
         self.assertEqual(self.why(wrong), "login_cert" if s.dialect != "pgsql" and self.tls_offered(s) else "login")
         # MySQL and MariaDB answer an account with no right on a database (1044) whether it is there or not: either, in
-        # the reason (DB-150); PostgreSQL says the database is not there.
+        # the reason (DB-152); PostgreSQL says the database is not there.
         self.assertEqual(self.why(st.DbSettings(s.dialect, host=s.host, port=s.port, name="no_such_database", user=s.user,
                                                 password=s.password)), "no_database" if s.dialect == "pgsql" else "no_access")
         far = st.DbSettings(s.dialect, host="10.255.255.1", port=s.port, name=s.name, user=s.user, password=s.password,
@@ -633,7 +633,7 @@ class Failures(unittest.TestCase):
 
 
 class RefusedSignIn(unittest.TestCase):
-    """DB-150, DB-151: MySQL's and MariaDB's refusals that say less than what happened, told apart as far as the server
+    """DB-152, DB-153: MySQL's and MariaDB's refusals that say less than what happened, told apart as far as the server
     lets anyone: 1044 is a database that is not there or one the account may not use (no_access); 1045 is a wrong
     password, an account that takes encrypted connections only, or one that takes a client certificate only. The driver's
     errors are the ones MariaDB 12.3 and MySQL 8.4 gave (their words, the address made up)."""
@@ -690,12 +690,12 @@ class RefusedSignIn(unittest.TestCase):
         return self.pymysql.err.OperationalError(code, words or self.DENIED)
 
     def test_a_database_not_there_or_not_the_accounts(self):
-        # DB-150: 1044, which MariaDB and MySQL say for a database that is not there too (before: "may not make tables").
+        # DB-152: 1044, which MariaDB and MySQL say for a database that is not there too (before: "may not make tables").
         refused = self.denied(1044, "Access denied for user 'opendmtq'@'%' to database 'opendmtq_none'")
         self.assertEqual(self.why(refused, offers_tls=True), "no_access")
 
     def test_encrypted_connections_only(self):
-        # DB-151: encryption off, an account that takes encrypted connections only (REQUIRE SSL): the same sign-in over
+        # DB-153: encryption off, an account that takes encrypted connections only (REQUIRE SSL): the same sign-in over
         # TLS is taken, so that is why (before: "the user or the password is not right").
         self.assertEqual(self.why(self.denied(), offers_tls=True, tls="off"), "tls_needed")
         # Tried once more over TLS, the certificate not checked, the same account and password.

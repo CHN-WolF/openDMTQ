@@ -732,7 +732,7 @@ class TestWords(unittest.TestCase):
     """ADM-480: another database's Test in the page's words, in both languages: a server's version by its numbers (as
     MariaDB 10.11 and 12.3, MySQL 8.4 and PostgreSQL 19 from Debian's packages named themselves to the drivers); a
     database that holds no data said to be empty, not 0 B or the megabytes of PostgreSQL's own catalogue; MySQL's and
-    MariaDB's 1044 and 1045 said as what they may be (DB-150, DB-151)."""
+    MariaDB's 1044 and 1045 said as what they may be (DB-152, DB-153)."""
 
     VERSIONS = (("5.5.5-10.11.19-MariaDB-ubu2204-log", "mariadb", "MariaDB 10.11.19"),
                 ("12.3.3-MariaDB-ubu2404-log", "mariadb", "MariaDB 12.3.3"),

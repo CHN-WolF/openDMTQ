@@ -6,9 +6,9 @@
 # in and the game server's contract (tests/game/protocol.py) makes players and plays; then the data goes from SQLite to
 # MariaDB, from MariaDB to PostgreSQL and back to SQLite, the server stopped for each copy and started again on the new
 # database, and the canonical dump (./opendmtq db dump) is the same bytes at every step. On the way: the database's state
-# and test in the Database group's words, the refusals (a wrong password, a name that is not found, another server's
-# data without --replace), the database keeper on SQLite alone, the settings kept in the database, the migrations, and
-# PHP saying nothing in the server's log. Needs Docker; nothing of the game's own.
+# and test in the Database group's words, the refusals (a wrong password, a name that is not found), the move back to a
+# database that holds this server's own older copy, the database keeper on SQLite alone, the settings kept in the
+# database, the migrations, and PHP saying nothing in the server's log. Needs Docker; nothing of the game's own.
 #
 # Usage: tests/host/database.sh   (DISTRO=debian:12 for another system; PORT, default 18741; NAME_PREFIX names the
 #                                  containers, the network and the image; SUBNET the network's addresses;
@@ -175,7 +175,9 @@ else
   fail "db move to MariaDB"
 fi
 expect "the move says where the data is now and that the old stays" grep -q "The server now keeps its data in mariadb://opendmtq@$MARIADB:3306/opendmtq. The data in /home/player/OpenDMTQ/data/state/dmtq.db3 stays as it was." /tmp/$PC-move1.log
-expect ".env names the database and its password's file, never the password" inside "grep -qx 'DATABASE_URL=$MARIADB_URL' OpenDMTQ/.env && grep -qx 'DATABASE_PASSWORD_FILE=/home/player/db-password' OpenDMTQ/.env && ! grep -q '$PASSWORD' OpenDMTQ/.env"
+# The password kept in data/secrets as a typed one is, which .env names (DB-161): a file of the home folder would not come
+# with data/ and .env to another PC.
+expect ".env names the database and its password's file in data/secrets, never the password" inside "grep -qx 'DATABASE_URL=$MARIADB_URL' OpenDMTQ/.env && grep -qx 'DATABASE_PASSWORD_FILE=/home/player/OpenDMTQ/data/secrets/database-password' OpenDMTQ/.env && head -n 1 OpenDMTQ/data/secrets/database-password | grep -qx '$PASSWORD' && ! grep -q '$PASSWORD' OpenDMTQ/.env"
 expect "the server is up again" healthy
 expect "no database keeper on a network database" no_keeper
 inside "opendmtq db" > /tmp/$PC-db1.log 2>&1 || true
@@ -220,13 +222,10 @@ expect "the keeper holds the file open again" keeper
 dump sqlite3
 expect "SQLite's dump after the round is the one before it, byte for byte" same sqlite0 sqlite3
 
-# 9. MariaDB again: it holds the data of before, another server's to the move, replaced only with --replace.
-if inside "opendmtq db move $MARIADB_URL --password-file db-password" > /tmp/$PC-move4.log 2>&1; then
-  fail "a move to a database with a server's data needs --replace"
-else
-  expect "a move to a database with a server's data needs --replace" grep -q "That database holds another OpenDMTQ server's data. To replace it with this server's: ./opendmtq db move $MARIADB_URL --replace" /tmp/$PC-move4.log
-fi
-expect "with --replace it moves" inside "opendmtq db move $MARIADB_URL --password-file db-password --replace > /tmp/move5.log 2>&1"
+# 9. MariaDB again: it holds this server's own older copy (its database id, from the move there), no other server's:
+#    replaced without a question and without a backup (DB-156; another server's data: tools/tests/test_admin_backends.py).
+expect "back to MariaDB, which holds this server's older copy, with no question" inside "opendmtq db move $MARIADB_URL --password-file db-password > /tmp/move5.log 2>&1"
+expect "and no backup of its own older copy" inside "! ls OpenDMTQ/data/backups | grep -q before-replace"
 dump mariadb5
 expect "and the data is the same again" same sqlite0 mariadb5
 expect "and back to SQLite" inside "opendmtq db move sqlite: > /tmp/move6.log 2>&1"

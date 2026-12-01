@@ -78,7 +78,7 @@ class Dumps(FreshDatabases):
         self.assertIn('"김하늘"', text)
 
     def test_a_dump_for_support_holds_no_secret(self):
-        # DB-155: ./opendmtq db dump and GET /server/database/dump hold none of the server's secrets: its keys, the admin
+        # DB-157: ./opendmtq db dump and GET /server/database/dump hold none of the server's secrets: its keys, the admin
         # pages' sessions, the one-time links and values shown once as each table's count and digest; a password's hash,
         # an API token's, a game sign-in's token and key, a webhook's address value by value by their digests; the same
         # bytes on every database still, and a move's comparison still of the whole rows (before: every one of them as it
@@ -229,12 +229,12 @@ class Checks(FreshDatabases):
         finally:
             self.net._raw("DROP TABLE odq_someone_elses")
         wrong = st.DbSettings(s.dialect, host=s.host, port=s.port, name=s.name, user=s.user, password=s.password + "x")
-        # The password, or a client certificate where a MySQL or MariaDB server offers TLS (DB-151).
+        # The password, or a client certificate where a MySQL or MariaDB server offers TLS (DB-153).
         self.assertIn(move.check_target(wrong)["why"], ("login", "login_cert"))
         self.assertTrue(move.check_target(sqlite_settings(self.folder, "new.db3"))["ok"])
 
     def test_whose_data_is_there_and_a_server_that_runs_on_it(self):
-        # DB-154: what a server keeps there counts (players, plays, accounts, webhooks), not what the migrations make with
+        # DB-156: what a server keeps there counts (players, plays, accounts, webhooks), not what the migrations make with
         # a database (its keys, its id, the settings' first rows); a copy of this server's own data (the same database id,
         # an earlier move) is told from another server's; a database a running server works on (its worker's lease held)
         # is refused. Before: any row was another server's data, this server's own copy too, and a live server's
@@ -368,7 +368,7 @@ class KeepRules(FreshDatabases):
         backup_kept(self, restored)
 
     def test_a_new_server_keeps_the_backups_broadcasts_over_its_first_looks_own(self):
-        # DB-162: a new server whose pages wrote the broadcasts' first rows at their first look (on: 0), nothing of its
+        # DB-164: a new server whose pages wrote the broadcasts' first rows at their first look (on: 0), nothing of its
         # own otherwise: the backup's broadcasts (on: 1) and switches come back (before: broadcasts off for the whole
         # server after the restore of a 0.10.0, 0.11.3 or 0.12.0 backup).
         restored = dbm.Database.connect(sqlite_settings(self.folder, "fresh-live.db3"), "test", schema=self.schema,

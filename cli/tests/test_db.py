@@ -231,7 +231,7 @@ class ShowTest(Case):
 
 class CountedTest(Case):
     def test_one_play_and_one_player(self):
-        # DB-163: ./opendmtq db counts one and more: "1 play, 1 player" (before: "1 plays, 1 players").
+        # DB-165: ./opendmtq db counts one and more: "1 play, 1 player" (before: "1 plays, 1 players").
         prepared(self.place.default_sqlite(), players=1, plays=1)
         self.assertEqual(self.run_command(self.commands.show), 0)
         self.assertRegex(self.place.said(), r"Size: \d+ KB, 1 play, 1 player\b")
@@ -239,7 +239,7 @@ class CountedTest(Case):
 
 class PasswordSourceTest(Case):
     def test_the_password_named_by_where_the_parts_read_it(self):
-        # DB-160: .env names DATABASE_PASSWORD_FILE; Docker Compose's command line hands the file's line to its steps as
+        # DB-162: .env names DATABASE_PASSWORD_FILE; Docker Compose's command line hands the file's line to its steps as
         # DATABASE_PASSWORD: the Password row names the file, which the server's parts read (before: DATABASE_PASSWORD).
         env.save(self.place.env_file, {"DATABASE_URL": "mariadb://opendmtq@192.168.1.20:3306/opendmtq",
                                        "DATABASE_PASSWORD_FILE": "/srv/opendmtq/data/secrets/database-password"})
@@ -264,7 +264,7 @@ class TestTest(Case):
         self.assertIn("The database did not answer: nothing answers at 192.168.1.20:3306", self.place.said())
 
     def test_another_database_by_its_versions_numbers_and_empty(self):
-        # DB-153: as MariaDB 10.11 names itself to the driver, its version's numbers; a database that holds no data said
+        # DB-155: as MariaDB 10.11 names itself to the driver, its version's numbers; a database that holds no data said
         # to be empty (before: 0 KB, or PostgreSQL's own catalogue's megabytes); one that holds data, its size.
         answer = dict(NOTHING_THERE, ok=True, why=None, version="5.5.5-10.11.19-MariaDB-ubu2204-log", ms=141, size=0,
                       has_data=False)
@@ -374,7 +374,7 @@ class MoveTest(Case):
 
     def test_another_servers_data_needs_replace_and_long_values_stop_it(self):
         # CLI-205, CLI-206: a target that holds another OpenDMTQ server's data is replaced only with --replace (a backup of
-        # it made first, DB-157), on a server with data of its own never used as it is; a value longer than the target
+        # it made first, DB-159), on a server with data of its own never used as it is; a value longer than the target
         # takes stops the move before the server stops, the rows named.
         prepared(self.place.default_sqlite(), players=2)
         runner = Stand(self.place, target={"ok": True, "dialect": "mariadb", "has_data": True, "shown": "x", "host": "h",
@@ -397,7 +397,7 @@ class MoveTest(Case):
         self.assertEqual(self.place.events, [])
 
     def test_a_new_server_uses_or_replaces_the_data_there(self):
-        # DB-156, DB-157: a server with no data yet (before its first start: the first setup's choice) whose database
+        # DB-158, DB-159: a server with no data yet (before its first start: the first setup's choice) whose database
         # holds another OpenDMTQ server's data: both ways named by what they do; --use-data takes that data as it is
         # (prepared, named in .env, nothing copied or backed up); --replace keeps it in a backup beside this server's
         # first, then copies this server's own there (before: --replace kept and used the data there, its words saying
@@ -453,7 +453,7 @@ class MoveTest(Case):
         self.assertEqual(self.place.values()["DATABASE_URL"], url)
 
     def test_an_older_releases_database_is_prepared_first(self):
-        # DB-158: a dmtq.db3 an older release left: brought to this release's schema first, as the server's own start
+        # DB-160: a dmtq.db3 an older release left: brought to this release's schema first, as the server's own start
         # does, then moved (before: "it is not prepared for this version yet: ./opendmtq db migrate prepares it").
         prepared(self.place.default_sqlite(), players=3)
         con = sqlite3.connect(self.place.default_sqlite())
@@ -496,7 +496,7 @@ class MoveTest(Case):
         self.assertFalse(os.path.exists(self.place.env_file))
 
     def test_the_password_file_is_named_and_a_typed_one_kept_apart(self):
-        # CLI-208, DB-159: --password-file: the steps get the password itself, and at the switch it is kept in
+        # CLI-208, DB-161: --password-file: the steps get the password itself, and at the switch it is kept in
         # data/secrets/database-password as a typed one is, which .env names, never the password: a file in a home folder
         # would not come with data/ and .env to another PC (before: .env named it where it was). A password typed at the
         # terminal goes there too, readable by its owner only.
@@ -591,7 +591,7 @@ class DumpTest(Case):
         self.assertEqual(self.run_command(self.commands.dump, target), 0, self.place.said())
         with open(target, encoding="utf-8") as f:
             lines = f.read().splitlines()
-        # The second form: the server's secrets in it by their digests alone (DB-155).
+        # The second form: the server's secrets in it by their digests alone (DB-157).
         self.assertEqual(json.loads(lines[0]), {"opendmtq-dump": 2, "schema": 1})
         self.assertIn({"table": "Member", "columns": ["rowid", "id", "nickname", "guid", "puid", "udid", "code",
                                                       "slot_item1", "slot_item2", "slot_item3", "slot_item4"]},
@@ -722,7 +722,7 @@ class CacheTest(Case):
             self.assertIn("ok The server no longer uses a cache.", self.place.said())
 
     def test_a_password_file_is_kept_in_data_secrets(self):
-        # DB-159: cache use --password-file keeps the password in data/secrets/cache-password, which .env names (before:
+        # DB-161: cache use --password-file keeps the password in data/secrets/cache-password, which .env names (before:
         # .env named the file where it was, a home folder that does not come with data/ and .env to another PC).
         secret = os.path.join(self.root, "cache-pw.txt")
         with open(secret, "w", encoding="utf-8") as f:
