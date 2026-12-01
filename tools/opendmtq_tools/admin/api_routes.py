@@ -1382,7 +1382,9 @@ ROUTES = [
           errors=[(409, "no_php", "PHP's command line, which prepares a database, is not on this PC.")]),
     Route("GET", "/server/database/dump", "write", "server_database_dump", "Database", "The server's database as a canonical dump.",
           "Every table of the schema in its key's order, one JSON line a row (./opendmtq db dump FILE): two databases hold the "
-          "same data when their dumps are the same bytes. It holds the server's secrets too: a write token's alone.",
+          "same data when their dumps are the same bytes. The server's secrets are in it by their SHA-256 alone (its keys, "
+          "sessions and one-time links as each table's digest; password and token hashes, the game's sign-in keys and "
+          "webhooks' addresses value by value): a write token's alone.",
           download="application/x-ndjson",
           errors=[(409, "db_not_ready", "The database is not at this release's schema, or cannot be reached (the message says which).")]),
     Route("GET", "/server/cache", "read", "server_cache_get", "Cache", "The server's cache, as the Cache tile shows it.",

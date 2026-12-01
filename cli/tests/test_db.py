@@ -468,7 +468,8 @@ class DumpTest(Case):
         self.assertEqual(self.run_command(self.commands.dump, target), 0, self.place.said())
         with open(target, encoding="utf-8") as f:
             lines = f.read().splitlines()
-        self.assertEqual(json.loads(lines[0]), {"opendmtq-dump": 1, "schema": 1})
+        # The second form: the server's secrets in it by their digests alone (DB-155).
+        self.assertEqual(json.loads(lines[0]), {"opendmtq-dump": 2, "schema": 1})
         self.assertIn({"table": "Member", "columns": ["rowid", "id", "nickname", "guid", "puid", "udid", "code",
                                                       "slot_item1", "slot_item2", "slot_item3", "slot_item4"]},
                       [json.loads(line) for line in lines if line.startswith("{")])
@@ -905,7 +906,7 @@ class ComposeTest(unittest.TestCase):
         step = json.loads(self.calls[-1][1]["OPENDMTQ_DB_STEP"])
         self.assertEqual(step["step"], "dump")
         self.assertTrue(step["args"][1].startswith("/data/backups/.dump-"), step["args"][1])
-        self.assertTrue(read(target).startswith('{"opendmtq-dump": 1'))
+        self.assertTrue(read(target).startswith('{"opendmtq-dump": 2'))
         self.assertEqual(os.listdir(os.path.join(self.data, "backups")), [])
 
     def test_the_migrations_run_in_the_servers_image(self):

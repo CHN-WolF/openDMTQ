@@ -1158,7 +1158,7 @@ Refusals:
 
 #### `GET /server/database/dump`
 
-The server's database as a canonical dump. Every table of the schema in its key's order, one JSON line a row (./opendmtq db dump FILE): two databases hold the same data when their dumps are the same bytes. It holds the server's secrets too: a write token's alone.
+The server's database as a canonical dump. Every table of the schema in its key's order, one JSON line a row (./opendmtq db dump FILE): two databases hold the same data when their dumps are the same bytes. The server's secrets are in it by their SHA-256 alone (its keys, sessions and one-time links as each table's digest; password and token hashes, the game's sign-in keys and webhooks' addresses value by value): a write token's alone.
 
 Answer: `200` with the file itself (`application/x-ndjson`).
 

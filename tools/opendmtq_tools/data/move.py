@@ -45,8 +45,16 @@ CHECK_UDID = "opendmtq-check"
 # ServerState's row that a restore takes from the backup (the site's notice); every other row stays today's.
 BACKUP_STATE = ("notice",)
 
-# The dump's first line: what it is and which schema it is of.
-DUMP_FORMAT = 1
+# The dump's first line: what it is and which schema it is of (2: the server's secrets by their digests, SECRET_COLUMNS).
+DUMP_FORMAT = 2
+
+# What a dump for support gives of the server's secrets: each by its SHA-256 alone (hidden()), so that two dumps of the same
+# data still hold the same bytes and none holds a secret. The tables a backup leaves out (the keys, the admin pages'
+# sessions, the throttles, the one-time links and values shown once) as one line of their rows' count and digest; and
+# these columns of the others, value by value: a site account's password hash, an API token's, a game sign-in's token,
+# key and play token, a webhook's address (a chat's own token is in it). A move compares the whole rows (digests()).
+SECRET_COLUMNS = {"ApiToken": ("hash",), "SiteUser": ("pass",), "SignIn": ("access", "key", "play_token"),
+                  "Webhook": ("url",)}
 
 
 class MoveError(Exception):
@@ -646,11 +654,41 @@ def dumped_tables(schema):
     return [t for t in schema.tables if t.name not in schema_module.PROCESS_TABLES]
 
 
-def dump_lines(db):
+def table_lines(db, table, columns):
+    """A table's rows in the dump's order as their typed values (typed()): a whole-number key in the database's order,
+    which is every database's; any other sorted here, so that no collation's order counts."""
+    key = table.order("sqlite")
+    places = [columns.index(k) for k in key]
+    numbers = all(k == "rowid" or (table.column(k) is not None and table.column(k).is_int()) for k in key)
+    if numbers:
+        for batch in read_rows(db, table, columns):
+            for row in batch:
+                yield typed(table, columns, row)
+        return
+    rows = [row for batch in read_rows(db, table, columns) for row in batch]
+    rows.sort(key=lambda r: sort_key(r, places))
+    for row in rows:
+        yield typed(table, columns, row)
+
+
+def hidden(value):
+    """A secret value as a dump for support gives it: the SHA-256 of its JSON (None stays None), the same for the same
+    value on every database."""
+    if value is None:
+        return None
+    return "sha256:" + hashlib.sha256(json.dumps(value, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def row_line(values):
+    """A row of the dump as its line (JSON, UTF-8 as it is, no spaces)."""
+    return json.dumps(values, ensure_ascii=False, separators=(",", ":"))
+
+
+def dump_lines(db, secrets=True):
     """The canonical dump's lines, table by table: the dump's own first line, then for each table a line naming it and
     its columns, then its rows, each as JSON (ints as ints, reals as reals, text as UTF-8 text, NULL as null), in its
-    key's order (a whole-number key in the database's order, which is every database's; any other sorted here, so
-    that no collation's order counts); BoardStamp as its sum."""
+    key's order (table_lines); BoardStamp as its sum. secrets=False (a dump for support): no secret of the server's in it,
+    each by its digest alone (SECRET_COLUMNS), so that two dumps of the same data still hold the same bytes."""
     schema = schema_of(db)
     yield json.dumps({"opendmtq-dump": DUMP_FORMAT, "schema": db.schema_version()})
     for table in dumped_tables(schema):
@@ -658,27 +696,30 @@ def dump_lines(db):
             yield json.dumps({"table": "BoardStamp", "sum": board_stamp(db)})
             continue
         columns = table.data_columns("sqlite")
-        yield json.dumps({"table": table.name, "columns": columns})
-        key = table.order("sqlite")
-        places = [columns.index(k) for k in key]
-        numbers = all(k == "rowid" or (table.column(k) is not None and table.column(k).is_int()) for k in key)
-        if numbers:
-            for batch in read_rows(db, table, columns):
-                for row in batch:
-                    yield json.dumps(typed(table, columns, row), ensure_ascii=False, separators=(",", ":"))
+        if not secrets and not table.backup:
+            # A table of secrets (its keys, its sessions, links and values shown once): its rows' count and digest.
+            h = hashlib.sha256()
+            n = 0
+            for values in table_lines(db, table, columns):
+                h.update(row_line(values).encode("utf-8") + b"\n")
+                n += 1
+            yield json.dumps({"table": table.name, "columns": columns, "rows": n, "sha256": h.hexdigest()})
             continue
-        rows = [row for batch in read_rows(db, table, columns) for row in batch]
-        rows.sort(key=lambda r: sort_key(r, places))
-        for row in rows:
-            yield json.dumps(typed(table, columns, row), ensure_ascii=False, separators=(",", ":"))
+        yield json.dumps({"table": table.name, "columns": columns})
+        hide = [] if secrets else [i for i, c in enumerate(columns) if c in SECRET_COLUMNS.get(table.name, ())]
+        for values in table_lines(db, table, columns):
+            for i in hide:
+                values[i] = hidden(values[i])
+            yield row_line(values)
 
 
-def dump(db, out):
+def dump(db, out, secrets=False):
     """The canonical dump written to out (a text file), one line each; two databases hold the same data when their dumps
-    are byte-identical. Returns the lines written."""
+    are byte-identical. The server's secrets by their digests alone unless secrets (dump_lines): what a dump for support
+    (./opendmtq db dump, GET /server/database/dump) holds. Returns the lines written."""
     n = 0
     with consistent_read(db):
-        for line in dump_lines(db):
+        for line in dump_lines(db, secrets):
             out.write(line + "\n")
             n += 1
     return n
