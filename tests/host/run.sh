@@ -141,9 +141,10 @@ web() { curl -s -m 60 -c "$1" -b "$1" "${@:2}"; }
 A="http://127.0.0.1:$PORT/opendmtq/admin"
 # The form token on a page of the admin pages.
 token() { grep -o 'name="csrf" value="[^"]*"' | head -n 1 | cut -d'"' -f4; }
-# have <label>: the setup's files step says that file is in place (its lamp is on).
+# have <key>: the setup's files step says that file (app, data, songs) is in place (its tile's lamp is on).
 have() {
-  python3 -c 'import re, sys; sys.exit(0 if re.search("<dt>" + re.escape(sys.argv[1]) + "</dt><dd><span class=\"lamp on\">", sys.stdin.read()) else 1)' "$1"
+  # The files step's tile of that file (app, data, songs: id="have-<key>"), its lamp on before the tile ends.
+  python3 -c 'import re, sys; sys.exit(0 if re.search("id=\"have-" + re.escape(sys.argv[1]) + "\"(?:(?!</article>).)*<span class=\"lamp on\">", sys.stdin.read(), re.S) else 1)' "$1"
 }
 # follow <job>: the state a job of the admin pages ends in, followed as the page follows it (ten minutes at most). A
 # job that did not end well has its output shown.
@@ -174,8 +175,8 @@ expect "the setup starts the import" test -n "$job"
 state=$(follow "$job" | tail -n 1)
 expect "the import ends well ($state)" test "$state" = "done"
 files=$(web "$admin" "$A/setup?step=files")
-expect "the files step has the client data" have "Client data" <<<"$files"
-expect "the files step has the songs" have "Songs" <<<"$files"
+expect "the files step has the client data" have data <<<"$files"
+expect "the files step has the songs" have songs <<<"$files"
 expect "with the game's files in, the server is healthy" is 200 "http://127.0.0.1:$PORT/opendmtq/health.php"
 expect "a song's jacket is served from the imported content" is 200 "http://127.0.0.1:$PORT/viewImg/eye/fixture1.png"
 
