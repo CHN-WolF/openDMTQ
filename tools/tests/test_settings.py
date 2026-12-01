@@ -866,6 +866,9 @@ class MoveOnSqlite(unittest.TestCase):
                 self.assertLess(time.monotonic() - started, 1)
                 r = place.client.post("/opendmtq/admin/setup/player", data={"csrf": csrf, "name": "tester"})
                 self.assertEqual(r.status_code, 503)
+                # Said as what it is: never "missing or damaged", which would send an owner to a backup.
+                self.assertIn(place_words("en", "db.moving_now"), r.get_data(as_text=True))
+                self.assertNotIn("damaged", r.get_data(as_text=True))
                 other = sqlite3.connect(place.db, timeout=0.3)
                 try:
                     with self.assertRaises(sqlite3.OperationalError):

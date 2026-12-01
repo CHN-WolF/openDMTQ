@@ -820,6 +820,13 @@ def why(e):
 def database_failed(e):
     # The database is missing, damaged, not this game's, or (a network one) cannot be reached. The dashboard and the
     # backups stay reachable from here.
+    if isinstance(e, DbError) and e.kind == "moved":
+        # A write in the moment between a move's last copy and the restart on the new database: refused (nothing written
+        # then would reach it), said as what it is, never as a damaged database.
+        app.logger.info("a write on %s waits for the restart on the new database", request.path)
+        if in_api():
+            return json_error(503, "database_moving", plain(t("db.moving_now")))
+        return render_template("error.html", title=t("db.moving_now_title"), text=t("db.moving_now")), 503
     app.logger.exception("database failure on %s", request.path)
     if in_api():
         return json_error(503, "database_unavailable", plain(t("err.db_text")))

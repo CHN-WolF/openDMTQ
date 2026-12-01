@@ -1803,7 +1803,9 @@ COMMON_ERRORS = [
     (503, "admin_off", "The admin pages have no password (ADMIN_PASSWORD), so the API is off too."),
     (503, "database_unavailable", "The database cannot be read."),
 ]
-WRITE_ERRORS = [(403, "read_only", "A read token, on a route that takes a write token.")]
+WRITE_ERRORS = [(403, "read_only", "A read token, on a route that takes a write token."),
+                (503, "database_moving", "A change asked for between a move's last copy and the restart on the new database: "
+                                         "nothing is written until the server has started again on it.")]
 
 # What an error may say besides its code and message, in ErrorBody: these of a refusal's own details only.
 ERROR_FIELDS = ("nearest",)

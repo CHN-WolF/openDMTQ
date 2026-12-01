@@ -428,6 +428,9 @@ STRINGS = {
         "db.n_plays": "{n} plays",
         "db.n_players_one": "1 player",
         "db.n_players": "{n} players",
+        # A change asked for between a move's last copy and the restart on the new database.
+        "db.moving_now_title": "Starting again on the new database",
+        "db.moving_now": "The server is starting again on the database its data moved to: nothing changes until it has.",
     },
     "ko": {
         "set.title": "설정",
@@ -836,5 +839,7 @@ STRINGS = {
         "db.n_plays": "플레이 {n}회",
         "db.n_players_one": "플레이어 1명",
         "db.n_players": "플레이어 {n}명",
+        "db.moving_now_title": "새 데이터베이스로 다시 켜는 중",
+        "db.moving_now": "데이터를 옮긴 데이터베이스로 서버가 다시 시작하는 중입니다. 다시 시작할 때까지는 아무것도 바뀌지 않습니다.",
     },
 }
