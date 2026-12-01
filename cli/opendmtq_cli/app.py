@@ -814,7 +814,25 @@ def rebuild_with_restored_key():
     ok("the app the server offers is signed with the restored key; phones install it over theirs")
 
 
+def cmd_restore_key(args):
+    """restore --key-only: the backup's signing key alone in place of this server's (backup.restore_key), the database,
+    the added songs and the settings as they are, the server left running; then the app the server offers built again
+    with it, as after a whole restore with the key."""
+    path = backup.locate(args.name, database=False)
+    kept = backup.restore_key(path)
+    ok(f"the signing key of {os.path.basename(path)} is in place; the database and the rest stay as they were")
+    if kept:
+        ok(f"the key in place before it is kept in {os.path.relpath(kept, ROOT)}")
+    rebuild_with_restored_key()
+    return 0
+
+
 def cmd_restore(args):
+    if getattr(args, "key_only", False):
+        if args.with_key:
+            die("--key-only and --with-key are two different restores: --key-only puts back the signing key alone, "
+                "--with-key the database with the key")
+        return cmd_restore_key(args)
     # The archive first: a misspelt name must change nothing (and push no backup out).
     path = backup.locate(args.name)
     # compose needs PUBLIC_HOST even to run the copy job (a new machine may not have run setup yet).
@@ -1830,6 +1848,8 @@ def main(argv=None):
     p.add_argument("name", help="a name from ./opendmtq backups, or the path of an archive copied here")
     p.add_argument("--with-key", action="store_true",
                    help="also replace the signing key (moving to a new machine: phones keep their app)")
+    p.add_argument("--key-only", action="store_true",
+                   help="put back the signing key alone: the database and the rest stay as they are")
     p.set_defaults(fn=cmd_restore)
 
     p = sub.add_parser("expose", help="reach the server from the internet under a host name (DDNS or domain)")

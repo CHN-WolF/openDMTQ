@@ -220,7 +220,8 @@ def key_problem(manifest):
             current = hashlib.sha256(f.read()).hexdigest()
     except FileNotFoundError:
         return ("the signing key data/apk/keystore/opendmtq.jks is missing, and phones' apps are signed with "
-                "it (no update installs without it); put it back: ./opendmtq restore <backup> --with-key")
+                "it (no update installs without it); ./opendmtq restore <backup> --key-only puts a backup's key back, "
+                "the database and the rest as they are")
     except OSError as e:
         return f"cannot read the signing key to compare it with the app's: {e}"
     if current != recorded:

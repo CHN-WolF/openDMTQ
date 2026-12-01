@@ -649,6 +649,68 @@ class RestoreTest(unittest.TestCase):
             self.assertIn(("builder", (), {}), sb.tool_calls)
             self.assertEqual(sb.state, "running")
 
+    def test_the_key_alone_comes_back_and_nothing_else(self):
+        # The signing key went missing (or another took its place) while the database went on: --key-only puts the
+        # backup's key back and leaves the database, the songs and the settings as they are, the server running; the key
+        # in place before it is kept beside it, and the app is built again with the restored key (CLI-241; before, the
+        # only way back was a whole restore, which took the database back to the backup's day too).
+        with Sandbox() as sb:
+            sb.write("data/state/dmtq.db3", b"current")
+            sb.write("data/apk/base/client.apk", b"apk")
+            sb.write("data/apk/keystore/opendmtq.jks", b"key made since")
+            sb.write("data/apk/keystore/password.txt", "made-since\n")
+            name = sb.archive("data/backups/opendmtq-20260101-120000-manual.tar.gz",
+                              {"dmtq.db3": b"old", "keystore/opendmtq.jks": b"old key", "keystore/password.txt": b"old\n"})
+            before = sb.backups()
+            sb.state = "running"
+            self.assertEqual(sb.call(app.cmd_restore, name=name, with_key=False, key_only=True), 0, sb.output())
+            # The key and its password, the backup's; the database as it was, and no backup of it needed.
+            self.assertEqual(sb.read("data/apk/keystore/opendmtq.jks"), b"old key")
+            self.assertEqual(sb.read("data/apk/keystore/password.txt"), b"old\n")
+            self.assertEqual(sb.read("data/state/dmtq.db3"), b"current")
+            self.assertEqual(sb.backups(), before)
+            # The key before it, kept beside it, and said where.
+            kept = [n for n in os.listdir(sb.path("data/apk")) if n.startswith("keystore-before-")]
+            self.assertEqual(len(kept), 1, os.listdir(sb.path("data/apk")))
+            self.assertEqual(sb.read(f"data/apk/{kept[0]}/opendmtq.jks"), b"key made since")
+            self.assertIn(f"data/apk/{kept[0]}", sb.output())
+            # Nothing stopped: the server keeps running; the builder makes the app again with the key.
+            self.assertFalse([c for c in sb.compose_calls if c[:1] == ("stop",)], sb.compose_calls)
+            self.assertEqual(sb.state, "running")
+            self.assertIn(("builder", (), {}), sb.tool_calls)
+
+    def test_the_key_alone_where_none_is_in_place(self):
+        # The case the builder stops on: the key gone, the apps signed with it. Nothing to keep aside.
+        with Sandbox() as sb:
+            sb.write("data/state/dmtq.db3", b"current")
+            name = sb.archive("data/backups/opendmtq-20260101-120000-manual.tar.gz",
+                              {"dmtq.db3": b"old", "keystore/opendmtq.jks": b"old key"})
+            self.assertEqual(sb.call(app.cmd_restore, name=name, with_key=False, key_only=True), 0, sb.output())
+            self.assertEqual(sb.read("data/apk/keystore/opendmtq.jks"), b"old key")
+            self.assertEqual(sb.read("data/state/dmtq.db3"), b"current")
+            self.assertFalse([n for n in os.listdir(sb.path("data/apk")) if n.startswith("keystore-before-")])
+            self.assertNotIn("kept in", sb.output())
+
+    def test_the_key_alone_refuses_what_it_cannot_do_and_changes_nothing(self):
+        # No key in the archive; the key in place already; asked together with --with-key: each said, nothing changed.
+        with Sandbox() as sb:
+            sb.write("data/state/dmtq.db3", b"current")
+            sb.write("data/apk/keystore/opendmtq.jks", b"the key")
+            no_key = sb.archive("data/backups/opendmtq-20260101-120000-manual.tar.gz", {"dmtq.db3": b"old"})
+            same = sb.archive("data/backups/opendmtq-20260102-120000-manual.tar.gz",
+                              {"dmtq.db3": b"old", "keystore/opendmtq.jks": b"the key"})
+            for name, words in ((no_key, "holds no signing key; nothing changed"),
+                                (same, "is the one in place already; nothing changed")):
+                with self.subTest(words=words):
+                    self.assertEqual(sb.call(app.cmd_restore, name=name, with_key=False, key_only=True), 1)
+                    self.assertIn(words, sb.output())
+            self.assertEqual(sb.call(app.cmd_restore, name=same, with_key=True, key_only=True), 1)
+            self.assertIn("--key-only and --with-key are two different restores", sb.output())
+            self.assertEqual(sb.read("data/apk/keystore/opendmtq.jks"), b"the key")
+            self.assertEqual(sb.read("data/state/dmtq.db3"), b"current")
+            self.assertFalse([n for n in os.listdir(sb.path("data/apk")) if n.startswith("keystore-before-")])
+            self.assertNotIn("builder", [t[0] for t in sb.tool_calls])
+
     def test_a_failed_rebuild_is_reported(self):
         with Sandbox() as sb:
             sb.write("data/state/dmtq.db3", b"current")

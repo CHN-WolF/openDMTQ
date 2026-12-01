@@ -225,11 +225,12 @@ def changed_since_made(path):
     return None
 
 
-def locate(name):
+def locate(name, database=True):
     """The archive to restore: a name from `opendmtq backups`, or the path of one copied here.
 
-    Stops, before anything has changed, when there is no such file, it changed or was cut short after it was made, or it
-    holds no database.
+    Stops, before anything has changed, when there is no such file, it changed or was cut short after it was made, or (with
+    database, a whole restore) it holds no database. A restore of the signing key alone (database False) reads its key and
+    nothing else, and checks the key itself (restore_key).
     """
     path = os.path.join(BACKUPS, name)
     if os.sep in name or not os.path.isfile(path):
@@ -240,6 +241,9 @@ def locate(name):
     changed = changed_since_made(path)
     if changed:
         system.die(f"{name} cannot be restored: {changed}")
+    if not database:
+        # The key's own checks are restore_key's: nothing of the database is read or put back.
+        return path
     try:
         with tarfile.open(path) as tar:
             has_db = any(m.name == "dmtq.db3" and m.isfile() for m in tar.getmembers())
@@ -394,6 +398,48 @@ def restore(name, with_key=False):
                         "move from another PC, its players' phones can only update with that key: restore "
                         f"again with ./opendmtq restore {os.path.basename(path)} --with-key")
     return False
+
+
+def kept_key_folder(when=None):
+    """Where the signing key in place goes when another takes its place: a folder of its own beside it, named by the time
+    (keystore-before-20261201-140500). Beside the key rather than in a backup: an archive with no database is one no
+    restore takes, and the daily backups' pruning would push it out; here it is never pruned, and putting it back is one
+    rename."""
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(when))
+    return f"{KEYSTORE}-before-{stamp}"
+
+
+def restore_key(path):
+    """Put the signing key of the backup at path in place of this server's, and nothing else of it: the database, the
+    added songs and the settings stay as they are (a whole restore would take them back to the backup's day too). The key
+    in place, when there is one, goes to a folder of its own beside it (kept_key_folder). Returns that folder, or None when
+    there was no key in place. Stops, nothing changed, when the archive holds no key, or holds the one in place already."""
+    name = os.path.basename(path)
+    # Under data/, as a whole restore unpacks: the same disk as the key's folder.
+    os.makedirs(os.path.join(DATA, "apk"), exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=DATA, prefix=".restore-key-") as tmp:
+        try:
+            with tarfile.open(path) as tar:
+                # The key's folder alone, plain files with the names a backup writes there: never a path out of tmp.
+                members = [m for m in tar.getmembers() if m.isfile() and m.name.startswith("keystore/")
+                           and "/" not in m.name[len("keystore/"):] and ".." not in m.name]
+                tar.extractall(tmp, members=members)
+        except (tarfile.TarError, OSError, EOFError, zlib.error) as e:
+            system.die(f"{name} is not a backup archive ({e}); nothing changed")
+        restored = os.path.join(tmp, "keystore")
+        if key_digest(restored) is None:
+            system.die(f"{name} holds no signing key; nothing changed")
+        if key_digest(restored) == key_digest(KEYSTORE):
+            system.die(f"the signing key in {name} is the one in place already; nothing changed")
+        kept = None
+        if os.path.isdir(KEYSTORE):
+            # The key in place stays within reach: apps signed with it since update only with it.
+            kept = kept_key_folder()
+            os.replace(KEYSTORE, kept)
+        shutil.copytree(restored, KEYSTORE)
+    # The key is the containers' user's to read, as every file of data/ (a run as root hands them over).
+    system.own_data_dirs(subs=("apk",))
+    return kept
 
 
 def prepare_restored(name):

@@ -61,10 +61,12 @@ class DoctorTest(unittest.TestCase):
             self.assertIn("./opendmtq apk", sb.output())
 
     def test_a_missing_key_fails(self):
+        # The key alone comes back: the database and the rest stay (CLI-241).
         with Sandbox() as sb:
             install(sb, key=None, signed_with=b"lost key")
             self.assertEqual(checks.doctor(), 1, sb.output())
-            self.assertIn("--with-key", sb.output())
+            self.assertIn("./opendmtq restore <backup> --key-only puts a backup's key back", sb.output())
+            self.assertNotIn("--with-key", sb.output())
 
     def test_a_stopped_edge_fails(self):
         with Sandbox() as sb:
