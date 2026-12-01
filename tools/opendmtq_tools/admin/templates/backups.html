@@ -45,10 +45,12 @@
           <a class="btn btn-sm" href="{{ url_for('backup_download', name=f.name) }}">{{ t('btn.download') }}</a>
           <form method="post" action="{{ url_for('backup_action', name=f.name) }}" data-ask="{{ tp('bak.confirm_restore', name=f.name) }}" data-yes="{{ tp('bak.restore') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="restore"><button class="btn btn-sm btn-danger" data-busy="{{ t('bak.restoring') }}">{{ t('bak.restore') }}</button></form>
           {# What is not done every day under More, as on the Accounts page: its signing key alone (the database and the rest
-             as they are: the way back for a lost key), and Delete, each across the panel (stacked): side by side the
-             key's words did not fit their half. The panel floats under its More (admin.js). #}
+             as they are: the way back for a lost key), where the backup holds one, and Delete, each across the panel
+             (stacked): side by side the key's words did not fit their half. The panel floats under its More (admin.js).
+             The key's question names the backup by its day (the bold words would otherwise be its file's name), and says
+             that the key in use goes aside only where there is one. #}
           <details class="row-more"><summary class="btn btn-sm">{{ t('players.more') }}</summary><div class="row-more-in stacked"><div class="btns">
-            <form method="post" action="{{ url_for('backup_action', name=f.name) }}" data-ask="{{ tp('bak.confirm_key', name=f.name) }}" data-yes="{{ tp('bak.key_restore') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="key"><button class="btn btn-sm">{{ t('bak.key_restore') }}</button></form>
+            {% if f.key %}<form method="post" action="{{ url_for('backup_action', name=f.name) }}" data-ask="{{ tp('bak.confirm_key' if key_now else 'bak.confirm_key_first', when=f.made|rec_date) }}" data-yes="{{ tp('bak.key_restore') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="key"><button class="btn btn-sm">{{ t('bak.key_restore') }}</button></form>{% endif %}
             <form method="post" action="{{ url_for('backup_action', name=f.name) }}" data-ask="{{ tp('bak.confirm_delete', name=f.name) }}" data-yes="{{ tp('btn.delete') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="delete"><button class="btn btn-sm btn-danger">{{ t('btn.delete') }}</button></form>
           </div></div></details>
         </div></td>

@@ -302,8 +302,8 @@ install and on Windows, restore on the Backups page of the admin pages. It keeps
 backup's own key is put in place by itself under the backup's **More**: **Restore the signing key**.
 
 If `./opendmtq doctor` (or a failed app build) says the signing key is missing, put the key alone back from a backup:
-**Restore the signing key** under the backup's **More** on the Backups page, or `./opendmtq restore <file> --key-only`
-with Docker Compose. The database, the added songs and the settings stay as they are, the key in place before is kept
+**Restore the signing key** under the backup's **More** on the Backups page (a backup that holds a key offers it), or
+`./opendmtq restore <file> --key-only` with Docker Compose. The database, the added songs and the settings stay as they are, the key in place before is kept
 beside it in `data/apk/keystore-before-<time>`, and the app is built again with the restored key. Builds stop until
 then: an app signed with a new key is a different app to a phone. It would install next to the old one instead of
 updating it, and the old one would stop getting updates.

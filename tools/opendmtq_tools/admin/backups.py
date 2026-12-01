@@ -269,6 +269,10 @@ def _make_backup(reason, protect=None):
                 os.remove(partial)
             raise
     os.replace(partial, path)
+    # Whether it holds the signing key, known here: the Backups page need not read the archive for it.
+    mark = key_mark(path)
+    if mark is not None:
+        _holds_key[mark] = os.path.isfile(os.path.join(core.APK, "keystore", "opendmtq.jks"))
     # The data as this newest backup has it: the daily backup's next look compares with it (every replica reads it).
     if mark is not None:
         try:
@@ -508,7 +512,10 @@ def backups_page():
     slots = [None] * (KEEP_AUTO_BACKUPS - len(daily)) + daily[::-1]
     next_at = datetime.datetime.fromtimestamp(next_due).strftime("%m-%d %H:%M") if next_due else ""
     return render_template("backups.html", files=files, auto=core.settings().get("auto_backup"), slots=slots, next_at=next_at,
-                           others=len(files) - len(daily), job=wanted or None, job_kind=jobs._jobs[wanted]["kind"] if wanted else None)
+                           others=len(files) - len(daily), job=wanted or None, job_kind=jobs._jobs[wanted]["kind"] if wanted else None,
+                           # A key in place now, which a key restored from a backup sends to a folder of its own beside it:
+                           # its question says so only then.
+                           key_now=current_key_digest() is not None)
 
 
 def made_now(say):
@@ -520,16 +527,59 @@ def made_now(say):
 
 
 def listing():
-    """The backups, newest first: name, size, when made (and how long ago, for the page), and its kind (a key of the
-    page's words)."""
+    """The backups, newest first: name, size, when made (and how long ago, for the page), its kind (a key of the page's
+    words), and whether it holds a signing key (holds_key: what its More offers to restore alone)."""
     files = []
     for name, made in backup_files():
         try:
-            files.append({"name": name, "size": os.path.getsize(os.path.join(core.BACKUPS, name)), "made": made, "ago": ago(made), "kind": backup_kind(name)})
+            files.append({"name": name, "size": os.path.getsize(os.path.join(core.BACKUPS, name)), "made": made, "ago": ago(made),
+                          "kind": backup_kind(name), "key": holds_key(name)})
         except OSError:
             # Deleted a moment ago.
             pass
     return files
+
+
+# Whether each backup holds a signing key, by its file's name, size and time (a backup never changes once it is made):
+# found once a process (holds_key), or noted where this process made the backup (_made_backup).
+_holds_key = {}
+
+
+def key_mark(path):
+    """What tells one backup file from another for holds_key(): its name, size and time; None when it is gone."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (os.path.basename(path), st.st_size, st.st_mtime_ns)
+
+
+def holds_key(name):
+    """Whether the backup name holds a signing key (keystore/opendmtq.jks): the Backups page offers its key alone to
+    restore only then. Read as far as its key: every release writes the database first, then the key's folder, then the
+    added songs, so the read stops where the added songs begin (or at its key) and never reads them. Another server's
+    data kept before a replace holds that database alone. A file that cannot be read holds none."""
+    path = os.path.join(core.BACKUPS, name)
+    mark = key_mark(path)
+    if mark is None:
+        return False
+    if mark in _holds_key:
+        return _holds_key[mark]
+    found = False
+    if server_data.OTHER_SERVER not in name:
+        try:
+            # In the order the members come, as a stream: nothing read twice, nothing after the key's place.
+            with tarfile.open(path, mode="r|gz") as tar:
+                for member in tar:
+                    if member.name == "keystore/opendmtq.jks" and member.isfile():
+                        found = True
+                        break
+                    if member.name == "custom" or member.name.startswith("custom/"):
+                        break
+        except (tarfile.TarError, OSError, EOFError, zlib.error):
+            found = False
+    _holds_key[mark] = found
+    return found
 
 
 def dailies(files):

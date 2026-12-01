@@ -1267,7 +1267,7 @@ KINDS = {"bak.kind_auto": "daily", "bak.kind_uploaded": "uploaded", "bak.kind_ot
 
 def backup_view(f):
     """A backup."""
-    return {"name": f["name"], "size": f["size"], "made": int(f["made"]), "kind": KINDS[f["kind"]]}
+    return {"name": f["name"], "size": f["size"], "made": int(f["made"]), "kind": KINDS[f["kind"]], "key": bool(f.get("key"))}
 
 
 def one_backup(name):

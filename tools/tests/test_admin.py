@@ -2660,6 +2660,48 @@ class RestoreRefusesAndRescuesTest(unittest.TestCase):
                 else:
                     self.assertIn(f"./opendmtq restore {self.NAME} --key-only", page)
 
+    def test_the_key_alone_is_offered_where_a_backup_holds_one(self):
+        # ADM-535: Restore the signing key under a backup's More only where it holds a key (not another server's data, not
+        # a backup made before the first app's build); its question names the backup by its day, not by its file in its
+        # bold words, and says the key in use goes aside only where there is one; the API says which hold a key (before:
+        # offered on every backup, the "no key" band after the question, which promised to keep a key that was not there).
+        def more(page, name):
+            row = page[page.rindex("<tr>", 0, page.index(f">{name}<")):]
+            return row[:row.index("</tr>")]
+
+        def question(row):
+            ask = html.unescape(re.search(r'data-ask="([^"]*)"[^>]*><input type="hidden" name="csrf" value="[^"]*">'
+                                          r'<input type="hidden" name="action" value="key">', row).group(1))
+            return ask.split("?")[0], ask
+
+        with Install() as inst:
+            self._another_pcs_backup(inst)
+            backup_of(inst, "opendmtq-server-backup-20200102-000000-before-replace.tar.gz", lambda p: old_game_database(p, []))
+            backup_of(inst, "opendmtq-server-backup-20200103-000000-admin.tar.gz", lambda p: old_game_database(p, []))
+            inst.sign_in()
+            page = inst.client.get("/opendmtq/admin/backups").get_data(as_text=True)
+            self.assertIn('value="key"', more(page, self.NAME))
+            for keyless in ("opendmtq-server-backup-20200102-000000-before-replace.tar.gz",
+                            "opendmtq-server-backup-20200103-000000-admin.tar.gz"):
+                self.assertNotIn('value="key"', more(page, keyless))
+                # Delete stays under its More.
+                self.assertIn('value="delete"', more(page, keyless))
+            bold, ask = question(more(page, self.NAME))
+            self.assertNotIn(self.NAME, bold)
+            self.assertIn("The key in use now is kept beside it", ask)
+            self.assertEqual({f["name"]: admin.api.backup_view(f)["key"] for f in admin.backups.listing()},
+                             {self.NAME: True, "opendmtq-server-backup-20200102-000000-before-replace.tar.gz": False,
+                              "opendmtq-server-backup-20200103-000000-admin.tar.gz": False})
+            # No key in place (the case the action is for): the question keeps none aside.
+            os.remove(inst.path("apk/keystore/opendmtq.jks"))
+            page = inst.client.get("/opendmtq/admin/backups").get_data(as_text=True)
+            bold, ask = question(more(page, self.NAME))
+            self.assertNotIn("kept beside it", ask)
+            inst.client.set_cookie("opendmtq_lang", "ko")
+            bold, ask = question(more(inst.client.get("/opendmtq/admin/backups").get_data(as_text=True), self.NAME))
+            self.assertNotIn(self.NAME, bold)
+            self.assertNotIn("따로 보관", ask)
+
     def test_the_signing_key_alone_comes_back_from_its_more(self):
         # Under a backup's More, Restore the signing key: its key in place of this server's, the key before it kept
         # beside it, the database and the rest as they are, the app built again with it (ADM-522; before, a whole

@@ -252,6 +252,10 @@ echo "stage account: $(grep -c '^PASS' "$REPORT/account.txt") passed, $(grep -c 
 # lower case.
 APP=opendmtq-phone-app-2026.11.02-android-127.0.0.1-$SITE_PORT.apk
 head -c 1048576 /dev/zero > "$DATA/apk/out/$APP"
+# The signing key the builder made it with (a stand-in's bytes): a backup made on the Backups page holds it, and its More
+# offers it alone to restore (only a backup that holds a key does).
+mkdir -p "$DATA/apk/keystore"
+head -c 2048 /dev/zero > "$DATA/apk/keystore/opendmtq.jks"
 # With its SHA-256, as the builder writes it: the site tags the download with it, for a broken download to go on.
 APP_SHA=$(sha256sum "$DATA/apk/out/$APP" | cut -d' ' -f1)
 printf '{"file": "%s", "host": "%s", "built_at": "2026-11-02T09:28:08", "sha256": "%s", "size": 1048576, "patcher": "1.8.0", "runtime": "test", "label": "TECHNIKA Q (%s)", "package": "com.test.opendmtq"}' \
