@@ -943,6 +943,34 @@ class MoveOnSqlite(unittest.TestCase):
                     self.assertNotIn(place_words(lang, "db.step_quiet").split(":")[0], stages)
                 time.sleep(0.6)
 
+    def test_a_stop_after_the_last_copy_lets_everything_go(self):
+        # ADM-493: a move that stops after its last copy (.env not written: a read-only folder), with players there and
+        # so the maintenance notice on: the source's writes taken again at once, the notice ended, why in words.
+        with Place() as place:
+            db = dbm.Database.connect(data_settings.parse("sqlite:" + place.db), "test")
+            try:
+                db.execute("INSERT INTO Member (id, nickname, guid, udid) VALUES (1, 'Mina', '1', 'device-1')")
+            finally:
+                db.close()
+            csrf = place.sign_in()
+            target = place.path("data/elsewhere/stopped.db3")
+            os.makedirs(os.path.dirname(target))
+            refused = OSError(30, "Read-only file system", "/srv/opendmtq/.env")
+            with mock.patch.object(database_card, "write_env", side_effect=refused), \
+                    mock.patch.object(database_card, "HOLD_LIMIT", 120, create=True):
+                job = move_job(place, csrf, target)
+                said = admin.jobs._jobs[job]
+                self.assertEqual(said["state"], "failed", said["log"])
+                self.assertIn("The move stopped: /srv/opendmtq/.env could not be written.",
+                              "\n".join(str(w) for _, w in said["said"]))
+                # Nothing held any more: the notice the move put on is off, and a write goes through at once.
+                self.assertFalse(admin.songs.maintenance()[0])
+                started = time.monotonic()
+                with admin.core.db() as con:
+                    con.execute("DELETE FROM ServerState WHERE name = 'never'")
+                self.assertLess(time.monotonic() - started, 2)
+                self.assertFalse(os.path.exists(place.path("run/restart.request")))
+
     def test_a_stop_says_why_in_words(self):
         # ADM-484: a move that stops on a file this PC refused, on a statement a database refused: why in the page's
         # words, in both languages, the system's own text in the log alone. Before: "응답: [Errno 30] Read-only file

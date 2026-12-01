@@ -853,8 +853,15 @@ def hold_writes(s, limit=None):
         holder._rollback()
         holder.close()
 
-    threading.Thread(target=keep, name="move-hold", daemon=True).start()
-    return gone.set
+    keeper = threading.Thread(target=keep, name="move-hold", daemon=True)
+    keeper.start()
+
+    def let_go():
+        # Let go at once and wholly: what comes next (the maintenance notice ended after a move that stopped) writes.
+        gone.set()
+        keeper.join(10)
+
+    return let_go
 
 
 logs.CHANGE_WORDS["server_settings:database-use"] = "db.change_use"
