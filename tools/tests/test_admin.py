@@ -3350,6 +3350,9 @@ class AccountLinkTest(unittest.TestCase):
             con.commit()
             con.close()
             admin_db.migrate(admin.core.DB)
+            # Signed in again, as after a start: the start's migrations come before anyone signs in, and they make the
+            # server's keys in the database (a sign-in from before them is to one made in passing).
+            inst.sign_in()
             self.assertEqual(inst.client.get("/opendmtq/admin/accounts").status_code, 200)
             self.assertIsNone(AccountsTest.row("old")["guid"])
             self.post(inst, action="link", name="old", player="7")
