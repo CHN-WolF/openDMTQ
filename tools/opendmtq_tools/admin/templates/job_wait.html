@@ -1,0 +1,18 @@
+{# A job a page follows by its stages (jobs.STAGES: the setup's import, an app's build), for the setup's steps and the App
+   page: what it does in words by its lamp, a bar that fills stage by stage, its stages in words (each done, under way with
+   its turning mark, or to come; the one it stopped at marked so), and its own output, the tools' lines in English, behind
+   Details.
+   followJob (admin.js) follows it from its log box: where to ask (data-job), where to go once it is done (data-done) or once
+   this service no longer knows it (data-gone); a page that says why itself on a failure goes there (data-failed), else the
+   words under it (job-failed) say why. Imported with the page's context (t, tp, url_for). #}
+{% macro job_wait(job, kind, title, done, gone, failed='', failed_words='') %}
+<div class="job-wait" data-job-wait="{{ kind }}">
+  <p class="job-head" role="status"><span class="lamp wait" aria-hidden="true"></span><b>{{ title }}</b></p>
+  <div class="job-bar" role="progressbar" aria-label="{{ title }}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
+  <ol class="moving job-stages">{% for words in stage_words(kind) %}<li data-stage="{{ loop.index0 }}"{% if loop.first %} class="is-now"{% endif %}><span class="mark" aria-hidden="true"></span><span>{{ words }}</span></li>{% endfor %}</ol>
+  <details class="job-log"><summary>{{ t('job.log') }}<svg class="job-more" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <pre class="log" id="log" data-job="{{ url_for('job_status', job_id=job) }}" data-done="{{ done }}"{% if failed %} data-failed="{{ failed }}"{% endif %} data-gone="{{ gone }}">{{ t('app.starting') }}</pre>
+  </details>
+  {% if failed_words %}<p class="flash bad" id="job-failed" role="status" hidden>{{ failed_words }}</p>{% endif %}
+</div>
+{% endmacro %}

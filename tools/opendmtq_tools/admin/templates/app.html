@@ -1,5 +1,7 @@
 {% extends "base.html" %}{% block title %}{{ t('app.title') }}{% endblock %}
 {% from "this_pc.html" import play_here with context %}
+{# A build followed by its stages. #}
+{% from "job_wait.html" import job_wait with context %}
 {% block body %}
 {# The app players get: what it is, whether it is right for this server, and the one way to change it, a new build for
    this server's address. #}
@@ -40,9 +42,10 @@
     {% if offer %}<a class="btn" href="{{ url_for('app_download', name=offer.file) }}">{{ t('btn.download') }}</a>{% endif %}
     {% if windows %}<a class="btn" href="{{ url_for('app_windows') }}">{{ t('app.windows_download') }}</a>{% endif %}
   </div>
-  {# The build's output until it finishes, then the new list (followJob in admin.js). A failed build keeps its log on
-     screen and the forms ready for another try; gone with a restart of this service, the page starts over. #}
-  {% if job %}<pre class="log" id="log" data-job="{{ url_for('job_status', job_id=job) }}" data-done="{{ url_for('app_page', built=job) }}" data-gone="{{ url_for('app_page') }}">{{ t('app.starting') }}</pre>{% endif %}
+  {# The build by its stages until it finishes, its output behind Details, then the new list (job_wait.html, followJob in
+     admin.js). A failed build keeps the stage it stopped at marked, why under it, and the forms ready for another try;
+     gone with a restart of this service, the page starts over. #}
+  {% if job %}{{ job_wait(job, 'build', t('setup.app_running'), url_for('app_page', built=job), url_for('app_page'), '', t('alert.build_failed')) }}{% endif %}
 </section>
 {# Play on this PC, for a visit from the Windows bundle's own PC alone (this_pc.py): the PC client installed and opened
    here. Elsewhere nothing: how to play from a Windows PC is the docs' (play.md), not a card's. #}

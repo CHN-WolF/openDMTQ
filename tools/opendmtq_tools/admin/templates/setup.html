@@ -1,5 +1,7 @@
 {% extends "base.html" %}{% block title %}{{ t('setup.title') }}{% endblock %}
 {% from "this_pc.html" import play_here with context %}
+{# A job the step started, followed by its stages: the import, the app's build. #}
+{% from "job_wait.html" import job_wait with context %}
 {# The Settings card's parts for the address step's other database, named apart from the setup's own steps. #}
 {% from "settings_macros.html" import sprite, head as sheet_head, foot as sheet_foot, steps as sheet_steps, move_steps, moving_page with context %}
 {% block body %}
@@ -14,13 +16,11 @@
   </ol>
 </section>
 
-{# A job the step started (the import, the app's build): its output until it ends, then the page again (followJob in
-   admin.js). Done: the step again, which now says what came in; gone with a restart of these pages, the step as it is now.
-   Failed: the log stays, the buttons marked data-again work again, and why it failed shows under it. #}
-{% macro follow(job, step) %}
-<pre class="log" id="log" data-job="{{ url_for('job_status', job_id=job) }}" data-done="{{ url_for('setup_page', step=step) }}" data-gone="{{ url_for('setup_page', step=step) }}">{{ t('app.starting') }}</pre>
-<p class="flash bad" id="job-failed" role="status" hidden>{{ t('setup.import_failed') if step == 'files' else t('alert.build_failed') }}</p>
-{% endmacro %}
+{# A job the step started (the import, the app's build): its stages in words until it ends, its output behind Details, then
+   the page again (job_wait.html, followJob in admin.js). Done: the step again, which now says what came in; gone with a
+   restart of these pages, the step as it is now. Failed: the stage it stopped at marked, the buttons marked data-again work
+   again, and why it failed shows under it. #}
+{% macro follow(job, step) %}{{ job_wait(job, 'import' if step == 'files' else 'build', t('setup.import_running') if step == 'files' else t('setup.app_running'), url_for('setup_page', step=step), url_for('setup_page', step=step), '', t('setup.import_failed') if step == 'files' else t('alert.build_failed')) }}{% endmacro %}
 
 {# The import form for one folder or file: its path, the songs or not, and the button. The choice only where the files
    may hold both the client data and the song data: an app has no songs, the client data alone none either, the songs
@@ -54,7 +54,7 @@
     <div><dt>{{ t('setup.have_data') }}</dt><dd>{% if data_missing %}<span class="lamp bad"></span>{{ t('setup.data_missing', n=data_missing|length, first=data_missing[0]) }}{% else %}<span class="lamp {{ 'on' if has_data else 'wait' }}"></span>{{ t('setup.in_place') if has_data else t('setup.not_yet') }}{% endif %}</dd></div>
     <div><dt>{{ t('setup.have_songs') }}</dt><dd><span class="lamp {{ 'on' if song_count else 'wait' }}"></span>{{ t('setup.song_count', n=song_count) if song_count else t('setup.not_yet') }}</dd></div>
   </dl>
-  {% if job %}<p class="meta">{{ t('setup.import_running') }}</p>{{ follow(job, 'files') }}{% endif %}
+  {% if job %}{{ follow(job, 'files') }}{% endif %}
   {% if host_install %}
     {% if song_count %}<p class="meta">{{ t('setup.songs_replace') }}</p>{% endif %}
     <h3 id="found">{{ t('setup.found') }}</h3>
@@ -234,7 +234,7 @@
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <button class="btn {{ '' if done.app else 'btn-primary' }}" data-again data-label="{{ build_word }}" {% if running or not has_apk %}disabled{% endif %}>{{ t('app.building') if running else build_word }}</button>
   </form>
-  {% if job %}<p class="meta">{{ t('setup.app_running') }}</p>{{ follow(job, 'app') }}
+  {% if job %}{{ follow(job, 'app') }}
   {% elif running %}
   {# The server's own build (at its start): no output to follow here, so the page looks again until it is done, every 5
      seconds (data-reload, admin.js). #}

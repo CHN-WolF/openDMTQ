@@ -548,6 +548,26 @@ addEventListener('resize', () => fitBoxes(document));
 // again). A look that fails, on the network or in a reply that does not read, is tried again 3 seconds later: one blip,
 // or this service starting again, must not leave the log frozen and the buttons waiting.
 function followJob(log) {
+  // A job followed by its stages (job_wait.html: an import, an app's build): its lamp, its bar and its stages say where it
+  // is, from the stage the job says it is at (jobs.STAGES); its output stays behind Details.
+  const wait = log.closest('.job-wait');
+  const stages = wait ? [...wait.querySelectorAll('[data-stage]')] : [];
+  const showStage = j => {
+    if (!wait) return;
+    const at = Number.isInteger(j.stage) ? j.stage : 0, ended = j.state !== 'running', done = j.state === 'done';
+    stages.forEach((li, i) => {
+      li.classList.toggle('is-done', done || i < at);
+      li.classList.toggle('is-now', !ended && i === at);
+      li.classList.toggle('is-bad', j.state === 'failed' && i === at);
+    });
+    // Half of the stage under way, the whole once done; where it stopped, as far as it came.
+    const share = done ? 100 : Math.round(100 * (at + (ended ? 0 : 0.5)) / Math.max(1, stages.length));
+    const bar = wait.querySelector('.job-bar');
+    bar.style.setProperty('--done', `${share}%`);
+    bar.setAttribute('aria-valuenow', String(share));
+    wait.querySelector('.job-head .lamp').className = `lamp ${done ? 'on' : j.state === 'failed' ? 'bad' : 'wait'}`;
+    wait.classList.toggle('failed', j.state === 'failed');
+  };
   const look = async () => {
     try {
       // Asked as the page's own look: signed out meanwhile, the answer is a plain 401, not the sign-in page.
@@ -562,6 +582,7 @@ function followJob(log) {
       // The job's last lines, the newest in sight.
       log.textContent = j.log.join('\n') || '…';
       log.scrollTop = log.scrollHeight;
+      showStage(j);
       if (j.state === 'running') { setTimeout(look, 1000); return; }
       // Its end in the box's colour: done or failed.
       log.classList.add(j.state);

@@ -1525,6 +1525,41 @@ details.more-settings > .fields { margin-top: 14px; }
 .moving li.is-now { color: #fff; font-weight: 600; }
 .moving li.is-now .mark { background: transparent; border: 2px solid #3a434d; border-top-color: var(--accent); animation: check-turn 0.8s linear infinite; }
 .moving + .log { max-height: 180px; }
+/* The stage a job stopped at: its mark red with a cross. */
+.moving li.is-bad { color: #fff; }
+.moving li.is-bad .mark { background: color-mix(in srgb, var(--bad) 24%, #0b0f13) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ff4f62' stroke-width='3' stroke-linecap='square'%3E%3Cpath d='M7 7l10 10M17 7 7 17'/%3E%3C/svg%3E") no-repeat center / 10px 10px; }
+
+/* A job a page follows by its stages (job_wait.html: the setup's import, an app's build), in the card, no box of its own:
+   what it does by its lamp, a bar sunk into the card that fills stage by stage in the section's colour (red where it
+   stopped), its stages (the move's list: each done with its tick, under way with its turning mark, or to come), and its own
+   output behind Details, quiet words with their arrow. */
+.job-wait { display: grid; gap: 12px; margin: 16px 0 0; }
+.job-head { display: grid; grid-template-columns: 9px minmax(0, 1fr); column-gap: 10px; align-items: start; margin: 0; color: #fff; font-size: var(--t-md); line-height: 1.5; }
+.job-head .lamp { margin-top: calc((1lh - 9px) / 2); }
+.job-head b { font-weight: 650; }
+.job-bar { height: 6px; background: #0b0f13; box-shadow: inset 1px 1px 3px rgba(0, 0, 0, 0.6), inset -1px -1px 0 rgba(255, 255, 255, 0.05); }
+.job-bar > span { display: block; width: var(--done, 0%); height: 100%; background: var(--accent); transition: width 0.5s ease-out; }
+.job-wait.failed .job-bar > span { background: var(--bad); }
+@media (prefers-reduced-motion: reduce) { .job-bar > span { transition: none; } }
+.job-stages { margin: 0; }
+.job-stages li { padding: 6px 0; }
+.job-log > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--ctl-sm);
+  padding: 0 4px 0 0;
+  font: 600 var(--t-sm)/1 var(--text-face);
+  color: var(--ash);
+  list-style: none;
+  cursor: pointer;
+}
+.job-log > summary::-webkit-details-marker { display: none; }
+.job-log > summary:hover, .job-log[open] > summary { color: #fff; }
+.job-log > summary:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.job-more { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: square; transition: transform var(--quick); }
+.job-log[open] .job-more { transform: rotate(180deg); }
+.job-log .log { margin-top: 8px; max-height: 320px; }
 /* Code to copy: a line or a block sunk into the step, its Copy at its top right. */
 .copy-box { position: relative; min-width: 0; }
 .copy-box pre, .copy-box code.line { display: block; margin: 0; padding: 12px 84px 12px 14px; overflow-x: auto; color: #fff; background: #0b0f13; box-shadow: inset 2px 2px 5px rgba(0, 0, 0, 0.6), inset -1px -1px 0 rgba(255, 255, 255, 0.05); font: var(--t-xs)/1.6 var(--mono); white-space: pre; }

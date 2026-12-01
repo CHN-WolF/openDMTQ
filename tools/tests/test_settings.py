@@ -1065,8 +1065,9 @@ class Parts(unittest.TestCase):
     drew the Server page's data table's checkbox column, and its address-and-port pair (.pair) the Broadcasts page's two
     choices."""
 
-    # The admin pages' common parts, the same thing on every page that has them.
-    SHARED = {"btn", "btn-primary", "card", "check", "field", "flash", "input", "kv", "lamp", "lead", "log"}
+    # The admin pages' common parts, the same thing on every page that has them. With them the move's list of stages, which
+    # an import's and a build's waits draw theirs with (job_wait.html): drawn the same there by intent.
+    SHARED = {"btn", "btn-primary", "card", "check", "field", "flash", "input", "kv", "lamp", "lead", "log", "moving"}
     CARD = ("settings_card.html", "settings_sheets.html", "settings_cert.html", "settings_macros.html")
 
     @staticmethod

@@ -1009,6 +1009,86 @@ class ImportTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
+class JobStagesTest(unittest.TestCase):
+    """The setup's import and an app's build followed by their stages, in the page's words, with the tools' own lines
+    behind Details (ADM-506). Before: the raw English log on the Korean page, the only thing that moved."""
+
+    # The importer's and the song list's lines as they print them (a setup's import of a folder of stand-in files).
+    IMPORT = ["base APK: client.apk (client 1.3.4, original)", "client data and songs: folder /home/player/Downloads/DMTQ/dmtq",
+              "  client data and 0 songs, 0 charts (26 other files) -> data/content",
+              "song list: 26 songs, 25 small jackets made for the site"]
+    # The builder's and the patcher's (the setup's build of the app for this address).
+    BUILD = ["builder: building (forced)", "base     client.apk (client 1.3.4, original)", "server   http://192.168.1.10:8791/",
+             "patching", "  metadata  ->  192.168.1.10:8791", "naming   TECHNIKA Q (192.168.1.10:8791)", "target   Android API 28",
+             "rebuilding and signing", "adding   arm32 runtime v0.12.0 for phones without 32-bit support",
+             "done     data/apk/out/opendmtq-phone-app-2026.12.01-android-192.168.1.10-8791.apk"]
+
+    def test_each_stage_comes_with_its_own_line(self):
+        for kind, lines, stages in (("import", self.IMPORT, [0, 1, 2, 2]), ("build", self.BUILD, [0, 0, 0, 1, 1, 1, 1, 2, 2, 2])):
+            job = {"kind": kind, "stage": 0}
+            seen = []
+            for line in lines:
+                admin.jobs.advance(job, line)
+                seen.append(job["stage"])
+            self.assertEqual(seen, stages, kind)
+            # Never back: a later line of an earlier stage's kind leaves it where it is.
+            admin.jobs.advance(job, lines[1])
+            self.assertEqual(job["stage"], 2)
+        # A job of another kind has none.
+        other = {"kind": "backup"}
+        admin.jobs.advance(other, "patching")
+        self.assertNotIn("stage", other)
+
+    def test_a_jobs_stage_is_said_to_the_page_and_kept_in_its_row(self):
+        with HostInstall() as inst:
+            inst.sign_in()
+            printed = "; ".join(f"print({line!r})" for line in self.IMPORT[:2])
+            job_id = admin.jobs.start_job("import", [admin.core.PYTHON[0], "-c", printed])
+            for _ in range(100):
+                if admin.jobs.get(job_id)["state"] != "running":
+                    break
+                time.sleep(0.05)
+            said = inst.client.get(f"{BASE}/jobs/{job_id}", headers={"X-Requested-With": "fetch"}).get_json()
+            self.assertEqual(said["stage"], 1)
+            # Another replica reads it from the row, whatever lines the row kept.
+            self.assertEqual(admin.jobs._look(job_id)["stage"], 1)
+            # And the API's job says it.
+            with admin.app.test_request_context():
+                _, token = admin.tokens.make("test", "read", ("admin", True, None))
+            api = inst.client.get(f"/opendmtq/api/v1/jobs/{job_id}", headers={"Authorization": f"Bearer {token}"}).get_json()
+            self.assertEqual(api["job"]["stage"], 1)
+
+    def test_the_waits_say_the_stages_in_words_and_keep_the_log_behind_details(self):
+        with HostInstall() as inst:
+            inst.write("apk/base/client.apk", "PK")
+            inst.sign_in()
+            with admin.jobs._jobs_lock:
+                admin.jobs._jobs["imp"] = {"id": "imp", "kind": "import", "state": "running", "log": [], "started": 0, "stage": 0}
+                admin.jobs._jobs["bld"] = {"id": "bld", "kind": "build", "state": "running", "log": [], "started": 0, "stage": 0,
+                                           "host": HOST}
+            try:
+                for url, words in ((BASE + "/setup?step=files&job=imp", ("게임의 안드로이드 앱 가져오기", "클라이언트 데이터와 곡 데이터 복사하기", "곡 목록 만들기")),
+                                   (BASE + "/setup?step=app&job=bld", ("게임의 안드로이드 앱 풀기", "이 서버 주소로 고치기", "다시 묶고 서명하기")),
+                                   (BASE + "/app?job=bld", ("게임의 안드로이드 앱 풀기", "이 서버 주소로 고치기", "다시 묶고 서명하기"))):
+                    inst.client.set_cookie("opendmtq_lang", "ko", path="/")
+                    page = inst.page(url)
+                    wait = re.search(r'<div class="job-wait"[\s\S]*?</details>', page)
+                    self.assertIsNotNone(wait, url)
+                    # Its stages in the page's words, the first under way.
+                    self.assertEqual(re.findall(r'<li data-stage="\d"[^>]*><span class="mark" aria-hidden="true"></span><span>([^<]*)</span>', wait.group(0)),
+                                     list(words), url)
+                    self.assertIn('<li data-stage="0" class="is-now">', wait.group(0))
+                    # The tools' own lines behind Details, closed: the log box inside it, and none outside.
+                    self.assertRegex(wait.group(0), r'<details class="job-log"><summary>자세히[\s\S]*<pre class="log" id="log" data-job=')
+                    self.assertEqual(page.count('<pre class="log"'), 1, url)
+                    self.assertNotIn('<details class="job-log" open', page)
+            finally:
+                with admin.jobs._jobs_lock:
+                    admin.jobs._jobs.pop("imp", None)
+                    admin.jobs._jobs.pop("bld", None)
+
+
+@unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
 class AddressTest(unittest.TestCase):
     """The address phones use: one of this PC's own, written to .env, then a restart the host program does."""
 

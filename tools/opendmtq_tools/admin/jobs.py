@@ -8,6 +8,7 @@ the admin pages answers for any job from that row (DESIGN 6.5). While it runs, i
 job marks it ended with its replica."""
 
 import json
+import re
 import subprocess
 import threading
 import time
@@ -47,6 +48,43 @@ ENDED_KEPT = 20
 
 # Why a job whose process stopped while it ran ended (the API's why; the page says job.failed's words).
 STOPPED = "stopped with its replica: the admin service that ran it stopped"
+
+# The stages of the jobs a page follows step by step, the setup's import and an app's build: each named, and known by the
+# first line of the job's own output that belongs to it (the tools write their lines in English; the pages say each stage
+# in their own words, job.stage.<kind>.<name>). A job is at the last stage whose line has come; the first is where it
+# starts.
+STAGES = {
+    # importer.py: the base APK first ("base APK: ..."), then each source of the client data and the songs ("client data
+    # and songs: folder ...", "songs: x.rar (...), extracting"), the copy's end ("  client data and 26 songs, ... ->
+    # data/content"), after which the song list is made (songs.py, "song list: ...").
+    "import": (("app", None), ("data", re.compile(r"^(client data and songs|client data|songs): ")),
+               ("list", re.compile(r"-> data/content$|^song list: "))),
+    # builder.py and patch_apk.py: the runtime looked at and the game's Android app unpacked, then its edits ("patching"),
+    # then the app packed again and signed ("rebuilding and signing").
+    "build": (("unpack", None), ("patch", re.compile(r"^patching$")), ("sign", re.compile(r"^rebuilding and signing$"))),
+}
+
+
+def stage_words(kind):
+    """The stages of a kind in the page's words, in their order (job_wait.html draws them)."""
+    if kind == "import":
+        return [core.t("job.stage.import.app"), core.t("job.stage.import.data"), core.t("job.stage.import.list")]
+    return [core.t("job.stage.build.unpack"), core.t("job.stage.build.patch"), core.t("job.stage.build.sign")]
+
+
+# For the pages that draw them.
+app.jinja_env.globals["stage_words"] = stage_words
+
+
+def advance(job, line):
+    """The job's stage after a line of its output (STAGES): never back, and only for the kinds that have stages."""
+    stages = STAGES.get(job.get("kind"))
+    if not stages:
+        return
+    for i in range(len(stages) - 1, job.get("stage", 0), -1):
+        if stages[i][1].search(line):
+            job["stage"] = i
+            return
 
 
 def lease_name(job_id):
@@ -213,6 +251,10 @@ def _new(kind, explain, details):
     job_id = uuid.uuid4().hex[:12]
     job = {"id": job_id, "kind": kind, "state": "running", "log": [], "started": time.time(), "explain": explain,
            "ended": threading.Event(), "mine": True, **details}
+    # A job the pages follow by its stages starts at its first; the stage goes into its row with its details, so that any
+    # replica says where it is, whatever lines its row has kept.
+    if kind in STAGES:
+        job["stage"] = 0
     with _jobs_lock:
         _here[job_id] = job
     try:
@@ -245,6 +287,8 @@ def _say(job):
     """A job's say(line): the line in its log, the row written when a second has passed."""
     def say(line):
         job["log"].append(str(line))
+        # Where it is now, by what it just said (its stages, when it has them).
+        advance(job, str(line))
         _write(job)
     return say
 
@@ -506,5 +550,6 @@ def listing():
 @app.route(BASE + "/jobs/<job_id>")
 def job_status(job_id):
     job = get(job_id) or abort(404)
-    # Why it failed, in the page's language: the programs' own lines are in English.
-    return jsonify(state=job["state"], log=job["log"][-LOG_KEPT:], why=why_failed(job))
+    # Why it failed, in the page's language: the programs' own lines are in English. Its stage, for a page that follows
+    # it by its stages (STAGES), else none.
+    return jsonify(state=job["state"], log=job["log"][-LOG_KEPT:], why=why_failed(job), stage=job.get("stage"))

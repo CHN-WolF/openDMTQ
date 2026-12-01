@@ -116,7 +116,10 @@ SHAPES = {
         Field("path", "string", "An import's folder or file on the server PC.", optional=True),
         Field("backup", "string", "A restore's backup.", optional=True),
         Field("parts", "[string]", "A deletion's parts of the server's data.", optional=True),
-        Field("target", "string", "A move's new database, as the Database tile shows it (never a password).", optional=True)]),
+        Field("target", "string", "A move's new database, as the Database tile shows it (never a password).", optional=True),
+        Field("stage", "integer", "Where an import or a build is, by its own output: an import 0 (taking the game's Android "
+              "app), 1 (copying the client data and the song data), 2 (making the song list); a build 0 (unpacking the game's "
+              "Android app), 1 (setting it to the address), 2 (packing it again and signing it).", optional=True)]),
     "JobAnswer": Shape("A job.", [Field("job", "Job", "The job.")]),
     "JobList": Shape("The jobs this service keeps.", [Field("items", "[Job]", "The last twenty, and every one running, newest first.")]),
     # The Status page.

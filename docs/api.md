@@ -2544,6 +2544,7 @@ Work that runs in the background: an app build, an import, a restore, and on the
 - `backup` (string, optional): A restore's backup.
 - `parts` (list of string, optional): A deletion's parts of the server's data.
 - `target` (string, optional): A move's new database, as the Database tile shows it (never a password).
+- `stage` (integer, optional): Where an import or a build is, by its own output: an import 0 (taking the game's Android app), 1 (copying the client data and the song data), 2 (making the song list); a build 0 (unpacking the game's Android app), 1 (setting it to the address), 2 (packing it again and signing it).
 
 #### JobAnswer
 
