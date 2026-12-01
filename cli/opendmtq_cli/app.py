@@ -214,11 +214,27 @@ def ensure_https(host):
     return current() != before
 
 
+def song_list():
+    """The song list the server reads, made again (the songs tool): its lines in the command's own marks, an ok for what
+    it made and a warning for each thing wrong with the game's files; its errors as they are. True when it was made."""
+    r = system.tool("songs", capture=True)
+    first = True
+    for line in (r.stdout or "").splitlines():
+        if line.startswith("song list: "):
+            (ok if first else warn)(line)
+            first = False
+        elif line.strip():
+            print(line, flush=True)
+    if r.returncode != 0:
+        sys.stderr.write(r.stderr or "")
+    return r.returncode == 0
+
+
 def restart_server():
     """Recreate the server and admin pages with the current .env; stop when the server does not
     come back."""
     # The song list first: after an import the server must offer what came in.
-    if system.tool("songs").returncode != 0:
+    if not song_list():
         die("could not prepare data/custom (see above)")
     ensure_https(env.load(ENV_FILE).get("PUBLIC_HOST", ""))
     # The owner's certificate held to its check again, for the address as it is now (DB-MSA decision 16).
@@ -408,7 +424,7 @@ def cmd_up(args):
               if gone else "No backup of this server's is here to restore it from"))
     # The song list the server reads (shipped plus songs added on the admin page), rebuilt every time
     # so re-imported game files are picked up. Quick: only missing thumbnails are made.
-    if system.tool("songs").returncode != 0:
+    if not song_list():
         die("could not prepare data/custom (see above)")
     renewed = ensure_https(host)
     # The owner's certificate held to its check again before the edge starts with it (DB-MSA decision 16): one that
@@ -969,19 +985,17 @@ def cmd_repair(args):
     status = system.tool("repair", container_env=extra).returncode
     if status == REPAIR_DATABASE_MISSING:
         # The database is gone while the server had one: a start now would make a new, empty one in its place, and nothing
-        # would show it was gone. The server is left as it is, with the way back.
+        # would show it was gone. The server is left as it is. The repair's own line above named the backup of this
+        # server's that holds its data and the restore that puts it back, or that there is none: this adds the server's
+        # state alone, the loss said once.
         newest = backup.newest_own()
         if system.container_state() == "running":
-            # Gone under a running server (by hand, a disk): it answers without its database until a backup is restored,
+            # Gone under a running server (by hand, a disk): it answers without its database until that backup is restored,
             # which stops it and starts it again with the data.
-            back = (f"the newest backup, {newest}, holds the server's data: ./opendmtq restore {newest} puts it back and "
-                    "starts the server again with it" if newest else "no backup of this server's is here to restore it from")
-            die(f"the database data/state/dmtq.db3 is missing; {back}. Until then the server runs without its database: "
-                "its players cannot sign in, and the site does not open")
-        back = (f"the newest backup, {newest}, holds the server's data: ./opendmtq restore {newest} puts it back, and "
-                "./opendmtq up starts the server with it" if newest else "no backup of this server's is here to restore it from")
-        die(f"the database data/state/dmtq.db3 is missing; {back}. The server was not started: its start makes a new, "
-            "empty database in the missing one's place")
+            die(("until that backup is restored, " if newest else "") + "the server runs without its database: its "
+                "players cannot sign in, and the site does not open")
+        die("the server was not started: its start would make a new, empty database in the missing one's place"
+            + ("; ./opendmtq up starts it with the data once that backup is restored" if newest else ""))
     # Every part again, with the images and certificates as they are now; the builder makes the app when it has to.
     since = time.time()
     system.compose("up", "-d", "--force-recreate", "server", "admin", "edge")
@@ -1024,7 +1038,7 @@ def cmd_delete_data(args):
         die("not everything could be deleted (see above)")
     if "songs" in args.parts or "game" in args.parts:
         # The song list without them, read by the server at once.
-        system.tool("songs")
+        song_list()
     ok(f"deleted: {', '.join(args.parts)}")
     if "apps" in args.parts and system.container_state() == "running":
         # The app for players again, as at every start.

@@ -111,14 +111,34 @@ class RepairTest(unittest.TestCase):
             sb.write("data/backups/opendmtq-server-backup-20261126-192000-uploaded.tar.gz", b"x")
             sb.tools["repair"] = lambda args, extra: app.REPAIR_DATABASE_MISSING
             self.assertEqual(sb.call(app.cmd_repair), 1, sb.output())
-            self.assertIn("the database data/state/dmtq.db3 is missing; the newest backup, "
-                          "opendmtq-server-backup-20261126-191900-stop.tar.gz, holds the server's data: ./opendmtq restore "
-                          "opendmtq-server-backup-20261126-191900-stop.tar.gz puts it back", sb.output())
+            # The repair's own line names the backup and its restore (its words: ADM-520); the command adds the server's
+            # state alone, the loss said once (before: said again whole, in other words, under the repair's line).
+            said = " ".join(sb.output().split())
+            self.assertIn("the server was not started: its start would make a new, empty database in the missing one's "
+                          "place; ./opendmtq up starts it with the data once that backup is restored", said)
+            self.assertNotIn("is missing", said)
             self.assertFalse([c for c in sb.compose_calls if c[:1] == ("up",)], sb.compose_calls)
             self.assertNotIn("the server runs again", sb.output())
         # The status is the repair module's own.
         from opendmtq_tools import repair
         self.assertEqual(app.REPAIR_DATABASE_MISSING, repair.DATABASE_MISSING)
+
+    def test_the_song_lists_lines_are_the_commands_own(self):
+        # CLI-275: the song list made again (setup, up, restart, delete-data): its lines in the command's own marks, an ok
+        # for what it made and a warning for what is wrong with the game's files (before: "song list: 26 songs" stood bare
+        # among the command's marks).
+        with Sandbox("PUBLIC_HOST=192.168.0.10\nADMIN_PASSWORD=pw\n") as sb:
+            sb.tools["songs"] = lambda args, extra: done(0, "song list: 26 songs, 3 small jackets made for the site\n"
+                                                         "song list: the client data lacks 2 files of the game's own: a, b\n")
+            made = []
+            sb.call(lambda args: made.append(app.song_list()))
+            self.assertEqual(made, [True])
+            lines = [line.rstrip() for line in sb.output().splitlines() if "song list" in line]
+            self.assertEqual(lines, ["  ok    song list: 26 songs, 3 small jackets made for the site",
+                                     "  warn  song list: the client data lacks 2 files of the game's own: a, b"])
+            sb.tools["songs"] = lambda args, extra: done(1, "", "Traceback (most recent call last):\nOSError: made up\n")
+            sb.call(lambda args: made.append(app.song_list()))
+            self.assertEqual(made, [True, False])
 
     def test_a_database_gone_under_a_running_server_is_said_as_such(self):
         # CLI-263: the file gone while the server runs (by hand, a disk): the server is left running, and the words say it
@@ -131,10 +151,10 @@ class RepairTest(unittest.TestCase):
             sb.tools["repair"] = lambda args, extra: app.REPAIR_DATABASE_MISSING
             self.assertEqual(sb.call(app.cmd_repair), 1, sb.output())
             said = " ".join(sb.output().split())
-            self.assertIn("./opendmtq restore opendmtq-server-backup-20261126-191900-stop.tar.gz puts it back and starts the "
-                          "server again with it. Until then the server runs without its database: its players cannot sign "
-                          "in, and the site does not open", said)
+            self.assertIn("until that backup is restored, the server runs without its database: its players cannot sign in, "
+                          "and the site does not open", said)
             self.assertNotIn("was not started", said)
+            self.assertNotIn("is missing", said)
             self.assertEqual(sb.state, "running")
 
 
