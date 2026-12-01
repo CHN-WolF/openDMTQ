@@ -490,6 +490,93 @@ class FirstRunPagesTest(unittest.TestCase):
                 # Both builds can start now.
                 self.assertEqual(re.findall(r'<button class="btn[^"]*" data-again data-label="[^"]*"\s*(disabled)?>', page), ["", ""])
 
+    def test_the_files_step_once_done_has_the_way_on_first_and_none_of_the_servers_own_copies(self):
+        # After the import the step went on offering imports, the install's own data/content among them ("/home/player/
+        # openDMTQ: client data folder .../data/content"), and Next came last, some 2,200 px down on a phone: the way on is
+        # right under the tiles, importing again behind a disclosure of its own, closed until the owner is at it, and the
+        # server's own copies are never offered (ADM-555).
+        with HostInstall() as inst:
+            # A host install in its owner's home, as the one command makes it: its data folder (OPENDMTQ_DATA) holding the
+            # client data the import copied there, and the game's files the owner brought, in Downloads.
+            own = inst.path("home/openDMTQ/data")
+            game_folder(os.path.join(own, "content"))
+            os.makedirs(inst.path("home/Downloads/DMTQ"))
+            inst.write("home/Downloads/DMTQ/game.apk", "PK")
+            game_folder(inst.path("home/Downloads/DMTQ/dmtq"))
+            with mock.patch.dict(os.environ, {"OPENDMTQ_DATA": own}):
+                setup._scan.update(key=None)
+                self.assertEqual([f["path"] for f in setup.found_on_this_pc()], [inst.path("home/Downloads/DMTQ")])
+                # Gone through in the picker, the server's own folder is listed and offers nothing to import.
+                listed = setup.listing(os.path.join(own, "content"))
+                self.assertFalse(listed["importable"])
+                self.assertIsNone(listed["tree"])
+                inst.write("apk/base/client.apk", "PK")
+                inst.sign_in()
+                with mock.patch.object(admin.songs, "has_game_data", lambda: True), \
+                        mock.patch.object(admin.songs, "missing_game_files", lambda: []), \
+                        mock.patch.object(admin.songs, "catalog", lambda: [{}] * 26):
+                    page = inst.page(BASE + "/setup?step=files")
+                    browsing = inst.page(BASE + "/setup?step=files&dir=" + urllib.parse.quote(inst.path("home/Downloads")))
+            self.assertNotIn(own, page)
+            nxt = page.index(f'<a class="btn btn-primary" href="{BASE}/setup?step=address">Next</a>')
+            again = page.index('<details class="file-forms file-again" id="again"><summary>Import again')
+            # The way on first, then the disclosure closed, the found files and the picker inside it.
+            self.assertLess(nxt, again)
+            self.assertLess(again, page.index('id="found"'))
+            self.assertLess(page.index('id="picker"'), page.index("</details>", page.index('id="picker"')))
+            self.assertEqual(len(main_buttons(page)), 1)
+            # Going through the picker opens it.
+            self.assertIn('<details class="file-forms file-again" id="again" open>', browsing)
+        # Before the files are in, the import is the step itself: no disclosure, no Next.
+        with HostInstall() as inst:
+            inst.sign_in()
+            page = inst.page(BASE + "/setup?step=files")
+            self.assertNotIn("file-again", page)
+            self.assertNotIn(">Next</a>", page)
+
+    def test_the_folder_pickers_places_go_by_their_names(self):
+        # The places above the picker were raw paths ("/home/player/Desktop", "/") and the way to a folder began "/ › home"
+        # (ADM-556): each place by its name, the way from the home folder for a folder in it, the top of the file system
+        # named as such.
+        with HostInstall() as inst:
+            os.makedirs(inst.path("home/Documents"))
+            os.makedirs(inst.path("home/Downloads/DMTQ"))
+            inst.sign_in()
+            for lang, names, way, top in (
+                    ("en", ["Home", "Downloads", "Desktop", "Documents", "Top folder"], ["Home", "Downloads", "DMTQ"], "Top folder"),
+                    ("ko", ["홈", "다운로드", "바탕 화면", "문서", "최상위 폴더"], ["홈", "다운로드", "DMTQ"], "최상위 폴더")):
+                inst.client.set_cookie("opendmtq_lang", lang, path="/")
+                page = inst.page(BASE + "/setup?step=files&dir=" + urllib.parse.quote(inst.path("home/Downloads/DMTQ")))
+                shown = re.search(r'<div class="setup-places"[^>]*>([\s\S]*?)</div>', page).group(1)
+                self.assertEqual(re.findall(r'<a class="btn btn-sm" href="[^"]*" title="[^"]*">([^<]*)</a>', shown), names, lang)
+                crumbs = re.search(r'<nav class="setup-crumbs"[^>]*>([\s\S]*?)</nav>', page).group(1)
+                self.assertEqual([re.sub(r"<[^>]+>", "", c) for c in re.findall(r'<(?:a href="[^"]*"|b aria-current="location")>([^<]*)</', crumbs)],
+                                 way, lang)
+                # The file system's top, by its name too.
+                page = inst.page(BASE + "/setup?step=files&dir=%2F")
+                self.assertIn(f'<b aria-current="location">{top}</b>', page)
+            # The API keeps the paths, for what reads them.
+            with admin.app.test_request_context():
+                _, token = admin.tokens.make("test", "read", ("admin", True, None))
+            listed = inst.client.get("/opendmtq/api/v1/setup", headers={"Authorization": f"Bearer {token}"}).get_json()
+            self.assertIn(inst.path("home/Downloads"), listed["files"]["places"])
+
+    def test_an_imports_two_disclosures_have_two_names(self):
+        # While the import ran, the tiles' Details and the job's own lines both read "자세히", one above the other, and
+        # meant two things (ADM-557): the job's lines are its log, named so.
+        with HostInstall() as inst:
+            inst.sign_in()
+            with admin.jobs._jobs_lock:
+                admin.jobs._jobs["imp2"] = {"id": "imp2", "kind": "import", "state": "running", "log": [], "started": 0, "stage": 0}
+            try:
+                for lang, details, log in (("en", "Details", "Log"), ("ko", "자세히", "로그")):
+                    inst.client.set_cookie("opendmtq_lang", lang, path="/")
+                    page = inst.page(BASE + "/setup?step=files&job=imp2")
+                    self.assertEqual(re.findall(r'<summary>([^<]*)<svg', page), [details, log], lang)
+            finally:
+                with admin.jobs._jobs_lock:
+                    admin.jobs._jobs.pop("imp2", None)
+
 
 @unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
 class FilesOnThisPcTest(unittest.TestCase):
@@ -1221,7 +1308,8 @@ class JobStagesTest(unittest.TestCase):
                                      list(words), url)
                     self.assertIn('<li data-stage="0" class="is-now">', wait.group(0))
                     # The tools' own lines behind Details, closed: the log box inside it, and none outside.
-                    self.assertRegex(wait.group(0), r'<details class="job-log"><summary>자세히[\s\S]*<pre class="log" id="log" data-job=')
+                    # Named its log, apart from the page's Details (ADM-557).
+                    self.assertRegex(wait.group(0), r'<details class="job-log"><summary>로그[\s\S]*<pre class="log" id="log" data-job=')
                     self.assertEqual(page.count('<pre class="log"'), 1, url)
                     self.assertNotIn('<details class="job-log" open', page)
             finally:

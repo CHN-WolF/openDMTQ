@@ -324,13 +324,17 @@ def too_wide(path):
 
 
 def crumbs(path):
-    """The way to a folder from the top of its drive, each step with its own path: [(name, path)]."""
+    """The way to a folder, each step with its own path: [(name, path)]. From the home folder for one in it, as people
+    know their files' places, else from the top of its drive; a place people know by name (the home, Downloads, a
+    drive's top...) named so (place_name), every other folder by its own name."""
     out = []
     here = os.path.normpath(path)
+    home = os.path.normcase(os.path.normpath(os.path.expanduser("~")))
     while True:
         up = parent_of(here)
-        out.append((os.path.basename(here) or here, here))
-        if up is None:
+        out.append((place_name(here) or os.path.basename(here) or here, here))
+        # The home folder is where the way starts for what is in it: the folders above it say nothing to its owner.
+        if up is None or os.path.normcase(here) == home:
             break
         here = up
     return list(reversed(out))
@@ -426,9 +430,27 @@ def same_files(tree):
     return (importer.patch_of(host) if host else importer.dmq_of(tree)) or os.path.normpath(tree)
 
 
+def own_folders():
+    """The server's own folders, real paths as the system compares them: its data folder on the server PC (the host program
+    names it, OPENDMTQ_DATA) and the ones the pages work on in any install (the client data and the songs imported, the
+    client the app is built from, the songs added). What the import put there is the server's copy: none of it is a
+    file to import."""
+    folders = [os.environ.get("OPENDMTQ_DATA", ""), songs.CONTENT, os.path.join(core.APK, "base"), songs.CUSTOM]
+    return [os.path.normcase(os.path.realpath(f)) for f in folders if f]
+
+
+def is_own(path):
+    """True for one of the server's own folders (own_folders), or anything inside one."""
+    real = os.path.normcase(os.path.realpath(path))
+    return any(real == own or real.startswith(own.rstrip(os.sep) + os.sep) for own in own_folders())
+
+
 def look_in(folder, listed=None):
     """What a folder holds of the game's files: {path, apks, archives, tree}, or None when nothing. listed: the
-    folder's entries when the caller has them already."""
+    folder's entries when the caller has them already. The server's own folders hold nothing to import (is_own): the
+    folder of a host install, found in its owner's home, is looked in without them."""
+    if is_own(folder):
+        return None
     if listed is None:
         listed = entries(folder)
     if listed is None:
@@ -444,6 +466,9 @@ def look_in(folder, listed=None):
     iphone = [n for n in files if n.lower().endswith(IPA_SUFFIX) and (any(word in n.lower() for word in GAME_WORDS)
                                                                       or apks or archives)]
     tree, songs_tree = game_files_in(folder, listed)
+    # The server's own copy of the client data or the songs (the install's data/content beside its program): not offered.
+    tree = None if tree and is_own(tree) else tree
+    songs_tree = None if songs_tree and is_own(songs_tree) else songs_tree
     if not (apks or archives or tree or songs_tree or iphone):
         return None
     return {"path": folder, "apks": apks, "archives": archives, "tree": tree, "tree_kind": tree_kind(tree),
@@ -490,17 +515,36 @@ def known_folders():
         return []
 
 
+# The places people keep files in, each by its part of the home folder and the key of its name on the page: the home
+# itself, Downloads, the Desktop, Documents, and the ones OneDrive keeps (its own Korean names among them).
+HOME_PLACES = (("", "setup.place_home"), ("Downloads", "setup.place_downloads"), ("Desktop", "setup.place_desktop"),
+               ("Documents", "setup.place_documents"),
+               (os.path.join("OneDrive", "Desktop"), "setup.place_onedrive_desktop"),
+               (os.path.join("OneDrive", "Documents"), "setup.place_onedrive_documents"),
+               (os.path.join("OneDrive", "바탕 화면"), "setup.place_onedrive_desktop"),
+               (os.path.join("OneDrive", "문서"), "setup.place_onedrive_documents"))
+# What Windows says of its known folders (known_folders), in its order, by the keys of their names.
+KNOWN_ROLES = ("setup.place_downloads", "setup.place_desktop", "setup.place_documents")
+
+
+def home_places():
+    """The folders people keep files in, there on this computer, with the key of each one's name: [(path, key)]
+    (HOME_PLACES), then the ones Windows keeps elsewhere (another drive, OneDrive)."""
+    home = os.path.expanduser("~")
+    found = [(os.path.join(home, part) if part else home, role) for part, role in HOME_PLACES]
+    found += list(zip(known_folders(), KNOWN_ROLES))
+    out, seen = [], set()
+    for path, role in found:
+        if path not in seen and os.path.isdir(path):
+            seen.add(path)
+            out.append((path, role))
+    return out
+
+
 def home_folders():
     """The folders people keep files in: their home, Downloads, Desktop and Documents (wherever Windows keeps them),
     and the ones OneDrive keeps."""
-    home = os.path.expanduser("~")
-    names = ["", "Downloads", "Desktop", "Documents", os.path.join("OneDrive", "Desktop"),
-             os.path.join("OneDrive", "Documents"), os.path.join("OneDrive", "바탕 화면"), os.path.join("OneDrive", "문서")]
-    out = []
-    for p in [os.path.join(home, n) if n else home for n in names] + known_folders():
-        if p not in out and os.path.isdir(p):
-            out.append(p)
-    return out
+    return [path for path, _ in home_places()]
 
 
 def found_on_this_pc():
@@ -567,8 +611,27 @@ def drives():
 
 def places():
     """Where the folder picker goes in one step: the folders people keep files in (home_folders), then the drives. The
-    setup page shows them as buttons above the picker, and the API lists them with each folder."""
+    setup page shows them as buttons above the picker (named: place_name), and the API lists them with each folder."""
     return home_folders() + drives()
+
+
+def place_name(path):
+    """A folder the picker names in the page's words, as people know it, or None: the home folder, Downloads, the Desktop
+    and Documents (OneDrive's too), a drive by its letter, the file system's top. Any other folder goes by its own name."""
+    here = os.path.normcase(os.path.normpath(path))
+    for place, key in home_places():
+        if os.path.normcase(os.path.normpath(place)) == here:
+            return t(key)
+    if parent_of(path) is None:
+        # A drive's top on Windows (C:\), named by its letter; elsewhere the file system's one top (/).
+        drive = os.path.splitdrive(os.path.normpath(path))[0]
+        return t("setup.place_drive", drive=drive) if drive else t("setup.place_top")
+    return None
+
+
+def named_places():
+    """The places (places()) with their names on the page: [(path, name)]."""
+    return [(p, place_name(p) or os.path.basename(os.path.normpath(p)) or p) for p in places()]
 
 
 def parent_of(path):
@@ -606,14 +669,21 @@ def listing(path):
         except OSError:
             continue
     tree, songs_tree = game_files_in(path, listed)
+    # The server's own folders are listed to go through, never offered to import from: the import would copy its own copy
+    # onto itself.
+    own = is_own(path)
+    tree = None if tree and (own or is_own(tree)) else tree
+    songs_tree = None if songs_tree and (own or is_own(songs_tree)) else songs_tree
     return {"path": path, "parent": parent_of(path), "folders": folders[:MAX_LISTED], "files": files[:MAX_LISTED],
             "more": len(folders) > MAX_LISTED or len(files) > MAX_LISTED, "tree": tree, "tree_kind": tree_kind(tree),
             "songs_tree": songs_tree,
             "parts": {n: len(importer.parts_with(n, names)) for n, _, _ in files[:MAX_LISTED]},
             # Whether the folder itself is one to import from: something in it (the import looks four folders down), and
             # not a drive's top or the home folder, which the import refuses as too wide. A folder said to be empty, or
-            # one the import would refuse, offers no import.
-            "importable": bool(folders or files or tree or songs_tree) and not too_wide(path)}
+            # one the import would refuse, offers no import; nor does one of the server's own.
+            "importable": bool(folders or files or tree or songs_tree) and not too_wide(path) and not own,
+            # The files in it offered to import one by one: none in one of the server's own.
+            "own": own}
 
 
 def what_is(path):
@@ -966,8 +1036,11 @@ def setup_page():
                 view["listing"] = listing(browse)
             if view["listing"] is not None:
                 view["crumbs"] = crumbs(browse)
-            # The places to go in one step, as the API lists them too.
-            view["places"] = places()
+            # The places to go in one step, as the API lists them too, each by its name on the page.
+            view["places"] = named_places()
+            # Importing again once the files are in waits behind a disclosure, open while the owner is at it: going
+            # through the picker, or a path typed that could not be opened.
+            view["again_open"] = bool(asked or view.get("cannot_open") or view.get("path_refused"))
             view["path_example"] = ("C:\\Users\\you\\Downloads\\DMTQ" if os.name == "nt"
                                     else os.path.join(os.path.expanduser("~"), "Downloads", "DMTQ"))
     elif step == "address":

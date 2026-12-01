@@ -80,6 +80,12 @@
     </dl>
   </details>
   {% if job %}{{ follow(job, 'files') }}{% endif %}
+  {# The files in: the way on right under the tiles, and importing again (more songs, a newer client) behind a disclosure
+     of its own under it, open while the owner is at it (going through the picker, a path that could not be opened). #}
+  {% if done.files %}
+  <div class="btn-line"><a class="btn btn-primary" href="{{ url_for('setup_page', step='address') }}">{{ t('setup.next') }}</a></div>
+  <details class="file-forms file-again" id="again"{% if again_open %} open{% endif %}><summary>{{ t('setup.import_again') }}<svg class="job-more" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6"/></svg></summary>
+  {% endif %}
   {% if host_install %}
     {% if song_count %}<p class="meta">{{ t('setup.songs_replace') }}</p>{% endif %}
     <h3 id="found">{{ t('setup.found') }}</h3>
@@ -113,8 +119,9 @@
       <label class="field grow">{{ t('setup.path_label') }} <input class="input" name="dir" value="{{ asked or (listing.path if listing else '') }}" placeholder="{{ path_example }}" spellcheck="false" autocomplete="off" autocapitalize="none" lang="en"></label>
       <button class="btn">{{ t('setup.path_open') }}</button>
     </form>
+    {# Each place by the name people know it by (Home, Downloads, a drive), its path in the link. #}
     <div class="setup-places" aria-label="{{ t('setup.places') }}">
-      {% for p in places %}<a class="btn btn-sm" href="{{ p|setup_url }}">{{ p }}</a>{% endfor %}
+      {% for p, name in places %}<a class="btn btn-sm" href="{{ p|setup_url }}" title="{{ p }}">{{ name }}</a>{% endfor %}
     </div>
     {# A path that could not be opened: why, above the picker, which opened the nearest folder that can be. #}
     {% if cannot_open %}<p class="flash bad setup-cannot" role="status">{{ t('setup.not_there', path=cannot_open) if not_there else t('setup.cannot_open_path', path=cannot_open) }}</p>{% endif %}
@@ -129,7 +136,8 @@
       {% if listing.folders or listing.files %}
       <ul class="setup-list">
         {% for name, full in listing.folders %}<li class="folder"><a href="{{ full|setup_url }}">{{ name }}</a></li>{% endfor %}
-        {% for name, size, full in listing.files %}<li class="file{% if name == picked %} picked{% endif %}"{% if name == picked %} id="picked"{% endif %}><span class="setup-file-line"><span class="setup-file">{{ name }} <span class="meta-inline">{{ size|short_size }}{% if listing.parts[name] %}, {{ t('setup.parts', n=listing.parts[name]) }}{% endif %}</span></span> {{ what(full) }}</span>{{ import_form(full, t('setup.import_file'), not name.lower().endswith(('.apk', '.xapk', '.apks', '.ipa'))) }}</li>{% endfor %}
+        {# A file of the server's own copies (its own folders, listing.own) is listed and offered nothing. #}
+        {% for name, size, full in listing.files %}<li class="file{% if name == picked %} picked{% endif %}"{% if name == picked %} id="picked"{% endif %}><span class="setup-file-line"><span class="setup-file">{{ name }} <span class="meta-inline">{{ size|short_size }}{% if listing.parts[name] %}, {{ t('setup.parts', n=listing.parts[name]) }}{% endif %}</span></span> {{ what(full) }}</span>{% if not listing.own %}{{ import_form(full, t('setup.import_file'), not name.lower().endswith(('.apk', '.xapk', '.apks', '.ipa'))) }}{% endif %}</li>{% endfor %}
       </ul>
       {% if listing.more %}<p class="meta">{{ t('setup.more', n=400) }}</p>{% endif %}
       {% else %}
@@ -144,7 +152,7 @@
     <p>{{ t('setup.files_k8s') if kubernetes else t('setup.files_docker') }}</p>
     <div class="setup-cmd">{{ copy_box('./opendmtq import --songs <folder>') }}</div>
   {% endif %}
-  {% if done.files %}<div class="btn-line"><a class="btn btn-primary" href="{{ url_for('setup_page', step='address') }}">{{ t('setup.next') }}</a></div>{% endif %}
+  {% if done.files %}</details>{% endif %}
 </section>
 
 {% elif step == 'address' %}

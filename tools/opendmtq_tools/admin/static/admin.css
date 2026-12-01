@@ -893,7 +893,8 @@ table.sortable :is(th.r, th.rank)[data-sort]::after { position: absolute; margin
 .setup-path-form .grow { flex: 1 1 320px; }
 .setup-path-form .input { font-family: var(--mono); font-size: var(--t-md); }
 /* Where the picker is: each folder on the way a link back to it. */
-.setup-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; font: 600 var(--t-sm)/1.5 var(--mono); }
+/* In the text's face: its first steps are places by their names (Home, Downloads, a drive), as the places above. */
+.setup-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; font: 600 var(--t-sm)/1.5 var(--text-face); }
 /* Each step a target big enough to press, even a one-letter one (the root, /). */
 .setup-crumbs a { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; padding: 0 4px; color: var(--chalk); text-decoration: none; overflow-wrap: anywhere; }
 .setup-crumbs a:hover { color: #fff; text-decoration: underline; }
@@ -905,7 +906,8 @@ table.sortable :is(th.r, th.rank)[data-sort]::after { position: absolute; margin
 .setup-list .file.picked { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 /* The folder picker: places to start from, where it is, its folders and the game's files in it. */
 .setup-places { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; }
-.setup-places .btn { font-family: var(--mono); font-weight: 600; }
+/* Each by its name (Home, Downloads, a drive), in the buttons' own face. */
+.setup-places .btn { font-weight: 600; }
 .setup-picker { margin: 14px 0 0; padding: 12px 14px; background: #12161b; box-shadow: inset 0 0 0 1px var(--seam); }
 .setup-where { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 0 0 10px; }
 .setup-list { display: grid; margin: 0; padding: 0; list-style: none; max-height: 420px; overflow: auto; }
