@@ -480,7 +480,8 @@ class AppPageTest(unittest.TestCase):
             self.assertNotIn("/opendmtq/admin/app/prune", page)
 
     def test_the_offered_app_is_at_the_top_and_the_others_say_why_not(self):
-        with Install() as inst:
+        # With the client to build from: the card for another address shows then (ADM-551).
+        with Install() as inst, mock.patch.object(admin.setup, "has_base_apk", lambda: True):
             self.build(inst, "OpenDMTQ-old.apk", HOST, "2026-10-01T08:00:00")
             self.build(inst, "OpenDMTQ-friend.apk", "10.0.0.5:8080", "2026-10-15T08:00:00")
             self.build(inst, "OpenDMTQ-new.apk", HOST, "2026-11-01T08:00:00", offered=True)
@@ -500,7 +501,8 @@ class AppPageTest(unittest.TestCase):
     def test_a_build_under_way_is_followed_from_its_log_box(self):
         # admin.js (followJob) follows a job from what its log box says: no script of the page's own, which stopped for good
         # at the first look that failed on the network.
-        with Install() as inst:
+        # With the client to build from: both builds offered, this server's and another address's (ADM-551).
+        with Install() as inst, mock.patch.object(admin.setup, "has_base_apk", lambda: True):
             self.build(inst, "OpenDMTQ-new.apk", HOST, "2026-11-01T08:00:00", offered=True)
             with admin.jobs._jobs_lock:
                 admin.jobs._jobs["b1"] = {"id": "b1", "kind": "build", "state": "running", "log": [], "started": time.time()}

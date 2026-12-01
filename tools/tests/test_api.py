@@ -2799,6 +2799,9 @@ GET_ARGS = {
     "server_page?job": ("path", "job_get", "job"),
     # The restart's wait after a move: which process it waits to see replaced (GET /status names the one that answers).
     "server_restarting?instance": ("view", "status"),
+    # Back on the Server page from a restart's wait: the process that asked for it, the page saying the restart happened
+    # once another answers (GET /status names the one that answers: its instance).
+    "server_page?restarted": ("view", "status"),
     # The setup's wait after its move to another database: the process it waits to see replaced, as the status says it.
     "setup_database_restarting?instance": ("view", "status"),
     "songs_page?job": ("path", "job_get", "job"),
