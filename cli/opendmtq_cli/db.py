@@ -375,12 +375,13 @@ def step_look(env):
     return out
 
 
-def step_test(env, own_id=None, here=False):
+def step_test(env, own_id=None, here=False, own_address=None):
     """Whether the database env names answers and could take this server's data (DESIGN.md 5.3 step 1, the Database
     group's Test): data.move.check_target's answer, with its settings (described()) and its size when it answers. own_id:
     this server's database id (step_look's db_id), which tells a copy of its own data there from another server's. here:
     whether env names the database the server runs on now, whose worker's lease is its own: True (its own settings, or new
-    ones for it), or the server's own database's look (step_look's answer) to tell it by its address."""
+    ones for it), or the server's own database's look (step_look's answer) to tell it by its address. own_address: the
+    server's address (PUBLIC_HOST), which tells its own data from a server's that took it as it is. The answer says here."""
     data_db, data_move, _, _ = _layer()
     s, refused = parsed(env)
     # An address that names nothing: the parser's refusal is the test's answer.
@@ -390,9 +391,10 @@ def step_test(env, own_id=None, here=False):
     # The server's own database named by its address: the one it runs on, as a move and a test by address may name it.
     if isinstance(here, dict):
         here = same_database(out, here)
+    out["here"] = bool(here)
     # The data layer's test (it answers, its version, the account's rights, what it holds and whose, a server on it),
     # over the settings' own words.
-    out.update(data_move.check_target(s.for_tool(), own_id=own_id, here=bool(here)))
+    out.update(data_move.check_target(s.for_tool(), own_id=own_id, here=bool(here), own_address=own_address or None))
     out["size"] = None
     if out.get("ok") and s.dialect == "sqlite":
         # The file's size with its log and the log's shared memory, where there is one already (as the server's is told).
@@ -1059,6 +1061,11 @@ class Commands:
         # A state the server starts on (one not made or not prepared yet included) is no failure of the command.
         return 0 if look.get("state") in ("ok", "none", "preparing") else 1
 
+    def own_address(self):
+        """The server's address (PUBLIC_HOST, as .env or the process names it), or None: every start notes its server's
+        address in its database, which tells this server's data from a server's that took it as it is."""
+        return (os.environ.get("PUBLIC_HOST") or self.place.values().get("PUBLIC_HOST") or "").strip() or None
+
     def test(self, url=None, password_file=None):
         """./opendmtq db test [URL]: the database answers, and could take this server's data (the server's own without
         a URL)."""
@@ -1068,22 +1075,29 @@ class Commands:
         # runs on, an earlier copy from a move) is told from another server's, as a move tells it.
         own = self.runner.run("look", self.place.environ()) if url else {}
         # The server's own (no address, or an address that names it) is the one it runs on: its worker's lease there is
-        # its own. Another database with a lease is another server's, whatever data it holds.
-        t = self.runner.run("test", env, own.get("db_id"), own if url else True)
+        # its own. Another database with a lease is another server's, whatever data it holds; whose data is there, by
+        # the server's address too.
+        t = self.runner.run("test", env, own.get("db_id"), own if url else True, self.own_address())
+        if t.get("why") == "same":
+            # The database in use, reached by another name: it answers, and it is this server's.
+            t = dict(t, ok=True, here=True)
         if not t.get("ok"):
             # Why it cannot be used, which a database that answered says too (in use, encrypted connections only).
             self.place.die(f"The database cannot be used: {why_words(t.get('why'), t.get('detail', ''), where_of(t))}")
         # db.tested: its time, kind, version and size (a SQLite file answers without a time of its own); another database
         # that holds no data is said to be empty (an empty PostgreSQL database is megabytes of its own catalogue).
         size = f", {size_words(t['size'])}" if t.get("size") is not None else ""
-        if url and not t.get("has_data") and not t.get("own"):
+        if url and not t.get("has_data") and not t.get("own") and not t.get("here"):
             size = ", empty"
         if t.get("dialect") == "sqlite":
             self.place.ok(f"SQLite {t.get('version', '')}{size}: {self.place.on_this_pc(t.get('path', ''))}.")
         else:
             self.place.ok(f"The database answered in {t.get('ms')} ms: {KINDS.get(t.get('dialect'), '')} "
                           f"{version_words(t.get('version'))}{size}.")
-        if url and t.get("dialect") != "sqlite" and t.get("own"):
+        if url and t.get("here"):
+            # The database the server keeps its data in now, by this address.
+            self.place.say("It is the database the server keeps its data in.")
+        elif url and t.get("dialect") != "sqlite" and t.get("own"):
             # This server's own data there: a move there replaces it without a question (the source holds it all).
             self.place.say("It holds an earlier copy of this server's data.")
         elif url and t.get("dialect") != "sqlite" and t.get("has_data"):
@@ -1143,12 +1157,14 @@ class Commands:
 
         self.place.say("Testing the new database")
         # The server's own database named again is said as such just after; another one with a lease is another
-        # server's, even one that took this server's data and shares its id.
-        t = self.runner.run("test", env, source.get("db_id"), source)
+        # server's, even one that took this server's data and shares its id (whose data it is, by the address too).
+        t = self.runner.run("test", env, source.get("db_id"), source, self.own_address())
+        if not fresh and (t.get("why") == "same" or same_database(t, source)):
+            # Asked for what is so already: said, and nothing to do (as `host` with the address in use).
+            self.place.ok(f"The server keeps its data in {was} already.")
+            return 0
         if not t.get("ok"):
             stopped(why_words(t.get("why"), t.get("detail", ""), where_of(t)))
-        if not fresh and same_database(t, source):
-            self.place.die(f"The server keeps its data in {was} already.")
         to = self.place.on_this_pc(where_shown(t))
         # Another server's data there (has_data: an earlier copy of this server's own is no one else's).
         other = bool(t.get("has_data")) and t.get("dialect") != "sqlite"

@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 from opendmtq_tools.data import db as dbm
 from opendmtq_tools.data import move
@@ -330,25 +331,64 @@ class Checks(FreshDatabases):
         self.assertEqual(move.check_target(s)["why"], "in_use")
 
     def test_a_server_that_took_this_servers_data_is_another_server(self):
-        # DB-176: a server that took this server's data as it is ("Use the data there") shares its database id, and runs
-        # elsewhere: while its worker holds the lease there, a move there is refused as in use, whatever the id. Before:
-        # the id alone made it this server's own, and a move replaced the other server's data under it, with no
-        # question and no backup. Once that server stopped (its lease given back), the data there is this server's
-        # own by its id, as before.
+        # DB-176: a server that took this server's data as it is ("Use the data there") shares its database id, and its
+        # own starts note its own address there. Its data is another server's, running or stopped: while its worker
+        # holds the lease, a move there is refused as in use; once it stopped, the data there is another server's (a move
+        # asks, and keeps it in a backup before a replace). Before: the id alone made it this server's own copy, and a
+        # move replaced that server's data, running or stopped, with no question and no backup.
         s = backend_settings()
         if s is None:
             self.skipTest("no network database: OPENDMTQ_TEST_DATABASE_URL is not set")
-        # This server's id there (seed: made-up-id), and another server's worker on it (its own holder).
+        # This server's id there (seed: made-up-id), the other server's address, its worker on it (its own holder).
         seed(self.net, plays=6)
+        self.net.execute("INSERT INTO ServerState (name, value, changed_at) VALUES ('address', ?, 1)",
+                         ('{"host": "192.168.1.22:8791"}',))
         now = int(time.time())
         self.net.execute("INSERT INTO Lease (name, holder, until, note) VALUES ('worker', 'other-pc:41:ab12cd34', ?, "
                          "'worker')", (now + 25,))
-        report = move.check_target(s, own_id="made-up-id")
+        own = "192.168.1.10:8791"
+        report = move.check_target(s, own_id="made-up-id", own_address=own)
         self.assertEqual((report["ok"], report["why"], report["holds"]), (False, "in_use", {}), report)
-        # That server stopped and gave its lease back: nothing runs there.
+        # That server stopped (its lease given back): its data still, never this server's copy.
         self.net.execute("DELETE FROM Lease WHERE name = 'worker'")
-        report = move.check_target(s, own_id="made-up-id")
+        report = move.check_target(s, own_id="made-up-id", own_address=own)
+        self.assertEqual((report["ok"], report["own"], report["has_data"]), (True, False, True), report)
+        # This server's own address there (an earlier copy of its data), or no address given: its own, as before.
+        self.net.execute("UPDATE ServerState SET value = ? WHERE name = 'address'", (f'{{"host": "{own}"}}',))
+        report = move.check_target(s, own_id="made-up-id", own_address=own)
+        self.assertEqual((report["own"], report["has_data"]), (True, False), report)
+
+    def test_a_lease_this_server_left_and_one_renewed(self):
+        # DB-177: on this server's own data (its id, its address), a lease that is not renewed while the check watches is
+        # the one this server left (a move's restart, whose hold kept it from giving it back; a run that ended at once):
+        # a move back goes ahead at once (before: "another OpenDMTQ server is using it now" for up to 30 s); one renewed
+        # meanwhile is this server's own database reached by another name ("same").
+        s = backend_settings()
+        if s is None:
+            self.skipTest("no network database: OPENDMTQ_TEST_DATABASE_URL is not set")
+        own = "192.168.1.10:8791"
+        seed(self.net, plays=6)
+        self.net.execute("INSERT INTO ServerState (name, value, changed_at) VALUES ('address', ?, 1)",
+                         (f'{{"host": "{own}"}}',))
+        now = int(time.time())
+        # Left: its time shorter than a renewal leaves (renewed every 10 s for 30 s): the check need not wait.
+        self.net.execute("INSERT INTO Lease (name, holder, until, note) VALUES ('worker', 'host-1:77:old', ?, 'worker')",
+                         (now + 15,))
+        started = time.monotonic()
+        report = move.check_target(s, own_id="made-up-id", own_address=own)
         self.assertEqual((report["ok"], report["why"], report["own"]), (True, None, True), report)
+        self.assertLess(time.monotonic() - started, 5)
+        # Renewed while the check watches (each look a second on, as a running worker does): this server, on it now.
+        self.net.execute("UPDATE Lease SET until = ? WHERE name = 'worker'", (now + 28,))
+        bump = lambda seconds: self.net.execute("UPDATE Lease SET until = until + 5 WHERE name = 'worker'")
+        with mock.patch.object(move.time, "sleep", bump):
+            report = move.check_target(s, own_id="made-up-id", own_address=own)
+        self.assertEqual((report["ok"], report["why"]), (False, "same"), report)
+        # Left a moment ago (its time as long as a renewal leaves), not renewed: said so once the watch ends.
+        self.net.execute("UPDATE Lease SET until = ? WHERE name = 'worker'", (int(time.time()) + 28,))
+        with mock.patch.object(move, "LEASE_WATCH", 2):
+            report = move.check_target(s, own_id="made-up-id", own_address=own)
+        self.assertEqual((report["ok"], report["own"]), (True, True), report)
 
 
 def keep_fixture(live, backup):

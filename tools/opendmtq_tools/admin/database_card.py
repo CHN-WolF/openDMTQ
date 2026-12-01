@@ -62,7 +62,7 @@ HOLD_TRIES = 6
 # other reason (it did not answer, its certificate, its client certificate) is db_unreachable.
 API_CODES = {"login": "db_login", "login_cert": "db_login", "privileges": "db_privileges", "no_access": "db_privileges",
              "public": "db_privileges", "old": "db_version", "newer": "db_newer", "read_only": "db_read_only",
-             "other_data": "db_other_data", "in_use": "db_in_use"}
+             "other_data": "db_other_data", "in_use": "db_in_use", "same": "same_database"}
 # ServerState's row a move leaves in the new database for the page it lands on: where from, where to, whether the
 # maintenance notice was on before, and whether the page has said it.
 MOVE_ROW = "db_move"
@@ -370,9 +370,9 @@ def checklist(out, target_look, own=False):
     for i, (key, _) in enumerate(steps):
         # Where the check stopped at encryption or a certificate, its step offers the certificates' (certs).
         certs = stop is not None and i == stop and why in CERT_REASONS
-        if why == "same" and i < stop:
-            # The database the server keeps its data in already: refused before any connection, so nothing before it was
-            # checked (its kind and version neither: an address may name MariaDB as mysql://).
+        if why == "same" and i < stop and out.get("ms") is None:
+            # The database the server keeps its data in already, by its settings: refused before any connection, so
+            # nothing before it was checked (its kind and version neither: an address may name MariaDB as mysql://).
             state, note = "skip", ""
         elif stop is None or i < stop:
             # Another server's data where a move goes: passed, and asked about before the move replaces it.
@@ -685,7 +685,8 @@ def test(target=None, move=False):
     except data_settings.SettingsError:
         current = None
     out = data_move.check_target(target.for_tool(), own_id=own_id(),
-                                 here=current is not None and same_database(current, target))
+                                 here=current is not None and same_database(current, target),
+                                 own_address=core.PUBLIC_HOST or None)
     look_ = dict(described(target), **out)
     size = None
     if out.get("ok") and target.dialect == "sqlite":

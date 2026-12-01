@@ -412,10 +412,14 @@ class DataThere(unittest.TestCase):
                 self.assertEqual([r[0] for r in con.execute("SELECT nickname FROM Member ORDER BY id")], ["Sena", "Yuna"])
             finally:
                 con.close()
-            # ADM-496: while a worker's lease there has not run out a server runs on it, whatever the database id (one
-            # that took this server's data as it is shares it): refused as in use, nothing replaced (DB-176). A server
-            # gives its lease back at its stop (DB-174).
+            # ADM-496: a server that took this server's data as it is (its id) and noted its own address there: while
+            # its worker holds the lease, refused as in use; stopped, its data is another server's, asked about and kept
+            # in a backup before a replace, never taken for this server's own copy (DB-176; before: the id alone made it
+            # this server's, and a move replaced it with no question and no backup).
             self.handle.execute("DELETE FROM Lease WHERE name = 'worker'")
+            self.handle.execute("DELETE FROM ServerState WHERE name = 'address'")
+            self.handle.execute("INSERT INTO ServerState (name, value, changed_at) VALUES ('address', ?, 1)",
+                                ('{"host": "192.168.1.22:8791"}',))
             self.handle.execute("INSERT INTO Lease (name, holder, until, note) VALUES ('worker', 'other-pc:41:ab12cd34', ?, "
                                 "'worker')", (int(time.time()) + 25,))
             region = self.check(place, csrf)
@@ -424,9 +428,19 @@ class DataThere(unittest.TestCase):
             self.assertIsNone(job)
             self.assertIn("another OpenDMTQ server is using it now", page)
             self.assertEqual(self.players_there(), ["Mina"])
-            # ADM-488: once no server runs there, this server's own copy (its database id): replaced without a question,
-            # no backup.
-            self.handle.execute("UPDATE Lease SET until = ? WHERE name = 'worker'", (int(time.time()) - 5,))
+            self.handle.execute("DELETE FROM Lease WHERE name = 'worker'")
+            region = self.check(place, csrf)
+            self.assertIn('data-has-data="1"', region)
+            self.assertNotIn("Holds an earlier copy of this server", region)
+            job, page = self.move(place, csrf)
+            self.assertIsNone(job)
+            self.assertIn("Replace it with this server's?", page)
+            # ADM-488: this server's own copy (its id, its own address there): replaced without a question, no backup;
+            # so too with the lease its own run left there, which no one renews (a move's restart, DB-177).
+            self.handle.execute("UPDATE ServerState SET value = ? WHERE name = 'address'",
+                                (json.dumps({"host": admin.core.PUBLIC_HOST}),))
+            self.handle.execute("INSERT INTO Lease (name, holder, until, note) VALUES ('worker', 'host-1:77:old', ?, "
+                                "'worker')", (int(time.time()) + 15,))
             region = self.check(place, csrf)
             self.assertIn("Holds an earlier copy of this server&#39;s data", region)
             self.assertNotIn('data-has-data="1"', region)

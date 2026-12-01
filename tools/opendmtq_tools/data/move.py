@@ -905,27 +905,77 @@ def database_id(db):
     return str(value) if value else None
 
 
+def lease_until(db):
+    """When the worker's lease on db runs out (a Unix time), or None where none is held there."""
+    try:
+        until = db.value("SELECT until FROM Lease WHERE name = 'worker'")
+    except DbError:
+        return None
+    try:
+        return int(until) if until is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 def in_use(db, now=None):
     """True while a running OpenDMTQ server works on db: its worker's lease there held (renewed every 10 s for 30 s by the
     server that runs the worker, given back when it stops, run out 30 s after one that stopped without a word)."""
     now = int(time.time()) if now is None else now
+    until = lease_until(db)
+    return until is not None and until >= now
+
+
+# How long a check watches a lease for its renewal (seconds): the worker renews its lease every 10 s at most (worker.RENEW,
+# for 30 s: worker.SECONDS), so a lease not renewed in this time is a server's that stopped without giving it back.
+LEASE_WATCH = 12
+LEASE_SECONDS = 30
+
+
+def renewed(db, watch=None, sleep=None):
+    """True when the worker's lease on db is renewed while this watches (a server runs there now), False when it is not:
+    given back, run out, or left by a server that stopped without giving it back (a process ended at once, or a move's
+    restart whose hold kept it from giving the lease back). The watch ends as soon as the lease says which: renewed, or
+    older than any running server's (its time left shorter than a renewal leaves)."""
+    watch = LEASE_WATCH if watch is None else watch
+    sleep = sleep or time.sleep
+    first = lease_until(db)
+    started = time.monotonic()
+    while True:
+        until = lease_until(db)
+        if until is None or until < int(time.time()):
+            return False
+        if first is not None and until > first:
+            return True
+        if until - int(time.time()) < LEASE_SECONDS - watch:
+            return False
+        if time.monotonic() - started >= watch:
+            return False
+        sleep(1)
+
+
+def last_address(db):
+    """The address the last server that started on db served (ServerState address, which every start notes), or ""."""
     try:
-        until = db.value("SELECT until FROM Lease WHERE name = 'worker'")
+        raw = db.value("SELECT value FROM ServerState WHERE name = 'address'")
     except DbError:
-        return False
+        return ""
     try:
-        return until is not None and int(until) >= now
-    except (TypeError, ValueError):
-        return False
+        value = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError:
+        return ""
+    host = value.get("host") if isinstance(value, dict) else None
+    return host if isinstance(host, str) else ""
 
 
-def check_target(target_settings, own_id=None, here=False):
+def check_target(target_settings, own_id=None, here=False, own_address=None):
     """Whether a database can take this server's data (a move's first step, and the Database card's Test): it answers within
     the connect time limit, its version is supported, the account may make, change and drop a table there (and, on
     PostgreSQL, a function and citext), it takes writes, and it is empty or holds only OpenDMTQ's tables at this schema's
     version or an older one, and no other running OpenDMTQ server works on it. own_id: this server's database id
     (database_id()), which tells this server's own data (the database it runs on, a copy of it) from another server's.
     here: the database is the one this server runs on now (a change of its settings), whose worker's lease is its own.
+    own_address: this server's address (PUBLIC_HOST), which tells its own data from that of a server that took it as it
+    is (both have its id; every start notes its server's address there).
     Returns {"ok", "why", "detail", "dialect", "version", "ms", "schema_version", "has_data", "own", "holds"}: why
     one of the pages' reasons (refused, name, timeout, login, no_database, certificate, tls_needed, no_tls, old,
     privileges, public, read_only, other_data, newer, in_use), has_data whether another OpenDMTQ server's data is there
@@ -980,16 +1030,22 @@ def check_target(target_settings, own_id=None, here=False):
             out["why"] = "newer"
             out["detail"] = str(version)
             return out
-        # Whose data is there by its database id: this server's own (the database it runs on, which the Change form
-        # reaches another way, or an earlier copy of its data from a move) or another server's.
-        mine = bool(own_id) and database_id(db) == own_id
+        # Whose data is there: this server's own (the database it runs on, which the Change form reaches another way,
+        # or an earlier copy of its data from a move) by its database id, and where an address is noted, by the address
+        # the last server that started there served. A server that took this server's data as it is shares its id, and
+        # its own starts note its own address: its data is another server's, running or stopped.
+        there = last_address(db) if "ServerState" in names else ""
+        mine = (bool(own_id) and database_id(db) == own_id
+                and not (own_address and there and there != own_address))
         if "Lease" in names and not here and in_use(db):
-            # Another server that runs on it now: neither its data replaced nor taken while it writes there, whatever its
-            # database id. A server that took this one's data as it is shares that id, and runs elsewhere: the lease, not
-            # the id, says a server is on it. This server's own lease is there only where it runs now (here): one it
-            # left was given back at its stop.
-            out["why"] = "in_use"
-            return out
+            # A server works there now: neither its data replaced nor taken while it writes there. Another server's at
+            # once; on this server's own data, a lease that is not renewed while the check watches is the one this server
+            # left behind (a move's restart, whose hold kept it from giving it back, or a run that ended at once), and a
+            # renewed one where this server's own address is noted is this server's own database reached by another
+            # name.
+            if not mine or renewed(db):
+                out["why"] = "same" if mine and own_address and there == own_address else "in_use"
+                return out
         # What a server keeps there of its own (the migrations' keys, id and first rows are no one's yet), and whose: a
         # copy of this server's own data (an earlier move) is no other server's.
         out["holds"] = holdings(db) if "Member" in names else {}

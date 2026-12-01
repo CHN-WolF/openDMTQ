@@ -333,7 +333,8 @@ class TestTest(Case):
         seen = []
         own = {"dialect": "mariadb", "host": "192.168.1.20", "port": 3306, "name": "opendmtq", "schema_name": None}
         with mock.patch.object(data_move, "check_target",
-                               lambda s, own_id=None, here=False: seen.append((s.name, own_id, here)) or {"ok": False}):
+                               lambda s, own_id=None, here=False, own_address=None: seen.append((s.name, own_id, here))
+                               or {"ok": False}):
             db.step_test({"DATABASE_URL": "mysql://opendmtq@192.168.1.20/opendmtq"}, "id-1", own)
             db.step_test({"DATABASE_URL": "mariadb://opendmtq@192.168.1.20/odq_other"}, "id-1", own)
             db.step_test({"DATABASE_URL": "mariadb://opendmtq@192.168.1.20/odq_other"}, None, True)
@@ -422,11 +423,15 @@ class MoveTest(Case):
         self.assertEqual(self.place.events, [])
         self.assertFalse(os.path.exists(self.place.env_file))
 
-    def test_the_same_database_is_refused(self):
-        # CLI-204: a move to where the data is already is refused in words.
+    def test_the_same_database_is_said_and_nothing_done(self):
+        # CLI-204: a move to where the data is already is said in words, and nothing done: what was asked for is so
+        # already, as `host` with the address in use says it (before: an error, exit 1, for a request already met).
         prepared(self.place.default_sqlite())
-        self.assertEqual(self.run_command(self.commands.move, f"sqlite://{self.place.default_sqlite()}"), 1)
-        self.assertIn(f"The server keeps its data in {self.place.default_sqlite()} already.", self.place.said())
+        before = self.dump(self.place.default_sqlite())
+        self.assertEqual(self.run_command(self.commands.move, f"sqlite://{self.place.default_sqlite()}"), 0)
+        self.assertIn(f"ok The server keeps its data in {self.place.default_sqlite()} already.", self.place.said())
+        self.assertEqual(self.place.events, [])
+        self.assertEqual(self.dump(self.place.default_sqlite()), before)
 
     def test_a_server_with_no_data_yet_chooses_its_database(self):
         # CLI-221: before the first start (no SQLite file yet) nothing is copied: the new database tested, prepared now,
