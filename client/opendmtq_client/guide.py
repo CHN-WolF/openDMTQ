@@ -14,9 +14,10 @@ from opendmtq_client import apps, pages, theme, widgets
 
 # Step keys name the words in i18n (guide.<key>.name, .sub, .title); the number shown is the place in this list.
 STEPS = ("power", "server", "login", "download", "sound", "stage")
-# The few words each step says under its question, in the page's heading.
+# The few words each step says under its question, in the page's heading: every step has them, and the step's card
+# starts under the tallest of them on every step (set_heading's room_for), so that it keeps one place on Next and Back.
 LEADS = {"power": "guide.power.text", "server": "guide.server.text", "login": "guide.login.text",
-         "download": "guide.download.text", "stage": "guide.stage.text"}
+         "download": "guide.download.text", "sound": "guide.sound.text", "stage": "guide.stage.text"}
 # What Next waits for on the steps that make it wait, said while it does (waits_for).
 NEEDS = {"server": "guide.need.server", "login": "guide.need.login", "download": "guide.need.download"}
 
@@ -101,7 +102,8 @@ class Guide:
         # The step's question as the page's title, in the player's language (the strip above names the step), and its
         # few words under it.
         lead = LEADS.get(key)
-        self.body.set_heading(w("guide.%s.title" % key), w(lead) if lead else "")
+        self.body.set_heading(w("guide.%s.title" % key), w(lead) if lead else "",
+                              room_for=[w(LEADS[step]) for step in STEPS if step in LEADS])
         self.rail.set_step(index)
         self.back_button.enable(index > 0)
         last = index == len(STEPS) - 1

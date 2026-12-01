@@ -399,6 +399,10 @@ def guide_check(app, site, out, tag, problems):
     from opendmtq_client import guide as guide_module
     guide = app.guide
     w = app.words
+    # Where each step's first card stands under its heading (from the page area's top): one place on every step, so that
+    # Next and Back change the card's content and never its place (main: SOUND & SCREEN had no line under its question,
+    # and its card stood 19 px higher than the steps before it).
+    tops = {}
     for i, key in enumerate(guide_module.STEPS):
         if i:
             guide.next()
@@ -482,6 +486,15 @@ def guide_check(app, site, out, tag, problems):
                 problems.append("%s: Skip beside PLAY on the last step" % name)
         if not guide.next_button.enabled:
             problems.append("%s: Next stays off on the %s step" % (tag, key))
+        cards = page_cards(guide.body)
+        if cards:
+            tops[key] = cards[0].winfo_rooty() - guide.body.winfo_rooty()
+        # Every step says what it is for under its question, as the others do.
+        if key not in guide_module.LEADS:
+            problems.append("%s: the %s step has no line under its question" % (tag, key))
+    if len(set(tops.values())) > 1:
+        problems.append("%s: the guide's steps start their cards at %s: not one place on every step" % (
+            tag, ", ".join("%s %d px" % (key, top) for key, top in tops.items())))
     return guide
 
 

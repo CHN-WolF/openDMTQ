@@ -419,6 +419,9 @@ class ScrollArea(tk.Frame):
         self._watch_line = self._column_watch()
         # The heading's items (the title's picture, the line under it) and where the content starts under them.
         self._heading, self._content_top = [], px(self.TOP)
+        # The lines under the titles of the pages this one stands among (a guide's steps, set_heading's room_for): the
+        # content starts under the tallest of them, in one place from one to the next.
+        self._room_for = ()
         self._backdrop_job, self._backdrop_size, self._backdrop_item = None, None, None
         # The scrolled region's height as last set, and a shorter page waiting to be measured again before the region
         # shrinks (_relayout).
@@ -480,14 +483,17 @@ class ScrollArea(tk.Frame):
             self.bar.place(relx=1.0, y=0, relheight=1.0, anchor="ne")
         self.bar.set(first, last)
 
-    def set_heading(self, title, description=""):
+    def set_heading(self, title, description="", room_for=()):
         """The page's title as the site's masthead (art.page_title) and one plain line under it, in the margin's place
-        above the content; "" for none."""
+        above the content; "" for none. room_for: the lines under the titles of the pages this one stands among (a guide's
+        steps): the content starts where the tallest of them would put it, so that it keeps its place from one to the
+        next whatever each one's line takes (none, one line, two in a narrow window)."""
         from PIL import ImageTk
         px, c = self.ui.px, self.canvas
         for item in self._heading:
             c.delete(item)
         self._heading = []
+        self._room_for = tuple(room_for)
         y = px(self.TOP)
         if title:
             picture, _baseline = art.page_title(title, self.ui.scale)
@@ -511,11 +517,35 @@ class ScrollArea(tk.Frame):
         y = px(self.TOP)
         if self._heading:
             y = c.bbox(self._heading[-1])[3]
+        if self._room_for and self._heading:
+            y = max(y, self._tallest_line())
         self._content_top = y + (px(self.GAP) if self._heading else 0)
         c.coords(self._window, px(self.MARGIN), self._content_top)
         self._relayout()
         # The column moved on the page (a heading of another height): its frames show another part of the picture.
         self._paint_field()
+
+    def _tallest_line(self):
+        """Where the tallest of the lines in room_for ends, set as the line under the title is (under the title's picture,
+        in its face and width), measured on the canvas and taken away again."""
+        px, c = self.ui.px, self.canvas
+        # The title's foot: where the line under it starts (the title's picture is the heading's first item; every
+        # title's picture has one height, art.page_title).
+        top = c.bbox(self._heading[0])[3] if c.type(self._heading[0]) == "image" else px(self.TOP)
+        width = max(px(200), self._column(c.winfo_width()))
+        lowest = top
+        for words in self._room_for:
+            if not words:
+                continue
+            # Made and taken away in one turn: the canvas draws at its next idle moment, never this measure (a hidden
+            # item has no box to measure).
+            item = c.create_text(px(self.MARGIN), top + px(2), text=keep_last_words(words), anchor="nw",
+                                 font=self.ui.fonts.body, width=width)
+            box = c.bbox(item)
+            c.delete(item)
+            if box:
+                lowest = max(lowest, box[3])
+        return lowest
 
     def _column(self, width):
         """The column's width in an area `width` wide: between the margins, less the scroll bar's room, and never wider

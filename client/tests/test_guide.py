@@ -35,6 +35,20 @@ class WaitsFor(unittest.TestCase):
             self.assertIn("다음으로 넘어갑니다", ko, key)
 
 
+class Leads(unittest.TestCase):
+    def test_every_step_says_what_it_is_for_in_both_languages(self):
+        # SOUND & SCREEN had no line under its question, and its card stood higher than the others' (WIN-500): every step
+        # has one, in both languages, each a fact of the step (no step to take: the cards hold those).
+        self.assertEqual(set(guide.LEADS), set(guide.STEPS))
+        for step, key in guide.LEADS.items():
+            en, ko = i18n.TEXT[key]
+            self.assertTrue(en.strip() and ko.strip(), step)
+        # The sound step's line names its two settings and where the rest of them are.
+        en, ko = i18n.TEXT["guide.sound.text"]
+        self.assertIn("SOUND and SCREEN pages", en)
+        self.assertIn("SOUND와 SCREEN 페이지", ko)
+
+
 class Names(unittest.TestCase):
     def test_the_sound_step_is_named_as_its_page(self):
         # One name for one step: the column's SOUND & SCREEN is its page's "Sound and screen", and the guides say "the

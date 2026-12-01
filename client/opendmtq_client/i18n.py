@@ -650,6 +650,10 @@ TEXT = {
     # The step named as its page names it (Sound and screen), one name for one step (main: SOUND CHECK in the column).
     "guide.sound.name": ("SOUND & SCREEN", "SOUND & SCREEN"),
     "guide.sound.title": ("Sound and screen", "소리와 화면"),
+    # What the step sets, and where the rest of the two pages' settings are: a fact, as every step's line under its
+    # question.
+    "guide.sound.text": ("The game's whole volume and the display's mode. The SOUND and SCREEN pages hold the rest.",
+                         "게임 전체 음량과 화면 모드를 고릅니다. 나머지 설정은 SOUND와 SCREEN 페이지에 있습니다."),
     "guide.stage.name": ("STAGE START", "STAGE START"),
     "guide.stage.title": ("Ready for stage 1", "1스테이지 준비 끝"),
     "guide.stage.text": ("PLAY starts the game with these settings. The launcher waits while you play.",
