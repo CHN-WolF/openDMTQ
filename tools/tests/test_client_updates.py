@@ -146,12 +146,12 @@ class Sources(Place):
     def test_the_builder_keeps_them_after_the_installer(self):
         calls = []
         with mock.patch.object(builder, "OUT", self.out), \
-                mock.patch.object(builder.windows_client, "keep", lambda out: calls.append("installer") or "x"), \
+                mock.patch.object(builder.windows_client, "keep", lambda out, retry=False: calls.append("installer") or "x"), \
                 mock.patch.object(builder.client_updates, "keep", lambda out: calls.append("updates")):
             builder.windows_installer()
         self.assertEqual(calls, ["installer", "updates"])
         # Their failure stops nothing.
-        with mock.patch.object(builder, "OUT", self.out), mock.patch.object(builder.windows_client, "keep", lambda out: None), \
+        with mock.patch.object(builder, "OUT", self.out), mock.patch.object(builder.windows_client, "keep", lambda out, retry=False: None), \
                 mock.patch.object(builder.client_updates, "keep", side_effect=OSError("disk full")):
             builder.windows_installer()
 

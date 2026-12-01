@@ -498,9 +498,22 @@ class StatusTest(unittest.TestCase):
             with self.subTest(why=why), Workshop() as w:
                 # What build.json said when the step began.
                 seen = []
-                with mock.patch.object(builder.windows_client, "keep", lambda out: seen.append(w.status()["state"])):
+                with mock.patch.object(builder.windows_client, "keep", lambda out, retry=False: seen.append(w.status()["state"])):
                     self.run_builder(w, lambda argv: "OpenDMTQ-new.apk", why)
                 self.assertEqual(seen, ["done"])
+
+    def test_a_build_asked_for_by_hand_downloads_the_installer_again(self):
+        # DEP-364: --force (the App page's Build, ./opendmtq apk) hands the installer's step its retry, which a download
+        # that failed within the day does not hold off; the builder's own runs (a start) wait the day as before.
+        for argv, retry in ((["--host", HOST, "--force"], True), (["--host", HOST], False)):
+            with self.subTest(argv=argv), Workshop() as w:
+                seen = []
+                with mock.patch.object(builder.windows_client, "keep", lambda out, retry=False: seen.append(retry)), \
+                        mock.patch.object(builder.patch_apk, "main", lambda a: "OpenDMTQ-new.apk"), \
+                        mock.patch.object(builder, "reason_to_build", return_value="no app built yet"), \
+                        mock.patch.object(builder.runtime, "add_or_note"), contextlib.redirect_stdout(io.StringIO()):
+                    builder.main(argv)
+                self.assertEqual(seen, [retry])
 
     def test_docker_stop_while_the_installer_is_copied_leaves_the_app_done(self):
         # docker stop waits ten seconds, then kills: the step ends at once under the builder's handler, with its file half
