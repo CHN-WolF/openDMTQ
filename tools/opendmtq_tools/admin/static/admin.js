@@ -555,10 +555,13 @@ function followJob(log) {
   const showStage = j => {
     if (!wait) return;
     const at = Number.isInteger(j.stage) ? j.stage : 0, ended = j.state !== 'running', done = j.state === 'done';
+    // Where it failed: the stage it had come to, or the one its failure belongs to (jobs.FAILS_AT: a build refused for
+    // its signing key before its first stage's work, the stages before that not reached).
+    const bad = j.state !== 'failed' ? -1 : Number.isInteger(j.failed_at) ? j.failed_at : at;
     stages.forEach((li, i) => {
       li.classList.toggle('is-done', done || i < at);
       li.classList.toggle('is-now', !ended && i === at);
-      li.classList.toggle('is-bad', j.state === 'failed' && i === at);
+      li.classList.toggle('is-bad', i === bad);
     });
     // Half of the stage under way, the whole once done; where it stopped, as far as it came.
     const share = done ? 100 : Math.round(100 * (at + (ended ? 0 : 0.5)) / Math.max(1, stages.length));

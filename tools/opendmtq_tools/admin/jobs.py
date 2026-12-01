@@ -65,6 +65,14 @@ STAGES = {
 }
 
 
+# The stage a failure belongs to where it is not the stage the job had come to: a build refused before its first stage's
+# work for what its last stage needs (the signing key the phones' apps were signed with, gone), which the pages mark at
+# that stage, the stages before it not reached (before: its first stage, unpacking, marked as the one that failed).
+FAILS_AT = {
+    "build": ((2, re.compile(r"^the signing key data/apk/keystore/opendmtq\.jks is missing")),),
+}
+
+
 def stage_words(kind):
     """The stages of a kind in the page's words, in their order (job_wait.html draws them)."""
     if kind == "import":
@@ -81,6 +89,9 @@ def advance(job, line):
     stages = STAGES.get(job.get("kind"))
     if not stages:
         return
+    for stage, rule in FAILS_AT.get(job.get("kind"), ()):
+        if rule.search(line.strip()):
+            job["failed_at"] = stage
     for i in range(len(stages) - 1, job.get("stage", 0), -1):
         if stages[i][1].search(line):
             job["stage"] = i
@@ -552,4 +563,5 @@ def job_status(job_id):
     job = get(job_id) or abort(404)
     # Why it failed, in the page's language: the programs' own lines are in English. Its stage, for a page that follows
     # it by its stages (STAGES), else none.
-    return jsonify(state=job["state"], log=job["log"][-LOG_KEPT:], why=why_failed(job), stage=job.get("stage"))
+    return jsonify(state=job["state"], log=job["log"][-LOG_KEPT:], why=why_failed(job), stage=job.get("stage"),
+                   failed_at=job.get("failed_at"))

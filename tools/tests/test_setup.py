@@ -628,7 +628,11 @@ class FirstRunPagesTest(unittest.TestCase):
                     job_id, _ = admin.apps.start_build(host)
                 self.assertTrue(admin.jobs._jobs[job_id]["ended"].wait(30))
                 inst.client.set_cookie("opendmtq_lang", "ko", path="/")
-                why = inst.client.get(f"{BASE}/jobs/{job_id}").get_json()["why"]
+                answer = inst.client.get(f"{BASE}/jobs/{job_id}").get_json()
+                why = answer["why"]
+                # ADM-565: the missing key's failure belongs to the signing stage, the stages before it not reached; any
+                # other where the job had come to (before: its first stage, unpacking, marked as the one that failed).
+                self.assertEqual((answer["stage"], answer["failed_at"]), (0, 2 if says == key else None), host)
                 if says == key:
                     # A sentence of its own under the stages: ended with a full stop.
                     self.assertEqual(why, "휴대폰의 앱에 서명한 키가 없습니다. 백업 페이지에서 백업의 더 보기를 누르고 서명 키만 복원을 "
