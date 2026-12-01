@@ -167,6 +167,17 @@ def sqlite_path(rest, root):
     return base.rstrip("/\\") + "/" + path
 
 
+def install_file(path, env):
+    """A file a password's setting names (DATABASE_PASSWORD_FILE and the like), as it is read: a relative one from the
+    install's folder (OPENDMTQ_ROOT in env, else this process's, else the working folder), as .env names the server's own
+    secrets (data/secrets/database-password), so that the folder taken elsewhere with data/ and .env still reads them;
+    an absolute one (a Docker or Kubernetes secret) as it is."""
+    if path == "" or path[0] == "/" or DRIVE.match(path) or path.startswith("\\\\"):
+        return path
+    root = str(env.get("OPENDMTQ_ROOT", "") or os.environ.get("OPENDMTQ_ROOT", "") or "")
+    return os.path.join(root, path) if root != "" else path
+
+
 def parse_env(env):
     """The settings that env (name: value, as the environment has them) gives. Unset or empty DATABASE_URL: the SQLite
     file OPENDMTQ_DB names, else dmtq.db3 in OPENDMTQ_STATE, else /data/dmtq.db3. Raises SettingsError."""
@@ -267,7 +278,7 @@ def parse_env(env):
     if persistent != "":
         s.persistent = persistent in ("yes", "true", "1", "on")
     # The password: its file's first line, else its variable, else the URL's.
-    path = str(env.get("DATABASE_PASSWORD_FILE", "") or "")
+    path = install_file(str(env.get("DATABASE_PASSWORD_FILE", "") or ""), env)
     if path != "":
         try:
             with open(path, "rb") as f:
@@ -280,7 +291,7 @@ def parse_env(env):
         s.password = env["DATABASE_PASSWORD"]
         s.password_from = "env"
     # The key's password, the same way: its file's first line, else its variable (none in the URL).
-    path = str(env.get("DATABASE_KEY_PASSWORD_FILE", "") or "")
+    path = install_file(str(env.get("DATABASE_KEY_PASSWORD_FILE", "") or ""), env)
     if path != "":
         try:
             with open(path, "rb") as f:

@@ -27,6 +27,8 @@
  */
 
 require_once __DIR__ . '/resp.php';
+// A password's file read as the database's are (OdqDbSettings::installFile: relative from the install's folder).
+require_once __DIR__ . '/settings.php';
 
 /* A CACHE_URL (or one of its passwords' files) that names nothing the cache can use: $why says which part. */
 final class OdqCacheSettingsError extends RuntimeException
@@ -86,6 +88,11 @@ final class OdqCacheSettings
             if ($value !== false) {
                 $env[$name] = $value;
             }
+        }
+        // The install's folder, which a relative password's file is read from (secret()).
+        $root = getenv('OPENDMTQ_ROOT', true) ?: getenv('OPENDMTQ_ROOT');
+        if ($root !== false && $root !== '') {
+            $env['OPENDMTQ_ROOT'] = $root;
         }
         return self::parse($env);
     }
@@ -235,7 +242,8 @@ final class OdqCacheSettings
     /* A secret from <name>_FILE's first line, else <name>: [value, 'file' | 'env' | ''] ($why for a file not there). */
     private static function secret(array $env, string $name, string $why): array
     {
-        $file = (string)($env[$name . '_FILE'] ?? '');
+        // A relative file from the install's folder, as the database's (OdqDbSettings::installFile).
+        $file = OdqDbSettings::installFile((string)($env[$name . '_FILE'] ?? ''), $env);
         if ($file !== '') {
             $text = @file_get_contents($file);
             if ($text === false) {

@@ -140,8 +140,10 @@ def seconds(text):
 
 
 def secret(env, name, why):
-    """A secret from <name>_FILE's first line, else <name>: (value, 'file' | 'env' | ''); why for a file not there."""
-    path = str(env.get(name + "_FILE", "") or "")
+    """A secret from <name>_FILE's first line, else <name>: (value, 'file' | 'env' | ''); why for a file not there. A
+    relative file from the install's folder (data/settings.py install_file: .env names data/secrets/cache-password)."""
+    from .settings import install_file
+    path = install_file(str(env.get(name + "_FILE", "") or ""), env)
     if path != "":
         try:
             with open(path, "rb") as f:
@@ -267,7 +269,11 @@ def from_environment(environ=None):
     """The settings of this process: its environment (the host program and the Windows zip hand .env to their programs
     in it)."""
     environ = os.environ if environ is None else environ
-    return parse_env({name: environ[name] for name in NAMES if name in environ})
+    env = {name: environ[name] for name in NAMES if name in environ}
+    # The install's folder, which a relative password's file is read from (secret()).
+    if environ.get("OPENDMTQ_ROOT"):
+        env["OPENDMTQ_ROOT"] = environ["OPENDMTQ_ROOT"]
+    return parse_env(env)
 
 
 def parse(url, password=None, key_password=None):

@@ -177,7 +177,7 @@ fi
 expect "the move says where the data is now and that the old stays" grep -q "The server now keeps its data in mariadb://opendmtq@$MARIADB:3306/opendmtq. The data in /home/player/OpenDMTQ/data/state/dmtq.db3 stays as it was." /tmp/$PC-move1.log
 # The password kept in data/secrets as a typed one is, which .env names (DB-161): a file of the home folder would not come
 # with data/ and .env to another PC.
-expect ".env names the database and its password's file in data/secrets, never the password" inside "grep -qx 'DATABASE_URL=$MARIADB_URL' OpenDMTQ/.env && grep -qx 'DATABASE_PASSWORD_FILE=/home/player/OpenDMTQ/data/secrets/database-password' OpenDMTQ/.env && head -n 1 OpenDMTQ/data/secrets/database-password | grep -qx '$PASSWORD' && ! grep -q '$PASSWORD' OpenDMTQ/.env"
+expect ".env names the database and its password's file in data/secrets, never the password" inside "grep -qx 'DATABASE_URL=$MARIADB_URL' OpenDMTQ/.env && grep -qx 'DATABASE_PASSWORD_FILE=data/secrets/database-password' OpenDMTQ/.env && head -n 1 OpenDMTQ/data/secrets/database-password | grep -qx '$PASSWORD' && ! grep -q '$PASSWORD' OpenDMTQ/.env"
 expect "the server is up again" healthy
 expect "no database keeper on a network database" no_keeper
 inside "opendmtq db" > /tmp/$PC-db1.log 2>&1 || true

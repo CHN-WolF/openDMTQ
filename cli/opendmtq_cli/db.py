@@ -886,6 +886,19 @@ def same_database(a, b):
             a.get("name") == b.get("name") and (a.get("schema_name") or "") == (b.get("schema_name") or ""))
 
 
+def install_relative(path, root):
+    """path as .env names a file of the install's: relative to its folder (root: where data/ is) when it is in it, with
+    forward slashes on every system (PHP, Python and Docker Compose read them alike); elsewhere as it is."""
+    try:
+        rel = os.path.relpath(os.path.abspath(path), os.path.abspath(root))
+    except ValueError:
+        # Another drive (Windows): only an absolute path names it.
+        return path
+    if rel == os.curdir or rel.split(os.sep)[0] == os.pardir:
+        return path
+    return rel.replace(os.sep, "/")
+
+
 def read_first_line(path):
     """A password file's first line (as the data layer reads it), or None when it cannot be read."""
     try:
@@ -974,13 +987,15 @@ class Commands:
 
     def keep_typed(self, password, name=TYPED_PASSWORD):
         """A password typed at the terminal or read from a file given, kept in data/secrets/<name> (database-password,
-        cache-password; its owner only): its path on this PC, which .env names."""
+        cache-password; its owner only): how .env names it, from the install's folder (data/secrets/<name>), so that
+        data/ and .env taken to another folder or PC keep naming it (the data layers and Docker Compose read a relative
+        one from there)."""
         folder = self.place.secrets_ready()
         from . import env as env_file
         path = os.path.join(folder, name)
         # The file the folder owner's (write_private): the user the server's parts run as.
         env_file.write_private(path, password + "\n")
-        return path
+        return install_relative(path, os.path.dirname(os.path.dirname(folder)))
 
     # ---------------------------------------------------------------------------------------- db
 

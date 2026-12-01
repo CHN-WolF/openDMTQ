@@ -8,6 +8,7 @@ import argparse
 import io
 import json
 import os
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -554,7 +555,9 @@ class MoveTest(Case):
         self.assertEqual(runner.seen["test"][0]["DATABASE_PASSWORD"], "s3cret-word")
         text = read(self.place.env_file)
         kept = os.path.join(self.place.data, "secrets", "database-password")
-        self.assertIn(f"DATABASE_PASSWORD_FILE={kept}", text)
+        # Named from the install's folder: data/ and .env taken to another folder or PC keep naming it (DB-174; before,
+        # .env named this folder's absolute path, and a copy elsewhere stopped: "cannot read the password's file").
+        self.assertIn("DATABASE_PASSWORD_FILE=data/secrets/database-password\n", text)
         self.assertEqual(read(kept), "s3cret-word\n")
         self.assertNotIn(secret, text)
         self.assertNotIn("s3cret-word", text)
@@ -566,8 +569,15 @@ class MoveTest(Case):
         self.assertEqual(read(kept), "typed-word\n")
         self.assertEqual(stat.S_IMODE(os.stat(kept).st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(kept)).st_mode), 0o700)
-        self.assertEqual(self.place.values()["DATABASE_PASSWORD_FILE"], kept)
+        self.assertEqual(self.place.values()["DATABASE_PASSWORD_FILE"], "data/secrets/database-password")
         self.assertNotIn("typed-word", read(self.place.env_file))
+        # data/ and .env copied to an install in another folder: the data layer reads the password there (DB-174).
+        other = os.path.join(self.root, "elsewhere")
+        shutil.copytree(self.place.data, os.path.join(other, "data"))
+        shutil.copy(self.place.env_file, os.path.join(other, ".env"))
+        moved = Place(other)
+        _, _, _, data_settings = db._layer()
+        self.assertEqual(data_settings.parse_env(moved.environ()).password, "typed-word")
 
 
 class Stand:
@@ -772,7 +782,8 @@ class CacheTest(Case):
             self.assertEqual(self.run_command(self.commands.cache_use, "redis://cachebox:6379/0", secret), 0,
                              self.place.said())
         kept = os.path.join(self.place.data, "secrets", "cache-password")
-        self.assertEqual(self.place.values()["CACHE_PASSWORD_FILE"], kept)
+        # From the install's folder, as the database's (DB-174).
+        self.assertEqual(self.place.values()["CACHE_PASSWORD_FILE"], "data/secrets/cache-password")
         self.assertEqual(read(kept), "cache-word\n")
         self.assertEqual(stat.S_IMODE(os.stat(kept).st_mode), 0o600)
         self.assertNotIn("cache-word", read(self.place.env_file))
@@ -1312,7 +1323,8 @@ class DataFoldersTest(unittest.TestCase):
             self.assertIn((path + ".tmp", owner, os.stat(os.path.join(self.data, "secrets")).st_gid), self.handed)
             self.handed.clear()
             typed = db.Commands(app.ComposePlace(), db.Container(app.system.db_step)).keep_typed("typed-here")
-            self.assertEqual(typed, os.path.join(self.data, "secrets", db.TYPED_PASSWORD))
+            # As .env names it, from the install's folder (DB-174), which Docker Compose reads a secret's file from.
+            self.assertEqual(typed, f"data/secrets/{db.TYPED_PASSWORD}")
             self.assertIn((os.path.join(self.data, "secrets"), 33, 33), self.handed)
         self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(path)).st_mode), 0o700)

@@ -216,7 +216,7 @@ final class OdqDbSettings
             $s->persistent = in_array($persistent, ['yes', 'true', '1', 'on'], true);
         }
         // The password: its file's first line, else its variable, else the URL's.
-        $file = (string)($env['DATABASE_PASSWORD_FILE'] ?? '');
+        $file = self::installFile((string)($env['DATABASE_PASSWORD_FILE'] ?? ''), $env);
         if ($file !== '') {
             $text = @file_get_contents($file);
             if ($text === false) {
@@ -229,7 +229,7 @@ final class OdqDbSettings
             $s->passwordFrom = 'env';
         }
         // The key's password the same way: its file's first line, else its variable (never the URL).
-        $keyFile = (string)($env['DATABASE_KEY_PASSWORD_FILE'] ?? '');
+        $keyFile = self::installFile((string)($env['DATABASE_KEY_PASSWORD_FILE'] ?? ''), $env);
         if ($keyFile !== '') {
             $text = @file_get_contents($keyFile);
             if ($text === false) {
@@ -242,6 +242,24 @@ final class OdqDbSettings
             $s->keyPasswordFrom = 'env';
         }
         return $s;
+    }
+
+    /*
+     * A file a password's setting names (DATABASE_PASSWORD_FILE and the like), as it is read: a relative one from the
+     * install's folder (OPENDMTQ_ROOT, else the working folder), as .env names the server's own secrets
+     * (data/secrets/database-password), so that the folder taken elsewhere with data/ and .env still reads them; an
+     * absolute one (a Docker or Kubernetes secret) as it is.
+     */
+    public static function installFile(string $path, array $env): string
+    {
+        if ($path === '' || $path[0] === '/' || preg_match('#^[A-Za-z]:[/\\\\]#', $path) || str_starts_with($path, '\\\\')) {
+            return $path;
+        }
+        $root = (string)($env['OPENDMTQ_ROOT'] ?? '');
+        if ($root === '') {
+            $root = (string)(getenv('OPENDMTQ_ROOT') ?: '');
+        }
+        return $root !== '' ? rtrim($root, '/\\') . '/' . $path : $path;
     }
 
     /*

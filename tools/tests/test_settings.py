@@ -687,7 +687,7 @@ class TheCard(unittest.TestCase):
         # A documentation address (192.0.2.0/24, never anyone's), which only the Settings card is told of: the pages' own
         # handle stays on the test's file (they reach the database DATABASE_URL names since 0.12.0).
         with Place(env={"DATABASE_URL": "postgres://odq@192.0.2.20:5432/odq", "DATABASE_PASSWORD": "old"}) as place, \
-                own_handle(place):
+                own_handle(place), mock.patch.dict(os.environ, {"OPENDMTQ_ROOT": place.root}):
             place.write(".env", place.read(".env") + "DATABASE_URL=postgres://odq@192.0.2.20:5432/odq\nDATABASE_PASSWORD=old\n")
             csrf = place.sign_in()
             answered = {"ok": True, "words": "answered", "dialect": "pgsql", "has_data": True}
@@ -704,7 +704,10 @@ class TheCard(unittest.TestCase):
             self.assertEqual(env["DATABASE_URL"], "postgres://odq@192.0.2.20:5432/odq?tls=verify&connect_timeout=9")
             self.assertEqual(env["DATABASE_PASSWORD"], "")
             self.assertEqual(env["DATABASE_PERSISTENT"], "yes")
-            with open(env["DATABASE_PASSWORD_FILE"], encoding="utf-8") as f:
+            # Named from the install's folder, which a host install's admin service knows (OPENDMTQ_ROOT): data/ and .env
+            # taken to another folder keep naming it (DB-174; before, this folder's absolute path).
+            self.assertEqual(env["DATABASE_PASSWORD_FILE"], "data/secrets/database-password")
+            with open(place.path(env["DATABASE_PASSWORD_FILE"]), encoding="utf-8") as f:
                 self.assertEqual(f.read(), "n3w pass\n")
             self.assertNotIn("n3w pass", place.read(".env"))
             self.assertTrue(os.path.exists(place.path("run/restart.request")))

@@ -52,6 +52,24 @@ check_same('DB-002 the shown address', 'mysql://opendmtq@192.168.1.20:3306/opend
 $k = OdqDbSettings::parse(['DATABASE_URL' => 'mysql://opendmtq@192.168.1.20/opendmtq?cert=/c.pem&key=/c.key', 'DATABASE_KEY_PASSWORD' => 'made-up-key-secret']);
 check("DB-002 nor the key's password", !str_contains($k->shown(), 'made-up-key-secret'), $k->shown());
 
+// DB-174: the server's own password files named from the install's folder (data/secrets/..., as .env names them): read
+// from OPENDMTQ_ROOT, wherever the install was copied to; an absolute one (a Docker or Kubernetes secret) as it is; the
+// cache's alike.
+require_once ODQ_REPO . '/server/game/src/data/cache.php';
+$root = odq_test_dir() . '/install';
+@mkdir("$root/data/secrets", 0777, true);
+file_put_contents("$root/data/secrets/database-password", "db-word\n");
+file_put_contents("$root/data/secrets/cache-password", "cache-word\n");
+$rel = OdqDbSettings::parse(['DATABASE_URL' => 'mysql://opendmtq@192.168.1.20/opendmtq', 'OPENDMTQ_ROOT' => $root,
+    'DATABASE_PASSWORD_FILE' => 'data/secrets/database-password']);
+check_same('DB-174 a password file named from the install\'s folder is read there', ['db-word', 'file'], [$rel->password, $rel->passwordFrom]);
+$abs = OdqDbSettings::parse(['DATABASE_URL' => 'mysql://opendmtq@192.168.1.20/opendmtq', 'OPENDMTQ_ROOT' => '/nowhere',
+    'DATABASE_PASSWORD_FILE' => "$root/data/secrets/database-password"]);
+check_same('DB-174 an absolute one as it is', 'db-word', $abs->password);
+$cache = OdqCacheSettings::parse(['CACHE_URL' => 'redis://cachebox:6379/0', 'OPENDMTQ_ROOT' => $root,
+    'CACHE_PASSWORD_FILE' => 'data/secrets/cache-password']);
+check_same('DB-174 the cache\'s the same way', 'cache-word', $cache->password);
+
 // DB-003: a tool's settings have no time limit on one statement; a request's keep 30 s.
 check_same("DB-003 a request's statement time limit", 30, $s->statementTimeout);
 check_same("DB-003 a tool's has none", 0, $s->forTool()->statementTimeout);

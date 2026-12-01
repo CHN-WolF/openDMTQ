@@ -337,12 +337,14 @@ def use(form, files):
     # A password typed (or in the address) goes into a file of its own; with none, nothing names one, but the one kept.
     password = password or (s.password if s.password_from == "url" else None)
     if password:
-        updates["CACHE_PASSWORD_FILE"] = settings.keep_secret("cache-password", (password + "\n").encode())
+        # Named from the install's folder, as the database's (settings.env_path).
+        updates["CACHE_PASSWORD_FILE"] = settings.env_path(settings.keep_secret("cache-password", (password + "\n").encode()))
         updates["CACHE_PASSWORD"] = ""
     elif not keep_password:
         updates.update({"CACHE_PASSWORD_FILE": "", "CACHE_PASSWORD": ""})
     if key_password:
-        updates["CACHE_KEY_PASSWORD_FILE"] = settings.keep_secret("cache-key-password", (key_password + "\n").encode())
+        updates["CACHE_KEY_PASSWORD_FILE"] = settings.env_path(settings.keep_secret("cache-key-password",
+                                                                                    (key_password + "\n").encode()))
         updates["CACHE_KEY_PASSWORD"] = ""
     elif not keep_key_password:
         updates.update({"CACHE_KEY_PASSWORD_FILE": "", "CACHE_KEY_PASSWORD": ""})

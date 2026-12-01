@@ -114,6 +114,31 @@ class Passwords(unittest.TestCase):
             self.assertEqual(caught.exception.why, "key_password_file")
         self.assertEqual(st.parse("mysql://u@db/n?cert=/c.pem&key=/c.key", key_password="k").key_password, "k")
 
+    def test_a_file_named_from_the_install_s_folder(self):
+        # DB-174: .env names the server's own password files from the install's folder (data/secrets/...): read from
+        # OPENDMTQ_ROOT, whichever folder the install was copied to; an absolute one (a Docker or Kubernetes secret) as
+        # it is; the cache's alike (before: only an absolute path read, and data/ and .env copied to another folder
+        # named the old one's files).
+        from opendmtq_tools.data import cache as data_cache
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "data", "secrets"))
+            for name, text in (("database-password", "db-word\n"), ("database-key-password", "key-word\n"),
+                               ("cache-password", "cache-word\n")):
+                with open(os.path.join(d, "data", "secrets", name), "w", encoding="utf-8") as f:
+                    f.write(text)
+            env = {"DATABASE_URL": "mysql://u@db/n?cert=/c.pem&key=/c.key", "OPENDMTQ_ROOT": d,
+                   "DATABASE_PASSWORD_FILE": "data/secrets/database-password",
+                   "DATABASE_KEY_PASSWORD_FILE": "data/secrets/database-key-password"}
+            s = st.from_environment(env)
+            self.assertEqual((s.password, s.password_from, s.key_password), ("db-word", "file", "key-word"))
+            cache = data_cache.from_environment({"CACHE_URL": "redis://cachebox:6379/0", "OPENDMTQ_ROOT": d,
+                                                 "CACHE_PASSWORD_FILE": "data/secrets/cache-password"})
+            self.assertEqual(cache.password, "cache-word")
+            # Absolute: as it is.
+            env.update(DATABASE_PASSWORD_FILE=os.path.join(d, "data", "secrets", "database-password"), OPENDMTQ_ROOT="/nowhere")
+            env["DATABASE_KEY_PASSWORD_FILE"] = os.path.join(d, "data", "secrets", "database-key-password")
+            self.assertEqual(st.from_environment(env).password, "db-word")
+
     def test_never_shown(self):
         s = st.parse("mysql://opendmtq:hunter2@192.168.1.20:3306/opendmtq")
         self.assertEqual(s.shown(), "mysql://opendmtq@192.168.1.20:3306/opendmtq")

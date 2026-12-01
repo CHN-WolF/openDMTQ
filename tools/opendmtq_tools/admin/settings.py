@@ -556,6 +556,25 @@ def secrets_folder():
     return os.path.join(os.path.dirname(os.path.abspath(state)), "secrets")
 
 
+def env_path(path):
+    """How .env names a file these pages keep for a password's setting (DATABASE_PASSWORD_FILE and the like): relative to
+    the install's folder (OPENDMTQ_ROOT) where it is in it (data/secrets/database-password), so that the folder taken to
+    another place with data/ and .env still names it (the data layers read it from there: data/settings.py install_file);
+    elsewhere, or with no install folder known, as it is."""
+    root = os.environ.get("OPENDMTQ_ROOT", "")
+    if not root:
+        return path
+    try:
+        rel = os.path.relpath(os.path.abspath(path), os.path.abspath(root))
+    except ValueError:
+        # Another drive (Windows): only an absolute path names it.
+        return path
+    if rel == os.curdir or rel.split(os.sep)[0] == os.pardir:
+        return path
+    # Forward slashes on every system: PHP, Python and Docker Compose read them alike.
+    return rel.replace(os.sep, "/")
+
+
 def keep_secret(name, data, private=True):
     """data (bytes) kept in secrets_folder() under name, whole or not at all, readable by its owner alone when private.
     Returns its path."""
