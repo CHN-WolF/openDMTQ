@@ -301,22 +301,26 @@ starts again, and the page comes back with the new state.
   certificates and time limits. The move's steps:
   1. **Kind:** MySQL or MariaDB, PostgreSQL, or a file on the server PC.
   2. **Where:** field by field (the address with the kind's own port beside it, the database's name, the user, the
-     password) or the whole address; **Give certificates** adds the next step. For a file, its path, empty for this
-     server's own.
+     password) or the whole address; **Give certificates** adds the next step. For a file, its path, the server's own
+     file's to begin with.
   3. **Certificates:** the encryption, **Off**, **Automatic** (when the server offers it), **On** or **Checked**
      (against the authority's certificate given for it); a client certificate and its key, each dropped in its box or
      given by a path on the server PC, and the key's password.
   4. **Check:** runs by itself, one line along the connection's way: reaches the server, encryption, signs in,
-     version, can keep this server's data (empty, or holding this server's tables). **Check again** after a change.
-  5. **Move:** what happens, with what was chosen: the data, at its size now, copied to the new database; about how
-     long players cannot start a song (on a server with players); the server started again on it once both hold the
-     same; the old data kept as it was. A database holding another OpenDMTQ server's data is replaced only with its box
-     ticked, after a backup of it on the Backups page; on a server with nothing of its own yet (the first setup), that
-     data is used as it is or replaced. A database another OpenDMTQ server runs on is refused; an earlier copy of this
+     version, can keep this server's data (empty, or holding this server's tables). **Check again** after a change;
+     **Give certificates** where it stopped at encryption or a certificate. The database the server uses now is
+     refused here.
+  5. **The data there:** only where the check found another OpenDMTQ server's data: on a server with nothing of its own
+     yet (the first setup), used as it is or replaced; else replaced, with its box ticked. Either way it is kept in a
+     backup on the Backups page first.
+  6. **Move:** what happens, with what was chosen: the data, at its size now, copied to the new database (another
+     server's data kept in a backup first, where it is replaced; started on as it is, where it is used); about how long
+     players cannot start a song (on a server with players); the server started again on it once both hold the same;
+     the old data kept as it was. A database another OpenDMTQ server runs on is refused; an earlier copy of this
      server's own is replaced without a question.
 
-  While it moves, the sheet follows the move's stages ([the database](database.md#moving-the-data)), then the
-  restart, and the page comes back saying where the data is now; a move that stops changes nothing. The change of how
+  While it moves, the sheet follows the move's stages ([the database](database.md#moving-the-data)), its log behind
+  **Details**, then the restart, and the page comes back saying where the data is now; a move that stops changes nothing. The change of how
   the database is reached: **Connection** (the password, empty to keep the one set, the encryption and certificates),
   **Time limits** (connecting, waiting for a lock, a query; one connection for each request or one kept by each of the
   game server's processes), **Check**, and **Apply**, which starts the server again on the same database with them.

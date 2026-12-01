@@ -5,6 +5,7 @@ Flask is installed in the tools image only; outside it these tests are skipped (
 """
 
 import collections
+import html
 import json
 import ntpath
 import os
@@ -1651,7 +1652,7 @@ class DatabaseChoiceTest(unittest.TestCase):
             for old in ("set-panel", "set-fields", "set-pair", "pem-row", "pem-pick", "data-kinds"):
                 self.assertNotIn(old, page)
             self.assertEqual(re.findall(r'<li data-for="(\w+)">', page[page.index('id="setup-db-sheet"'):]),
-                             ["kind", "where", "certs", "check", "go"])
+                             ["kind", "where", "certs", "check", "there", "go"])
             # The kinds a new server moves to: the network ones (it keeps its file already).
             self.assertEqual(re.findall(r'name="kind" value="(\w+)"', panel), ["mysql", "pgsql"])
             for field in ('name="kind"', 'name="host"', 'name="port"', 'name="name"', 'name="user"', 'name="password"', 'name="tls"',
@@ -1677,8 +1678,8 @@ class DatabaseChoiceTest(unittest.TestCase):
     def test_a_test_says_what_came_of_it_on_the_step(self):
         tested = []
 
-        def test(target):
-            tested.append((target.dialect, target.host, target.port, target.name, target.user))
+        def test(target, move=False):
+            tested.append((target.dialect, target.host, target.port, target.name, target.user, move))
             return {"ok": True, "words": "MariaDB 11.8 answered in 3 ms.", "has_data": True, "dialect": "mariadb"}
 
         with HostInstall() as inst, self.group(self.HERE), mock.patch.object(admin.database_card, "test", test):
@@ -1687,7 +1688,8 @@ class DatabaseChoiceTest(unittest.TestCase):
                                                                      "port": "3306", "name": "opendmtq", "user": "opendmtq",
                                                                      "password": "made-up"})
             self.assertEqual(r.headers["Location"], f"{BASE}/setup?step=address#setup-db-sheet")
-            self.assertEqual(tested, [("mysql", "192.168.1.20", 3306, "opendmtq", "opendmtq")])
+            # A move's check (the database in use refused there).
+            self.assertEqual(tested, [("mysql", "192.168.1.20", 3306, "opendmtq", "opendmtq", True)])
             page = inst.page(r.headers["Location"])
             self.assertIn("MariaDB 11.8 answered in 3 ms.", page)
             # Another server's data there: what the move would do with it.
@@ -1720,6 +1722,58 @@ class DatabaseChoiceTest(unittest.TestCase):
             with open(inst.path("run/signin.token"), encoding="ascii") as f:
                 key = f.read()
             self.assertIn(f'data-instance="{setup.STARTED}" data-back="{BASE}/setup/start?key={key}&amp;step=address"', body)
+
+    def test_the_data_there_is_asked_on_its_own_page_and_the_last_page_says_what_it_does(self):
+        # ADM-536: another server's data where the move goes is asked about on a page of its own (shown where the check
+        # found some, admin.js: data-if-data), before the last; the last page's lines follow the choice (plain, replaced:
+        # its backup first, used as it is); the move's stages in words with no count before it comes, its log behind
+        # Details (before: Use or Replace under What happens, whose lines stayed the same whatever was chosen; the log open
+        # under the stages, "Copying … rows").
+        fresh = dict(self.HERE, fresh=True)
+        with HostInstall() as inst, self.group(fresh):
+            inst.sign_in()
+            page = inst.page(BASE + "/setup?step=address")
+            form = page[page.index('id="setup-db-form"'):]
+            form = form[:form.index("</form>")]
+            there = re.search(r'<fieldset class="step" data-page="there" data-path="move" data-if-data>[\s\S]*?</fieldset>', form)
+            self.assertIsNotNone(there)
+            self.assertEqual(re.findall(r'name="there" value="(\w+)"', there.group(0)), ["use", "replace"])
+            go = re.search(r'<fieldset class="step" data-page="go"[\s\S]*?</fieldset>', form).group(0)
+            self.assertNotIn('name="there"', go)
+            lines = dict((mode, re.findall(rf'<li data-happens="{mode}"[^>]*>([^<]*)</li>', go)) for mode in ("plain", "replace", "use"))
+            en = admin.strings.STRINGS["en"]
+            self.assertEqual(lines, {"plain": [en["setup.db_lead"]], "replace": [en["db.go_backup"], en["setup.db_lead"]],
+                                     "use": [en["db.go_use"]]})
+            # The certificates offered on the check's page only after a check that stopped at them.
+            self.assertIn('data-add="certs" data-certs-only hidden>', form)
+        job = {"move1": {"id": "move1", "kind": "db-move", "state": "running", "log": ["Testing the new database"],
+                         "started": time.time(), "stages": ["db.step_test", "db.step_check", "db.step_prepare", "db.step_copy",
+                                                            "db.step_compare", "db.step_switch"]}}
+        with HostInstall() as inst, self.group(fresh), mock.patch.dict(admin.jobs._jobs, job):
+            inst.sign_in()
+            for lang, copying in (("en", "Copying the data"), ("ko", "데이터를 복사합니다")):
+                inst.client.set_cookie("opendmtq_lang", lang, path="/")
+                page = inst.page(BASE + "/setup?step=address&job=move1")
+                stages = re.search(r'<ol class="moving" data-stages>[\s\S]*?</ol>', page).group(0)
+                self.assertIn(f"<span>{copying}</span>", stages)
+                self.assertNotIn("…", stages)
+                self.assertRegex(page, r'</ol>\s*<details class="job-log"><summary>[^<]+<svg[\s\S]*?</summary>\s*<pre class="log" id="log"')
+                self.assertNotIn('<details class="job-log" open', page)
+
+    def test_a_move_to_the_database_in_use_is_refused_at_its_check(self):
+        # ADM-537: the database the server keeps its data in now, picked in the move's sheet (its card tagged in use; the
+        # file page's default, which is shown): its check stops, why said, before any Move (before: it passed, the last
+        # page promised a copy onto itself, and only Move's red band said the data was there already).
+        with HostInstall() as inst:
+            inst.sign_in()
+            page = inst.page(BASE + "/server")
+            self.assertIn(f'name="file" autocomplete="off" spellcheck="false" value="{admin.core.DB}"', page)
+            r = inst.client.post(BASE + "/server/settings/db/test", data={"csrf": inst.csrf(), "which": "move", "step": "check",
+                                                                          "kind": "sqlite", "file": admin.core.DB})
+            page = inst.page(r.headers["Location"])
+            region = re.search(r'<div class="check-wrap" id="db-move-check"[\s\S]*?</div>', page).group(0)
+            self.assertIn('data-ok="0"', region)
+            self.assertIn(html.escape(admin.strings.STRINGS["en"]["db.why_same"]), region)
 
     def test_the_moves_restart_wait_says_what_restarts(self):
         # ADM-489: after a move the wait names the new database, in both languages (before: "Starting again with the new
@@ -1771,7 +1825,7 @@ class DatabaseChoiceTest(unittest.TestCase):
     def test_a_check_asked_by_the_sheets_step_comes_back_as_its_list(self):
         # The sheet's check step (step=check): nothing said at the foot of the screen, the step's list drawn once on the
         # next look, item by item (before: a sentence at the foot of the screen, the fields all at once).
-        def test(target):
+        def test(target, move=False):
             return {"ok": False, "why": "refused", "detail": "", "dialect": "mysql"}
 
         with HostInstall() as inst, self.group(self.HERE), mock.patch.object(admin.database_card, "test", test):
@@ -1826,15 +1880,21 @@ class DatabaseChoiceTest(unittest.TestCase):
                 self.assertEqual(page.replace(other.group(0), "").count('<div class="copy-box">'), 1)
 
     def test_after_a_move_the_step_says_where_the_data_is_now(self):
-        # The move's words once (the Database group's landing), and the database named as the group names it.
-        landed = ["The server now keeps its data in mariadb://opendmtq@192.168.1.20:3306/opendmtq."]
+        # The move's words once (the Database group's landing), and the database named as its tile names it, with its
+        # own name (ADM-538; before, by its address: "mariadb://opendmtq@192.168.1.20:3306/opendmtq").
+        from opendmtq_tools.data import settings as data_settings
+        landed = ["The server now keeps its data in the MariaDB database opendmtq on 192.168.1.20."]
         moved = dict(self.HERE, network=True)
-        with HostInstall() as inst, self.group(moved, landed), \
-                mock.patch.object(admin.database_card, "shown", lambda s: "mariadb://opendmtq@192.168.1.20:3306/opendmtq"):
+        there = data_settings.parse("mariadb://opendmtq@192.168.1.20:3306/opendmtq")
+        with HostInstall() as inst, self.group(moved, landed), mock.patch.object(admin.core, "database_settings", lambda: there):
             inst.sign_in()
             page = inst.page(BASE + "/setup?step=address")
             self.assertIn(landed[0], page)
-            self.assertIn("The server keeps its data in mariadb://opendmtq@192.168.1.20:3306/opendmtq. <a", page)
+            self.assertIn("The server keeps its data in the MariaDB database opendmtq on 192.168.1.20. <a", page)
+            self.assertNotIn("mariadb://", page[page.index('id="setup-db"'):page.index('id="setup-db"') + 600])
+            inst.client.set_cookie("opendmtq_lang", "ko", path="/")
+            self.assertIn("서버는 192.168.1.20의 MariaDB 데이터베이스 opendmtq에 데이터를 둡니다.",
+                          inst.page(BASE + "/setup?step=address"))
 
 
 @unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")

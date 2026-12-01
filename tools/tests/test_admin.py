@@ -3699,9 +3699,10 @@ class FormChecksTest(unittest.TestCase):
         # files, the recordings' limits, the plays' days, the Server page's new port and the app's new name, the owner's new
         # password twice, the site's notice with its end, and a new webhook's address; a player's currency, level,
         # experience and ban reason, and what a new player starts with; the Settings card's time limits, its database's and
-        # cache's ports, the cache's database number and the move's kind; the setup's other database's kind and port (the
-        # move's steps, as the card has them): none of them left out.
-        self.assertEqual(checked, 37)
+        # cache's ports, the cache's database number, the move's kind and its tick that replaces another server's data there;
+        # the setup's other database's kind, port and that tick (the move's steps, as the card has them): none of them left
+        # out.
+        self.assertEqual(checked, 39)
 
     def test_the_sign_in_and_the_password_fields_are_labelled_with_show_and_the_kept_id(self):
         with Install() as inst:

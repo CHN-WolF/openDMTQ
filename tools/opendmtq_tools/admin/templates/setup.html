@@ -211,14 +211,15 @@
 {% set g = db.group %}
 <dialog class="sheet" id="setup-db-sheet" aria-labelledby="setup-db-sheet-title"{% if job %} data-open-at="moving"{% endif %}>
   {{ sheet_head('setup-db-sheet', t('setup.db_other')) }}
-  {{ sheet_steps([('kind', t('db.step_kind')), ('where', t('db.step_where')), ('certs', t('db.step_certs')), ('check', t('db.page_check')), ('go', t('setup.db_use'))]) }}
+  {{ sheet_steps([('kind', t('db.step_kind')), ('where', t('db.step_where')), ('certs', t('db.step_certs')), ('check', t('db.page_check')), ('there', t('db.there_title')), ('go', t('setup.db_use'))]) }}
   <div class="sheet-body">
     {# A move it started, as the Settings card follows one: its stages, then the restart's wait; why, if it failed. #}
     {% if job %}{{ moving_page(job, t('db.moving'), url_for('setup_database_restarting', instance=instance), url_for('setup_page', step='address'), '', t('setup.db_failed')) }}{% endif %}
     {# The network kinds only: a new server keeps its file already. #}
     <form class="flow" id="setup-db-form" method="post" action="{{ url_for('setup_database_move') }}" enctype="multipart/form-data" novalidate data-flow-form="move">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      {{ move_steps(g, 'setup-db', url_for('setup_database_test'), 'setup-db-check', t('setup.db_use'), [t('setup.db_lead')], kinds=('mysql', 'pgsql')) }}
+      {{ move_steps(g, 'setup-db', url_for('setup_database_test'), 'setup-db-check', t('setup.db_use'), [t('setup.db_lead')],
+                    [t('db.go_backup'), t('setup.db_lead')], [t('db.go_use')], kinds=('mysql', 'pgsql')) }}
     </form>
   </div>
   {{ sheet_foot() }}

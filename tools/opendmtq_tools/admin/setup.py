@@ -917,7 +917,7 @@ def database_choice():
     if group.get("network"):
         # Another database already (a move made before): named as the Database group names it, its password never.
         try:
-            words = t("setup.db_in", where=database_card.shown(core.database_settings()))
+            words = t("setup.db_in", where=database_card.named(core.database_settings()))
         except core.DB_ERRORS:
             pass
     return {"words": words, "here": bool(group["here"]), "by_words": group["by_words"], "commands": group["commands"],
@@ -943,7 +943,8 @@ def setup_database_test():
     from . import database_card, lifecycle
     try:
         target = database_card.target_from_form(request.form, request.files, prefix="target")[0]
-        out = database_card.test(target)
+        # A move's check: the database the server keeps its data in already is refused here, as the move refuses it.
+        out = database_card.test(target, move=True)
         if lifecycle.checking():
             # The sheet's check step: its list, drawn on the step's next look (as the Settings card's is).
             lifecycle.keep_check("setup-db-check", out.get("ok"), database_card.checklist(out, database_card.described(target)),

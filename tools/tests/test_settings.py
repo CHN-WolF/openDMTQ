@@ -9,6 +9,7 @@ The flows against MariaDB, PostgreSQL, Valkey and a test authority are tests/set
 only; outside it these tests are skipped (CI runs them there), as is the move where PHP's command line is not there."""
 
 import contextlib
+import html
 import importlib.util
 import json
 import os
@@ -714,7 +715,8 @@ class TheCard(unittest.TestCase):
             # What the change did is said on the first look at the Server page after the restart, once (the waiting page
             # does not take it).
             after = place.page()
-            self.assertIn("The server reaches postgres://odq@192.0.2.20:5432/odq with the new settings.", after)
+            # Named as its tile names it (ADM-538).
+            self.assertIn("The server reaches the PostgreSQL database odq on 192.0.2.20 with the new settings.", after)
             self.assertNotIn("with the new settings.", place.page())
             # Settings with which the database does not answer: nothing changes, and the page says why.
             os.remove(place.path("run/restart.request"))
@@ -750,6 +752,50 @@ class TestWords(unittest.TestCase):
                 mock.patch.object(database_card.data_move, "check_target", return_value=dict(answer)), \
                 mock.patch.object(dbm.Database, "connect", return_value=handle):
             return str(database_card.test(target)["words"])
+
+    def test_a_database_named_in_sentences_as_its_tile_names_it(self):
+        # ADM-538: in the pages' sentences (where the data is now, what stays, why a move stopped) a database is named by
+        # its kind, its own name and its server, the server's own file as the file on the server PC: never its address's
+        # scheme, user and default port, nor the file's whole path (before: "mariadb://opendmtq@192.168.1.20:3306/odq",
+        # "/home/.../data/state/dmtq.db3").
+        with admin.app.test_request_context(headers={"Cookie": "opendmtq_lang=en"}):
+            self.assertEqual(database_card.named(data_settings.parse("mariadb://odq@192.168.1.20:3306/odq_other")),
+                             "the MariaDB database odq_other on 192.168.1.20")
+            self.assertEqual(database_card.named(data_settings.parse("postgres://odq@db.example:6543/opendmtq")),
+                             "the PostgreSQL database opendmtq on db.example:6543")
+            self.assertEqual(database_card.named(data_settings.DbSettings("sqlite", path=database_card.default_sqlite())),
+                             "the file on the server PC")
+            self.assertEqual(database_card.named(data_settings.DbSettings("sqlite", path="/srv/other.db3")),
+                             "the file /srv/other.db3 on the server PC")
+            # A move's record names them alike, and one from before these names by its address as it was kept.
+            record = {"to_d": database_card.place_of(data_settings.parse("mariadb://odq@192.168.1.20:3306/odq_other")),
+                      "from_d": database_card.place_of(data_settings.DbSettings("sqlite", path=database_card.default_sqlite())),
+                      "to": "mariadb://odq@192.168.1.20:3306/odq_other", "from": database_card.default_sqlite()}
+            with mock.patch.object(database_card, "move_record", return_value=(record, "{}")), \
+                    mock.patch.object(database_card, "mark_record", return_value=True), \
+                    mock.patch.object(database_card, "changed"):
+                said = database_card.landing()
+            self.assertEqual(said, ["The server now keeps its data in the MariaDB database odq_other on 192.168.1.20. The data "
+                                    "in the file on the server PC stays as it was."])
+            self.assertEqual(database_card.named("mariadb://odq@192.168.1.20:3306/odq"), "mariadb://odq@192.168.1.20:3306/odq")
+        with admin.app.test_request_context(headers={"Cookie": "opendmtq_lang=ko"}):
+            with mock.patch.object(database_card, "move_record", return_value=(record, "{}")), \
+                    mock.patch.object(database_card, "mark_record", return_value=True), \
+                    mock.patch.object(database_card, "changed"):
+                said = database_card.landing()
+            self.assertEqual(said, ["이제 서버의 데이터는 192.168.1.20의 MariaDB 데이터베이스 odq_other에 있습니다. 서버 PC의 파일에 "
+                                    "있던 데이터는 그대로 남아 있습니다."])
+
+    def test_the_certificates_step_is_offered_after_a_stop_at_them_alone(self):
+        # ADM-540: the check's list marks the item it stopped at with certs only for encryption and certificate reasons
+        # (its page then offers Give certificates): never for no answer, a wrong password or a database in use (before:
+        # offered beside every failed check).
+        look = database_card.described(data_settings.parse("mariadb://odq@192.168.1.20:3306/odq"))
+        with admin.app.test_request_context(headers={"Cookie": "opendmtq_lang=en"}):
+            for why, offered in (("refused", False), ("login", False), ("in_use", False), ("timeout", False),
+                                 ("certificate", True), ("tls_needed", True), ("client_cert_needed", True), ("login_cert", True)):
+                items = database_card.checklist({"ok": False, "why": why, "detail": ""}, look)
+                self.assertEqual(any(it["certs"] for it in items), offered, (why, items))
 
     def test_versions_by_their_numbers_and_no_data_as_empty(self):
         for raw, dialect, shown in self.VERSIONS:
@@ -922,7 +968,10 @@ class MoveOnSqlite(unittest.TestCase):
                                  [(1,)])
                 # ADM-452: its page says where the data is, once.
                 first = place.page()
-                self.assertIn(f"The server now keeps its data in {target}. The data in {place.db} stays as it was.", first)
+                # Each named as the tiles name them (ADM-538): another file by its path, the server's own as the file on
+                # the server PC.
+                self.assertIn(f"The server now keeps its data in the file {target} on the server PC. The data in the file "
+                              "on the server PC stays as it was.", first)
                 self.assertNotIn("now keeps its data", place.page())
             self.assertFalse(admin.songs.maintenance()[0])
 
@@ -1397,8 +1446,9 @@ class Parts(unittest.TestCase):
     # its head with the mark's socket and the mark, its name, its state, its sentence), which the setup's first step draws
     # its three files with, and the move's list of stages, which an import's and a build's waits draw theirs with
     # (job_wait.html): drawn the same there by intent.
+    # A job's stages and its log behind Details look alike wherever a job is followed (an import, a build, a move).
     SHARED = {"btn", "btn-primary", "card", "check", "field", "flash", "input", "kv", "lamp", "lead", "log",
-              "set-tile", "tile-head", "tile-ico", "ico", "tile-name", "set-state", "tile-sum", "moving"}
+              "set-tile", "tile-head", "tile-ico", "ico", "tile-name", "set-state", "tile-sum", "moving", "job-log", "job-more"}
     CARD = ("settings_card.html", "settings_sheets.html", "settings_cert.html", "settings_macros.html")
 
     @staticmethod

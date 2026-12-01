@@ -12,7 +12,7 @@
 <dialog class="sheet" id="sheet-db" aria-labelledby="sheet-db-title"{% if job_kind == 'db-move' %} data-open-at="moving"{% endif %}>
   {{ head('sheet-db', t('db.go')) }}
   {% if g.here %}
-  {{ steps(([('what', t('db.step_what'))] if g.can_change else []) + [('kind', t('db.step_kind')), ('where', t('db.step_where')), ('file', t('db.step_where')), ('certs', t('db.step_certs')), ('check', t('db.page_check')), ('go', t('db.move_go')), ('sign_in', t('db.step_sign_in')), ('limits', t('db.step_limits')), ('change_check', t('db.page_check')), ('apply', t('set.apply'))]) }}
+  {{ steps(([('what', t('db.step_what'))] if g.can_change else []) + [('kind', t('db.step_kind')), ('where', t('db.step_where')), ('file', t('db.step_where')), ('certs', t('db.step_certs')), ('check', t('db.page_check')), ('there', t('db.there_title')), ('go', t('db.move_go')), ('sign_in', t('db.step_sign_in')), ('limits', t('db.step_limits')), ('change_check', t('db.page_check')), ('apply', t('set.apply'))]) }}
   {% endif %}
   <div class="sheet-body">
   {% if job_kind == 'db-move' %}
@@ -47,9 +47,12 @@
     <form class="flow" id="db-move-form" method="post" action="{{ url_for('settings_db_move') }}" enctype="multipart/form-data" novalidate data-flow-form="move">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="which" value="move">
       {# The maintenance's line only where a player could start a song meanwhile. #}
-      {{ move_steps(g, 'db-m', url_for('settings_db_test'), 'db-move-check', t('db.move_go'),
-                    [t('db.go_copy', size=g.current.size or '0 B')] + ([t('db.go_quiet', time=g.move_time)] if g.look.players else [])
-                    + [t('db.go_switch'), t('db.go_keep', source=g.look.shown or '')]) }}
+      {# The copy's lines; another server's data there kept in a backup before them where it is replaced; used as it is,
+         the start on it alone. The database left named as its tile names it. #}
+      {% set copy_lines = [t('db.go_copy', size=g.current.size or '0 B')] + ([t('db.go_quiet', time=g.move_time)] if g.look.players else [])
+                          + [t('db.go_switch'), t('db.go_keep', source=g.named)] %}
+      {{ move_steps(g, 'db-m', url_for('settings_db_test'), 'db-move-check', t('db.move_go'), copy_lines,
+                    [t('db.go_backup')] + copy_lines, [t('db.go_use'), t('db.go_keep', source=g.named)]) }}
     </form>
     {% if g.can_change %}
     {# The change: the same database reached another way: its sign-in and encryption, its time limits, the check, Apply. #}
@@ -82,7 +85,7 @@
       </fieldset>
       <fieldset class="step" data-page="apply" data-path="change" data-go="{{ t('set.apply') }}">
         <legend class="step-title">{{ t('db.go_title') }}</legend>
-        <ol class="happens"><li>{{ t('db.apply_line', target=g.look.shown or '') }}</li></ol>
+        <ol class="happens"><li>{{ t('db.apply_line', target=g.named) }}</li></ol>
         <div class="go-inline"><button class="btn btn-primary">{{ t('set.apply') }}</button></div>
       </fieldset>
     </form>

@@ -30,8 +30,9 @@
   <input class="input path" id="{{ id }}-path" name="{{ name }}_path" value="{{ current }}" placeholder="{{ t('set.pem_path') }}" aria-labelledby="{{ id }}-label" autocomplete="off" spellcheck="false" hidden>
   <button type="button" class="linkish switch-way" data-way data-to-path="{{ t('set.drop_path') }}" data-to-file="{{ t('set.drop_file') }}">{{ t('set.drop_path') }}</button>
 </div>{% endmacro %}
-{# A check's list: the server's answer for this region when it has one, else its items waiting. #}
-{% macro checklist(region, labels) %}{% set mine = check if check and check.region == region else None %}<div class="check-wrap" id="{{ region }}" data-region data-ok="{{ ('1' if mine.ok else '0') if mine else '' }}" data-has-data="{{ '1' if mine and mine.has_data else '' }}">
+{# A check's list: the server's answer for this region when it has one, else its items waiting; whether it stopped where
+   the certificates' step can change something (data-certs: only then does its step offer it). #}
+{% macro checklist(region, labels) %}{% set mine = check if check and check.region == region else None %}<div class="check-wrap" id="{{ region }}" data-region data-ok="{{ ('1' if mine.ok else '0') if mine else '' }}" data-has-data="{{ '1' if mine and mine.has_data else '' }}" data-certs="{{ '1' if mine and mine['items']|selectattr('certs')|list else '' }}">
   <ul class="checks">{% if mine %}{% for it in mine['items'] %}<li class="c-{{ it.state }}"><span class="mark" aria-hidden="true"></span><span class="what">{{ it.label }}</span>{% if it.note %}<span class="note">{{ it.note }}</span>{% endif %}</li>{% endfor %}{% else %}{% for label in labels %}<li class="c-wait"><span class="mark" aria-hidden="true"></span><span class="what">{{ label }}</span></li>{% endfor %}{% endif %}</ul>
 </div>{% endmacro %}
 {% macro copy(text, block=False) %}<div class="copy-box">{% if block %}<pre>{{ text }}</pre>{% else %}<code class="line">{{ text }}</code>{% endif %}<button type="button" class="btn btn-sm" data-copy data-done="{{ t('copy.done') }}" data-fail="{{ t('copy.failed') }}">{{ t('set.copy') }}</button></div>{% endmacro %}
@@ -43,8 +44,10 @@
 {% set db_checks = [t('db.check_reach'), t('db.check_tls'), t('db.check_login'), t('db.check_version'), t('db.check_data')] %}
 {# The database's move, step by step, inside the form of the page that sends it (the Settings card's and the first setup's,
    each its own route): g, the Database group's view; p, its fields' ids' prefix; its check's route and region; go, its last
-   button's words; happens, the lines of what will happen; kinds, the kinds it offers. #}
-{% macro move_steps(g, p, test_action, region, go, happens, kinds=('mysql', 'pgsql', 'sqlite')) %}
+   button's words; happens, the lines of what will happen; happens_replace and happens_use, those lines where the check
+   found another server's data there and it is replaced, or used as it is (the last page shows the lines of the choice
+   made on the page before it); kinds, the kinds it offers. #}
+{% macro move_steps(g, p, test_action, region, go, happens, happens_replace=(), happens_use=(), kinds=('mysql', 'pgsql', 'sqlite')) %}
       <fieldset class="step" data-page="kind" data-path="move">
         <legend class="step-title">{{ t('db.kind_title') }}</legend>
         {# A field of the form's own: what is wrong with it (no kind chosen) is said under the cards. #}
@@ -72,7 +75,8 @@
       {% if 'sqlite' in kinds %}
       <fieldset class="step" data-page="file" data-path="move" data-when="kind=sqlite">
         <legend class="step-title">{{ t('db.where_file_title') }}</legend>
-        <div class="field"><label for="{{ p }}-file">{{ t('db.field_file') }}</label><input class="input" id="{{ p }}-file" name="file" autocomplete="off" spellcheck="false" placeholder="{{ g.current.file if g.current.kind != 'sqlite' else '' }}"></div>
+        {# The file it goes to by default, there to be read (and changed where another is wanted). #}
+        <div class="field"><label for="{{ p }}-file">{{ t('db.field_file') }}</label><input class="input" id="{{ p }}-file" name="file" autocomplete="off" spellcheck="false" value="{{ g.default_file }}"></div>
       </fieldset>
       {% endif %}
       <fieldset class="step" data-page="certs" data-path="move" data-when="kind=mysql,pgsql" data-optional>
@@ -88,25 +92,31 @@
       <fieldset class="step" data-page="check" data-path="move" data-check>
         <legend class="step-title">{{ t('db.check_title') }}</legend>
         {{ checklist(region, db_checks) }}
-        <div class="check-acts"><button class="btn btn-sm" formaction="{{ test_action }}" formnovalidate data-inplace data-run name="step" value="check">{{ t('set.check_again') }}</button><button type="button" class="linkish" data-add="certs">{{ t('set.give_certs') }}</button></div>
+        {# The certificates' step offered here only where the check stopped at encryption or a certificate (data-certs). #}
+        <div class="check-acts"><button class="btn btn-sm" formaction="{{ test_action }}" formnovalidate data-inplace data-run name="step" value="check">{{ t('set.check_again') }}</button><button type="button" class="linkish" data-add="certs" data-certs-only hidden>{{ t('set.give_certs') }}</button></div>
+      </fieldset>
+      {# Another server's data where it goes (the check says so: data-if-data), asked about on its own page: on a server with
+         nothing of its own yet, used as it is or replaced; else replaced only when ticked. Either way kept in a backup
+         before anything of it goes. #}
+      <fieldset class="step" data-page="there" data-path="move" data-if-data>
+        <legend class="step-title">{{ t('db.there_title') }}</legend>
+        {% if g.fresh %}
+        <div class="picks" role="radiogroup" aria-label="{{ t('db.there_title') }}">
+          <label class="pick-card"><input type="radio" name="there" value="use" checked><span class="tile-ico">{{ icon('db') }}</span><b>{{ t('db.there_use') }}</b><span>{{ t('db.there_use_fact') }}</span></label>
+          <label class="pick-card"><input type="radio" name="there" value="replace"><span class="tile-ico">{{ icon('swap') }}</span><b>{{ t('db.there_replace') }}</b><span>{{ t('db.there_replace_fact') }}</span></label>
+        </div>
+        {% else %}
+        <div class="picks field">
+          <label class="pick-card"><input type="checkbox" name="replace" value="yes" required data-bad="{{ tp('db.move_replace') }}"><span class="tile-ico">{{ icon('swap') }}</span><b>{{ t('db.field_replace') }}</b><span>{{ t('db.there_replace_fact') }}</span></label>
+        </div>
+        {% endif %}
       </fieldset>
       <fieldset class="step" data-page="go" data-path="move" data-go="{{ go }}">
         <legend class="step-title">{{ t('db.go_title') }}</legend>
         <p class="recap"><span>{{ t('db.recap') }}</span><b data-recap></b><button type="button" class="linkish" data-goto="kind">{{ t('set.change') }}</button></p>
-        <ol class="happens">{% for line in happens %}<li>{{ line }}</li>{% endfor %}</ol>
-        {# Another server's data where it goes (the check says so): on a server with nothing of its own yet, used as it is
-           or replaced; else replaced only when ticked. Either way kept in a backup before anything of it goes. #}
-        {% if g.fresh %}
-        <fieldset class="there" data-replace hidden>
-          <legend class="group-title">{{ t('db.there_title') }}</legend>
-          <div class="picks">
-            <label class="pick-card"><input type="radio" name="there" value="use" checked><span class="tile-ico">{{ icon('db') }}</span><b>{{ t('db.there_use') }}</b><span>{{ t('db.there_use_fact') }}</span></label>
-            <label class="pick-card"><input type="radio" name="there" value="replace"><span class="tile-ico">{{ icon('swap') }}</span><b>{{ t('db.there_replace') }}</b><span>{{ t('db.there_replace_fact') }}</span></label>
-          </div>
-        </fieldset>
-        {% else %}
-        <div class="set-replace" data-replace hidden><label class="check"><input type="checkbox" name="replace" value="yes"><span>{{ t('db.field_replace') }}</span></label><p class="meta">{{ t('db.there_replace_fact') }}</p></div>
-        {% endif %}
+        {# What happens, by what the check found and the choice made for it: nothing of another server's there (plain),
+           its data replaced, or used as it is; the lines of the one that holds shown (admin.js: data-happens). #}
+        <ol class="happens">{% for line in happens %}<li data-happens="plain">{{ line }}</li>{% endfor %}{% for line in happens_replace %}<li data-happens="replace" hidden>{{ line }}</li>{% endfor %}{% for line in happens_use %}<li data-happens="use" hidden>{{ line }}</li>{% endfor %}</ol>
         <div class="go-inline"><button class="btn btn-primary">{{ go }}</button></div>
       </fieldset>
 {% endmacro %}
@@ -116,8 +126,12 @@
 {% macro moving_page(job, title, done, gone, failed='', failed_words='') %}
     <div class="page" data-page="moving" data-path="job" aria-live="polite">
       <h3 class="step-title">{{ title }}</h3>
-      <ol class="moving" data-stages>{% for key in move_stages(job) %}<li data-line="{{ tp(key, n='{n}') }}"><span class="mark" aria-hidden="true"></span><span>{{ t(key, n='…') }}</span></li>{% endfor %}</ol>
-      <pre class="log" id="log" data-job="{{ url_for('job_status', job_id=job) }}" data-done="{{ done }}"{% if failed %} data-failed="{{ failed }}"{% endif %} data-gone="{{ gone }}">{{ t('app.starting') }}</pre>
+      {# Each stage in its words: the copy's before its rows are counted, its log line's with the count once it comes. #}
+      <ol class="moving" data-stages>{% for key in move_stages(job) %}<li data-line="{{ tp(key, n='{n}') }}"><span class="mark" aria-hidden="true"></span><span>{{ t('db.step_copy_wait') if key == 'db.step_copy' else t(key) }}</span></li>{% endfor %}</ol>
+      {# Its own lines behind Details, as an import's and a build's. #}
+      <details class="job-log"><summary>{{ t('job.log') }}<svg class="job-more" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6"/></svg></summary>
+        <pre class="log" id="log" data-job="{{ url_for('job_status', job_id=job) }}" data-done="{{ done }}"{% if failed %} data-failed="{{ failed }}"{% endif %} data-gone="{{ gone }}">{{ t('app.starting') }}</pre>
+      </details>
       {% if failed_words %}<p class="flash bad" id="job-failed" role="status" hidden>{{ failed_words }}</p>{% endif %}
     </div>
 {% endmacro %}

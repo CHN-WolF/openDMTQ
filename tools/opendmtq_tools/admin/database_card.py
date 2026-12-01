@@ -171,8 +171,39 @@ def timeouts_words(timeouts):
 
 
 def shown(s):
-    """A database as the words name it: its file, or its address without the password."""
+    """A database as the record of changes and the command line name it: its file, or its address without the password."""
     return s.path if s.dialect == "sqlite" else s.shown()
+
+
+# The ports a database's name in a sentence leaves out (each kind's own).
+DEFAULT_PORTS = {"mysql": 3306, "mariadb": 3306, "pgsql": 5432}
+
+
+def place_of(s):
+    """What named() needs of a database, kept with a move's record: its kind, server, port, database's name and file."""
+    d = s if isinstance(s, dict) else described(s)
+    return {k: d.get(k) for k in ("dialect", "host", "port", "name", "path")}
+
+
+def named(d):
+    """A database as the pages' sentences name it, as its tile names it (its kind and its server), with the database's own
+    name: "the MariaDB database odq_other on 192.168.1.20" / "192.168.1.20의 MariaDB 데이터베이스 odq_other"; the server's
+    own SQLite file "the file on the server PC", another file by its path. Never an address's scheme, user, port of the
+    kind's own or options. d: settings, described() or place_of() of them; a text (a move's record from before these
+    names) as it is."""
+    if isinstance(d, str):
+        return d
+    d = d if isinstance(d, dict) else described(d)
+    dialect = d.get("dialect") or ""
+    if dialect == "sqlite":
+        path = d.get("path") or ""
+        own = not path or os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(default_sqlite()))
+        return t("db.named_file") if own else t("db.named_file_at", path=path)
+    host = d.get("host") or ""
+    port = d.get("port")
+    if port and str(port) != str(DEFAULT_PORTS.get(dialect, "")):
+        host = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+    return t("db.named_server", kind=KINDS.get(dialect, dialect), name=d.get("name") or "", host=host)
 
 
 # ------------------------------------------------------------------------------------------------ a look at it
@@ -336,6 +367,8 @@ def checklist(out, target_look, own=False):
     }
     items = []
     for i, (key, _) in enumerate(steps):
+        # Where the check stopped at encryption or a certificate, its step offers the certificates' (certs).
+        certs = stop is not None and i == stop and why in CERT_REASONS
         if stop is None or i < stop:
             # Another server's data where a move goes: passed, and asked about before the move replaces it.
             asked = key == "data" and out.get("has_data") and not own and not sqlite
@@ -345,7 +378,7 @@ def checklist(out, target_look, own=False):
                 k: v for k, v in out.items() if k in ("version", "dialect")})))
         else:
             state, note = "skip", ""
-        items.append({"key": key, "label": t(CHECK_LABELS[key]), "state": state, "note": str(note)})
+        items.append({"key": key, "label": t(CHECK_LABELS[key]), "state": state, "note": str(note), "certs": certs})
     return items
 
 
@@ -355,6 +388,11 @@ def holds_words(holds):
         return t("db.check_has_data_n", players=players_words(holds.get("players")), plays=plays_words(holds.get("plays")))
     return t("db.check_has_data")
 
+
+# The reasons a check stops for that the certificates' step can change (its encryption's mode, an authority, a client
+# certificate): only after these does the check offer that step (set.give_certs).
+CERT_REASONS = ("certificate", "tls_needed", "no_tls", "ca", "client_cert", "client_cert_refused", "client_cert_needed",
+                "login_cert")
 
 # The check items' names (db.check_*), shared with the cache's.
 CHECK_LABELS = {"reach": "db.check_reach", "tls": "db.check_tls", "login": "db.check_login", "version": "db.check_version",
@@ -443,6 +481,8 @@ def view():
             "commands": commands(), "move_time": move_minutes(look_),
             "tls_choices": [(k, t(w)) for k, w in TLS_WORDS.items()], "tls_default": TLS_DEFAULT,
             "form": form_values(look_), "tile": tile(look_), "current": current_of(look_),
+            # The database as the sentences name it, and the file a move back to this PC's file goes to by default.
+            "named": named(look_) if look_.get("dialect") else look_.get("shown", ""), "default_file": default_sqlite(),
             # On Kubernetes a helm upgrade to another database starts the release on it with no data: the way that keeps
             # it is a backup, the upgrade, and the restore of that backup (docs/kubernetes.md), in the sheet's steps.
             "by_backup": settings.install_kind() == "kubernetes",
@@ -608,10 +648,22 @@ def changed_settings(form, files):
 
 # ------------------------------------------------------------------------------------------------ a test
 
-def test(target=None):
+def test(target=None, move=False):
     """The group's Test: the server's own database (target None) answers, or the one target names answers and could take
-    this server's data (data.move.check_target: its version, its rights, what it holds). {"ok", "why", "detail", "ms",
-    "dialect", "version", "size", "has_data", "words"} with the words the page says."""
+    this server's data (data.move.check_target: its version, its rights, what it holds). move: the check of a move, which
+    refuses the database the server keeps its data in already (it is no other: a move there would copy the data onto
+    itself), as the move itself does. {"ok", "why", "detail", "ms", "dialect", "version", "size", "has_data", "words"}
+    with the words the page says."""
+    if target is not None and move:
+        try:
+            own = settings.database_settings()
+        except data_settings.SettingsError:
+            own = None
+        if own is not None and same_database(own, target):
+            look_ = described(target)
+            return {"ok": False, "why": "same", "detail": "", "ms": None, "dialect": target.dialect, "version": "",
+                    "size": None, "has_data": False, "own": True,
+                    "words": t("db.test_failed", why=why_words("same", "", where_of(look_)))}
     if target is None:
         own = look()
         ok = own["state"] in ("ok", "read_only", "preparing")
@@ -709,7 +761,7 @@ def apply_change(form, files):
         raise Refused(409, "another", t("db.why_another"))
     write_env(s, password, key_password, persistent, keep_password=password is None)
     changed("server_settings:database", shown(s))
-    words = t("db.applied", target=shown(s))
+    words = t("db.applied", target=named(s))
     restart_soon()
     return words
 
@@ -1012,15 +1064,15 @@ def start_move(form, files):
     src = look(source)
     if src["state"] not in ("ok", "read_only"):
         raise Refused(409, "db_source", t("db.move_failed", why=t("db.why_source", why=state_words(src)[0]),
-                                          source=shown(source)))
+                                          source=named(source)))
     if same_database(source, target):
-        raise Refused(409, "same_database", t("db.move_failed", why=t("db.why_same"), source=shown(source)))
+        raise Refused(409, "same_database", t("db.move_failed", why=t("db.why_same"), source=named(source)))
     checked = test(target)
     if not checked.get("ok"):
         raise Refused(409, API_CODES.get(checked.get("why"), "db_unreachable"),
                       t("db.move_failed", why=why_words(checked.get("why"), checked.get("detail", ""),
                                                         where_of(dict(described(target), **checked))),
-                        source=shown(source)))
+                        source=named(source)))
     network = target.dialect != "sqlite"
     # Another server's data there (has_data: a copy of this server's own, from an earlier move, is no one else's).
     other = bool(checked.get("has_data")) and network
@@ -1032,7 +1084,7 @@ def start_move(form, files):
     fresh = nothing_of_its_own() if other else False
     if use and not fresh:
         # Taking another server's data as it is: only a server with nothing of its own (its own would be left behind).
-        raise Refused(409, "db_not_used", t("db.move_failed", why=t("db.why_use_own"), source=shown(source)))
+        raise Refused(409, "db_not_used", t("db.move_failed", why=t("db.why_use_own"), source=named(source)))
     if other and not (use or replace):
         raise Refused(409, "db_not_empty", t("db.move_there_fresh") if fresh else t("db.move_replace"))
     # A "MySQL or MariaDB" server named by what it said it is: .env and the words then say mariadb:// for a MariaDB, and its
@@ -1067,7 +1119,7 @@ def start_move(form, files):
                     song_pages.set_notice(False, "")
                 except Exception:  # noqa: BLE001 - the move's words come first; the notice is the owner's to end then
                     core.app.logger.exception("the maintenance notice could not be ended after a move stopped")
-            return [("bad", t("db.move_failed", why=why, source=shown(source)))], False
+            return [("bad", t("db.move_failed", why=why, source=named(source)))], False
 
         def switch(record, kind):
             # The move's record and its line in the record of changes, in the new database (the source is never
@@ -1111,7 +1163,8 @@ def start_move(form, files):
                 # From here to the restart nothing written to the file the server leaves is lost: it is refused.
                 held.append(hold_writes(source))
                 holds = checked.get("holds") or {}
-                switch({"from": shown(source), "to": shown(target), "at": int(time.time()), "kind": "use",
+                switch({"from": shown(source), "to": shown(target), "from_d": place_of(source), "to_d": place_of(target),
+                        "at": int(time.time()), "kind": "use",
                         "maintenance_was": was_on, "said": False, "ended": False, "players": holds.get("players", 0),
                         "plays": holds.get("plays", 0)}, "server_settings:database-use")
                 # Its stage said it already (the log's last line): nothing more to say until the page it lands on.
@@ -1126,8 +1179,8 @@ def start_move(form, files):
                 if report.get(kind):
                     rows = report[kind]
                     tables = sorted({r[0] for r in rows})
-                    named = "; ".join(f"{r[0]} {r[2]}: {r[1]}" for r in rows[:10])
-                    return stopped(t(key, n=len(rows), table=", ".join(tables), rows=named))
+                    listed = "; ".join(f"{r[0]} {r[2]}: {r[1]}" for r in rows[:10])
+                    return stopped(t(key, n=len(rows), table=", ".join(tables), rows=listed))
             if quiet:
                 say(tp("db.step_quiet"))
                 if not was_on:
@@ -1163,7 +1216,8 @@ def start_move(form, files):
             say(tp("db.step_switch"))
             # The move's record, for the start on the new database (the maintenance notice as it was before the move)
             # and the page it lands on (where the data is now, once).
-            switch({"from": shown(source), "to": shown(target), "at": int(time.time()), "kind": "move",
+            switch({"from": shown(source), "to": shown(target), "from_d": place_of(source), "to_d": place_of(target),
+                    "at": int(time.time()), "kind": "move",
                     "maintenance_was": was_on, "quieted": quieted, "said": False, "ended": False,
                     "not_utf8": report.get("not_utf8", 0), "rows": sum(counts.values()) if counts else 0,
                     "backup": backup}, "server_settings:database-move")
@@ -1184,7 +1238,7 @@ def start_move(form, files):
         return lifecycle.beside_no_restore("db-move", work, target=shown(target), stages=stages)
     except Refused as e:
         if e.code == "busy":
-            raise Refused(409, "move_running", t("db.move_failed", why=t("db.why_busy"), source=shown(source))) from e
+            raise Refused(409, "move_running", t("db.move_failed", why=t("db.why_busy"), source=named(source))) from e
         raise
 
 
@@ -1268,10 +1322,12 @@ def landing():
         except Exception:  # noqa: BLE001 - the words of the move come first
             core.app.logger.exception("the maintenance notice could not be ended after a move")
         changed("server_settings:database-moved", str(record.get("to", "")))
+    # Each database as the sentences name it (a record from before these names: its address as it was kept).
+    target, source = named(record.get("to_d") or record.get("to", "")), named(record.get("from_d") or record.get("from", ""))
     if record.get("kind") == "use":
-        return [t("db.used", target=record.get("to", ""), source=record.get("from", ""),
+        return [t("db.used", target=target, source=source,
                   players=players_words(record.get("players")), plays=plays_words(record.get("plays")))]
-    said = [t("db.moved", target=record.get("to", ""), source=record.get("from", ""))]
+    said = [t("db.moved", target=target, source=source)]
     if record.get("backup"):
         said.append(t("db.replaced_kept", name=record["backup"]))
     if record.get("not_utf8"):
