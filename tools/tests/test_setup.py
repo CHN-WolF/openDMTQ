@@ -1777,8 +1777,10 @@ class DatabaseChoiceTest(unittest.TestCase):
             page = inst.page(r.headers["Location"])
             region = re.search(r'<div class="check-wrap" id="db-move-check"[\s\S]*?</div>', page).group(0)
             self.assertIn('data-ok="0"', region)
-            # Said on the item of what the database holds, the one before it passed.
-            self.assertRegex(region, r'<li class="c-ok"><span class="mark" aria-hidden="true"></span><span class="what">Version</span>')
+            # Said on the item of what the database holds; the one before it not checked, as nothing was (before: ticked
+            # as passed, with a kind and version no connection had found, "SQLite" with none, "MySQL" for MariaDB).
+            self.assertRegex(region, r'<li class="c-skip"><span class="mark" aria-hidden="true"></span><span class="what">Version</span></li>')
+            self.assertNotIn('class="c-ok"', region)
             self.assertRegex(region, r'<li class="c-bad"><span class="mark" aria-hidden="true"></span><span class="what">Can keep '
                                      r"this server(?:'|&#39;)s data</span><span class=\"note\">" + re.escape(html.escape(
                                          admin.strings.STRINGS["en"]["db.why_same"])))

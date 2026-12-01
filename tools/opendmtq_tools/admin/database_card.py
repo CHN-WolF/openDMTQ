@@ -370,7 +370,11 @@ def checklist(out, target_look, own=False):
     for i, (key, _) in enumerate(steps):
         # Where the check stopped at encryption or a certificate, its step offers the certificates' (certs).
         certs = stop is not None and i == stop and why in CERT_REASONS
-        if stop is None or i < stop:
+        if why == "same" and i < stop:
+            # The database the server keeps its data in already: refused before any connection, so nothing before it was
+            # checked (its kind and version neither: an address may name MariaDB as mysql://).
+            state, note = "skip", ""
+        elif stop is None or i < stop:
             # Another server's data where a move goes: passed, and asked about before the move replaces it.
             asked = key == "data" and out.get("has_data") and not own and not sqlite
             state, note = "ask" if asked else "ok", facts[key]
