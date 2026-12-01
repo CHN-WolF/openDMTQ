@@ -2684,8 +2684,30 @@ class RestoreRefusesAndRescuesTest(unittest.TestCase):
             for keyless in ("opendmtq-server-backup-20200102-000000-before-replace.tar.gz",
                             "opendmtq-server-backup-20200103-000000-admin.tar.gz"):
                 self.assertNotIn('value="key"', more(page, keyless))
-                # Delete stays under its More.
+                # ADM-564: Delete alone in the row, no More of one button.
                 self.assertIn('value="delete"', more(page, keyless))
+                self.assertNotIn('class="row-more"', more(page, keyless))
+            self.assertIn('class="row-more"', more(page, self.NAME))
+
+            # ADM-564: every question names its backup by its day, not by its file; the restore of another server's data
+            # says what it does to this server's (before: the same words as this server's own, the file's whole name).
+            def asked(row, action):
+                return html.unescape(re.search(r'data-ask="([^"]*)"[^>]*><input type="hidden" name="csrf" value="[^"]*">'
+                                               r'<input type="hidden" name="action" value="' + action + '">', row).group(1))
+            other = "opendmtq-server-backup-20200102-000000-before-replace.tar.gz"
+            for name in (self.NAME, other):
+                for action in ("restore", "delete"):
+                    self.assertNotIn(name, asked(more(page, name), action))
+            self.assertTrue(asked(more(page, self.NAME), "restore").startswith("Restore the backup of "))
+            # By the day it was made (its file's time).
+            self.assertRegex(asked(more(page, other), "restore"), r"^Restore another server's data, kept on \d{4}-\d\d-\d\d")
+            self.assertIn("This server's players and plays give way to that server's", asked(more(page, other), "restore"))
+            self.assertRegex(asked(more(page, other), "delete"), r"^Delete the backup of \d{4}-\d\d-\d\d")
+            inst.client.set_cookie("opendmtq_lang", "ko")
+            ko = inst.client.get("/opendmtq/admin/backups").get_data(as_text=True)
+            self.assertIn("다른 서버의 데이터로 복원할까요? 이 서버의 플레이어와 플레이는 그 서버의 것으로 바뀝니다.",
+                          asked(more(ko, other), "restore"))
+            inst.client.set_cookie("opendmtq_lang", "en")
             bold, ask = question(more(page, self.NAME))
             self.assertNotIn(self.NAME, bold)
             self.assertIn("The key in use now is kept beside it", ask)

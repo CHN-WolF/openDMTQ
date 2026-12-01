@@ -399,7 +399,9 @@ class DataThere(unittest.TestCase):
             self.assertEqual(self.players_there(), ["Mina"])
             kept = [n for n in os.listdir(place.path("data/backups")) if n.endswith("-before-replace.tar.gz")]
             self.assertEqual(len(kept), 1, os.listdir(place.path("data/backups")))
-            self.assertIn(f"The data that was there is in the backup {kept[0]}.", "\n".join(str(w) for _, w in job["said"]))
+            # Named as the Backups page names it, not by its file (ADM-564).
+            self.assertIn("The data that was there is kept on the Backups page, as another server's data.",
+                          "\n".join(str(w) for _, w in job["said"]))
             # The backup holds the other server's players, as the Backups page restores it.
             folder = tempfile.mkdtemp()
             self.addCleanup(shutil.rmtree, folder, True)
