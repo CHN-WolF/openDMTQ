@@ -1894,11 +1894,10 @@ class DatabaseChoiceTest(unittest.TestCase):
             inst.sign_in()
             page = inst.page(BASE + "/setup?step=address")
             self.assertIn(landed[0], page)
-            self.assertIn("The server keeps its data in the MariaDB database opendmtq on 192.168.1.20. <a", page)
+            self.assertIn("The data is in the MariaDB database opendmtq on 192.168.1.20. <a", page)
             self.assertNotIn("mariadb://", page[page.index('id="setup-db"'):page.index('id="setup-db"') + 600])
             inst.client.set_cookie("opendmtq_lang", "ko", path="/")
-            self.assertIn("서버는 192.168.1.20의 MariaDB 데이터베이스 opendmtq에 데이터를 둡니다.",
-                          inst.page(BASE + "/setup?step=address"))
+            self.assertIn("데이터는 192.168.1.20의 MariaDB 데이터베이스 opendmtq에 있습니다.", inst.page(BASE + "/setup?step=address"))
 
 
 @unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
