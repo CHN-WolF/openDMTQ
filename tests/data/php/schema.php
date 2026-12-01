@@ -14,6 +14,8 @@
 require __DIR__ . '/lib.php';
 require_once ODQ_REPO . '/server/game/src/data/db.php';
 require_once ODQ_REPO . '/server/game/src/data/migrate.php';
+// The start's look at who else is using the database (odq_used_by_another).
+require_once ODQ_REPO . '/server/game/src/config.php';
 
 $schema = OdqSchema::main();
 $dir = odq_test_dir();
@@ -73,6 +75,39 @@ $started = OdqDb::open(OdqDbSettings::parse(['DATABASE_URL' => "sqlite:$dir/star
 check_same('DB-009 the next start deletes the plays and purchases older than a year', [0, 0, 0],
     [$code, (int)$started->value('SELECT COUNT(*) FROM PlayLog'), (int)$started->value('SELECT COUNT(*) FROM PlayerPurchase')]);
 $started->close();
+
+// DB-173: a start on a database another OpenDMTQ server is using now (its last start served another address, its
+// worker's lease renewed while the start watches) refuses it in words with a status of its own, and notes nothing; the
+// same address (this server's own run, its other copies), a lease left unrenewed or run out: it starts (before: it started
+// on the other server's data with no word, and noted that server's address as its own move).
+$db = OdqDb::open(OdqDbSettings::parse(['DATABASE_URL' => "sqlite:$dir/start/dmtq.db3"])->forTool(), 'opendmtq-test');
+$db->run("DELETE FROM ServerState WHERE name IN ('address', 'address_moved')");
+$db->run("INSERT INTO ServerState (name, value, changed_at) VALUES ('address', :v, 1)", [':v' => '{"host":"192.168.1.11:8791"}']);
+$db->run("INSERT INTO Lease (name, holder, until, note) VALUES ('worker', 'other-pc:7:x', :u, 'worker')", [':u' => time() + 30]);
+// Held, not renewed: a server that stopped without giving it back.
+check_same('DB-173 a lease held and not renewed is no running server\'s', null, odq_used_by_another($db, '192.168.1.10:8791', 2));
+// Renewed every half second meanwhile by "the other server" (a process of its own), for twelve seconds.
+$renew = 'for ($i = 0; $i < 24; $i++) { (new PDO("sqlite:" . $argv[1]))->exec("UPDATE Lease SET until = " . (time() + 30)'
+    . ' . " WHERE name = \'worker\'"); usleep(500000); }';
+$renewer = proc_open([PHP_BINARY, '-r', $renew, "$dir/start/dmtq.db3"], [], $pipes);
+check_same('DB-173 a lease renewed while the start watches: that server\'s address', '192.168.1.11:8791',
+    odq_used_by_another($db, '192.168.1.10:8791', 4));
+check_same('DB-173 the same address is this server\'s own', null, odq_used_by_another($db, '192.168.1.11:8791', 2));
+exec('PUBLIC_HOST=192.168.1.10:8791 OPENDMTQ_STATE=' . escapeshellarg("$dir/start") . ' ' . escapeshellarg(PHP_BINARY) . ' '
+    . escapeshellarg(ODQ_REPO . '/server/game/bin/setup-db.php') . ' ' . escapeshellarg("$dir/start/dmtq.db3") . ' 2>&1', $said, $code);
+check_same('DB-173 setup-db.php refuses that start with its own status, in words', [5, true],
+    [$code, str_contains(implode(' ', $said), 'another OpenDMTQ server, at 192.168.1.11:8791, is using this database now')]);
+check_same('DB-173 and notes nothing of its own', '{"host":"192.168.1.11:8791"}',
+    $db->value("SELECT value FROM ServerState WHERE name = 'address'"));
+proc_close($renewer);
+// Its lease run out: that server stopped; the start goes on and notes its own address.
+$db->run("UPDATE Lease SET until = :u WHERE name = 'worker'", [':u' => time() - 1]);
+$said = [];
+exec('PUBLIC_HOST=192.168.1.10:8791 OPENDMTQ_STATE=' . escapeshellarg("$dir/start") . ' ' . escapeshellarg(PHP_BINARY) . ' '
+    . escapeshellarg(ODQ_REPO . '/server/game/bin/setup-db.php') . ' ' . escapeshellarg("$dir/start/dmtq.db3") . ' 2>&1', $said, $code);
+check_same('DB-173 a lease run out: the start goes on', [0, '192.168.1.10:8791'],
+    [$code, json_decode((string)$db->value("SELECT value FROM ServerState WHERE name = 'address'"), true)['host'] ?? null]);
+$db->close();
 
 // Its options: --check says where a database stands (and makes none to look), --migrate-only migrates and notes no address.
 $setup = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(ODQ_REPO . '/server/game/bin/setup-db.php');

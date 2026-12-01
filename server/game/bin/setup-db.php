@@ -17,7 +17,7 @@
  *   --wait SECONDS   how long to wait for another start's migration lock (600 by default)
  *   --maintenance    the clean-ups alone (the worker's daily run), each one said with what it deleted
  * Exit status: 0 done, 1 the database cannot be prepared (its words on stderr), 2 a wrong command line, 4 a database a newer
- * release prepared (left as it is).
+ * release prepared (left as it is), 5 a database another OpenDMTQ server is using now (a start's: left as it is).
  */
 
 require_once __DIR__ . '/../src/config.php';
@@ -91,6 +91,18 @@ try {
         }
         $db->close();
         exit(0);
+    }
+    // A start on a database another OpenDMTQ server is using now (another address's, its worker's lease renewed): not
+    // migrated, nothing of it written, and this server does not start on it (odq_used_by_another). A start's alone:
+    // the migrations' own runs, a snapshot's and the worker's are this server's own work.
+    if (!$options['migrate-only'] && $options['snapshot'] === null) {
+        $other = odq_used_by_another($db);
+        if ($other !== null) {
+            fwrite(STDERR, "opendmtq: another OpenDMTQ server, at $other, is using this database now: this server starts on"
+                . " it once that one has stopped\n");
+            $db->close();
+            exit(5);
+        }
     }
     // Step 0 on SQLite (its own lines, as before), then the versions, each said once.
     OdqMigrate::run($db, ['wait' => (int)$options['wait'], 'by' => 'setup-db.php', 'state' => $state,

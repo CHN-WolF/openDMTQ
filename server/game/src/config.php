@@ -186,6 +186,55 @@ function odq_note_address($db = null, ?string $now = null): ?array
     return $moved;
 }
 
+/*
+ * Another OpenDMTQ server at work on this database now, which a start does not start on (this server's writes would go
+ * into that server's data, and each start would note the other's address as a move): that server's address, or null.
+ * Another server is one whose last start served another address than this start's ('address') and whose worker holds
+ * its lease here now and renews it while this start watches (a server that stopped without giving it back renews
+ * nothing, and its lease runs out by itself): $watch seconds at most, a look a second. A first start (no address noted),
+ * the same address (this server's own run before, its other parts and copies), a lease not held: none. $db: the start's
+ * own handle; a database that cannot say (not prepared yet) holds none.
+ */
+function odq_used_by_another(OdqDb $db, ?string $here = null, int $watch = 15): ?string
+{
+    $here = $here ?? odq_host();
+    $last = odq_server_state($db, 'address');
+    $there = is_array($last) && is_string($last['host'] ?? null) ? $last['host'] : '';
+    if ($there === '' || $there === $here) {
+        return null;
+    }
+    $until = odq_worker_lease($db);
+    if ($until === null || $until < time()) {
+        return null;
+    }
+    // Renewed while this start watches: a server that runs (its worker renews the lease every few seconds).
+    $end = time() + $watch;
+    while (time() < $end) {
+        sleep(1);
+        $now = odq_worker_lease($db);
+        if ($now === null || $now < time()) {
+            // Given back, or run out: that server stopped.
+            return null;
+        }
+        if ($now > $until) {
+            return $there;
+        }
+    }
+    // Not renewed in all that time: a server that stopped without giving it back.
+    return null;
+}
+
+/* When the worker's lease here runs out (Unix seconds), or null: none, or a database that cannot say (not prepared). */
+function odq_worker_lease(OdqDb $db): ?int
+{
+    try {
+        $until = $db->value("SELECT until FROM Lease WHERE name = 'worker'");
+    } catch (OdqDbError $e) {
+        return null;
+    }
+    return is_numeric($until) ? (int)$until : null;
+}
+
 /* The last move of the server, while it is recent (ODQ_MOVED_DAYS) and to the address served now: ['from', 'to', 'at'],
    or null (none, or a database that cannot say). $db: another handle than the request's own (a test's). */
 function odq_address_moved($db = null, ?string $now = null): ?array
