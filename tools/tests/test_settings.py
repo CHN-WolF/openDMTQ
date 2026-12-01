@@ -1065,9 +1065,12 @@ class Parts(unittest.TestCase):
     drew the Server page's data table's checkbox column, and its address-and-port pair (.pair) the Broadcasts page's two
     choices."""
 
-    # The admin pages' common parts, the same thing on every page that has them. With them the move's list of stages, which
-    # an import's and a build's waits draw theirs with (job_wait.html): drawn the same there by intent.
-    SHARED = {"btn", "btn-primary", "card", "check", "field", "flash", "input", "kv", "lamp", "lead", "log", "moving"}
+    # The admin pages' common parts, the same thing on every page that has them. With them the tile's own parts (its plate,
+    # its head with the mark's socket and the mark, its name, its state, its sentence), which the setup's first step draws
+    # its three files with, and the move's list of stages, which an import's and a build's waits draw theirs with
+    # (job_wait.html): drawn the same there by intent.
+    SHARED = {"btn", "btn-primary", "card", "check", "field", "flash", "input", "kv", "lamp", "lead", "log",
+              "set-tile", "tile-head", "tile-ico", "ico", "tile-name", "set-state", "tile-sum", "moving"}
     CARD = ("settings_card.html", "settings_sheets.html", "settings_cert.html", "settings_macros.html")
 
     @staticmethod

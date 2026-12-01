@@ -16,6 +16,11 @@
   </ol>
 </section>
 
+{# The marks of the files step's three files, drawn as the Settings card's marks are (settings_macros.html: angular strokes
+   with cut corners, in the text's colour; the lamps carry the states'): the game's Android app a phone, the client data a
+   folder, the songs two notes. #}
+{% macro file_mark(key) %}<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false">{% if key == 'app' %}<path d="M7 3h8l3 3v15H7z"/><path d="M10.5 17.5h3"/>{% elif key == 'data' %}<path d="M3 5h7l2 2.5h9V19l-2 2H3z"/><path d="M3 10.5h18"/>{% else %}<path d="M9 17V6l10-2.5V15"/><path d="M5 15h4v4H5zM15 13h4v4h-4z"/>{% endif %}</svg>{% endmacro %}
+
 {# A job the step started (the import, the app's build): its stages in words until it ends, its output behind Details, then
    the page again (job_wait.html, followJob in admin.js). Done: the step again, which now says what came in; gone with a
    restart of these pages, the step as it is now. Failed: the stage it stopped at marked, the buttons marked data-again work
@@ -43,17 +48,35 @@
   <h2>{{ t('setup.files_title') }}</h2>
   {# On this PC the pages find the files and open its folders; in containers they cannot, and the command line imports. #}
   <p class="lead">{{ t('setup.files_lead') if host_install else t('setup.files_lead_docker') }}</p>
-  {# The two kinds of file and the forms each comes in: what the import takes. #}
-  <div class="setup-need">
-    <div><h3>{{ t('setup.need_app_title') }}</h3><p>{{ t('setup.need_app') }}</p></div>
-    <div><h3>{{ t('setup.need_files_title') }}</h3><p>{{ t('setup.need_files') }}</p></div>
-    <div><h3>{{ t('setup.need_songs_title') }}</h3><p>{{ t('setup.need_songs') }}</p></div>
+  {# The three files the server takes, each a plate as the Settings card's tiles are: its drawn mark, its name, where it
+     stands by a lamp (amber while one it needs is not there yet, grey for the songs, which it starts without, red for what
+     cannot be used), and one sentence of what it is for. The forms each comes in wait behind Details under the row. #}
+  {% set tiles = [
+    ('app', t('setup.need_app_title'),
+      ('on', client_words) if has_apk else (('bad', t('setup.client_unusable', names=client.unusable|map('first')|join(', '))) if client else ('wait', t('setup.not_yet'))),
+      t('setup.tile_app')),
+    ('data', t('setup.need_files_title'),
+      ('bad', t('setup.data_missing', n=data_missing|length, first=data_missing[0])) if data_missing else (('on', t('setup.in_place')) if has_data else ('wait', t('setup.not_yet'))),
+      t('setup.tile_data')),
+    ('songs', t('setup.need_songs_title'),
+      ('on', t('setup.song_count', n=song_count)) if song_count else ('off', t('setup.not_yet')),
+      t('setup.tile_songs')),
+  ] %}
+  <div class="file-tiles">
+    {% for key, name, state, sentence in tiles %}
+    <article class="set-tile file-tile" id="have-{{ key }}" aria-labelledby="have-{{ key }}-name">
+      <div class="tile-head"><span class="tile-ico">{{ file_mark(key) }}</span><div class="tile-name"><h3 id="have-{{ key }}-name">{{ name }}</h3><p class="set-state"><span class="lamp {{ state[0] }}"></span><span>{{ state[1] }}</span></p></div></div>
+      <p class="tile-sum">{{ sentence }}</p>
+    </article>
+    {% endfor %}
   </div>
-  <dl class="setup-have">
-    <div><dt>{{ t('setup.have_apk') }}</dt><dd>{% if has_apk %}<span class="lamp on"></span>{{ client_words }}{% elif client %}<span class="lamp bad"></span>{{ t('setup.client_unusable', names=client.unusable|map('first')|join(', ')) }}{% else %}<span class="lamp wait"></span>{{ t('setup.not_yet') }}{% endif %}</dd></div>
-    <div><dt>{{ t('setup.have_data') }}</dt><dd>{% if data_missing %}<span class="lamp bad"></span>{{ t('setup.data_missing', n=data_missing|length, first=data_missing[0]) }}{% else %}<span class="lamp {{ 'on' if has_data else 'wait' }}"></span>{{ t('setup.in_place') if has_data else t('setup.not_yet') }}{% endif %}</dd></div>
-    <div><dt>{{ t('setup.have_songs') }}</dt><dd><span class="lamp {{ 'on' if song_count else 'wait' }}"></span>{{ t('setup.song_count', n=song_count) if song_count else t('setup.not_yet') }}</dd></div>
-  </dl>
+  <details class="file-forms"><summary>{{ t('setup.files_more') }}<svg class="job-more" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <dl>
+      <div><dt>{{ t('setup.need_app_title') }}</dt><dd>{{ t('setup.need_app') }}</dd></div>
+      <div><dt>{{ t('setup.need_files_title') }}</dt><dd>{{ t('setup.need_files') }}</dd></div>
+      <div><dt>{{ t('setup.need_songs_title') }}</dt><dd>{{ t('setup.need_songs') }}</dd></div>
+    </dl>
+  </details>
   {% if job %}{{ follow(job, 'files') }}{% endif %}
   {% if host_install %}
     {% if song_count %}<p class="meta">{{ t('setup.songs_replace') }}</p>{% endif %}
@@ -110,7 +133,9 @@
       {% else %}
       <p class="empty">{{ t('setup.empty_folder') }}</p>
       {% endif %}
-      <div class="btn-line">{{ import_form(listing.path, t('setup.import_here'), listing.tree_kind == 'whole' or (listing.tree and listing.songs_tree) or not (listing.tree or listing.songs_tree)) }}</div>
+      {# Importing the folder itself, where there is something in it to import and the import takes it (not the home
+         folder or a drive's top). #}
+      {% if listing.importable %}<div class="btn-line">{{ import_form(listing.path, t('setup.import_here'), listing.tree_kind == 'whole' or (listing.tree and listing.songs_tree) or not (listing.tree or listing.songs_tree)) }}</div>{% endif %}
     </div>
     {% endif %}
   {% else %}

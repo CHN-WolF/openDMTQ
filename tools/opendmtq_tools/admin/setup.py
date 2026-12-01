@@ -609,7 +609,11 @@ def listing(path):
     return {"path": path, "parent": parent_of(path), "folders": folders[:MAX_LISTED], "files": files[:MAX_LISTED],
             "more": len(folders) > MAX_LISTED or len(files) > MAX_LISTED, "tree": tree, "tree_kind": tree_kind(tree),
             "songs_tree": songs_tree,
-            "parts": {n: len(importer.parts_with(n, names)) for n, _, _ in files[:MAX_LISTED]}}
+            "parts": {n: len(importer.parts_with(n, names)) for n, _, _ in files[:MAX_LISTED]},
+            # Whether the folder itself is one to import from: something in it (the import looks four folders down), and
+            # not a drive's top or the home folder, which the import refuses as too wide. A folder said to be empty, or
+            # one the import would refuse, offers no import.
+            "importable": bool(folders or files or tree or songs_tree) and not too_wide(path)}
 
 
 def what_is(path):

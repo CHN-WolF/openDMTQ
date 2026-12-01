@@ -618,6 +618,54 @@ class FilesOnThisPcTest(unittest.TestCase):
             self.assertIn(".xapk", page)
             self.assertIn("patch/phone_new", page)
 
+    def test_the_three_files_are_tiles_with_their_forms_behind_details(self):
+        # Three boxes of the forms' words up front, then a row of lamps naming the same three again (ADM-507): one tile
+        # each, its mark, its name, its state by a lamp and one sentence; the forms behind Details, closed.
+        with HostInstall() as inst:
+            inst.sign_in()
+            page = inst.page(BASE + "/setup?step=files")
+            tiles = re.findall(r'<article class="set-tile file-tile" id="have-([a-z]+)"[\s\S]*?</article>', page)
+            self.assertEqual(tiles, ["app", "data", "songs"])
+            for key, lamp, sentence in (("app", "wait", "The app for players is made from it."),
+                                        ("data", "wait", "The game needs it to start."),
+                                        ("songs", "off", "The songs to play, their music and charts.")):
+                tile = re.search(rf'<article class="set-tile file-tile" id="have-{key}"[\s\S]*?</article>', page).group(0)
+                self.assertIn('<svg class="ico"', tile)
+                self.assertIn(f'<span class="lamp {lamp}"></span><span>not yet</span>', tile)
+                self.assertIn(f'<p class="tile-sum">{sentence}</p>', tile)
+            # The forms each comes in only behind Details, which starts closed.
+            more = re.search(r'<details class="file-forms">[\s\S]*?</details>', page).group(0)
+            for words in (".xapk", "patch/phone_new", "DMQ folder"):
+                self.assertIn(words, more)
+                self.assertEqual(page.count(words), more.count(words), words)
+            self.assertNotIn('<details class="file-forms" open', page)
+            self.assertNotIn("setup-need", page)
+            self.assertNotIn("setup-have", page)
+            # What came in, each tile by its lamp.
+            inst.write("apk/base/client.apk", "PK")
+            with mock.patch.object(admin.songs, "has_game_data", lambda: True), \
+                    mock.patch.object(admin.songs, "missing_game_files", lambda: []), \
+                    mock.patch.object(admin.songs, "catalog", lambda: [{}] * 26):
+                page = inst.page(BASE + "/setup?step=files")
+            for key, words in (("app", "Android app 1.3.4, original: ready"), ("data", "in place"), ("songs", "26 songs")):
+                tile = re.search(rf'<article class="set-tile file-tile" id="have-{key}"[\s\S]*?</article>', page).group(0)
+                self.assertRegex(tile, r'<span class="lamp on"></span><span>' + re.escape(words))
+
+    def test_a_folder_the_import_would_not_take_offers_no_import(self):
+        # "Import from this folder" under a folder said to have nothing in it, and in the home folder, which the import
+        # refuses as too wide (ADM-508).
+        with HostInstall() as inst:
+            inst.sign_in()
+            os.makedirs(inst.path("home/Downloads/empty"))
+            os.makedirs(inst.path("home/Downloads/games/DMTQ"))
+            for where, offered in (("home", False), ("home/Downloads/empty", False), ("home/Downloads/games", True)):
+                page = inst.page(BASE + "/setup?step=files&dir=" + urllib.parse.quote(inst.path(where)))
+                self.assertEqual("Import from this folder" in page, offered, where)
+            # A path that is not there: the picker opens the nearest folder above it, here the home folder: no import.
+            page = inst.page(BASE + "/setup?step=files&dir=" + urllib.parse.quote(inst.path("home/nowhere")))
+            self.assertIn("Nothing is at", page)
+            self.assertNotIn("Import from this folder", page)
+
     def test_a_path_is_taken_as_people_paste_it(self):
         home = os.path.expanduser("~")
         with mock.patch.dict(os.environ, {"DMTQ_TEST_HOME": "/home/x"}):
