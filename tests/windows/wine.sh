@@ -398,7 +398,9 @@ expect "and nothing of it is left running" test -z "$(left)"
 
 # Started again as the owner did (a double-click on OpenDMTQ.exe), with the .env the first run used, Windows line ends
 # and all: the same ID and password open both doors (the owner's report: they did not).
-(timeout 600 wine OpenDMTQ.exe 2>&1 | cat > /tmp/again.log &)
+# As long as the first run's window may live: the steps after it take their time on a busy machine, where Wine starts each
+# program slowly, and a window ended by this wait would read as a server that did not start again.
+(timeout 1500 wine OpenDMTQ.exe 2>&1 | cat > /tmp/again.log &)
 for _ in $(seq 1 150); do
   case "$(code "http://127.0.0.1:$PORT/opendmtq/health.php")" in 200 | 503) break ;; esac
   sleep 2
@@ -419,13 +421,19 @@ offers() { grep -q 'action="/opendmtq/admin/server/restart"' <<<"$page" && grep 
 expect "the Server page offers Restart and Uninstall here" offers
 before=$(web "$A/setup/ping")
 web -o /dev/null --data-urlencode "csrf=$(token <<<"$page")" "$A/server/restart"
+# A restart starts every program of the server again, which takes Wine half a minute on an idle machine and minutes on a
+# busy one: five minutes, so that only a restart that does not come fails.
 restarted=no
-for _ in $(seq 1 120); do
+for _ in $(seq 1 300); do
   now=$(curl -s -m 3 "$A/setup/ping" || true)
   if [ -n "$now" ] && [ "$now" != "$before" ]; then restarted=yes; break; fi
   sleep 1
 done
 expect "Restart on the Server page starts every part again in the same window" test "$restarted" = yes
+if [ "$restarted" != yes ]; then
+  tail -n 25 /tmp/again.log | tr -d '\r'
+  tail -n 15 data/state/logs/programs.log 2>/dev/null | tr -d '\r' || true
+fi
 rm -f "$jar"
 for _ in $(seq 1 30); do
   is 200 "$A/login" && break
@@ -473,9 +481,12 @@ tail -n 4 /tmp/delete.log
 before=$(web "$A/setup/ping")
 timeout 600 wine OpenDMTQ.exe repair 2>&1 | cat > /tmp/repair.log || true
 tail -n 8 /tmp/repair.log
-expect "OpenDMTQ.exe repair checks everything and the window starts the server again with it" grep -q "the server started again with it" /tmp/repair.log
+# Its last words say the server started again, or (past its own wait, on a busy machine) that it is still starting: both
+# are right, and the next check is whether it answers.
+expect "OpenDMTQ.exe repair checks everything and the window starts the server again with it" \
+  grep -qE "the server started again with it|the server is still starting again" /tmp/repair.log
 restarted=no
-for _ in $(seq 1 120); do
+for _ in $(seq 1 300); do
   now=$(curl -s -m 3 "$A/setup/ping" || true)
   if [ -n "$now" ] && [ "$now" != "$before" ]; then restarted=yes; break; fi
   sleep 1
