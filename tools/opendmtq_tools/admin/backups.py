@@ -133,13 +133,20 @@ def tar_begins(raw):
         return False
 
 
-def read_whole(path, into=None):
+def key_member(member):
+    """Whether a restore of the signing key alone takes this member of an archive: a plain file right in keystore/ (the key
+    and its password, as a backup writes them), with no part that leads out of it."""
+    rest = member.name[len("keystore/"):] if member.name.startswith("keystore/") else ""
+    return member.isfile() and bool(rest) and "/" not in rest and ".." not in rest
+
+
+def read_whole(path, into=None, take=restorable):
     """Reads a backup archive from its first byte to its last, and returns whether it holds the database (dmtq.db3).
     The tar module alone stops at the tar's own end and never reads the gzip stream's check after it: with more than
     STORE_ONLY_FROM of added songs an archive is stored uncompressed, and a changed byte of the database went live. into:
-    a folder the database and the added songs (restorable()) are unpacked into on the way, in the same read. Raises
-    ChangedArchive for an archive whose check fails or that ends short, and tarfile.ReadError for a file that is no
-    gzip stream of a tar at all."""
+    a folder the members take() picks are unpacked into on the way, in the same read (a restore's: the database and the
+    added songs, restorable(); the key's alone: key_member()). Raises ChangedArchive for an archive whose check fails or
+    that ends short, and tarfile.ReadError for a file that is no gzip stream of a tar at all."""
     has_db = False
     with open(path, "rb") as raw:
         # Every gzip stream starts with these two bytes: a file without them is no backup, not a changed one.
@@ -158,7 +165,7 @@ def read_whole(path, into=None):
                     with tarfile.open(fileobj=stream, mode="r|") as tar:
                         for member in tar:
                             has_db = has_db or (member.name == "dmtq.db3" and member.isfile())
-                            if into is not None and restorable(member):
+                            if into is not None and take(member):
                                 tar.extract(member, into, **EXTRACT)
                 except tarfile.ReadError as e:
                     # No tar in a whole gzip stream, or one whose header a changed byte broke: the stream's check says
@@ -607,6 +614,11 @@ def backup_action(name):
         elif action == "restore":
             # A job, as through the API: a restore can take longer than a request may wait (jobs.answer).
             return jobs.answer(start_restore(name), "backups_page")
+        elif action == "key":
+            # The signing key alone: what it did, then the build it started, which the App page follows.
+            said, _, _ = restore_key(name)
+            for tone, words in said:
+                flash(words, tone)
         else:
             # Any other button on a backup that is gone says so too; one that is there changes nothing.
             backup_path(name)
@@ -641,6 +653,82 @@ def start_restore(name):
         # No job to give the lock back: given back here.
         _restoring.release()
         raise
+
+
+def kept_key_folder(when=None):
+    """Where the signing key in place goes when a backup's takes its place: a folder of its own beside it, named by the time
+    (keystore-before-20261201-140500), as Docker Compose's ./opendmtq restore --key-only keeps it. Beside the key rather
+    than in a backup: an archive with no database is one no restore takes, and the backups' pruning would push it out;
+    here it is never pruned, and putting it back is one rename."""
+    return os.path.join(core.APK, "keystore-before-" + time.strftime("%Y%m%d-%H%M%S", time.localtime(when)))
+
+
+def restore_key(name):
+    """Puts the signing key of the backup name in place of this server's, and nothing else of it: the database, the added
+    songs and the settings stay as they are (the Backups page's Restore the signing key, its API twin; Docker Compose's
+    ./opendmtq restore --key-only). The way back for a server whose key went missing (the builder stops, as phones update
+    only with the key their app was signed with), or that moved to a new PC with data of its own. The key in place, when
+    there is one, goes to a folder of its own beside it (kept_key_folder); then the app is built again with the restored
+    key, as the App page builds it. Returns (what to say, [(tone, words)], the build's job id or None, the folder the key
+    before it went to or None). Refused: no such
+    backup, one changed after it was made, one that holds no key or this server's key already, or a restore, a backup, a
+    repair or a deletion running."""
+    path = backup_path(name)
+    # Not while a backup reads the key folder, nor a restore or the data's work runs: one at a time, as they are.
+    if not _restoring.acquire(blocking=False):
+        raise Refused(409, "busy", t("bak.busy"))
+    try:
+        keystore = os.path.join(core.APK, "keystore")
+        os.makedirs(core.APK, exist_ok=True)
+        # Unpacked beside the key's folder, on its disk: the restored key takes its place in one rename.
+        with tempfile.TemporaryDirectory(dir=core.APK, prefix=".restore-key-") as tmp:
+            try:
+                # Read to its end: an archive whose bytes changed after it was made is refused, as a restore refuses it.
+                read_whole(path, into=tmp, take=key_member)
+            except ChangedArchive:
+                raise Refused(422, "backup_changed", t("bak.key_not_restored", detail=tp("bak.changed")))
+            except (tarfile.TarError, OSError, EOFError, zlib.error) as e:
+                raise Refused(422, "not_backup", t("bak.key_not_restored", detail=why(e)))
+            restored = os.path.join(tmp, "keystore")
+            theirs = key_digest_of(os.path.join(restored, "opendmtq.jks"))
+            if theirs is None:
+                raise Refused(422, "no_key", t("bak.key_none", name=name))
+            if theirs == current_key_digest():
+                raise Refused(409, "same_key", t("bak.key_same", name=name))
+            kept = None
+            if os.path.isdir(keystore):
+                # The key in place stays within reach: apps signed with it since update only with it.
+                kept = kept_key_folder()
+                os.replace(keystore, kept)
+            os.replace(restored, keystore)
+            # As private as the builder makes them: the key and its password are its user's alone.
+            os.chmod(keystore, 0o700)
+            for entry in os.listdir(keystore):
+                os.chmod(os.path.join(keystore, entry), 0o600)
+    finally:
+        _restoring.release()
+    changed("backup_action:key", name)
+    said = [("ok", t("bak.key_restored", name=name))]
+    if kept:
+        said.append(("ok", t("bak.key_kept", folder=os.path.basename(kept))))
+    # The app on offer signed with the restored key: built again, as the App page builds it, or why not now.
+    from . import apps
+    try:
+        job, _ = apps.start_build("")
+        said.append(("ok", t("bak.key_building")))
+    except Refused as e:
+        job = None
+        said.append(("ok", t("bak.key_build_later", why=core.plain(e.words) if e.words else e.sentence())))
+    return said, job, kept
+
+
+def key_digest_of(path):
+    """SHA-256 of a signing key's file, or None when there is none."""
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return None
 
 
 def backup_path(name):

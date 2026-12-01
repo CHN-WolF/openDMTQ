@@ -1319,6 +1319,14 @@ def backup_restore(args):
 
 
 @handler
+def backup_key(args):
+    """POST /backups/{backup}/key: the Backups page's Restore the signing key (backups.restore_key): the key alone, and the
+    app built again with it."""
+    _, job, kept = backups.restore_key(args["backup"])
+    return {"key": args["backup"], "kept": os.path.basename(kept) if kept else None, "build": job}
+
+
+@handler
 def backup_delete(args):
     """DELETE /backups/{backup}: the Backups page's Delete."""
     backups.delete(args["backup"])

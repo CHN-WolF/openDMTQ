@@ -721,6 +721,12 @@ SHAPES = {
               enum=["daily", "uploaded", "before", "deploy", "hand"])]),
     "BackupList": Shape("The backups.", [Field("items", "[Backup]", "Every backup, newest first.")]),
     "BackupAnswer": Shape("A backup.", [Field("backup", "Backup", "The backup.")]),
+    "KeyRestored": Shape("A backup's signing key put in place of the server's.", [
+        Field("key", "string", "The backup whose key it now is."),
+        Field("kept", "string", "The folder the key before it went to, beside it in the apps' folder (keystore-before-<time>); "
+              "null when there was none.", nullable=True),
+        Field("build", "string", "The job of the app's build with it (GET /jobs/{job}); null when a build cannot start "
+              "now (no client to build from, one running already): the next build signs with it.", nullable=True)]),
     "DailyBackup": Shape("The daily backup.", [
         Field("on", "boolean", "True while it is on."),
         Field("kept", "[string]", "The daily backups kept, newest first (the latest seven)."),
@@ -1648,6 +1654,17 @@ ROUTES = [
           "sign-ins and broadcast switches and settings too.",
           answer="JobAnswer", status=202,
           errors=[(404, "backup_not_found", "No such backup."), (409, "busy", "Another restore runs.")]),
+    Route("POST", "/backups/{backup}/key", "write", "backup_key", "Backups", "Puts the backup's signing key in place of the server's, and nothing else of it.",
+          "The Backups page's Restore the signing key, under a backup's More (and Docker Compose's ./opendmtq restore "
+          "<backup> --key-only): the database, the added songs and the settings stay as they are. The way back for a "
+          "server whose key went missing, as phones update only with the key their app was signed with. The key before "
+          "it goes to a folder of its own beside it, and the app is built again with the restored key.",
+          answer="KeyRestored",
+          errors=[(404, "backup_not_found", "No such backup."), (409, "busy", "A restore, a backup, a repair or a deletion of the server's data runs."),
+                  (409, "same_key", "The backup's key is the server's already: nothing changed."),
+                  (422, "no_key", "The backup holds no signing key: nothing changed."),
+                  (422, "backup_changed", "Its bytes changed, or it was cut short, after it was made (its gzip check fails)."),
+                  (422, "not_backup", "Not a backup archive that can be read.")]),
     Route("DELETE", "/backups/{backup}", "write", "backup_delete", "Backups", "Deletes a backup.", answer="Deleted",
           errors=[(404, "backup_not_found", "No such backup.")]),
     # The Logs page's three tabs (logs.py).

@@ -485,6 +485,38 @@ def restoring(inst):
     return []
 
 
+# A backup that holds a signing key of its own (a_keyed_backup).
+KEYED = "opendmtq-server-backup-20261126-191900-stop.tar.gz"
+
+
+def a_keyed_backup(inst):
+    """A backup with a signing key of its own, and another key in place on the server (one made anew after the first went
+    missing); the app's build its restore starts, stood in for."""
+    snap = inst.path("keyed.db3")
+    shutil.copyfile(admin.core.DB, snap)
+    with tarfile.open(inst.path(f"backups/{KEYED}"), "w:gz") as tar:
+        tar.add(snap, arcname="dmtq.db3")
+        for name, data in (("keystore/opendmtq.jks", b"the backup's key"), ("keystore/password.txt", b"pw\n")):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    os.remove(snap)
+    os.makedirs(inst.path("apk/keystore"), exist_ok=True)
+    inst.write("apk/keystore/opendmtq.jks", "a key made anew")
+    return [mock.patch.object(admin.apps, "start_build", return_value=("job1", HOST))]
+
+
+def key_in_place(t, inst, r):
+    """The backup's key in place, the one before it kept beside it, and the app's build started with it."""
+    answer = r.get_json()
+    t.assertEqual((answer["key"], answer["build"]), (KEYED, "job1"))
+    t.assertTrue(answer["kept"].startswith("keystore-before-"), answer)
+    with open(inst.path("apk/keystore/opendmtq.jks"), "rb") as f:
+        t.assertEqual(f.read(), b"the backup's key")
+    with open(inst.path(f"apk/{answer['kept']}/opendmtq.jks"), "rb") as f:
+        t.assertEqual(f.read(), b"a key made anew")
+
+
 # The client's tables as the tools turn them into catalog.json (songs.py): items everyone has, the shop's products, the items a
 # player equips by kind (two characters, a note nobody has at first, a skin).
 CATALOG = {"items": [30001, 30002, 100001], "point_charts": [], "unlock_product": None,
@@ -1072,6 +1104,11 @@ def CASES():
         C("backup_restore", "POST", f"/backups/{backup}/restore", 202),
         C("backup_restore", "POST", "/backups/none.tar.gz/restore", 404, "backup_not_found"),
         C("backup_restore", "POST", f"/backups/{backup}/restore", 409, "busy", setup=restoring),
+        # The signing key alone (ADM-522): one with a key of its own; one with none; none at all; while a restore runs.
+        C("backup_key", "POST", f"/backups/{KEYED}/key", 200, setup=a_keyed_backup, check=key_in_place),
+        C("backup_key", "POST", f"/backups/{backup}/key", 422, "no_key"),
+        C("backup_key", "POST", "/backups/none.tar.gz/key", 404, "backup_not_found"),
+        C("backup_key", "POST", f"/backups/{backup}/key", 409, "busy", setup=restoring),
         C("backup_delete", "DELETE", f"/backups/{backup}", 200),
         C("backup_delete", "DELETE", "/backups/none.tar.gz", 404, "backup_not_found"),
         C("logs_requests", "GET", "/logs/requests?status=err&kind=game", 200, check=lambda t, inst, r: t.assertEqual(r.get_json()["matched"], 1)),
@@ -2661,6 +2698,7 @@ PAGE_ACTIONS = {
     "backup_action": ["backups_list"],
     "backup_action:delete": ["backup_delete"],
     "backup_action:restore": ["backup_restore"],
+    "backup_action:key": ["backup_key"],
     "logs_page": ["logs_requests"],
     "logs_page?rows": ["logs_requests"],
     "logs_page?tab=plays": ["logs_plays"],

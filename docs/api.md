@@ -2055,6 +2055,7 @@ The Backups page.
 | [`PUT /backups/auto`](#put-backupsauto) | write | Turns the daily backup on or off. |
 | [`GET /backups/{backup}/download`](#get-backupsbackupdownload) | write | A backup archive. |
 | [`POST /backups/{backup}/restore`](#post-backupsbackuprestore) | write | Restores a backup while the server runs. |
+| [`POST /backups/{backup}/key`](#post-backupsbackupkey) | write | Puts the backup's signing key in place of the server's, and nothing else of it. |
 | [`DELETE /backups/{backup}`](#delete-backupsbackup) | write | Deletes a backup. |
 
 #### `GET /backups`
@@ -2134,6 +2135,25 @@ Refusals:
 
 - `404 backup_not_found`: No such backup.
 - `409 busy`: Another restore runs.
+
+#### `POST /backups/{backup}/key`
+
+Puts the backup's signing key in place of the server's, and nothing else of it. The Backups page's Restore the signing key, under a backup's More (and Docker Compose's ./opendmtq restore &lt;backup&gt; --key-only): the database, the added songs and the settings stay as they are. The way back for a server whose key went missing, as phones update only with the key their app was signed with. The key before it goes to a folder of its own beside it, and the app is built again with the restored key.
+
+Parameters:
+
+- `backup` (path, string): A backup's file name, as the list of backups gives it.
+
+Answer: `200` with [KeyRestored](#keyrestored).
+
+Refusals:
+
+- `404 backup_not_found`: No such backup.
+- `409 busy`: A restore, a backup, a repair or a deletion of the server's data runs.
+- `409 same_key`: The backup's key is the server's already: nothing changed.
+- `422 no_key`: The backup holds no signing key: nothing changed.
+- `422 backup_changed`: Its bytes changed, or it was cut short, after it was made (its gzip check fails).
+- `422 not_backup`: Not a backup archive that can be read.
 
 #### `DELETE /backups/{backup}`
 
@@ -3536,6 +3556,14 @@ The backups.
 A backup.
 
 - `backup` ([Backup](#backup)): The backup.
+
+#### KeyRestored
+
+A backup's signing key put in place of the server's.
+
+- `key` (string): The backup whose key it now is.
+- `kept` (string, or null): The folder the key before it went to, beside it in the apps' folder (keystore-before-&lt;time&gt;); null when there was none.
+- `build` (string, or null): The job of the app's build with it (GET /jobs/{job}); null when a build cannot start now (no client to build from, one running already): the next build signs with it.
 
 #### DailyBackup
 

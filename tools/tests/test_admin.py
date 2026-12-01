@@ -2616,7 +2616,8 @@ class RestoreRefusesAndRescuesTest(unittest.TestCase):
 
     def test_another_pcs_key_is_told_with_what_this_install_has(self):
         # A host install and the Windows bundle were told to run ./opendmtq restore --with-key, a command only Docker
-        # Compose's command line has: there the page names the key's folder in the backup instead.
+        # Compose's command line has. Every install has the backup's Restore the signing key under its More now, which
+        # the words name; Docker Compose's command line's key-only restore beside it (ADM-522).
         host_commands = {"setup", "run", "start", "stop", "restart", "status", "import", "apk", "runtime", "host", "check",
                          "service"}
         for host_install in (True, False):
@@ -2626,14 +2627,53 @@ class RestoreRefusesAndRescuesTest(unittest.TestCase):
                 csrf = page_token(inst)
                 self.post(inst, csrf)
                 page = inst.client.get("/opendmtq/admin/backups").get_data(as_text=True)
-                self.assertIn("has another signing key", page)
+                self.assertIn("holds another signing key than this server", page)
+                self.assertIn("<b>Restore the signing key</b> puts it in place", page)
+                self.assertNotIn("--with-key", page)
                 named = set(re.findall(r"\./opendmtq (\w+)", page)) | set(re.findall(r"OpenDMTQ\.exe (\w+)", page))
                 if host_install:
                     self.assertEqual(named - host_commands, set(), "a command this install lacks")
-                    self.assertNotIn("--with-key", page)
-                    self.assertIn("data/apk/keystore", page)
                 else:
-                    self.assertIn(f"./opendmtq restore {self.NAME} --with-key", page)
+                    self.assertIn(f"./opendmtq restore {self.NAME} --key-only", page)
+
+    def test_the_signing_key_alone_comes_back_from_its_more(self):
+        # Under a backup's More, Restore the signing key: its key in place of this server's, the key before it kept
+        # beside it, the database and the rest as they are, the app built again with it (ADM-522; before, a whole
+        # restore was the only way, and it took the database back to the backup's day: on a host install and the
+        # Windows bundle not even that, by hand in the key's folder).
+        with Install() as inst:
+            self._another_pcs_backup(inst)
+            member_rows(admin.core.DB, [(7, "Sena", "a")])
+            csrf = page_token(inst)
+            page = inst.client.get("/opendmtq/admin/backups").get_data(as_text=True)
+            self.assertIn('<details class="row-more">', page)
+            self.assertIn('value="key"', page)
+            self.assertIn(">Restore the signing key</button>", page)
+            with mock.patch.object(admin.apps, "start_build", return_value=("job1", HOST)) as build:
+                r = inst.client.post(f"/opendmtq/admin/backups/{self.NAME}", data={"csrf": csrf, "action": "key"})
+            self.assertEqual(r.status_code, 302)
+            build.assert_called_once()
+            said = inst.client.get("/opendmtq/admin/backups").get_data(as_text=True)
+            self.assertIn(f"The signing key of <code>{self.NAME}</code> is in place.", said)
+            self.assertIn("The app is being built again with it", said)
+            with open(inst.path("apk/keystore/opendmtq.jks"), "rb") as f:
+                self.assertEqual(f.read(), b"the other PC's key")
+            kept = [n for n in os.listdir(inst.path("apk")) if n.startswith("keystore-before-")]
+            self.assertEqual(len(kept), 1)
+            self.assertIn(f"<code>{kept[0]}</code>", said)
+            with open(inst.path(f"apk/{kept[0]}/opendmtq.jks"), "rb") as f:
+                self.assertEqual(f.read(), b"this server's key")
+            # The database as it was: Sena is still there, whom the backup does not have.
+            con = sqlite3.connect(admin.core.DB)
+            try:
+                self.assertEqual(con.execute("SELECT nickname FROM Member").fetchall(), [("Sena",)])
+            finally:
+                con.close()
+            # Once more: the key in place already, said, nothing changed.
+            r = inst.client.post(f"/opendmtq/admin/backups/{self.NAME}", data={"csrf": csrf, "action": "key"})
+            said = inst.client.get("/opendmtq/admin/backups").get_data(as_text=True)
+            self.assertIn("is the one in use already: nothing changed", said)
+            self.assertEqual(len([n for n in os.listdir(inst.path("apk")) if n.startswith("keystore-before-")]), 1)
 
     def test_a_backup_and_its_restore_work_beside_the_backups_not_in_tmp(self):
         # This service's /tmp is a tmpfs in memory with Docker Compose (1.5 GB): a server whose database and added songs

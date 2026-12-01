@@ -298,9 +298,17 @@ checks the archive and that its database can be read and is a game database, sav
 server, puts the database and added songs back and starts it again. The signing key is restored only when this
 install has none, or with `--with-key` (use that on a new machine so phones keep their app); the app is then rebuilt
 with it, so phones install it over theirs. The `.env` in a backup is for reference and is not restored. On a host
-install and on Windows, restore on the Backups page of the admin pages. It keeps this install's signing key; for a
-backup from another PC, the page says how to put that PC's key in place.
+install and on Windows, restore on the Backups page of the admin pages. It keeps this install's signing key; a
+backup's own key is put in place by itself under the backup's **More**: **Restore the signing key**.
 
-If `./opendmtq doctor` says the signing key is missing, restore it from a backup with `--with-key`. Builds stop until
+If `./opendmtq doctor` (or a failed app build) says the signing key is missing, put the key alone back from a backup:
+**Restore the signing key** under the backup's **More** on the Backups page, or `./opendmtq restore <file> --key-only`
+with Docker Compose. The database, the added songs and the settings stay as they are, the key in place before is kept
+beside it in `data/apk/keystore-before-<time>`, and the app is built again with the restored key. Builds stop until
 then: an app signed with a new key is a different app to a phone. It would install next to the old one instead of
 updating it, and the old one would stop getting updates.
+
+If `./opendmtq repair` or the Server page's **Check and repair** says the database is missing (the file gone while the
+server's backups, its app or its signing key are beside it), restore the backup it names: on the Backups page, or
+`./opendmtq restore <file>` with Docker Compose, then `./opendmtq up`. The repair does not start the server on a new,
+empty database in its place.
