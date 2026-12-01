@@ -16,10 +16,12 @@ a worker.
 """
 
 import argparse
+import atexit
 import http.server
 import json
 import logging
 import os
+import signal
 import sys
 import threading
 import time
@@ -53,6 +55,14 @@ LOOKS = None
 # round ended, "why": what stopped the last one ("" for nothing)}.
 state = {"holder": False, "round": 0, "why": "", "started": time.time()}
 _state_lock = threading.Lock()
+
+# Held while the loop takes or renews the lease, and while a stop is asked: a stop asked meanwhile waits for that take
+# to end, and the loop takes nothing once it is asked (so the lease a stop gives back is not taken again after it).
+_taking = threading.Lock()
+
+# How long the admin service's end waits for the worker's round to end before it gives the lease back itself (a daily
+# backup may be under way: its thread is left to the process's end).
+STOP_WAIT = 5
 
 
 def admin():
@@ -137,7 +147,9 @@ def run(stop, sleep=time.sleep):
     said = {}
     backups.clear_partial_backups()
     while not stop.is_set():
-        held = hold()
+        with _taking:
+            # A stop asked while this round waited takes nothing more: the lease it gives back stays given back.
+            held = False if stop.is_set() else hold()
         metrics.lease_held(LEASE, held)
         with _state_lock:
             state["holder"] = held
@@ -231,7 +243,9 @@ _inside = []
 
 def start_inside():
     """The worker in a thread of the admin service (one PC, WORKER=inside): once a process; not with WORKER=apart (a
-    worker of its own does the work), nor with OPENDMTQ_WEBHOOK_LOOP=off (the tests turn the work themselves)."""
+    worker of its own does the work), nor with OPENDMTQ_WEBHOOK_LOOP=off (the tests turn the work themselves). Stopped
+    at the process's end, its lease given back (stop_inside): another server that starts on the database next need not
+    wait for the lease to run out."""
     if os.environ.get("WORKER", "inside") == "apart" or os.environ.get("OPENDMTQ_WEBHOOK_LOOP", "on") == "off":
         return None
     if _inside:
@@ -240,7 +254,55 @@ def start_inside():
     thread = threading.Thread(target=run, args=(stop,), name="worker", daemon=True)
     _inside.append((thread, stop))
     thread.start()
+    # The process's end, however it is asked for: gunicorn's own stop ends it by sys.exit (the exit's hooks run), Ctrl+C
+    # and waitress's end too; a SIGTERM where nothing else listens for it (waitress on Linux and macOS, as the host
+    # program stops it) ends the process at once, before any hook, so it is listened for here.
+    atexit.register(stop_inside)
+    stop_on_term()
     return _inside[0]
+
+
+def stop_inside(wait=None):
+    """The worker's thread in this process stopped and its lease given back (the admin service's end): the next round
+    takes nothing, the round under way has a moment to end (it gives the lease back itself), and the lease is given
+    back here whatever that round still does (a daily backup that takes minutes). Nothing where the worker does not run
+    here."""
+    if not _inside:
+        return
+    thread, stop = _inside[0]
+    with _taking:
+        # A take under way ends first; none comes after.
+        stop.set()
+    thread.join(STOP_WAIT if wait is None else wait)
+    # Only this process's own lease goes (give_back's condition): another holder's stays.
+    give_up()
+    with _state_lock:
+        state["holder"] = False
+
+
+def stop_on_term():
+    """A SIGTERM the process would end at once on (nothing listens for it: its default) stops the worker first, its lease
+    given back, then ends the process as it would have. Only from the main thread (where Python takes signals), and
+    never over a handler of the server's own (gunicorn's, which ends the process by an exit whose hooks run)."""
+    if threading.current_thread() is not threading.main_thread():
+        return
+    try:
+        if signal.getsignal(signal.SIGTERM) is not signal.SIG_DFL:
+            return
+    except (AttributeError, ValueError):
+        return
+
+    def ended(signum, frame):
+        stop_inside()
+        # As it would have ended: the signal's own default, sent again.
+        signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
+
+    try:
+        signal.signal(signal.SIGTERM, ended)
+    except (ValueError, OSError):
+        # Not in the main thread after all, or a system without it: the exit's hook stays.
+        pass
 
 
 def ready():

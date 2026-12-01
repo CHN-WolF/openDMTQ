@@ -8,6 +8,7 @@ Flask is installed in the tools image only; outside it these tests are skipped (
 
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -245,6 +246,42 @@ class WorkerTest(unittest.TestCase):
         with Install() as inst:
             self.run_rounds(lambda n: None, 2)
             self.assertEqual(admin_db.rows(inst.db, "SELECT name FROM Lease WHERE name = 'worker'"), [])
+
+    def test_the_admin_services_stop_gives_the_lease_back(self):
+        # The admin service with the worker inside, stopped as each install kind stops it: SIGTERM to a process that does
+        # not listen for it (waitress, as the host program and the Windows bundle run it), and to gunicorn (Docker
+        # Compose, the chart). Its lease is given back at the stop (ADM-532; before, it stayed until it ran out, 30 s
+        # after the stop, and a move to that database or a new server's check said "another OpenDMTQ server is using it
+        # now" meanwhile).
+        tools = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        waiting = "\n".join(["import time", "from opendmtq_tools import admin", "while True:", "    time.sleep(1)"])
+        gunicorn = ["gunicorn", "-w", "1", "--threads", "2", "-b", "127.0.0.1:0", "opendmtq_tools.admin:app"]
+        kinds = [("a process that does not listen for SIGTERM", [sys.executable, "-c", waiting])]
+        if shutil.which("gunicorn"):
+            kinds.append(("gunicorn", gunicorn))
+        for kind, command in kinds:
+            with self.subTest(kind=kind), Install() as inst:
+                env = {k: v for k, v in os.environ.items() if not k.startswith(("LOG_", "DATABASE_", "CACHE_", "WORKER"))}
+                env.update(OPENDMTQ_DB=inst.db, OPENDMTQ_STATE=inst.path("state"), OPENDMTQ_APK=inst.path("apk"),
+                           OPENDMTQ_BACKUPS=inst.path("backups"), PUBLIC_HOST="192.168.1.10:8791", ADMIN_PASSWORD="pw",
+                           OPENDMTQ_WEBHOOK_LOOP="on", PYTHONDONTWRITEBYTECODE="1")
+                p = subprocess.Popen(command, cwd=tools, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                try:
+                    held = []
+                    for _ in range(600):
+                        held = admin_db.rows(inst.db, "SELECT holder FROM Lease WHERE name = 'worker'")
+                        if held or p.poll() is not None:
+                            break
+                        time.sleep(0.1)
+                    self.assertTrue(held, f"{kind}: the worker took no lease ({p.poll()})")
+                    p.terminate()
+                    p.wait(60)
+                finally:
+                    if p.poll() is None:
+                        p.kill()
+                        p.wait(10)
+                    p.stderr.close()
+                self.assertEqual(admin_db.rows(inst.db, "SELECT holder FROM Lease WHERE name = 'worker'"), [], kind)
 
     def test_the_clean_up_without_the_runner_clears_what_ran_out(self):
         with Install() as inst:
