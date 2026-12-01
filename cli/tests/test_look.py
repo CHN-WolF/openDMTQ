@@ -58,6 +58,22 @@ class LookTest(unittest.TestCase):
         finally:
             close(tty)
 
+    def test_a_terminal_that_says_no_size(self):
+        # CLI-270: a terminal whose size is 0 by 0 (a serial console, a terminal a script opened), as Python 3.10 gives
+        # it (3.11 gives the fallback), and one a few columns wide: the lines are drawn at the usual width, or narrow,
+        # never the "invalid width -2" every command died of on Ubuntu 22.04.
+        tty = terminal()
+        try:
+            for columns in (0, 1, 5):
+                with mock.patch.object(look.shutil, "get_terminal_size", lambda fallback=None, c=columns: os.terminal_size((c, 0))):
+                    self.assertEqual(look.width(tty), 100 if columns == 0 else columns)
+                    line = look.state_line("ok", "the server is running at http://192.168.1.10:8791 " * 3, tty)
+                    self.assertIn("http://192.168.1.10:8791", plain(line))
+                    self.assertIn("Database", plain(look.rule("Database", tty)))
+                    self.assertTrue(look.para("The players reach the server at this address. " * 4, tty))
+        finally:
+            close(tty)
+
     def test_no_colour_with_no_color(self):
         tty = terminal()
         try:

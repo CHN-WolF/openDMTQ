@@ -158,8 +158,10 @@ def paint(text, role, stream=None, bold=False):
 
 
 def width(stream=None):
-    """The terminal's width in columns, 100 when it does not say."""
-    return shutil.get_terminal_size((100, 24)).columns
+    """The terminal's width in columns, 100 when it does not say: Python 3.10 and older give a terminal's own 0 (a
+    serial console, a terminal a script opened) rather than the fallback."""
+    columns = shutil.get_terminal_size((100, 24)).columns
+    return columns if columns > 0 else 100
 
 
 def nearest_256(rgb):
@@ -233,8 +235,8 @@ def banner(version="", stream=None, gap=True):
 
 def room(stream=None):
     """The most columns a line takes: the terminal's width (READ_WIDTH at most) less the margin on the right, the same as
-    the one on the left."""
-    return min(width(stream), READ_WIDTH) - len(INDENT)
+    the one on the left; 20 at least, as a window a few columns wide still takes words."""
+    return max(min(width(stream), READ_WIDTH) - len(INDENT), 20)
 
 
 def visible(text):
