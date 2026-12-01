@@ -96,12 +96,23 @@ def build_failure(host):
         if host == core.PUBLIC_HOST:
             failed = build_error()
             if failed:
-                return failed
+                return as_sentence(failed)
         said = next((line.strip() for line in reversed(lines) if line.strip()), "")
         known = reason_words(said)
         # Only a reason the pages say in their own words: the patcher's other lines are English, for the log.
-        return known if said and known != said else None
+        return as_sentence(known) if said and known != said else None
     return explain
+
+
+def as_sentence(words):
+    """A reason as a sentence of its own, for the line under a failed build's stages: the reasons are worded to follow
+    "failed: " inside another sentence (a small first letter, no full stop), and stand alone there."""
+    text = str(words).strip()
+    if not text:
+        return text
+    # Its first letter as a sentence starts (Hangul has no case), and its end.
+    text = text[0].upper() + text[1:]
+    return text if text[-1] in ".!?" else text + "."
 
 
 def build_error():

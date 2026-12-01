@@ -629,8 +629,12 @@ class FirstRunPagesTest(unittest.TestCase):
                 inst.client.set_cookie("opendmtq_lang", "ko", path="/")
                 why = inst.client.get(f"{BASE}/jobs/{job_id}").get_json()["why"]
                 if says == key:
+                    # A sentence of its own under the stages: ended with a full stop.
                     self.assertEqual(why, "휴대폰의 앱에 서명한 키가 없습니다. 백업 페이지에서 백업의 더 보기를 누르고 서명 키만 복원을 "
-                                          "누르면 키가 돌아옵니다", host)
+                                          "누르면 키가 돌아옵니다.", host)
+                    inst.client.set_cookie("opendmtq_lang", "en", path="/")
+                    self.assertTrue(inst.client.get(f"{BASE}/jobs/{job_id}").get_json()["why"].startswith(
+                        "The signing key the phones' apps were signed with is missing"), host)
                 else:
                     # Another address's reason the pages do not know: the page's own line stays, no English.
                     self.assertIsNone(why)
