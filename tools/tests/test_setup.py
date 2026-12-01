@@ -1607,9 +1607,9 @@ class AppStepTest(unittest.TestCase):
             inst.sign_in()
             page = inst.page(BASE + "/setup?step=app")
             self.assertIn(f"The app for {HOST} is ready.", page)
-            said = re.search(r'<p class="flash ([a-z]+)" role="status">The app above still works', page)
+            said = re.search(r'<p class="([a-z -]+)" role="status"><span class="lamp ([a-z]+)"></span><span>The app above still works', page)
             self.assertIsNotNone(said, page)
-            self.assertEqual(said.group(1), "note")
+            self.assertEqual(said.groups(), ("state-line", "wait"))
 
     def test_with_the_app_ready_the_step_says_so_and_no_steps_of_how_to_play(self):
         # The step's state and its button; how players install the app and play is the docs' (install.md, play.md), not
