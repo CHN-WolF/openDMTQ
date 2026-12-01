@@ -74,6 +74,26 @@ class LookTest(unittest.TestCase):
         finally:
             close(tty)
 
+    def test_the_repairs_lines_are_the_command_lines(self):
+        # CLI-272: the repair's lines (opendmtq_tools.repair, which a host install's repair runs on its terminal) drawn as
+        # the command line's own: on a terminal each mark in its colour, the green ok of the install's lines, a red error
+        # that stands out; elsewhere plain as before (before: grey marks beside the install's and the start's green ok).
+        if os.path.join(ROOT, "tools") not in sys.path:
+            sys.path.append(os.path.join(ROOT, "tools"))
+        from opendmtq_tools import repair
+        tty = terminal()
+        try:
+            with mock.patch.object(sys, "stdout", tty):
+                fine = repair.line("folders", "ok", "")
+                gone = repair.line("database", "missing", "")
+            self.assertEqual(plain(fine), "  ok    the server's folders are in place")
+            self.assertIn(look.paint("ok", "ok", tty), fine)
+            self.assertIn(look.paint("error", "bad", tty, bold=True), gone)
+        finally:
+            close(tty)
+        with mock.patch.object(sys, "stdout", io.StringIO()):
+            self.assertEqual(repair.line("folders", "ok", ""), "  ok    the server's folders are in place")
+
     def test_no_colour_with_no_color(self):
         tty = terminal()
         try:

@@ -291,9 +291,20 @@ def words(step, state, detail):
     return said.get((step, state), f"{step}: {state}" + (f" ({detail})" if detail else ""))
 
 
+def state_line(kind, text):
+    """A line as the command lines write theirs (cli/opendmtq_cli/look.py state_line): on a terminal the mark in its colour
+    (a green ok, a red error, as the install's and the start's own) and a long line going on under its words; plain
+    anywhere else, and where the command line's look is not beside the tools (their container)."""
+    try:
+        from opendmtq_cli import look
+    except ImportError:
+        return f"  {kind:<6}{text}"
+    return look.state_line(kind, text)
+
+
 def line(step, state, detail):
     """One step's line as the command lines write theirs: its mark, then its words."""
-    return f"  {MARKS.get(state, 'note'):<6}{words(step, state, detail)}"
+    return state_line(MARKS.get(state, "note"), words(step, state, detail))
 
 
 def run(layout, root="", version="", user="", password="", public_host="", say=print):
@@ -344,7 +355,7 @@ def main(argv=None):
                   public_host=os.environ.get("PUBLIC_HOST", ""), say=lambda line: print(line, flush=True))
     # --build (the command lines): the app built now when it has to be, as ./opendmtq apk builds it.
     if "--build" in argv and results["app"][0] == "bad":
-        print("  note  the phone app is built again for this address", flush=True)
+        print(state_line("note", "the phone app is built again for this address"), flush=True)
         built = subprocess.run([sys.executable, "-m", "opendmtq_tools.builder", "--force"]).returncode == 0
         results["app"] = ("fixed", "") if built else ("bad", "the build failed (see above)")
         print(line("app", *results["app"]), flush=True)
