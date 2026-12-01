@@ -120,16 +120,22 @@ def windows_leftovers():
     powershell(shortcuts)
 
 
-def remover_script(root, keep_data):
+# The environment variable that gives the remover script the folder (remover_script).
+REMOVE_VAR = "OPENDMTQ_REMOVE"
+
+
+def remover_script(keep_data):
     """The Windows script that deletes the folder once nothing runs from it: it tries again every two seconds, for two
-    minutes at most (the window that started this program closes a moment after it), then deletes itself."""
+    minutes at most (the window that started this program closes a moment after it), then deletes itself. The folder
+    comes from the environment (REMOVE_VAR), never from the file: cmd reads a script's lines in the console's code page,
+    which a script started without a console cannot change (chcp fails there), and a folder under a name with Korean
+    letters written into the file came out as another name, so the folder stayed. The environment reaches cmd in
+    Unicode, and the file is plain ASCII."""
     lines = [
         "@echo off",
-        # UTF-8, as this file is written: a folder under a name with letters outside the system's code page stays itself.
-        "chcp 65001 >nul",
         # The folder, quoted for cmd (a path may have spaces; cmd's own special characters cannot be in a Windows path
         # this program runs from but & and ^, which the quotes keep).
-        f'set "D={root}"',
+        f'set "D=%{REMOVE_VAR}%"',
         "set /a N=0",
         ":again",
     ]
@@ -168,8 +174,9 @@ def remove_folder(keep_data):
     root = os.path.abspath(ROOT)
     if WINDOWS:
         script = os.path.join(tempfile.gettempdir(), f"opendmtq-uninstall-{os.getpid()}.cmd")
-        with open(script, "w", encoding="utf-8", newline="") as f:
-            f.write(remover_script(root, keep_data))
+        # ASCII: every code page reads it alike (the folder is in the environment, remover_script).
+        with open(script, "w", encoding="ascii", newline="") as f:
+            f.write(remover_script(keep_data))
         flags = (getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
                  | getattr(subprocess, "CREATE_NO_WINDOW", 0))
         # Outside the job that ends every program of this one with it (server.py, end_with_this_program), or the script
@@ -180,7 +187,7 @@ def remove_folder(keep_data):
                 # Out of the folder, so that it is not this script's own folder that is in use.
                 subprocess.Popen(["cmd", "/c", script], cwd=tempfile.gettempdir(), creationflags=flags | breakaway,
                                  close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL)
+                                 stderr=subprocess.DEVNULL, env=dict(os.environ, **{REMOVE_VAR: root}))
                 break
             except OSError:
                 continue

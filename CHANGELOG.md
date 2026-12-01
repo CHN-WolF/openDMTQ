@@ -8,8 +8,9 @@ one of fixes, changes and smaller additions raises the patch number. Each releas
 
 ## [0.11.4] - 2026-12-01
 
-OpenDMTQ 0.11.4 lets the Windows bundle run from a folder whose name has Korean or other letters beyond plain ASCII,
-such as a user folder named in Korean, and keeps deleted players' numbers from coming back after the database is deleted.
+OpenDMTQ 0.11.4 lets the Windows bundle run from, and uninstall itself from, a folder whose name has Korean or other
+letters beyond plain ASCII, such as a user folder named in Korean, and keeps deleted players' numbers from coming back
+after the database is deleted.
 
 ### Fixed
 
@@ -19,6 +20,10 @@ such as a user folder named in Korean, and keeps deleted players' numbers from c
   none of them, and the first start stopped with "the database could not be prepared". A folder whose letters that code
   page does not have (Korean letters on a Western Windows) stops the first start at once, before anything is written,
   with what to do: move the folder to one such as `C:\OpenDMTQ`.
+- Uninstall (on the Server page, or `OpenDMTQ.exe uninstall`) deletes the Windows bundle's folder when its name has
+  letters beyond plain ASCII, such as a user folder named in Korean: the script that deletes it once the window has
+  closed read the folder's name in the console's code page, which it could not change without a console, and the
+  folder stayed.
 - Deleting the database (Delete data on the Server page, `./opendmtq delete-data database`) keeps the highest player
   number ever handed out: before, the next new phone took a deleted player's number, and the recordings kept under that
   number showed under the newcomer's name.
