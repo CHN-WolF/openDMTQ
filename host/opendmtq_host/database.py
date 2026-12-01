@@ -251,7 +251,8 @@ def lost_words(note):
     if backup and os.path.isfile(os.path.join(DATA, "backups", backup)):
         back = f"the newest backup then, {backup}, holds the data from before: the admin pages' Backups page restores it"
     else:
-        back = "no backup of this server's is here to bring the data back: the Status page takes the new one as it is"
+        back = ("no backup of this server's is here to bring the data back: Go on with the new database, on the admin "
+                "pages' Status page, ends this note")
     return f"the database was gone at the start of {when}, so the server runs on a new, empty one; {back}"
 
 

@@ -516,7 +516,7 @@ def facts():
 @app.route(BASE + "/status/database-lost", methods=["POST"])
 def lost_database_taken():
     """The Status page's line of a database found gone that no backup here brings back: taken as it is, the line gone (the
-    server goes on with the database it made at that start). API: DELETE /status/database-lost."""
+    server goes on with the new database it made at that start). API: DELETE /status/database-lost."""
     if lost_database() is not None:
         forget_lost_database()
         flash(t("alert.db_lost_taken"), "ok")

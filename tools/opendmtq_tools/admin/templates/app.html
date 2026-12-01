@@ -18,6 +18,9 @@
       {% if windows %}<span class="offer-meta">{{ t('app.windows', size=windows.size|human) }}</span>{% endif %}
       {# The PC client's updates the site hands out with it (client_updates.py), or that it hands out none. #}
       {% if updates %}<span class="offer-meta">{{ t('app.updates', v=updates.version, size=updates_size) }}</span>{% elif windows %}<span class="offer-meta">{{ t('app.updates_none') }}</span>{% endif %}
+      {# The installer's fetch that failed within the day: when, its next try by itself, and that Build tries now. A state
+         of the offer's, drawn as its own state line in its facts, by a waiting lamp. #}
+      {% if not_fetched %}<span class="offer-state" role="status"><span class="lamp wait"></span>{{ not_fetched.words }}</span>{% endif %}
     </div>
   </div>
   {% else %}
@@ -26,10 +29,9 @@
   {# The installer for Windows is kept apart from the app: its size shows here too when there is no app yet. #}
   {% if windows %}<p class="meta">{{ t('app.windows', size=windows.size|human) }}</p>{% endif %}
   {% if updates %}<p class="meta">{{ t('app.updates', v=updates.version, size=updates_size) }}</p>{% elif windows %}<p class="meta">{{ t('app.updates_none') }}</p>{% endif %}
-  {% endif %}
-  {# The installer's fetch that failed within the day: when, its next try by itself, and that Build tries now. A state of
-     the offer's, by its waiting lamp, not one of the page's explanations around it. #}
+  {# The same with no app on offer yet: a state line by its waiting lamp, not one of the page's explanations. #}
   {% if not_fetched %}<p class="state-line" role="status"><span class="lamp wait"></span><span>{{ not_fetched.words }}</span></p>{% endif %}
+  {% endif %}
   {# A release's file the tools refused for its signature: what the site does not hand out, and why. #}
   {% for said in refused %}<p class="flash bad" role="status">{{ said }}</p>{% endfor %}
   <p class="meta">{{ t('app.offer_rule', host=public_host) }}</p>

@@ -497,9 +497,19 @@ class AppPageTest(unittest.TestCase):
             # Without the game's client no app is built, and the installer comes with a build: nothing to say.
             with mock.patch.object(admin.setup, "has_base_apk", lambda: False):
                 self.assertNotIn("설치 파일을 다운로드하지 못했습니다", inst.client.get("/opendmtq/admin/app").get_data(as_text=True))
+            # With an app on offer: a state of the offer's, its own state line in its facts, as its "up to date" line
+            # (ADM-567; before: a line apart, its lamp at the card's edge and its words larger than the offer's).
+            inst.client.get("/opendmtq/admin/lang?to=en&next=/opendmtq/admin/app")
+            self.build(inst, "OpenDMTQ-new.apk", HOST, "2026-11-01T08:00:00", offered=True)
+            page = inst.client.get("/opendmtq/admin/app").get_data(as_text=True)
+            facts = page.split('<div class="offer-text">', 1)[1].split("</div>", 1)[0]
+            self.assertRegex(facts, r'<span class="offer-state" role="status"><span class="lamp wait"></span>The installer for '
+                                    r"Windows could not be downloaded")
+            self.assertNotIn('<p class="state-line" role="status"><span class="lamp wait"></span><span>The installer', page)
             # A day on, or an installer handed out: nothing to say.
             old = time.time() - 25 * 3600
             os.utime(inst.path("apk/client-windows-error.txt"), (old, old))
+            inst.client.get("/opendmtq/admin/lang?to=ko&next=/opendmtq/admin/app")
             self.assertNotIn("설치 파일을 다운로드하지 못했습니다", inst.client.get("/opendmtq/admin/app").get_data(as_text=True))
 
     def test_the_offered_app_is_at_the_top_and_the_others_say_why_not(self):
@@ -2744,7 +2754,8 @@ class RestoreRefusesAndRescuesTest(unittest.TestCase):
             self.assertEqual(r.status_code, 302)
             build.assert_called_once()
             said = inst.client.get("/opendmtq/admin/backups").get_data(as_text=True)
-            self.assertIn(f"The signing key of <code>{self.NAME}</code> is in place.", said)
+            # Named by its day, as its question named it (ADM-568).
+            self.assertRegex(said, r"The signing key of the backup of \d{4}-\d\d-\d\d \d\d:\d\d is in place\.")
             self.assertIn("The app is being built again with it", said)
             with open(inst.path("apk/keystore/opendmtq.jks"), "rb") as f:
                 self.assertEqual(f.read(), b"the other PC's key")
@@ -3805,12 +3816,13 @@ class PageJobsTest(unittest.TestCase):
             r = inst.client.post("/opendmtq/admin/backups", data={"csrf": page_token(inst), "action": "create"})
             self.assertEqual(r.headers["Location"], "/opendmtq/admin/backups")
             page = inst.client.get("/opendmtq/admin/backups").get_data(as_text=True)
-            self.assertRegex(page, r'class="flash ok" role="status" data-said>Backup <code>opendmtq-server-backup-\d{8}-\d{6}-admin\.tar\.gz</code> created\.')
+            # Named by its day, as the list and its questions name it (ADM-568; before: its whole file name).
+            self.assertRegex(page, r'class="flash ok" role="status" data-said>The backup of \d{4}-\d\d-\d\d \d\d:\d\d is made\.')
             job = admin.jobs.listing()[0]
             self.assertEqual((job["kind"], job["state"]), ("backup", "done"))
             # The API's view of it holds nothing of the page's own (its words with their markup, its signal).
             self.assertEqual(json.loads(json.dumps(admin.jobs.view(job)))["log"], [job["log"][0]])
-            self.assertTrue(job["log"][0].startswith("Backup opendmtq-server-backup-"), job["log"])
+            self.assertRegex(job["log"][0], r"^The backup of \d{4}-\d\d-\d\d \d\d:\d\d is made\.$")
             # Noted by the admin who pressed it, though the job noted it after the request.
             notes = admin_db.changes(inst.db)[::-1]
             self.assertEqual((notes[0]["what"], notes[0]["who"]), ("backups_page:create", "admin"))
@@ -3852,7 +3864,10 @@ class PageJobsTest(unittest.TestCase):
             name = admin.backups.make_backup("manual")
             r = inst.client.post(f"/opendmtq/admin/backups/{name}", data={"csrf": csrf, "action": "restore"})
             self.assertEqual(r.headers["Location"], "/opendmtq/admin/backups")
-            self.assertIn(f"Restored <code>{name}</code>", inst.client.get("/opendmtq/admin/backups").get_data(as_text=True))
+            page = inst.client.get("/opendmtq/admin/backups").get_data(as_text=True)
+            self.assertRegex(page, r"Restored the backup of \d{4}-\d\d-\d\d \d\d:\d\d\. The state before it is kept as the "
+                                   r"newest backup\.")
+            self.assertNotIn(f"<code>{name}</code>", page)
             job = admin.jobs.listing()[0]
             self.assertEqual((job["kind"], job["state"], job["backup"]), ("restore", "done", name))
             self.assertFalse(admin.backups._restoring.locked())

@@ -334,8 +334,8 @@ class SetupTest(HostCase):
         self.assertNotIn("gone", " ".join(said))
         for named, back in ((backup, f"the newest backup then, {backup}, holds the data from before: the admin pages' "
                                      "Backups page restores it"),
-                            ("", "no backup of this server's is here to bring the data back: the Status page takes the "
-                                 "new one as it is")):
+                            ("", "no backup of this server's is here to bring the data back: Go on with the new "
+                                 "database, on the admin pages' Status page, ends this note")):
             with open(os.path.join(self.data, "state", "database-lost.json"), "w", encoding="utf-8") as f:
                 json.dump({"at": 1764152340, "backup": named, "empty": True}, f)
             for run in (start, status):

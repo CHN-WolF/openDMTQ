@@ -80,11 +80,23 @@ BUILD_REASONS = (
 
 
 def reason_words(reason):
-    """A build's reason in the page's words where the pages know it (BUILD_REASONS), else the builder's own."""
+    """A build's reason in the page's words where the pages know it (BUILD_REASONS), else the builder's own. A lost signing
+    key's words by what is there: a backup that holds a key (its More puts it back), or none (an app with a new key)."""
     for rule, key in BUILD_REASONS:
         if reason and rule.match(reason):
+            if key == "build.why_no_key" and not key_in_a_backup():
+                key = "build.why_no_key_gone"
             return t(key)
     return reason
+
+
+def key_in_a_backup():
+    """True where a backup on the Backups page holds a signing key (its More restores the key alone)."""
+    from . import backups
+    try:
+        return any(f.get("key") for f in backups.listing())
+    except OSError:
+        return False
 
 
 def build_failure(host):

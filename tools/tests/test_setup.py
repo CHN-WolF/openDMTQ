@@ -381,7 +381,9 @@ class NewServerPagesTest(unittest.TestCase):
         # and the setup's app step say it in theirs, with the way back (ADM-513).
         advice = ("the signing key data/apk/keystore/opendmtq.jks is missing, but the apps in data/apk/out were signed with "
                   "it, and phones only install an update signed with the same key. Put it back from a backup.")
-        with HostInstall() as inst, mock.patch.object(admin.songs, "has_game_data", lambda: True):
+        # A backup here holds the key (the words where none does: ADM-569).
+        with HostInstall() as inst, mock.patch.object(admin.songs, "has_game_data", lambda: True), \
+                mock.patch.object(admin.apps, "key_in_a_backup", lambda: True):
             inst.write("apk/base/client.apk", "PK")
             inst.app_for(HOST)
             inst.status(state="failed", error=advice, time=int(time.time()) + 2)
@@ -618,6 +620,10 @@ class FirstRunPagesTest(unittest.TestCase):
             inst.write("apk/base/client.apk", "PK")
             inst.app_for(HOST)
             inst.sign_in()
+            # A backup on the Backups page holds the key: its More puts it back.
+            kept = mock.patch.object(admin.apps, "key_in_a_backup", lambda: True)
+            kept.start()
+            self.addCleanup(kept.stop)
             for host, says in ((HOST, key), ("10.0.0.5:8080", key), ("10.0.0.5:8080", "smali: expected 1 match(es), found 0")):
                 # The builder (or the patcher, for another address) as it stops: its last line, and for this server's
                 # address its outcome in build.json, as it writes them.
@@ -643,6 +649,22 @@ class FirstRunPagesTest(unittest.TestCase):
                 else:
                     # Another address's reason the pages do not know: the page's own line stays, no English.
                     self.assertIsNone(why)
+            # ADM-569: no backup here holds a key: the way an app with a new key comes, never a backup's More (before: "a
+            # backup's More puts it back" where no backup held one).
+            kept.stop()
+            with mock.patch.object(admin.apps, "key_in_a_backup", lambda: False):
+                inst.status(state="failed", error=key, time=int(time.time()) + 2)
+                with mock.patch.object(admin.core, "PYTHON", ["sh", "-c", f"echo building; echo '{key}' >&2; exit 1", "sh"]):
+                    job_id, _ = admin.apps.start_build(HOST)
+                self.assertTrue(admin.jobs._jobs[job_id]["ended"].wait(30))
+                inst.client.set_cookie("opendmtq_lang", "ko", path="/")
+                why = inst.client.get(f"{BASE}/jobs/{job_id}").get_json()["why"]
+                self.assertTrue(why.startswith("휴대폰의 앱에 서명한 키가 없고, 그 키가 든 백업도 여기에 없습니다."), why)
+                self.assertNotIn("더 보기", why)
+                inst.client.set_cookie("opendmtq_lang", "en", path="/")
+                why = inst.client.get(f"{BASE}/jobs/{job_id}").get_json()["why"]
+                self.assertIn("and no backup here holds it", why)
+            inst.client.set_cookie("opendmtq_lang", "ko", path="/")
             # A reason the builder words itself keeps its own first letters (a path, a program's name), a sentence's end
             # added; a plain word starts as a sentence does.
             self.assertEqual(admin.apps.as_sentence("data/apk/base holds no game client to build from"),

@@ -153,10 +153,10 @@ def commands():
     """The commands that change the cache where these pages do not: the install's command line, or the chart's values."""
     if settings.install_kind() == "kubernetes":
         release, ns = lifecycle.kube_names()
-        return [f"helm upgrade {release} <chart> -n {ns} --reuse-values --set cache.url=<redis://address:6379/0> "
+        return [f"helm upgrade {release} <chart> -n {ns} --reuse-values --set cache.url=redis://<address>:6379/0 "
                 "--set cache.existingSecret=<secret>"]
     cli = settings.command_line()
-    return [f"{cli} cache use <redis://address:6379/0>", f"{cli} cache off"]
+    return [f"{cli} cache use redis://<address>:6379/0", f"{cli} cache off"]
 
 
 def view():

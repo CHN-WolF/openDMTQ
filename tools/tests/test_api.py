@@ -1593,7 +1593,8 @@ class JobTest(unittest.TestCase):
             done = wait_job(inst, r.get_json()["job"]["id"])
             self.assertEqual((done["state"], done["kind"], done["backup"]), ("done", "restore", Server.names["backup"]), done)
             # What the page would say of it, as plain text.
-            self.assertTrue(done["log"][0].startswith(f"Restored {Server.names['backup']}. The previous state was saved as "), done["log"])
+            self.assertRegex(done["log"][0], r"^Restored the backup of \d{4}-\d\d-\d\d \d\d:\d\d\. The state before it is kept as the "
+                                         r"newest backup\.$")
             # The backup's name is back, and the token made since works.
             self.assertEqual(inst.ask("GET", "/players/7", token=made["secret"]).get_json()["player"]["name"], "Sena")
             changes = inst.ask("GET", "/logs/changes").get_json()["items"]

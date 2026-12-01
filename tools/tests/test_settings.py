@@ -690,7 +690,7 @@ class TheCard(unittest.TestCase):
             csrf = place.sign_in()
             html = place.page()
             self.assertIn("./opendmtq db move &lt;address&gt;", html)
-            self.assertIn("./opendmtq cache use &lt;redis://address:6379/0&gt;", html)
+            self.assertIn("./opendmtq cache use redis://&lt;address&gt;:6379/0", html)
             self.assertNotIn('id="db-move-form"', html)
             r = place.client.post("/opendmtq/admin/server/settings/db/move", data={"csrf": csrf, "url": "sqlite:/x.db3"},
                                   follow_redirects=True)

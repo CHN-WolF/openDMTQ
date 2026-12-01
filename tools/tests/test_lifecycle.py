@@ -1628,7 +1628,7 @@ class DeleteAndRepairTest(unittest.TestCase):
         self.assertEqual(r.status_code, 302)
         self.assertFalse(os.path.exists(self.inst.path("state/database-lost.json")))
         page = self.inst.client.get("/opendmtq/admin/").get_data(as_text=True)
-        self.assertIn("The server goes on with the database it made at that start.", page)
+        self.assertIn("The server goes on with the new database.", page)
         self.assertNotIn("was gone when it last started", page)
         # And by the API: 404 with none, the note gone with one.
         r = self.inst.client.delete("/opendmtq/api/v1/status/database-lost", headers=bearer)

@@ -521,7 +521,7 @@ def backups_page():
 def made_now(say):
     """Back up now, as its job (jobs.start_page_task): what the page says of it, and whether it worked."""
     try:
-        return [("ok", t("bak.created", name=create()))], True
+        return [("ok", t("bak.created", when=made_words(create())))], True
     except Refused as e:
         return [(e.tone, e.words)], False
 
@@ -667,8 +667,10 @@ def backup_action(name):
     action = request.form.get("action")
     try:
         if action == "delete":
+            # Named by its day, as its question named it: read before the file goes.
+            when = made_words(name)
             delete(name)
-            flash(t("bak.deleted", name=name), "ok")
+            flash(t("bak.deleted", when=when), "ok")
         elif action == "restore":
             # A job, as through the API: a restore can take longer than a request may wait (jobs.answer).
             return jobs.answer(start_restore(name), "backups_page")
@@ -766,7 +768,7 @@ def restore_key(name):
     finally:
         _restoring.release()
     changed("backup_action:key", name)
-    said = [("ok", t("bak.key_restored", name=name))]
+    said = [("ok", t("bak.key_restored", when=made_words(name)))]
     if kept:
         said.append(("ok", t("bak.key_kept", folder=os.path.basename(kept))))
     # The app on offer signed with the restored key: built again, as the App page builds it, or why not now.
@@ -795,6 +797,16 @@ def backup_path(name):
         return safe_name(name, core.BACKUPS, ".tar.gz")
     except NotFound:
         raise Refused(404, "backup_not_found", t("bak.gone"))
+
+
+def made_words(name):
+    """When a backup was made, as the Backups page lists it and its questions name it (its file's time), for the words
+    after an action on it; its name where its file is not there."""
+    try:
+        made = os.path.getmtime(os.path.join(core.BACKUPS, os.path.basename(name)))
+    except OSError:
+        return os.path.basename(name)
+    return datetime.datetime.fromtimestamp(made).strftime("%Y-%m-%d %H:%M")
 
 
 def delete(name):
@@ -987,8 +999,10 @@ def restore_backup(name, path):
             if not_rebuilt:
                 # Without client data there is nothing to merge them with yet; the database is back all the same.
                 app.logger.warning("restore: songs not rebuilt: %s", not_rebuilt)
-    said = [("ok", t("bak.restored_missing", name=name) if missing else
-                   t("bak.restored_damaged", name=name, kept=kept) if kept else t("bak.restored", name=name, saved=saved))]
+    # The backup by its day, as its question named it; the state saved before it is the newest backup on the list.
+    when = made_words(name)
+    said = [("ok", t("bak.restored_missing", when=when) if missing else
+                   t("bak.restored_damaged", when=when, kept=kept) if kept else t("bak.restored", when=when))]
     # The data is back: the start's note of a database found gone has nothing more to say (the Status page's line).
     from . import status
     status.forget_lost_database()
