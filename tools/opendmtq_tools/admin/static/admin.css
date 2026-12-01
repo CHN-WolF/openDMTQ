@@ -1535,6 +1535,11 @@ details.more-settings > .fields { margin-top: 14px; }
 .happens li .copy-box { margin-top: 8px; }
 .happens li { position: relative; padding-left: 34px; font-size: var(--t-md); line-height: 1.5; overflow-wrap: anywhere; counter-increment: happen; }
 .happens li::before { content: counter(happen); position: absolute; left: 0; top: 1px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; font: 700 var(--t-xs)/1 var(--text-face); color: var(--chalk); background: #0f1317; box-shadow: inset 1px 1px 3px rgba(0, 0, 0, 0.6); }
+/* The first setup's ways to another database where the pages do not keep its settings: each its words over its command to
+   copy, a line's room between two. */
+.setup-db-ways { display: grid; gap: 14px; margin: 12px 0 0; padding: 0; list-style: none; }
+.setup-db-ways li { display: grid; gap: 6px; min-width: 0; }
+.setup-db-ways li > span { font-size: var(--t-sm); color: var(--ash); }
 /* Another server's data where the move goes: the box that replaces it, the backup said under it beside the box's words;
    on a server with nothing of its own yet, the two choices as cards under their small heading. */
 .set-replace .check { display: flex; gap: 10px; align-items: flex-start; }

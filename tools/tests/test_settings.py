@@ -761,6 +761,31 @@ class TestWords(unittest.TestCase):
         answer = {"ok": True, "dialect": "mariadb", "version": "12.3.3-MariaDB-ubu2404-log", "ms": 9, "has_data": True}
         self.assertEqual(self.said("en", answer, 3 * 1024 * 1024), "The database answered in 9 ms: MariaDB 12.3.3, 3 MB.")
 
+    def test_an_address_that_names_nothing_in_the_pages_words(self):
+        # ADM-490: what the address parser refuses (fields left empty, a whole address of another kind, a port that is no
+        # number, an option it does not know) in the page's words, both languages, never naming DATABASE_URL (before: the
+        # parser's English sentence, "DATABASE_URL names no address of the database server", on the Korean page too).
+        cases = (({"kind": "mysql", "host": "", "name": "opendmtq"}, "no address of the database server is given",
+                  "데이터베이스 서버의 주소가 없습니다"),
+                 ({"url": "oracle://opendmtq@192.168.1.20/opendmtq"},
+                  "the whole address starts with none of mysql://, mariadb://, postgres:// and sqlite:",
+                  "전체 주소가 mysql://, mariadb://, postgres://, sqlite: 중 어느 것으로도 시작하지 않습니다"),
+                 ({"url": "mariadb://opendmtq@192.168.1.20:99999/opendmtq"}, "the port is no number from 1 to 65535: 99999",
+                  "포트가 1에서 65535 사이의 숫자가 아닙니다: 99999"),
+                 ({"url": "mariadb://opendmtq@192.168.1.20/opendmtq?colour=red"},
+                  "the whole address has an option this server does not know: colour",
+                  "전체 주소에 이 서버가 모르는 옵션이 있습니다: colour"),
+                 ({"kind": "pgsql", "host": "192.168.1.20", "name": ""}, "no database name is given",
+                  "데이터베이스 이름이 없습니다"))
+        for form, en, ko in cases:
+            for lang, words in (("en", en), ("ko", ko)):
+                with admin.app.test_request_context(headers={"Cookie": f"opendmtq_lang={lang}"}):
+                    with self.assertRaises(admin.core.Refused) as caught:
+                        database_card.target_from_form(form, None)
+                    said = str(caught.exception.words)
+                self.assertEqual(said, words, form)
+                self.assertNotIn("DATABASE_URL", said)
+
     def test_what_mysql_does_not_say_apart(self):
         where = {"name": "opendmtq_none"}
         for lang, no_access, login_cert in (

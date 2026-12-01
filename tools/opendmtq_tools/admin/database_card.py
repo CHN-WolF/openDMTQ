@@ -101,8 +101,24 @@ def why_words(why, detail="", where=None):
     if why == "newer":
         return t("db.why_newer", v=w.get("v") or detail)
     if why and why.startswith("url_"):
-        return t("db.why_url", detail=detail)
+        return url_words(why, detail)
     return t("db.why_other", detail=(detail or why or "?")[:300])
+
+
+# The address parser's reasons (data/settings.py SettingsError's why) in the page's words: its own sentence is English and
+# names DATABASE_URL, which a form's fields are not.
+URL_WORDS = {"url_scheme": "db.url_scheme", "url_host": "db.url_host", "url_port": "db.url_port", "url_name": "db.url_name",
+             "url_option": "db.url_option", "url_value": "db.url_value", "url_cert": "db.url_cert"}
+
+
+def url_words(why, detail=""):
+    """An address the parser refused, in the page's words for its reason; what the owner typed that it names (an option,
+    a value, a port: after the parser's last colon) as it was typed."""
+    key = URL_WORDS.get(why)
+    if key is None:
+        return t("db.why_url", detail=detail)
+    named = detail.rsplit(": ", 1)[1] if ": " in detail else ""
+    return t(key, named=named)
 
 
 def where_of(look):
@@ -348,6 +364,21 @@ def commands():
     return [f"{cli} db move <address>", f"{cli} db set <address>"]
 
 
+def setup_ways():
+    """The first setup's ways to another database where these pages do not keep its settings, each named by what it is
+    for: Docker Compose's move to a database server of the owner's and its own MariaDB and PostgreSQL beside the server
+    (db use), the chart's values on Kubernetes, else (a setting the environment fixes) the move. [(words, command)]."""
+    kind = settings.install_kind()
+    if kind == "kubernetes":
+        return [(t("db.way_helm"), commands()[0])]
+    cli = settings.command_line()
+    ways = [(t("db.way_server"), f"{cli} db move <address>")]
+    if kind == "docker":
+        # Docker Compose's own, in a container beside the server's (db use: the password made, the data moved there).
+        ways += [(t("db.way_mariadb"), f"{cli} db use mariadb"), (t("db.way_postgres"), f"{cli} db use postgres")]
+    return ways
+
+
 def view():
     """The Database group as the card shows it: the look, the heading's state and lamp, its rows (label, value, where it
     comes from), and what the pages offer here (the change and the move, or the commands)."""
@@ -497,7 +528,8 @@ def target_from_form(form, files, prefix="database"):
         s = data_settings.parse(url, password=password, root=os.environ.get("OPENDMTQ_ROOT") or None,
                                 key_password=key_password)
     except data_settings.SettingsError as e:
-        raise Refused(400, "bad_address", t("db.why_url", detail=str(e))) from e
+        # What is wrong with the address in the page's words (the parser's own sentence names DATABASE_URL).
+        raise Refused(400, "bad_address", url_words(e.why, str(e))) from e
     if s.dialect != "sqlite":
         # The fields a whole address may leave to the form: its encryption, certificates and time limits.
         tls = str(form.get("tls") or "").strip()
