@@ -259,7 +259,8 @@ class TestTest(Case):
         prepared(self.place.default_sqlite())
         self.assertEqual(self.run_command(self.commands.test), 0)
         self.assertRegex(self.place.said(), r"ok SQLite [0-9.]+, \d+ KB: ")
-        commands = db.Commands(self.place, Fixed(test=NOTHING_THERE))
+        # Another database: this server's own look first (its database id), then the test there.
+        commands = db.Commands(self.place, Stand(self.place, target=NOTHING_THERE))
         self.assertEqual(self.run_command(commands.test, "mariadb://opendmtq@192.168.1.20/opendmtq"), 1)
         self.assertIn("The database did not answer: nothing answers at 192.168.1.20:3306", self.place.said())
 
@@ -268,12 +269,47 @@ class TestTest(Case):
         # to be empty (before: 0 KB, or PostgreSQL's own catalogue's megabytes); one that holds data, its size.
         answer = dict(NOTHING_THERE, ok=True, why=None, version="5.5.5-10.11.19-MariaDB-ubu2204-log", ms=141, size=0,
                       has_data=False)
-        commands = db.Commands(self.place, Fixed(test=answer))
+        commands = db.Commands(self.place, Stand(self.place, target=answer))
         self.assertEqual(self.run_command(commands.test, "mariadb://opendmtq@192.168.1.20/opendmtq"), 0)
         self.assertIn("The database answered in 141 ms: MariaDB 10.11.19, empty.", self.place.said())
-        commands = db.Commands(self.place, Fixed(test=dict(answer, size=3 << 20, has_data=True)))
+        commands = db.Commands(self.place, Stand(self.place, target=dict(answer, size=3 << 20, has_data=True)))
         self.assertEqual(self.run_command(commands.test, "mariadb://opendmtq@192.168.1.20/opendmtq"), 0)
         self.assertIn("The database answered in 141 ms: MariaDB 10.11.19, 3.0 MB.", self.place.said())
+
+    def test_this_servers_own_data_there_and_another_servers(self):
+        # DB-167: another database's test tells this server's own data there (its database id: the database it runs on,
+        # an earlier copy from a move) from another server's, as a move tells them: its size and "an earlier copy"
+        # (before: "empty", or "It holds an OpenDMTQ server's data: a move there replaces it only with --replace" for a
+        # copy that a move replaces without a question); another server's by what it holds and the way a move takes it;
+        # a database another server runs on, in words, by the test and by a move (before: "no reason was given").
+        prepared(self.place.default_sqlite(), players=2)
+        con = sqlite3.connect(self.place.default_sqlite())
+        con.execute("INSERT INTO ServerState (name, value, changed_at) VALUES ('db_id', '\"mine-1\"', 1)")
+        con.commit()
+        con.close()
+        url = "mariadb://opendmtq@192.168.1.20/opendmtq"
+        answer = dict(NOTHING_THERE, ok=True, why=None, version="12.3.3-MariaDB-ubu2404-log", ms=9, size=3 << 20,
+                      has_data=False, own=True, holds={"players": 2, "plays": 0, "accounts": 0, "webhooks": 0})
+        runner = Stand(self.place, target=answer)
+        commands = db.Commands(self.place, runner)
+        self.assertEqual(self.run_command(commands.test, url), 0)
+        said = self.place.said()
+        self.assertIn("The database answered in 9 ms: MariaDB 12.3.3, 3.0 MB.", said)
+        self.assertIn("It holds an earlier copy of this server's data.", said)
+        # The test there was given this server's own database id.
+        self.assertEqual(runner.seen["test"][1], "mine-1")
+        # Another server's data, on a server with players of its own: a move replaces it, after a backup of it.
+        runner.answers["target"] = dict(answer, own=False, has_data=True,
+                                        holds={"players": 1, "plays": 5, "accounts": 0, "webhooks": 0})
+        self.assertEqual(self.run_command(commands.test, url), 0)
+        self.assertIn("It holds another OpenDMTQ server's data (1 player, 5 plays): a move there replaces it with "
+                      "--replace, after a backup of it.", self.place.said())
+        # Another server runs on it: the test and a move say so in words.
+        runner.answers["target"] = dict(NOTHING_THERE, why="in_use", detail="")
+        self.assertEqual(self.run_command(commands.test, url), 1)
+        self.assertIn("The database did not answer: another OpenDMTQ server is using it now", self.place.said())
+        self.assertEqual(self.run_command(commands.move, url), 1)
+        self.assertIn("The move stopped: another OpenDMTQ server is using it now. Nothing changed", self.place.said())
 
     def test_an_address_that_names_nothing(self):
         # CLI-201: the parser's own sentence (url_scheme).

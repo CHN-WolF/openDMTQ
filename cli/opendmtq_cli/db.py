@@ -114,6 +114,8 @@ def why_words(why, detail="", where=None):
         "other_data": "it holds tables that are not OpenDMTQ's" + (f" ({detail})" if detail else ""),
         "newer": f"it was prepared by a newer OpenDMTQ (version {w.get('v') or detail})",
         "read_only": "it takes no writes (a replica)",
+        # Another server's worker holds its lease there: that server runs on it now.
+        "in_use": "another OpenDMTQ server is using it now",
         "driver": "the program this PC needs to reach that kind of database is not installed",
         "ca": "the authority's certificate file cannot be read",
         "client_cert": "the client certificate or its key cannot be used (a key that does not match, a wrong password)",
@@ -1024,22 +1026,36 @@ class Commands:
         a URL)."""
         # Another database by its address, or the server's own as its settings name it.
         env = self.target(url, password_file)[0] if url else self.place.environ()
-        t = self.runner.run("test", env)
+        # This server's own database id and what it keeps, for another database: its own data there (the database it
+        # runs on, an earlier copy from a move) is told from another server's, as a move tells it.
+        own = self.runner.run("look", self.place.environ()) if url else {}
+        t = self.runner.run("test", env, own.get("db_id"))
         if not t.get("ok"):
             self.place.die(f"The database did not answer: {why_words(t.get('why'), t.get('detail', ''), where_of(t))}")
         # db.tested: its time, kind, version and size (a SQLite file answers without a time of its own); another database
         # that holds no data is said to be empty (an empty PostgreSQL database is megabytes of its own catalogue).
         size = f", {size_words(t['size'])}" if t.get("size") is not None else ""
-        if url and not t.get("has_data"):
+        if url and not t.get("has_data") and not t.get("own"):
             size = ", empty"
         if t.get("dialect") == "sqlite":
             self.place.ok(f"SQLite {t.get('version', '')}{size}: {self.place.on_this_pc(t.get('path', ''))}.")
         else:
             self.place.ok(f"The database answered in {t.get('ms')} ms: {KINDS.get(t.get('dialect'), '')} "
                           f"{version_words(t.get('version'))}{size}.")
-        if url and t.get("has_data") and t.get("dialect") != "sqlite":
-            # What a move there would ask first.
-            self.place.say("It holds an OpenDMTQ server's data: a move there replaces it only with --replace.")
+        if url and t.get("dialect") != "sqlite" and t.get("own"):
+            # This server's own data there: a move there replaces it without a question (the source holds it all).
+            self.place.say("It holds an earlier copy of this server's data.")
+        elif url and t.get("dialect") != "sqlite" and t.get("has_data"):
+            # Another server's data, by what it holds, and what a move there would ask first, as the move says it.
+            holds = t.get("holds") or {}
+            there = (f"It holds another OpenDMTQ server's data ({counted(holds.get('players', 0), 'player', 'players')}, "
+                     f"{counted(holds.get('plays', 0), 'play', 'plays')})")
+            if not any((own.get("holds") or {}).values()):
+                # A server with nothing of its own yet may take that data as it is.
+                self.place.say(f"{there}: a move there uses it with --use-data, or replaces it with --replace after a "
+                               "backup of it.")
+            else:
+                self.place.say(f"{there}: a move there replaces it with --replace, after a backup of it.")
         return 0
 
     def move(self, url, password_file=None, replace=False, use_data=False):
