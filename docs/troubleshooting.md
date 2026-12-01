@@ -312,3 +312,8 @@ If `./opendmtq repair` or the Server page's **Check and repair** says the databa
 server's backups, its app or its signing key are beside it), restore the backup it names: on the Backups page, or
 `./opendmtq restore <file>` with Docker Compose, then `./opendmtq up`. The repair does not start the server on a new,
 empty database in its place.
+
+On a host install and the Windows bundle, a start that finds the file gone goes on with a new, empty database and says
+so: in the server's window or `opendmtq start` and `opendmtq status`, and on the Status page, until the data is back.
+The Status page's **Restore from a backup** leads to the backup that holds it. Where no backup of this server's is
+there, **Go on with the new database** takes the loss as it is, and the setup leads on as on a new server.
