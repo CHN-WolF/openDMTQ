@@ -51,13 +51,28 @@ ENV PATH=/opt/wine-stable/bin:$PATH
 RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends locales >/dev/null \
     && sed -i 's/^# ko_KR.UTF-8 UTF-8/ko_KR.UTF-8 UTF-8/' /etc/locale.gen && locale-gen >/dev/null && rm -rf /var/lib/apt/lists/*
 DOCKERFILE
-  network=()
   status=0
   if [ -n "${CLOSED:-}" ]; then
     # An internal network: the container gets a private address, and nothing it sends gets past this machine.
-    docker network inspect "$NAME_PREFIX-closed" >/dev/null 2>&1 || docker network create --internal --subnet "${CLOSED_SUBNET:-192.168.98.0/24}" "$NAME_PREFIX-closed" >/dev/null
-    network=(--network "$NAME_PREFIX-closed")
+    net=$NAME_PREFIX-closed
+    docker network inspect "$net" >/dev/null 2>&1 || docker network create --internal --subnet "${CLOSED_SUBNET:-192.168.98.0/24}" "$net" >/dev/null
+  else
+    # A network of this run's own, which the database below shares (WINE_SUBNET names its addresses where Docker's own
+    # choice would meet another's).
+    net=$NAME_PREFIX-wine-net
+    docker network inspect "$net" >/dev/null 2>&1 || docker network create ${WINE_SUBNET:+--subnet "$WINE_SUBNET"} "$net" >/dev/null
   fi
+  network=(--network "$net")
+  # A MariaDB server on the same network, which the admin pages move the server's data to near the end, as an owner moves
+  # it from the Server page (its address handed in: Wine's programs ask the system's resolver, which needs no name then).
+  docker rm -f "$NAME_PREFIX-wine-db" >/dev/null 2>&1 || true
+  docker run -d --name "$NAME_PREFIX-wine-db" "${network[@]}" -e MARIADB_DATABASE=opendmtq -e MARIADB_USER=opendmtq \
+    -e MARIADB_PASSWORD=winetest-db -e MARIADB_RANDOM_ROOT_PASSWORD=1 mariadb:12.3.3 >/dev/null
+  db_host=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$NAME_PREFIX-wine-db")
+  for _ in $(seq 1 60); do
+    docker exec "$NAME_PREFIX-wine-db" healthcheck.sh --connect --innodb_initialized >/dev/null 2>&1 && break
+    sleep 2
+  done
   client=()
   if [ -n "${APK:-}" ]; then
     [ -f "$APK" ] || { echo "FAIL no such client: $APK"; exit 1; }
@@ -65,12 +80,11 @@ DOCKERFILE
   fi
 # A Korean Windows: its language (LANG) and a user whose name, and so whose folder, has Korean letters (WINEUSERNAME).
   docker run --rm --name "$NAME_PREFIX-wine" "${network[@]}" "${client[@]}" -e IN_WINE=1 -e PORT="$PORT" -e CLOSED="${CLOSED:-}" -e WINEDEBUG=-all \
-    -e LANG=ko_KR.UTF-8 -e USER=홍길동 -e WINEUSERNAME=홍길동 \
+    -e LANG=ko_KR.UTF-8 -e USER=홍길동 -e WINEUSERNAME=홍길동 -e DB_HOST="$db_host" \
     -e WINEPREFIX=/tmp/wine -v "$OUT/OpenDMTQ:/bundle:ro" -v "$ROOT:/repo:ro" "$WINE_IMAGE" bash /repo/tests/windows/wine.sh \
     || status=$?
-  if [ -n "${CLOSED:-}" ]; then
-    docker network rm "$NAME_PREFIX-closed" >/dev/null 2>&1 || true
-  fi
+  docker rm -f "$NAME_PREFIX-wine-db" >/dev/null 2>&1 || true
+  docker network rm "$net" >/dev/null 2>&1 || true
   exit "$status"
 fi
 
@@ -504,9 +518,10 @@ for _ in $(seq 1 30); do
 done
 web -o /dev/null "$A/login"
 web -o /dev/null -d "name=admin&password=winetest" "$A/login"
-# job_state <redirect>: how a job the Server page started ended: followed while it runs, or what the page then says.
+# job_state <redirect> [page]: how a job a page started ended: followed while it runs, or what the page (the Server page
+# unless named) then says.
 job_state() {
-  local job state said
+  local job state said page=${2:-$A/server}
   job=$(sed -n 's/.*[?&]job=\([0-9a-f]*\).*/\1/p' <<<"$1")
   if [ -n "$job" ]; then
     state=running
@@ -519,7 +534,7 @@ job_state() {
     echo "$state"
     return
   fi
-  said=$(web "$A/server")
+  said=$(web "$page")
   if grep -q 'class="flash bad"' <<<"$said"; then
     grep -o '<p class="flash bad"[^>]*>[^<]*' <<<"$said" | sed 's/<[^>]*>//' >&2
     echo failed
@@ -566,6 +581,61 @@ for _ in $(seq 1 30); do
   is 200 "$A/login" && break
   sleep 1
 done
+web -o /dev/null "$A/login"
+web -o /dev/null -d "name=admin&password=winetest" "$A/login"
+# A backup made on the Backups page, then restored from it as the owner does: the restore checks the backup's database with
+# the migrations' runner in the bundle's PHP (WIN-490: the admin pages found no PHP here before, and every restore failed,
+# with no other way on Windows to put the data back).
+went=$(web -o /dev/null -w '%{redirect_url}' --data-urlencode "csrf=$(web "$A/backups" | token)" -d action=create "$A/backups")
+state=$(job_state "$went" "$A/backups")
+expect "Back up now on the Backups page ends ($state)" test "$state" = "done"
+made=$(find data/backups -maxdepth 1 -name '*-admin.tar.gz' -printf '%T@ %f\n' 2>/dev/null | sort -rn | head -n 1 | cut -d' ' -f2)
+expect "and the backup is there (${made:-none})" test -n "$made"
+went=$(web -o /dev/null -w '%{redirect_url}' --data-urlencode "csrf=$(web "$A/backups" | token)" -d action=restore "$A/backups/$made")
+state=$(job_state "$went" "$A/backups")
+expect "WIN-490 restoring it on the Backups page ends ($state)" test "$state" = "done"
+for _ in $(seq 1 60); do
+  is 200 "http://127.0.0.1:$PORT/opendmtq/health.php" && break
+  sleep 2
+done
+expect "WIN-490 and the server answers on the data put back" is 200 "http://127.0.0.1:$PORT/opendmtq/health.php"
+# The server's data moved to MariaDB on the Server page, as the owner moves it (its sheet's fields: the kind, the address,
+# the database's name, the account and its password): the target prepared by the migrations' runner in the bundle's PHP
+# (WIN-490: before, the move stopped there, "PHP's command line ... is not on this PC"), every table copied and compared,
+# .env written, and every part started again on it in the same window.
+before=$(web "$A/setup/ping")
+asked_at=$(date +%s)
+went=$(web -o /dev/null -w '%{redirect_url}' --data-urlencode "csrf=$(web "$A/server" | token)" -d kind=mysql -d by=fields \
+  --data-urlencode "host=$DB_HOST" -d port=3306 -d name=opendmtq -d user=opendmtq -d password=winetest-db -d tls=prefer \
+  "$A/server/settings/db/move")
+job=$(sed -n 's/.*[?&]job=\([0-9a-f]*\).*/\1/p' <<<"$went")
+state=running
+for _ in $(seq 1 600); do
+  state=$(web "$A/jobs/$job" | python3 -c 'import json, sys; print(json.load(sys.stdin)["state"])' 2>/dev/null || echo gone)
+  [ "$state" = running ] || break
+  sleep 1
+done
+# Done, or already gone with the restart it asks for 3 s after its end (the job's row is the old database's): the
+# checks below say which database the server came back on.
+[ "$state" = "done" ] || [ "$state" = gone ] || web "$A/jobs/$job" | python3 -c 'import json, sys; print("\n".join(json.load(sys.stdin)["log"][-20:]))' || true
+expect "WIN-490 moving the data to MariaDB on the Server page ends (${state:-none})" sh -c "test -n '$job' && { test '$state' = done || test '$state' = gone; }"
+restarted=no
+for _ in $(seq 1 300); do
+  now=$(curl -s -m 3 "$A/setup/ping" || true)
+  if [ -n "$now" ] && [ "$now" != "$before" ]; then restarted=yes; break; fi
+  sleep 1
+done
+expect "WIN-490 and the window starts every part again on it ($(( $(date +%s) - asked_at )) s)" test "$restarted" = yes
+for _ in $(seq 1 60); do
+  is 200 "http://127.0.0.1:$PORT/opendmtq/health.php" && break
+  sleep 2
+done
+expect "WIN-490 the server answers on MariaDB" is 200 "http://127.0.0.1:$PORT/opendmtq/health.php"
+timeout 300 wine OpenDMTQ.exe db 2>&1 | tr -d '\r' > /tmp/db.log || true
+expect "WIN-490 OpenDMTQ.exe db names MariaDB, connected" sh -c "grep -q 'mariadb://opendmtq@$DB_HOST' /tmp/db.log && grep -q Connected /tmp/db.log"
+grep -q Connected /tmp/db.log || tail -n 12 /tmp/db.log
+owner_signs_in "$PORT" winetest "on MariaDB"
+rm -f "$jar"
 web -o /dev/null "$A/login"
 web -o /dev/null -d "name=admin&password=winetest" "$A/login"
 # The folder the uninstall is to take away, there just before it is asked for, with the program, the server's data and its

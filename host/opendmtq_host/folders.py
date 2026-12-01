@@ -113,7 +113,16 @@ def tools_env(values, found):
         # The state folder, where the data layer finds the SQLite file when nothing names another (and the files that
         # went into the database at 0.12.0's first start).
         "OPENDMTQ_STATE": os.path.join(DATA, "state"),
+        # The migrations' runner the admin pages start to prepare a database before a move and to check a backup before
+        # a restore (admin/core.py setup_db_command): the PHP this install runs the server with, by its path. The
+        # Windows zip's is in runtime/php, on no PATH; a service's PATH may lack Homebrew's.
+        "OPENDMTQ_PHP": found.get("php") or "",
+        "OPENDMTQ_SETUP_DB": os.path.join(APP, "server", "game", "bin", "setup-db.php"),
     })
+    if WINDOWS and BUNDLE:
+        # The bundle's php.ini (written into the run folder at every start, apache.php_ini) for that PHP: PDO's drivers
+        # for SQLite, MySQL and PostgreSQL load from it, as for the server's own programs (server_env).
+        e["PHPRC"] = slashes(RUN)
     # The database, the cache and the behaviour settings, as the server's programs get them (server_env).
     e.update(part_settings(values))
     return e

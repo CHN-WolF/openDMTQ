@@ -74,6 +74,25 @@ class ProgramsEnvironmentTest(HostCase):
             self.assertEqual(self.folders.server_env(values, found)["DATABASE_URL"], "postgres://opendmtq@other/opendmtq")
             self.assertEqual(self.database.database_environ(values)["DATABASE_URL"], "postgres://opendmtq@other/opendmtq")
 
+    def test_the_admin_pages_run_the_installs_own_php(self):
+        # WIN-490: the admin pages prepare a database before a move and check a backup before a restore with the
+        # migrations' runner (admin/core.py setup_db_command: OPENDMTQ_PHP, else php on the PATH): the PHP the server runs
+        # with, by its path, and the runner beside it. The Windows zip's PHP is on no PATH: before, every move from the
+        # pages stopped at "PHP's command line ... is not on this PC" and every restore failed; its php.ini (PDO's
+        # drivers) through PHPRC, as the server's programs have it.
+        bundle_php = "C:/B/runtime/php/php.exe"
+        with mock.patch.multiple(self.folders, WINDOWS=True, BUNDLE="C:/B", RUN="C:/B/.host/run"):
+            e = self.folders.tools_env({"PUBLIC_HOST": "192.168.1.10:8791"}, {"php": bundle_php})
+        self.assertEqual(e["OPENDMTQ_PHP"], bundle_php)
+        self.assertEqual(e["PHPRC"], "C:/B/.host/run")
+        self.assertTrue(e["OPENDMTQ_SETUP_DB"].replace("\\", "/").endswith("/server/game/bin/setup-db.php"))
+        self.assertTrue(os.path.isfile(e["OPENDMTQ_SETUP_DB"]))
+        # A Mac's Homebrew PHP, which a service's PATH may lack, and Linux's: named the same way; no PHPRC there (the
+        # system's own php.ini applies).
+        e = self.folders.tools_env({"PUBLIC_HOST": "192.168.1.10:8791"}, {"php": "/opt/homebrew/opt/php/bin/php"})
+        self.assertEqual(e["OPENDMTQ_PHP"], "/opt/homebrew/opt/php/bin/php")
+        self.assertEqual(e.get("PHPRC"), os.environ.get("PHPRC"))
+
     def test_the_data_layer_reads_the_installs_own_file_by_default(self):
         # DEP-300: nothing set: the SQLite file in data/state, as before 0.12.0.
         s = self.database.database_settings({})
