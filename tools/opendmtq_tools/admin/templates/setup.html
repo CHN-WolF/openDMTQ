@@ -2,6 +2,8 @@
 {% from "this_pc.html" import play_here with context %}
 {# A job the step started, followed by its stages: the import, the app's build. #}
 {% from "job_wait.html" import job_wait with context %}
+{# A command to run on the server PC, with its Copy button, as the Settings card has its code. #}
+{% from "settings_macros.html" import copy as copy_box with context %}
 {# The Settings card's parts for the address step's other database, named apart from the setup's own steps. #}
 {% from "settings_macros.html" import sprite, head as sheet_head, foot as sheet_foot, steps as sheet_steps, move_steps, moving_page with context %}
 {% block body %}
@@ -140,7 +142,7 @@
     {% endif %}
   {% else %}
     <p>{{ t('setup.files_k8s') if kubernetes else t('setup.files_docker') }}</p>
-    <pre class="log">./opendmtq import --songs &lt;folder&gt;</pre>
+    <div class="setup-cmd">{{ copy_box('./opendmtq import --songs <folder>') }}</div>
   {% endif %}
   {% if done.files %}<div class="btn-line"><a class="btn btn-primary" href="{{ url_for('setup_page', step='address') }}">{{ t('setup.next') }}</a></div>{% endif %}
 </section>
@@ -172,7 +174,7 @@
     <pre class="log">helm upgrade opendmtq oci://ghcr.io/kanggu12/charts/opendmtq --reuse-values --set publicHost=&lt;address&gt;:{{ port }} --set router.service.port={{ own_port }}</pre>
   {% else %}
     <p class="meta">{{ t('setup.address_docker') }}</p>
-    <pre class="log">./opendmtq host &lt;address&gt;</pre>
+    <div class="setup-cmd">{{ copy_box('./opendmtq host <address>') }}</div>
   {% endif %}
   {# Where the server keeps its data (DESIGN 10.2, the first setup's choice): one line, and quiet words that open another
      database's steps in a sheet at the window's right edge (the Settings card's move, settings_macros.html), so that
@@ -268,8 +270,9 @@
   {# On the Windows bundle's own PC: the PC client here (this_pc.py). How players install the app and play is the docs'
      (install.md, play.md), not a step's. #}
   {% if done.app and here and here.kind == 'windows' %}<div class="setup-here" id="this-pc">{{ play_here(here, here_job, 'setup', level=3) }}</div>{% endif %}
+  {# The setup's end, a step's room under what stands above it (the build's button touched its box). #}
   {% if done.files and done.players and done.app %}
-  <p class="flash ok" role="status">{{ t('setup.all_done') }}</p>
+  <p class="flash ok setup-end" role="status">{{ t('setup.all_done') }}</p>
   <div class="btn-line"><a class="btn btn-primary" href="{{ url_for('dashboard') }}">{{ t('setup.to_status') }}</a></div>
   {% endif %}
 </section>

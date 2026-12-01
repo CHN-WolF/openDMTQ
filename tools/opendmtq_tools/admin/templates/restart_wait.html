@@ -1,0 +1,12 @@
+{# The wait while the server starts again (a restart from the Server page, a new address or database from the setup, a
+   restart after a job), one part for all of them: what happens by a turning mark, in bold, what it means under it, and,
+   after a minute, that it takes longer than usual. These pages restart with the server, so the part asks which process
+   answers (admin.js: data-ping) until it is not this one (data-instance) on two looks in a row, then goes on (data-back).
+   Imported with the page's context (t). #}
+{% macro restart_wait(title, lead, slow, ping, instance, back) %}
+<section class="card" id="restart-wait" data-ping="{{ ping }}" data-instance="{{ instance }}" data-back="{{ back }}">
+  <p class="auto-line big" role="status"><span class="turn" aria-hidden="true"></span><b>{{ title }}</b></p>
+  <p class="lead">{{ lead }}</p>
+  <p class="meta" id="slow" hidden>{{ slow }}</p>
+</section>
+{% endmacro %}

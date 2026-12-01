@@ -1159,6 +1159,26 @@ class AddressTest(unittest.TestCase):
                 key = f.read()
             self.assertIn(f'data-instance="{setup.STARTED}" data-back="{BASE}/setup/start?key={key}&amp;step=players"', body)
 
+    def test_the_setups_restarts_wait_in_the_server_pages_part(self):
+        # The setup's restart wait had no lamp and nothing that moved for a minute, beside the Server page's (ADM-511): one
+        # part for all of them, a turning mark by the bold words, the lead, the line for a slow start.
+        part = re.compile(r'<section class="card" id="restart-wait" data-ping="[^"]+" data-instance="[^"]+" data-back="[^"]+">\s*'
+                          r'<p class="auto-line big" role="status"><span class="turn" aria-hidden="true"></span><b>([^<]+)</b></p>\s*'
+                          r'<p class="lead">[^<]+</p>\s*<p class="meta" id="slow" hidden>[^<]+</p>\s*</section>')
+        with HostInstall() as inst, mock.patch.object(setup, "this_pcs_addresses", lambda: [HOST, "10.0.0.5"]):
+            inst.sign_in()
+            waits = {"address": self.choose(inst, "10.0.0.5").get_data(as_text=True),
+                     "database": inst.page(BASE + "/setup/database/restarting")}
+            with mock.patch.object(admin.lifecycle, "restart_server", lambda: None):
+                waits["server"] = inst.client.post(BASE + "/server/restart", data={"csrf": inst.csrf()}).get_data(as_text=True)
+            titles = {}
+            for name, page in waits.items():
+                found = part.search(page)
+                self.assertIsNotNone(found, name)
+                titles[name] = found.group(1)
+            self.assertEqual(titles["server"], "The server is restarting")
+            self.assertEqual(titles["address"], "Starting again with the new address")
+
     def test_nothing_else_starts_while_an_import_runs(self):
         running = {"j": {"id": "j", "kind": "import", "state": "running", "log": [], "started": time.time()}}
         with HostInstall() as inst, mock.patch.object(setup, "this_pcs_addresses", lambda: [HOST, "10.0.0.5"]):
@@ -1227,6 +1247,21 @@ class AddressTest(unittest.TestCase):
             inst.sign_in()
             self.assertIn("./opendmtq host &lt;address&gt;", inst.page(BASE + "/setup?step=address"))
             self.assertEqual(self.choose(inst, "10.0.0.5").status_code, 404)
+
+    def test_a_command_to_run_has_its_copy_button_and_the_lines_before_one_mark(self):
+        # On Docker Compose the address step's and the files step's commands were bare boxes with no Copy, and the lines
+        # before the address's command and the database's ended one in "." and one in ":" (ADM-510).
+        with HostInstall(host_install=False) as inst:
+            inst.sign_in()
+            for step, command in (("address", "./opendmtq host &lt;address&gt;"), ("files", "./opendmtq import --songs &lt;folder&gt;")):
+                page = inst.page(BASE + f"/setup?step={step}")
+                self.assertRegex(page, r'<div class="setup-cmd"><div class="copy-box"><code class="line">' + re.escape(command)
+                                 + r'</code><button type="button" class="btn btn-sm" data-copy ')
+            inst.client.set_cookie("opendmtq_lang", "ko", path="/")
+            page = inst.page(BASE + "/setup?step=address")
+            lines = re.findall(r'<p class="meta">([^<]*(?:<[^/][^>]*>[^<]*</[^>]+>[^<]*)*)</p>\s*(?:<div class="setup-cmd">|<pre class="log">)', page)
+            self.assertEqual(len(lines), 2, lines)
+            self.assertEqual({line.strip()[-1] for line in lines}, {":"}, lines)
 
     def test_only_private_addresses_of_this_pc_are_offered(self):
         class Probe:

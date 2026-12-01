@@ -1,11 +1,8 @@
 {% extends "base.html" %}{% block title %}{{ t('setup.title') }}{% endblock %}
+{% from "restart_wait.html" import restart_wait with context %}
 {% block body %}
-{# The server starts again with the new address. These pages restart with it, so this one asks which process answers
-   (admin.js, data-ping) until it is not this one (data-instance), then goes on signed in (data-back, with the one-time key
-   it carries). #}
-<section class="card" id="restart-wait" data-ping="{{ url_for('setup_ping') }}" data-instance="{{ instance }}" data-back="{{ back }}">
-  <h2>{{ t('setup.restart_title') }}</h2>
-  <p class="lead">{{ t('setup.restart_lead') }}</p>
-  <p class="meta" id="slow" hidden>{{ t('setup.restart_slow') }}</p>
-</section>
+{# The server starts again with the new address (or what the setup changed: a page that renders this names its own
+   title and lead). These pages restart with it: the wait asks which process answers until it is not this one, then goes
+   on signed in (back, with the one-time key it carries). The Server page's restart waits in the same part. #}
+{{ restart_wait(title or t('setup.restart_title'), lead or t('setup.restart_lead'), t('setup.restart_slow'), url_for('setup_ping'), instance, back) }}
 {% endblock %}

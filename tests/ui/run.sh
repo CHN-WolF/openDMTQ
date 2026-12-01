@@ -29,6 +29,9 @@ ADMIN_PORT=${ADMIN_PORT:-18802}
 # this port of the loopback.
 CHAT=$NAME_PREFIX-uitest-chat
 CHAT_PORT=${CHAT_PORT:-18803}
+# A second admin service on the same data whose setup is done (tests/ui/as_set_up.py), for the setup's last step as it
+# ends (the resets stage), on this port of the loopback.
+DONE_PORT=${DONE_PORT:-18804}
 # The owner's admin password and the site account's (an account's has six letters at least).
 PASSWORD=smoke-pass
 # The browser's share of the machine: four processors at most, or what there is (GitHub gives a private repository two).
@@ -45,7 +48,7 @@ FEED_PID=
 # What the containers wrote belongs to their user: removed from inside an image.
 cleanup() {
   if [ -n "$FEED_PID" ]; then kill "$FEED_PID" 2>/dev/null || true; fi
-  docker rm -f "$SITE" "$ADMIN" "$ADMIN-pc" "$CHAT" >/dev/null 2>&1 || true
+  docker rm -f "$SITE" "$ADMIN" "$ADMIN-pc" "$ADMIN-done" "$CHAT" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
   docker run --rm -u 0 -v "$DATA:/d" --entrypoint sh "opendmtq-server:$TAG" -c 'rm -rf /d/* /d/.[!.]*' >/dev/null 2>&1 || true
   rmdir "$DATA" 2>/dev/null || true
@@ -189,7 +192,7 @@ stage() {
   docker run --rm --name "$NAME_PREFIX-uitest-browser" --network host --cpus "$BROWSER_CPUS" --memory "$BROWSER_MEMORY" \
     -e SITE="http://127.0.0.1:$SITE_PORT" -e ADMIN="http://127.0.0.1:$ADMIN_PORT" -e PASSWORD="$PASSWORD" -e OUT=/out \
     -e SWEEP_WORKERS="$SWEEP_WORKERS" \
-    -e CHAT="http://$CHAT:8080" -e CHAT_LOCAL="http://127.0.0.1:$CHAT_PORT" \
+    -e CHAT="http://$CHAT:8080" -e CHAT_LOCAL="http://127.0.0.1:$CHAT_PORT" -e DONE="http://127.0.0.1:$DONE_PORT" \
     -e SHOTS_ALL="${SHOTS_ALL:-}" -e MOVED="${MOVED:-}" \
     -v "$UI:/usr/src/app/ui:ro" -v "$REPORT:/out" --entrypoint node "$BROWSER_IMAGE" ui/audit.js "$1" 2>&1 \
     | tee "$REPORT/last.txt" >> "$REPORT/results.txt" || status=$?
@@ -377,8 +380,22 @@ stage maint
 # The owner's notice on the site: put up, on every page, closed for a visit, new words, and the pages left open.
 stage notice
 stage flows
-# The first run's and the resets' screens: the questions before the Server page's resets.
-stage resets
+# The first run's and the resets' screens: the questions before the Server page's resets, the setup's address and its
+# restart's wait, and the setup's last step as it ends, from a second admin service whose setup is done.
+if wanted resets; then
+  docker run -d --name "$ADMIN-done" --network "$NET" --cpus 2 --memory 1g -u 33:33 --read-only --tmpfs /tmp:mode=1777 \
+    --tmpfs /home/player:mode=1777 -e HOME=/home/player -e OPENDMTQ_HOST_INSTALL=yes \
+    -e PUBLIC_HOST="$HOST" -e ADMIN_PASSWORD="$PASSWORD" -e SERVER_URL="http://$SITE:8080" -e TZ=Asia/Seoul \
+    -v "$DATA/state:/data" -v "$DATA/apk:/apk" -v "$DATA/custom:/custom" -v "$DATA/backups:/backups" \
+    -v "$DATA/content:/srv/content:ro" -v "$UI:/ui:ro" -p "127.0.0.1:$DONE_PORT:8000" \
+    --entrypoint gunicorn "opendmtq-tools:$TAG" -w 1 --threads 4 -b 0.0.0.0:8000 --pythonpath /ui as_set_up:app >/dev/null
+  for _ in $(seq 1 30); do
+    curl -sf -m 3 -o /dev/null "http://127.0.0.1:$DONE_PORT/opendmtq/admin/login" && break
+    sleep 1
+  done
+  stage resets
+  docker rm -f "$ADMIN-done" >/dev/null 2>&1 || true
+fi
 # MY PAGE: the account's own page for an account linked to its player, one that is not and the owner's; its changes.
 # The stand-in catalog again first, with the names its slots are shown by.
 stand_in_catalog

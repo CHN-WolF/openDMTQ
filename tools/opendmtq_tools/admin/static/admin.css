@@ -752,6 +752,10 @@ table.sortable :is(th.r, th.rank)[data-sort]::after { position: absolute; margin
 .lamp.held { background: transparent; box-shadow: inset 0 0 0 1.5px var(--warn); }
 .live-state .lamp.on { background: var(--bad); }
 .auto-line.big { font-size: var(--t-lg); margin-bottom: 14px; }
+/* Something under way with no stages to show (the server starting again): a ring that turns, as a stage under way does,
+   in the section's colour, on the words' first line; still where motion is not wanted. */
+.turn { flex: none; align-self: center; width: 16px; height: 16px; border-radius: 50%; border: 2px solid #3a434d; border-top-color: var(--accent); animation: check-turn 0.8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .turn { animation: none; } }
 /* The one question before what cannot be undone. */
 /* The question before what cannot be undone, as the launcher draws its dialogs (dialogs.py): a card of frosted glass with
    its top-right corner cut and a light top edge, over the page darkened behind it; the lamp in
@@ -914,7 +918,14 @@ table.sortable :is(th.r, th.rank)[data-sort]::after { position: absolute; margin
 .setup-file-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; flex: 1 1 260px; }
 /* The address, the state of the app, and what to do on the phone next to the code to scan. */
 .setup-address { margin: 12px 0 4px; }
-.setup-address code { font: 700 20px/1.3 var(--mono); color: #fff; background: none; overflow-wrap: anywhere; }
+/* The address on the text's own left edge: none of a code's side room (it stood 6 px right of the lines around it). */
+.setup-address code { padding: 0; font: 700 20px/1.3 var(--mono); color: #fff; background: none; overflow-wrap: anywhere; }
+/* A command to run on the server PC, in its box with Copy (the Settings card's): a long one wraps between its words
+   rather than scrolling sideways in its box on a phone. */
+.setup-cmd { margin: 10px 0 14px; }
+.setup-cmd .copy-box code.line { white-space: pre-wrap; overflow-wrap: break-word; }
+/* The setup's end: a step's room under the build's button above it. */
+.setup-end { margin-top: 18px; }
 .setup-state { display: flex; align-items: center; gap: 8px; margin: 10px 0 12px; color: #fff; }
 /* A state in one sentence that may wrap and hold a link (a step still to take, as "no Android app yet"): its lamp beside
    the first line, at that line's middle, the sentence in a column of its own, plain text and no box around it. */

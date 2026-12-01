@@ -22,7 +22,9 @@
 //   node audit.js mine     MY PAGE: for an account linked to its player, one that is not and the owner's, at every width in
 //                          both languages; the account's changes and the other sign-ins; its JSON twin
 //   node audit.js resets   the first run's and the resets' screens of the owner's pages: the questions before the Server
-//                          page's resets, opened and measured alone at a phone's width and a laptop's in both languages
+//                          page's resets, opened and measured alone at a phone's width and a laptop's in both languages;
+//                          the setup's address, its restart's wait, and its last step as it ends (DONE: an admin service
+//                          whose setup is done)
 // Exit status 1 when anything failed. Reads SITE, ADMIN (addresses), PASSWORD and OUT from the environment.
 const puppeteer = require('puppeteer');
 const fs = require('fs');
@@ -861,6 +863,66 @@ async function resetQuestions(contexts) {
       await page.close();
     }
   }
+}
+
+// The setup's own screens of a first run (ADM-512): the address step's address on the text's left edge (it stood 6 px
+// right of the lines around it, a code's side room); the restart's wait turning while it waits (it had no lamp and nothing
+// that moved for a minute); and the setup's last step as it ends, from a second admin service whose setup is done
+// (run.sh's DONE: tests/ui/as_set_up.py), measured by the layout's and the spacing's checks with no box touching another
+// (the build's button touched the box that says the server is set up, 0 px). At a phone's width and a laptop's, in both
+// languages; pictures in OUT/shots (setup-end-<lang>-<width>.png).
+async function setupScreens(contexts) {
+  const done = await contexts.browser.createBrowserContext();
+  {
+    const page = await done.newPage();
+    await page.goto(`${process.env.DONE}/opendmtq/admin/login`, { waitUntil: 'domcontentloaded' });
+    await typeId(page, 'input[name=name]', 'admin');
+    await page.type('input[name=password]', PASSWORD);
+    await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded' }), page.keyboard.press('Enter')]);
+    await page.close();
+  }
+  for (const [width, height, mobile] of [[360, 780, true], [1280, 900, false]]) {
+    for (const lang of ['en', 'ko']) {
+      const at = `${lang}, ${width}px`;
+      const view = async (context, url) => {
+        const page = await context.newPage();
+        await page.setViewport({ width, height, deviceScaleFactor: mobile ? 2 : 1, isMobile: mobile, hasTouch: mobile });
+        await page.setCookie({ name: 'opendmtq_lang', value: lang, url });
+        await page.goto(url, { waitUntil: 'networkidle2' });
+        return page;
+      };
+      // The address on the left edge of the lines above and under it.
+      let page = await view(contexts.signed, `${A}/setup?step=address`);
+      // Where each one's text starts (its letters, not its box: a code's side room is inside its box).
+      const edges = await page.evaluate(() => {
+        const code = document.querySelector('.setup-address code'), lead = code.closest('.card').querySelector('.lead');
+        const ink = el => { const r = document.createRange(); r.selectNodeContents(el.firstChild); return r.getClientRects()[0].left; };
+        return { code: ink(code), lead: ink(lead) };
+      });
+      check(`the setup's address stands on the text's left edge (${at})`, Math.abs(edges.code - edges.lead) <= 0.5, JSON.stringify(edges));
+      await page.close();
+      // The restart's wait: its mark turns while it waits.
+      page = await view(contexts.signed, `${A}/setup/database/restarting`);
+      const turning = await page.evaluate(() => {
+        const mark = document.querySelector('#restart-wait .turn');
+        return !!mark && mark.getBoundingClientRect().width > 0 && mark.getAnimations().some(a => a.playState === 'running');
+      });
+      check(`the setup's restart wait turns while it waits (${at})`, turning);
+      await page.close();
+      // The last step as the setup ends: nothing touching, the box that says so a step's room under the build's button.
+      page = await view(done, `${process.env.DONE}/opendmtq/admin/setup?step=app`);
+      const end = await page.evaluate(() => {
+        const box = document.querySelector('.flash.ok'), build = document.querySelector('form.setup-build');
+        return box && build ? { gap: Math.round(box.getBoundingClientRect().top - build.getBoundingClientRect().bottom) } : null;
+      });
+      const found = (await audit(page)).map(f => `${f.kind} ${f.at}: ${String(f.detail).slice(0, 90)}`);
+      check(`the setup's last step as it ends has nothing touching, its end a step's room under the build (${at})`,
+        end !== null && end.gap >= 12 && found.length === 0, `${JSON.stringify(end)} ${found.slice(0, 4).join(' ; ')}`);
+      await page.screenshot({ path: path.join(OUT, 'shots', `setup-end-${lang}-${width}.png`), fullPage: true });
+      await page.close();
+    }
+  }
+  await done.close();
 }
 
 // The Server page's data, part by part (server.html's table, with a "pick" column of its own for its checkboxes): at a
@@ -3946,8 +4008,10 @@ async function myPage(contexts) {
     await webhookFlows(contexts);
     await repairSaid(contexts);
   } else if (stage === 'resets') {
-    // The first run's and the resets' screens on the owner's pages: the questions before the Server page's resets.
+    // The first run's and the resets' screens on the owner's pages: the questions before the Server page's resets, the
+    // setup's address, its restart's wait and its last step as it ends.
     await resetQuestions(contexts);
+    await setupScreens(contexts);
   } else if (stage === 'mine') {
     await myPage(contexts);
   } else if (stage === 'patterns') {
