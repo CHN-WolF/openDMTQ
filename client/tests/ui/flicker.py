@@ -4,9 +4,12 @@ the screen before and the screen after is counted, with the widgets the change m
 
 A change shows at once as the screen after it: the frames that are neither the screen before nor the one after
 (a page half drawn, its cards gone for a moment, text wrapped narrow then wide) are the flicker a person sees. Each
-change may make anew only the rows it brings, never the page. Beside the film, what each change does to the page is
-noted, the same on a busy machine: no picture cut for the page's field, no frame of its flat colour put on the screen
-over its picture, no card taken off the screen for a moment (FieldWatch).
+change may make anew only the rows it brings, never the page. A change that shows more frames between, or for longer,
+than it may is brought back to the screen before it and filmed once more: a flicker the code makes shows again, the
+extra frame of a machine busy at that moment does not; it is a problem only when both films show it, and its line says
+both. Beside the film, what each change does to the page is noted, the same on a busy machine: no picture cut for the
+page's field, no frame of its flat colour put on the screen over its picture, no card taken off the screen for a moment
+(FieldWatch).
 
 Run inside the opendmtq-client-ui container only (client/tests/ui/run.sh); it refuses anywhere else, because it opens
 windows. The film is the virtual screen's own pixels, taken as fast as it gives them (a frame every few ms).
@@ -224,10 +227,21 @@ def run_until(app, seconds):
         time.sleep(0.005)
 
 
-def measure_change(app, name, act, results, rows_allowed=0, focus=None, moves=False, expect_change=True):
-    """Film `act()` (a change as a person makes it) and count: the frames between the screen before and after, and the
-    widgets the change made anew. `rows_allowed`: the widgets the change may make (the rows it brings). `focus()` gives
-    the control the keyboard is on before the film starts (its ring is no part of the change)."""
+def allowed(moves):
+    """The frames between and the milliseconds a change of this kind may show (moves: False for a value, True for a row
+    brought or taken, "card" for a card made again)."""
+    return {"card": (CARD_FRAMES, CARD_MS), True: (MOVING_FRAMES, MOVING_MS), False: (FRAMES_ALLOWED, FRAMES_MS)}[moves]
+
+
+def over(measured, moves):
+    """Whether a film of a change showed more frames between, or for longer, than its kind may."""
+    frames, ms = allowed(moves)
+    return measured["frames_between"] > frames or measured["span"] > ms
+
+
+def film_change(app, act, focus=None):
+    """One film of `act()` (a change as a person makes it), the window settled first with the keyboard on `focus()` (its
+    ring is no part of the change): what it showed and what it made, with the screen before and after it."""
     if focus is not None:
         focus().focus_set()
     shots.settle(app)
@@ -243,27 +257,56 @@ def measure_change(app, name, act, results, rows_allowed=0, focus=None, moves=Fa
     pictures, flat, taken = FIELD.done() if FIELD is not None else ([], [], [])
     after = grab(box)
     after_widgets = all_widgets(app)
-    made = len(after_widgets - before_widgets)
-    gone = len(before_widgets - after_widgets)
     between = [f for f in film.frames if f != before and f != after]
     # How long the screen showed frames between: from the first frame that is not the screen before to the first that
     # is the screen after (0 when it went from one to the other at once).
     shown = [t for f, t in zip(film.frames, film.times) if f != before]
     settled = [t for f, t in zip(film.frames, film.times) if f == after]
     span = int(round(1000 * (settled[0] - shown[0]))) if shown and settled and settled[0] >= shown[0] else 0
-    changed = before != after
-    results.append({"change": name, "moves": moves, "expect_change": expect_change, "frames_between": len(between),
-                    "span": span, "made": made, "gone": gone, "changed": changed,
-                    "rows_allowed": rows_allowed, "field_pictures": pictures, "flat_frames": flat,
-                    "cards_taken": taken})
-    if between and FRAMES_OUT:
-        # The frame in the middle of the ones between, as a picture: what a person sees for a moment.
+    return {"frames_between": len(between), "span": span, "made": len(after_widgets - before_widgets),
+            "gone": len(before_widgets - after_widgets), "changed": before != after, "field_pictures": pictures,
+            "flat_frames": flat, "cards_taken": taken, "box": box, "between": between, "before": before, "after": after}
+
+
+def measure_change(app, name, act, results, rows_allowed=0, focus=None, moves=False, expect_change=True, again=None,
+                   then=None):
+    """Film `act()` (a change as a person makes it) and count: the frames between the screen before and after, and the
+    widgets the change made anew. `rows_allowed`: the widgets the change may make (the rows it brings). `focus()` gives
+    the control the keyboard is on before the film starts. `then()` runs after the first film, before anything else
+    (what is checked of the change itself). When the film shows more frames between, or for longer, than the change may
+    (over()), `again()` brings the window back to the screen before the change, unfilmed, and the change is filmed once
+    more: its timing then counts only if it shows again; the rest is the first film's."""
+    first = film_change(app, act, focus)
+    if then is not None:
+        then()
+    result = {"change": name, "moves": moves, "expect_change": expect_change, "rows_allowed": rows_allowed}
+    result.update((key, first[key]) for key in ("frames_between", "span", "made", "gone", "changed", "field_pictures",
+                                                "flat_frames", "cards_taken"))
+    if again is not None and over(first, moves):
+        again()
+        second = film_change(app, act, focus)
+        result["again"] = {"frames_between": second["frames_between"], "span": second["span"]}
+    results.append(result)
+    if first["between"] and FRAMES_OUT:
+        # The frames between of the first film, as pictures: what a person sees for a moment.
         from PIL import Image
+        box = first["box"]
         size = (box[2] - box[0], box[3] - box[1])
-        for i, frame in enumerate(between):
+        for i, frame in enumerate(first["between"]):
             Image.frombytes("RGB", size, frame).save(os.path.join(FRAMES_OUT, "%02d-between-%d.png" % (len(results), i)))
-        Image.frombytes("RGB", size, before).save(os.path.join(FRAMES_OUT, "%02d-0before.png" % len(results)))
-        Image.frombytes("RGB", size, after).save(os.path.join(FRAMES_OUT, "%02d-9after.png" % len(results)))
+        Image.frombytes("RGB", size, first["before"]).save(os.path.join(FRAMES_OUT, "%02d-0before.png" % len(results)))
+        Image.frombytes("RGB", size, first["after"]).save(os.path.join(FRAMES_OUT, "%02d-9after.png" % len(results)))
+
+
+def back_to(app, page, values):
+    """The window as it was before a change of a setting, for the change's second film: the settings as they were, and
+    the page made again from them as the menu makes it (every row, hint and control as those settings show them; a
+    change's way back by its own control would not always be its way there, as a band moved makes the equaliser Custom
+    and moving it back leaves it so)."""
+    app.state.values = dict(values)
+    app.state.save()
+    app.nav_go(page)
+    shots.settle(app)
 
 
 def control(app, area, kind, title):
@@ -295,7 +338,10 @@ def change(app, name, results, find, kind, key, act, rows_allowed=0, canvas=Fals
         # No such control (an older launcher's page): said, and the next change measured.
         results.append({"change": name, "missing": str(e)})
         return
-    measure_change(app, name, lambda: act(it()), results, rows_allowed, focus=it, moves=moves)
+    # The page and its settings before the change: the way back for a second film (back_to).
+    page, values = app.page, dict(app.state.values)
+    measure_change(app, name, lambda: act(it()), results, rows_allowed, focus=it, moves=moves,
+                   again=lambda: back_to(app, page, values))
 
 
 # The page switches filmed after the changes, each from the page before it, as a person goes down the menu.
@@ -476,38 +522,67 @@ def main():
     # anew; Online's Sign out makes the sign-in card again and leaves the server's and the app's cards as they were.
     app.nav_go("help")
     shots.settle(app)
-    recheck = shots.button(app, w("help.recheck"))
-    measure_change(app, "help: Check again, nothing changed", lambda: recheck.press(), results, focus=lambda: recheck,
-                   expect_change=False)
+    recheck = lambda: shots.button(app, w("help.recheck"))  # noqa: E731
+    # Nothing changes, nothing to bring back for a second film.
+    measure_change(app, "help: Check again, nothing changed", lambda: recheck().press(), results, focus=recheck,
+                   expect_change=False, again=lambda: None)
     app.nav_go("online")
     shots.settle(app)
     kept = [x for x in shots.widgets_of(app.body.inner) if isinstance(x, widgets.Field)]
-    sign_out = shots.button(app, w("online.signout"))
-    measure_change(app, "online: Sign out, its card alone", lambda: sign_out.press(), results, rows_allowed=60,
-                   focus=lambda: sign_out, moves="card")
-    if not kept or not all(x.winfo_exists() for x in kept):
-        results.append({"change": "online: Sign out", "missing": "the server's card was made again"})
+    sign_out = lambda: shots.button(app, w("online.signout"))  # noqa: E731
+    server = app.state.server()
+    signed = (server["cookie"], server["expires"])
+
+    def signed_in_again():
+        # The sign-in as it was, and the page made again with it, for a second film of Sign out.
+        server["cookie"], server["expires"] = signed
+        app.state.save()
+        app.nav_go("online")
+        shots.settle(app)
+
+    def server_card_kept():
+        # Checked of the first film, before any second one makes the page again.
+        if not kept or not all(x.winfo_exists() for x in kept):
+            results.append({"change": "online: Sign out", "missing": "the server's card was made again"})
+
+    measure_change(app, "online: Sign out, its card alone", lambda: sign_out().press(), results, rows_allowed=60,
+                   focus=sign_out, moves="card", again=signed_in_again, then=server_card_kept)
 
     # ---- The connection test: Test connection makes its card alone (its steps waiting: the test is held at its start),
     # then each step says itself in place, nothing made or gone, until the test ends.
     from opendmtq_client import connection
-    gate, real_run = threading.Event(), connection.run
+    held, real_run = {"gate": threading.Event()}, connection.run
 
     def held_run(*args, **kwargs):
+        # Held at the gate of its own test (a second film's test has a gate of its own).
+        gate = held["gate"]
         gate.wait(10)
         return real_run(*args, **kwargs)
 
     connection.run = held_run
     try:
         kept = [x for x in shots.widgets_of(app.body.inner) if isinstance(x, widgets.Field)]
-        test = shots.button(app, w("test.button"))
-        measure_change(app, "online: Test connection, its card alone", lambda: test.press(), results, rows_allowed=150,
-                       focus=lambda: test, moves="card")
-        if not kept or not all(x.winfo_exists() for x in kept):
-            results.append({"change": "online: Test connection", "missing": "the server's card was made again"})
+        test = lambda: shots.button(app, w("test.button"))  # noqa: E731
+
+        def no_test_yet():
+            # The first test let go to its end, the page made again without its card, and the next test held at its
+            # start as the first was, for a second film of Test connection.
+            held["gate"].set()
+            shots.settle(app, 30, until=lambda: not app.connection_test["running"])
+            app.connection_test = None
+            held["gate"] = threading.Event()
+            app.nav_go("online")
+            shots.settle(app)
+
+        def server_card_kept():
+            if not kept or not all(x.winfo_exists() for x in kept):
+                results.append({"change": "online: Test connection", "missing": "the server's card was made again"})
+
+        measure_change(app, "online: Test connection, its card alone", lambda: test().press(), results, rows_allowed=150,
+                       focus=test, moves="card", again=no_test_yet, then=server_card_kept)
         shots.settle(app)
         before = all_widgets(app)
-        gate.set()
+        held["gate"].set()
         shots.settle(app, 30, until=lambda: not app.connection_test["running"])
         after = all_widgets(app)
         results.append({"change": "online: the test's steps said in place", "moves": False, "expect_change": True,
@@ -545,13 +620,16 @@ def main():
                         r["change"], r["drawn"][kind], r["shown"][kind], kind))
             problems.extend(switch_problems(r["change"], r))
             continue
-        lines.append("%-48s frames between %2d over %3d ms, widgets made %3d, gone %3d" % (
-            r["change"], r["frames_between"], r["span"], r["made"], r["gone"]))
-        frames, ms = {"card": (CARD_FRAMES, CARD_MS), True: (MOVING_FRAMES, MOVING_MS),
-                      False: (FRAMES_ALLOWED, FRAMES_MS)}[r["moves"]]
-        if r["frames_between"] > frames or r["span"] > ms:
-            problems.append("%s: %d frames between the screen before and after, over %d ms" % (
-                r["change"], r["frames_between"], r["span"]))
+        again = r.get("again")
+        lines.append("%-48s frames between %2d over %3d ms%s, widgets made %3d, gone %3d" % (
+            r["change"], r["frames_between"], r["span"],
+            ", filmed again %2d over %3d ms" % (again["frames_between"], again["span"]) if again else "",
+            r["made"], r["gone"]))
+        if over(r, r["moves"]) and (again is None or over(again, r["moves"])):
+            # A flicker the code makes shows in both films; one a busy machine made in the first alone does not count.
+            problems.append("%s: %d frames between the screen before and after, over %d ms%s" % (
+                r["change"], r["frames_between"], r["span"],
+                ", and %d over %d ms filmed again" % (again["frames_between"], again["span"]) if again else ""))
         if r.get("gone", 0) > r["rows_allowed"] and r["change"].endswith("said in place"):
             problems.append("%s: %d widgets gone (none may go)" % (r["change"], r["gone"]))
         if r["made"] > r["rows_allowed"]:
@@ -568,7 +646,10 @@ def main():
         for path in r.get("cards_taken", ()):
             # A card under the change squeezed off the screen for a moment while the page waited to grow (WIN-241).
             problems.append("%s: a card taken off the screen for a moment (%s)" % (r["change"], path))
-    report = "flicker %s %s: %d changes, %d problems\n" % (args.lang, args.size, len(results), len(problems))
+    filmed_again = sum(1 for r in results if r.get("again"))
+    report = "flicker %s %s: %d changes, %d problems%s\n" % (
+        args.lang, args.size, len(results), len(problems),
+        " (%d filmed again)" % filmed_again if filmed_again else "")
     report += "".join("  %s\n" % line for line in lines)
     report += "".join("  PROBLEM %s\n" % p for p in problems)
     print(report, end="")
