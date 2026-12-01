@@ -1120,6 +1120,10 @@ def setup_what():
 def import_failure(lines):
     """Why an import failed, in the page's words, from what the importer said (in English); None when it does not say."""
     text = "\n".join(lines)
+    # A full disk (no space, or the user's share of it): the words every page has for it (the importer's own line, with
+    # the file it was writing, stays in the job's log).
+    if "[Errno 28]" in text or "No space left on device" in text or "[Errno 122]" in text:
+        return t("err.disk_full")
     for mark, key in (("cannot read", "setup.why_cannot_read"),
                       ("import the client data first", "setup.why_game_data_first"),
                       ("7-Zip could not unpack", "setup.why_archive"), ("7-Zip cannot list", "setup.why_archive")):

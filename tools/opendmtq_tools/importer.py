@@ -802,6 +802,19 @@ def import_inside(archives, parts, whole_only=False):
     return False
 
 
+def put_whole(src, dest):
+    """A copy of src at dest, whole or not at all: written under another name beside it, then renamed. On a full disk (or
+    any failure) the half-written copy goes, rather than stay in data/apk/base as a client the app is built from."""
+    part = dest + ".part"
+    try:
+        shutil.copyfile(src, part)
+        os.replace(part, dest)
+    except OSError:
+        if os.path.exists(part):
+            os.remove(part)
+        raise
+
+
 def import_apks(candidates):
     """Copy every game client found (loose, or one level inside an archive or an APK bundle) into data/apk/base: the
     original, or one changed for another server (the build points it at this one). Returns how many."""
@@ -837,7 +850,7 @@ def import_apks(candidates):
                 if digest in have:
                     log(f"base APK: {name} (already imported)")
                 else:
-                    shutil.copyfile(apk, os.path.join(base, name))
+                    put_whole(apk, os.path.join(base, name))
                     have.add(digest)
                     log(f"base APK: {name} ({describe(info)})")
                 kept += 1

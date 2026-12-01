@@ -1264,6 +1264,9 @@ class ImportTest(unittest.TestCase):
                      (["game files: none found (looked for ...)"], "No client data or song data there"),
                      (["  skip x.rar: 7-Zip could not unpack it (exit 2); an archive in parts needs ..."], "An archive could not be opened"),
                      (["import error: cannot read /in as uid 1000; make it readable"], "This program cannot read that folder"),
+                     # SRV-332: a full disk, in the words every page has for it (main: no why, "the lines above say why").
+                     (["base APK: x.apk (original)", "import error: [Errno 28] No space left on device: "
+                       "'/srv/data/apk/base/client.apk.part'"], "the disk is full"),
                      (["songs: s has no song list, and the server has no client data to make one from: import the client data first, then the songs"], "The songs need the client data on the server first"),
                      (["something else"], None)]
             for lines, words in cases:

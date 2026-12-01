@@ -289,6 +289,35 @@ class OnlyTest(unittest.TestCase):
                 kept = importer.import_apks([os.path.join(src, n) for n in kinds])
             return kept, said, sorted(os.listdir(os.path.join(d, "data", "apk", "base")))
 
+    def test_a_client_that_does_not_fit_on_the_disk_leaves_nothing_half_copied(self):
+        # SRV-332: a full disk in the middle of the client's copy (ENOSPC): the import stops on it, and data/apk/base
+        # keeps no half of it (main left 62 of 88 MB as client.apk there, which the App page then said it could not build
+        # an app from); one copied whole before stays.
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "in")
+            os.makedirs(src)
+            for name in ("first.apk", "second.apk"):
+                with open(os.path.join(src, name), "w") as f:
+                    f.write(name)
+            infos = {"kind": "original", "version": "1.3.5", "hosts": [], "known": True}
+            copy = importer.shutil.copyfile
+
+            def fills_the_disk(a, b):
+                # The first copy fits; the second writes half, then the disk is full.
+                if os.path.basename(a) == "second.apk":
+                    with open(b, "w") as f:
+                        f.write("half")
+                    raise OSError(28, "No space left on device", b)
+                return copy(a, b)
+
+            base = os.path.join(d, "data", "apk", "base")
+            with mock.patch.multiple(importer, DATA=os.path.join(d, "data"), log=lambda msg: None,
+                                     inspect=lambda p: infos), mock.patch.object(importer.shutil, "copyfile", fills_the_disk):
+                with self.assertRaises(OSError) as e:
+                    importer.import_apks([os.path.join(src, "first.apk"), os.path.join(src, "second.apk")])
+            self.assertEqual(e.exception.errno, 28)
+            self.assertEqual(sorted(os.listdir(base)), ["first.apk"])
+
     def test_a_client_changed_for_another_server_is_kept_and_said_so(self):
         kept, said, base = self.apks({"changed.apk": "other server"})
         self.assertEqual((kept, base), (1, ["changed.apk"]))
