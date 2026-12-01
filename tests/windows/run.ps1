@@ -22,7 +22,7 @@ function Status([string]$url) {
 $repo = (Resolve-Path "$PSScriptRoot\..\..").Path
 # A folder with a space and a letter beyond plain ASCII in its name, as under a user's own name: every path the bundle
 # writes must survive it, and PHP must load its extensions from it (it reads their folder's name in the code page Windows
-# gives programs that are not Unicode: FO-W-01). The letter is one that code page has, as a user's own name's are: a
+# gives programs that are not Unicode). The letter is one that code page has, as a user's own name's are: a
 # Korean one on a Korean Windows, an accented Latin one on a Western one such as CI's. Written by its number, so this
 # file stays plain ASCII for any PowerShell.
 $acp = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Nls\CodePage").ACP

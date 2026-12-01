@@ -144,7 +144,7 @@ expect "and runs the server on the port it chose (${first:-none})" sh -c "case \
 expect "with nothing gone wrong in its window" sh -c "! grep -qE '$WENT_WRONG' /tmp/first.log"
 grep -qE "$WENT_WRONG" /tmp/first.log && tail -n 30 /tmp/first.log
 # PHP's own parts (its database and multibyte text functions) load from the Korean user folder: php.ini names their folder
-# in the code page PHP reads it in (FO-W-01: before 0.11.4 not one loaded there, and the server never started).
+# in the code page PHP reads it in (before 0.11.4 not one loaded there, and the server never started).
 php_has() { wine runtime/php/php.exe -c .host/run/php.ini -m 2>/dev/null | tr -d '\r' | grep -qx "$1"; }
 php_loads_its_parts() { php_has sqlite3 && php_has mbstring; }
 expect "PHP loads its extensions from the user folder" php_loads_its_parts
@@ -481,6 +481,11 @@ for _ in $(seq 1 120); do
   sleep 1
 done
 expect "and it answers again" test "$restarted" = yes
+# When it does not: what the window and its programs said meanwhile, for the run's log.
+if [ "$restarted" != yes ]; then
+  tail -n 25 /tmp/again.log | tr -d '\r'
+  tail -n 15 data/state/logs/programs.log 2>/dev/null | tr -d '\r' || true
+fi
 rm -f "$jar"
 for _ in $(seq 1 30); do
   is 200 "$A/login" && break
@@ -493,11 +498,11 @@ asked=$(web -o /tmp/uninstall.html -w '%{http_code}' --data-urlencode "csrf=$(we
 expect "Uninstall on the Server page is asked for ($asked)" test "$asked" = 200
 # The folder goes once the window has closed: its script tries again every two seconds.
 for _ in $(seq 1 180); do
-  [ -e "/tmp/Open DMTQ" ] || break
+  [ -e "$D" ] || break
   sleep 1
 done
-expect "and the bundle's folder is gone once its window has closed" test ! -e "/tmp/Open DMTQ"
-[ -e "/tmp/Open DMTQ" ] && { ls -A "/tmp/Open DMTQ"; tail -n 8 /tmp/again.log; }
+expect "and the bundle's folder is gone once its window has closed" test ! -e "$D"
+[ -e "$D" ] && { ls -A "$D"; tail -n 8 /tmp/again.log; }
 cd /tmp
 wineserver -k 2>/dev/null || true
 

@@ -1543,8 +1543,8 @@ class HostAdminConfTest(unittest.TestCase):
 
 class HostPhpIniTest(unittest.TestCase):
     """The Windows bundle's php.ini (host/opendmtq_host/apache.py, DEP-140): PHP loads its extensions with Windows' ANSI
-    functions, which read the folder's name in the system's code page, so the file is written in it (FO-W-01: the bundle
-    unpacked in a user folder with Korean letters never started)."""
+    functions, which read the folder's name in the system's code page, so the file is written in it (before 0.11.4 the
+    bundle unpacked in a user folder with Korean letters never started)."""
 
     @classmethod
     def setUpClass(cls):
