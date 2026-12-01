@@ -114,8 +114,11 @@ class StartTest(HostCase):
             return subprocess.CompletedProcess(cmd, 0, "", "")
 
         said = []
+        # The run folder the test's own: Apache's check keeps what it passed there (server.check_apache).
+        run_folder = os.path.join(self.root, "run")
+        os.makedirs(run_folder, exist_ok=True)
         patches = [mock.patch.multiple(self.server, choose_admin_port=lambda v: 18791, write_configs=lambda v, f: None,
-                                       tool=lambda *a, **k: 0, DATA=self.data, APP=self.root,
+                                       tool=lambda *a, **k: 0, DATA=self.data, APP=self.root, RUN=run_folder,
                                        database_problem=lambda v: problem,
                                        die=lambda msg, code=1: (said.append(msg), sys.exit(code))),
                    mock.patch.object(self.server.subprocess, "run", run),

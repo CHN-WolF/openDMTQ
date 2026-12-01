@@ -1894,6 +1894,120 @@ class HelmPortTest(unittest.TestCase):
         self.assertEqual(set(re.findall(r"name: PUBLIC_HOST, value: \"?([^\"}\s]+)", out)), {"game.example.com:8443"})
 
 
+class HostApacheCheckTest(unittest.TestCase):
+    """A start's check of Apache's configuration (host/opendmtq_host/server.py), through Server.prepare() as a start and a
+    restart run it, with Apache's configuration written as apache.py writes it (a module, an included site, php.ini) and
+    Apache's check stood in for: run when nothing passed it yet and whenever the configuration, a file it includes, the
+    php.ini, Apache or a module differs from what it passed; not again for the same (a check is a start of Apache's of
+    its own, half a minute under Wine on a busy machine); a configuration Apache refuses stops the start in its words, and
+    is checked again at the next (DEP-353)."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, os.path.join(ROOT, "host"))
+        from opendmtq_host import server
+        cls.server = server
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        root = self._tmp.name
+        self.run_folder = os.path.join(root, "run")
+        os.makedirs(self.run_folder)
+        # Apache, a module it loads, the site it includes and PHP's php.ini, where a start finds them.
+        self.httpd = os.path.join(root, "httpd.exe")
+        self.module = os.path.join(root, "php8apache2_4.dll")
+        self.site = os.path.join(root, "site.conf")
+        for path, text in ((self.httpd, "apache"), (self.module, "php"), (self.site, "# the site\n"),
+                           (os.path.join(self.run_folder, "php.ini"), "extension = pdo_sqlite\n")):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+        self.address = "192.168.1.10"
+        self.refuses = None
+        self.checks = []
+
+    def write_configs(self, values, found):
+        """Apache's configuration as a start writes it (apache.py's forms: quoted paths), with the address of the run."""
+        quoted = self.server.apache.quoted
+        with open(os.path.join(self.run_folder, "httpd.conf"), "w", encoding="utf-8") as f:
+            f.write(f"ServerRoot {quoted(self.run_folder)}\nServerName {self.address}\n"
+                    f"LoadModule php_module {quoted(self.module)}\nPHPIniDir {quoted(self.run_folder)}\n"
+                    f"<VirtualHost *:8791>\n    Include {quoted(self.site)}\n</VirtualHost>\n")
+
+    def start(self):
+        """Server.prepare() as a start runs it, everything but Apache's configuration and its check stood in for: the
+        number of checks run, and what the start said when it stopped (or None)."""
+        s = self.server.Server.__new__(self.server.Server)
+        s.values, s.found = {"PUBLIC_HOST": self.address + ":8791"}, {"php": "php", "httpd": self.httpd}
+        s.log = subprocess.DEVNULL
+        before, said = len(self.checks), []
+
+        def run(cmd, **kwargs):
+            # Apache's check (its -t) counted and answered as the test says; every other program (the database's
+            # runner) as having done its work.
+            if "-t" in cmd:
+                self.checks.append(cmd)
+                if self.refuses:
+                    return subprocess.CompletedProcess(cmd, 1, "", self.refuses)
+                return subprocess.CompletedProcess(cmd, 0, "", "Syntax OK\n")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as data, \
+                mock.patch.multiple(self.server, RUN=self.run_folder, DATA=data, APP=data, write_configs=self.write_configs,
+                                    choose_admin_port=lambda v: 18791, tool=lambda *a, **k: 0,
+                                    database_problem=lambda v: None,
+                                    die=lambda msg, code=1: (said.append(msg), sys.exit(code))), \
+                mock.patch.object(self.server.apache, "WRITTEN_LOGS", [("text", "info")]), \
+                mock.patch.object(self.server.subprocess, "run", run), \
+                mock.patch.object(self.server.env, "write_private", lambda path, text: None):
+            try:
+                s.prepare()
+            except SystemExit:
+                pass
+        return len(self.checks) - before, (said[0] if said else None)
+
+    def test_a_start_checks_only_what_its_last_check_did_not_pass(self):
+        # main ran Apache's check at every start and restart, the same configuration again and again (under Wine a third
+        # of a restart: 32 to 42 s of 98 to 113).
+        self.assertEqual(self.start(), (1, None))
+        # A restart with the same settings: the configuration as it passed.
+        self.assertEqual(self.start(), (0, None))
+        self.assertEqual(self.start(), (0, None))
+        # Another address: the configuration differs, checked again, then kept.
+        self.address = "192.168.1.11"
+        self.assertEqual(self.start(), (1, None))
+        self.assertEqual(self.start(), (0, None))
+
+    def test_each_file_the_check_reads_counts(self):
+        # The included site and php.ini by their bytes; Apache and its module by their size and time; a module gone.
+        for path, change in ((self.site, "# the site, changed\n"), (os.path.join(self.run_folder, "php.ini"), "x\n"),
+                             (self.module, "php, a newer build"), (self.httpd, "apache, a newer build")):
+            with self.subTest(os.path.basename(path)):
+                self.start()
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(change)
+                self.assertEqual(self.start(), (1, None))
+                self.assertEqual(self.start(), (0, None))
+        os.remove(self.module)
+        self.assertEqual(self.start()[0], 1)
+
+    def test_a_memo_that_cannot_be_kept_changes_nothing_but_the_next_check(self):
+        # Where it cannot be written (here a folder in its place), the start goes on, and the next one checks again.
+        os.makedirs(os.path.join(self.run_folder, self.server.CHECKED))
+        self.assertEqual(self.start(), (1, None))
+        self.assertEqual(self.start(), (1, None))
+
+    def test_a_configuration_apache_refuses_stops_the_start_and_is_checked_again(self):
+        self.refuses = "AH00526: Syntax error on line 3 of httpd.conf: Cannot load php8apache2_4.dll into server"
+        self.assertEqual(self.start(), (1, "Apache refused its configuration: AH00526: Syntax error on line 3 of "
+                                           "httpd.conf: Cannot load php8apache2_4.dll into server"))
+        self.assertEqual(self.start()[0], 1)
+        # Once it passes, kept.
+        self.refuses = None
+        self.assertEqual(self.start(), (1, None))
+        self.assertEqual(self.start(), (0, None))
+
+
 class HostAdminConfTest(unittest.TestCase):
     """The admin pages' part of a host install's Apache settings (host/opendmtq_host/apache.py): the API goes where the pages
     go, and nowhere they do not."""

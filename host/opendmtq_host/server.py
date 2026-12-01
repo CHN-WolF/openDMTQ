@@ -1,10 +1,12 @@
 """The running server: Apache with PHP, the admin pages and the database keeper, watched and started again."""
 
 import glob
+import hashlib
 import json
 import logging
 import logging.handlers
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -34,6 +36,101 @@ LOGS_EVERY = 10
 # then waits for the disk once instead of twice). odq:sqlite: it runs only while the data is in a SQLite file.
 KEEPER = ('$db = new SQLite3($argv[1]); $db->busyTimeout(5000); '
           '@$db->querySingle("SELECT 1 FROM sqlite_master LIMIT 1"); while (true) { sleep(86400); }')
+
+# Where the fingerprint of the configuration Apache's last check passed is kept, in the run folder (check_apache).
+CHECKED = "httpd.checked"
+# The lines of Apache's configuration that name a file it reads: the value, quoted or not, is the file (for PHPIniDir
+# the folder whose php.ini PHP reads).
+_READS = re.compile(r'^\s*(Include|IncludeOptional|LoadModule\s+\S+|TypesConfig|PHPIniDir)\s+("(?:[^"\\]|\\.)*"|\S+)\s*$')
+
+
+def apache_fingerprint(conf, httpd):
+    """What Apache's check of the configuration in the file `conf` depends on, as one SHA-256: that file and every one it
+    includes and the php.ini PHP reads, by their bytes; Apache's program and every module it loads, by their size and
+    time. A file that is not there counts as missing, so that its coming or going changes the fingerprint too."""
+    digest = hashlib.sha256()
+    seen = set()
+
+    def add(kind, path, whole):
+        """One file into the fingerprint: its bytes (whole) or its size and time; "missing" when it cannot be read."""
+        try:
+            if whole:
+                with open(path, "rb") as f:
+                    part = hashlib.sha256(f.read()).hexdigest()
+            else:
+                st = os.stat(path)
+                part = f"{st.st_size} {st.st_mtime_ns}"
+        except OSError:
+            part = "missing"
+        digest.update(f"{kind}\0{path}\0{part}\n".encode("utf-8", "surrogateescape"))
+
+    def configuration(path):
+        """A configuration file, then the files it names, in their order (an included one's own files too, once)."""
+        if path in seen:
+            return
+        seen.add(path)
+        add("conf", path, True)
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return
+        for line in lines:
+            m = _READS.match(line)
+            if not m:
+                continue
+            what, value = m.group(1).split()[0], m.group(2)
+            if value.startswith('"'):
+                # Quoted as apache.quoted() writes it: a backslash or a quote inside escaped.
+                value = re.sub(r"\\(.)", r"\1", value[1:-1])
+            # A path that is not whole is from the server's root, the run folder (Apache's ServerRoot here).
+            value = value if os.path.isabs(value) else os.path.join(RUN, value)
+            if what == "PHPIniDir":
+                add("conf", os.path.join(value, "php.ini"), True)
+            elif what == "LoadModule":
+                add("module", value, False)
+            elif what == "TypesConfig":
+                add("conf", value, True)
+            else:
+                configuration(value)
+
+    add("program", httpd, False)
+    configuration(conf)
+    return digest.hexdigest()
+
+
+def check_apache(found, senv):
+    """Apache's check of its configuration, before it starts: a problem reported here, readable. Not run again for the
+    configuration the last check passed, the same byte for byte with the same Apache, modules and files
+    (apache_fingerprint): the check is a start of Apache's of its own, which under Wine took half a minute on a busy
+    machine (APR seeds its random numbers through thousands of crypto contexts there, each loading its DLLs again), and
+    a start or a restart starts Apache twice more on Windows (its parent, then its child). True when it ran."""
+    conf = os.path.join(RUN, "httpd.conf")
+    checked = os.path.join(RUN, CHECKED)
+    fingerprint = apache_fingerprint(conf, found["httpd"])
+    try:
+        with open(checked, encoding="ascii") as f:
+            if f.read().strip() == fingerprint:
+                return False
+    except OSError:
+        pass
+    # Apache writes in the system's code page, this program reads UTF-8: its message must not stop this one.
+    r = subprocess.run([found["httpd"], "-t", "-f", conf], env=senv, capture_output=True, text=True, encoding="utf-8",
+                       errors="replace")
+    if r.returncode != 0:
+        # Nothing kept: the next start checks again.
+        try:
+            os.remove(checked)
+        except OSError:
+            pass
+        die("Apache refused its configuration: " + (r.stderr or r.stdout).strip())
+    try:
+        with open(checked, "w", encoding="ascii") as f:
+            f.write(fingerprint + "\n")
+    except OSError:
+        # Not kept (a run folder that cannot be written): the next start checks again, nothing else changes.
+        pass
+    return True
 
 
 def end_with_this_program():
@@ -369,12 +466,8 @@ class Server:
         elif not WINDOWS:
             # One made before it was kept so: narrowed now (Windows has no such modes; its folder keeps it).
             os.chmod(key, 0o600)
-        # Apache checks its configuration before it starts: a problem is reported here, readable.
-        # Apache writes in the system's code page, this program reads UTF-8: its message must not stop this one.
-        r = subprocess.run([self.found["httpd"], "-t", "-f", os.path.join(RUN, "httpd.conf")], env=senv,
-                           capture_output=True, text=True, encoding="utf-8", errors="replace")
-        if r.returncode != 0:
-            die("Apache refused its configuration: " + (r.stderr or r.stdout).strip())
+        # Apache checks its configuration before it starts, unless it passed that check as it is now (check_apache).
+        check_apache(self.found, senv)
 
     def start(self):
         """Start every program; the app builder runs once beside them."""

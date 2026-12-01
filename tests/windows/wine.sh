@@ -293,6 +293,9 @@ fi
 lan=$(hostname -I | tr ' ' '\n' | grep -E '^(10|172\.(1[6-9]|2[0-9]|3[01])|192\.168)\.' | head -n 1 || true)
 if [ -n "$lan" ]; then
   before=$(web "$A/setup/ping")
+  # What Apache's configuration last passed its check as (server.py check_apache), and when the restart was asked for.
+  checked=$(stat -c %y .host/run/httpd.checked 2>/dev/null || echo none)
+  asked_at=$(date +%s)
   page=$(web --data-urlencode "csrf=$(web "$A/setup?step=address" | token)" -d "host=$lan" "$A/setup/address")
   expect "the setup saves the new address to .env" grep -q "^PUBLIC_HOST=$lan:$PORT" .env
   # The way back, as the page's script reads it: its data-back attribute, its HTML escapes undone as a browser does.
@@ -307,7 +310,10 @@ if [ -n "$lan" ]; then
     if [ -n "$now" ] && [ "$now" != "$before" ]; then restarted=yes; break; fi
     sleep 1
   done
-  expect "the window starts the server again by itself" test "$restarted" = yes
+  expect "the window starts the server again by itself ($(( $(date +%s) - asked_at )) s)" test "$restarted" = yes
+  # The address is in Apache's configuration: a configuration its check never passed, checked before Apache starts.
+  expect "another address: Apache's configuration is checked again" \
+    test "$(stat -c %y .host/run/httpd.checked 2>/dev/null || echo none)" != "$checked"
   for _ in $(seq 1 60); do
     [ "$(code "http://$lan:$PORT/opendmtq/health.php")" = 200 ] && break
     sleep 2
@@ -470,6 +476,8 @@ page=$(web "$A/server")
 offers() { grep -q 'action="/opendmtq/admin/server/restart"' <<<"$page" && grep -q 'action="/opendmtq/admin/server/uninstall"' <<<"$page"; }
 expect "the Server page offers Restart and Uninstall here" offers
 before=$(web "$A/setup/ping")
+checked=$(stat -c %y .host/run/httpd.checked 2>/dev/null || echo none)
+asked_at=$(date +%s)
 web -o /dev/null --data-urlencode "csrf=$(token <<<"$page")" "$A/server/restart"
 # A restart starts every program of the server again, which takes Wine half a minute on an idle machine and minutes on a
 # busy one: five minutes, so that only a restart that does not come fails.
@@ -479,7 +487,12 @@ for _ in $(seq 1 300); do
   if [ -n "$now" ] && [ "$now" != "$before" ]; then restarted=yes; break; fi
   sleep 1
 done
-expect "Restart on the Server page starts every part again in the same window" test "$restarted" = yes
+expect "Restart on the Server page starts every part again in the same window ($(( $(date +%s) - asked_at )) s)" \
+  test "$restarted" = yes
+# The settings as they were: Apache's configuration as its last check passed it, not checked again (each check is a
+# start of Apache's of its own, half a minute here on a busy machine).
+expect "with the settings as they were, Apache's configuration is not checked again" \
+  test "$(stat -c %y .host/run/httpd.checked 2>/dev/null || echo none)" = "$checked"
 if [ "$restarted" != yes ]; then
   tail -n 25 /tmp/again.log | tr -d '\r'
   tail -n 15 data/state/logs/programs.log 2>/dev/null | tr -d '\r' || true
@@ -529,6 +542,7 @@ timeout 300 wine OpenDMTQ.exe delete-data recordings --yes 2>&1 | cat > /tmp/del
 expect "OpenDMTQ.exe delete-data recordings --yes deletes them" grep -q "deleted: recordings" /tmp/delete.log
 tail -n 4 /tmp/delete.log
 before=$(web "$A/setup/ping")
+asked_at=$(date +%s)
 timeout 600 wine OpenDMTQ.exe repair 2>&1 | cat > /tmp/repair.log || true
 tail -n 8 /tmp/repair.log
 # Its last words say the server started again, or (past its own wait, on a busy machine) that it is still starting: both
@@ -541,7 +555,7 @@ for _ in $(seq 1 300); do
   if [ -n "$now" ] && [ "$now" != "$before" ]; then restarted=yes; break; fi
   sleep 1
 done
-expect "and it answers again" test "$restarted" = yes
+expect "and it answers again ($(( $(date +%s) - asked_at )) s from the repair's start)" test "$restarted" = yes
 # When it does not: what the window and its programs said meanwhile, for the run's log.
 if [ "$restarted" != yes ]; then
   tail -n 25 /tmp/again.log | tr -d '\r'
