@@ -554,6 +554,11 @@ for _ in $(seq 1 30); do
 done
 web -o /dev/null "$A/login"
 web -o /dev/null -d "name=admin&password=winetest" "$A/login"
+# The folder the uninstall is to take away, there just before it is asked for, with the program, the server's data and its
+# settings in it, as the test made it: a folder that is gone afterwards proves the uninstall only if it was there (the
+# check once looked at a path that never existed, and passed).
+there() { test -f "$D/OpenDMTQ.exe" && test -d "$D/data/state" && test -f "$D/.env"; }
+expect "the bundle's folder is there before its uninstall is asked for ($D)" there
 asked=$(web -o /tmp/uninstall.html -w '%{http_code}' --data-urlencode "csrf=$(web "$A/server" | token)" -d confirm=uninstall \
   "$A/server/uninstall")
 expect "Uninstall on the Server page is asked for ($asked)" test "$asked" = 200
