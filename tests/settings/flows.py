@@ -353,10 +353,12 @@ def run():
     log = "\n".join(job.get("log", []))
     check("the move to MariaDB: every step in its log", job["state"] == "done" and "Comparing the two databases" in log
           and "Switching to the new database and restarting" in log, job)
-    # Named by what the server said it is: a MariaDB (the form's kind is "MySQL or MariaDB").
-    target = f"mariadb://opendmtq@{MARIADB}:3306/opendmtq"
+    # Named by what the server said it is: a MariaDB (the form's kind is "MySQL or MariaDB"), as its tile names it, and the
+    # file it left as the file on the server PC (ADM-538).
+    target = f"the MariaDB database opendmtq on {MARIADB}"
     check("the page after the restart says where the data is now",
-          any(w == f"The server now keeps its data in {target}. The data in {SQLITE_FILE} stays as it was." for w in words), words)
+          any(w == f"The server now keeps its data in {target}. The data in the file on the server PC stays as it was."
+              for w in words), words)
     rows = text_of(page, "set-db-more")
     check("the database's rows: MariaDB, checked encryption, the authority's subject and fingerprint, from .env",
           "MariaDB 12.3" in rows and "On, its certificate checked" in rows and "valid until" in rows and "SHA-256" in rows
