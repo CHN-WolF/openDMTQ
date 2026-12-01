@@ -489,14 +489,16 @@ SHAPES = {
     "DatabaseTest": Shape("A database's test.", [
         Field("ok", "boolean", "True when it answered (and, for another database, could take this server's data)."),
         Field("why", "string", "Why not (Database's why, and for another database also privileges, public, read_only, "
-              "other_data, newer, old), else null.", nullable=True),
+              "other_data, newer, old, in_use: another OpenDMTQ server is running on it), else null.", nullable=True),
         Field("message", "string", "What the Database tile says of it."),
         Field("ms", "integer", "How long it took to answer.", nullable=True),
         Field("dialect", "string", "Which kind it is.", nullable=True),
         Field("version", "string", "Its server's version.", nullable=True),
         Field("size", "integer", "Its size in bytes.", nullable=True),
-        Field("has_data", "boolean", "For another database: true when it holds another OpenDMTQ server's data (a move "
-              "replaces it only with replace).", nullable=True)]),
+        Field("has_data", "boolean", "For another database: true when it holds another OpenDMTQ server's data (its "
+              "players, plays, accounts or webhooks; a move replaces it only with replace, after a backup of it, or a server "
+              "with nothing of its own uses it with use_data). False for an earlier copy of this server's own data, which a "
+              "move replaces without asking.", nullable=True)]),
     "SettingApplied": Shape("A change applied: the server restarts with it.", [
         Field("message", "string", "What the Settings card says of it."),
         Field("restarting", "boolean", "True: every part stops and starts again within seconds, this API with it.")]),
@@ -1335,9 +1337,13 @@ ROUTES = [
           "database, as the Database tile's Change the database does with Move to another database.",
           "A host install and the Windows bundle only (./opendmtq db move URL elsewhere). A job: the new database tested, this "
           "server's data checked (values the new one would refuse stop it before anything is written), the maintenance notice "
-          "on, the new database prepared by the migrations, every table copied and both held to the same dump (rows that "
-          "changed meanwhile copied again), DATABASE_URL in .env, and the server restarts on it. The data in the old one stays "
-          "as it was; whatever stops the move leaves the server on it.",
+          "on where players could start a song, the new database prepared by the migrations, another server's data there kept "
+          "in a backup of the Backups page when replace asks to replace it, every table copied and both held to the same dump "
+          "(rows that changed meanwhile copied again, the last time with the old database taking no write until the restart), "
+          "DATABASE_URL in .env, and the server restarts on it; its start ends the maintenance notice. With use_data, a server "
+          "with nothing of its own yet (no player, play, account or webhook) takes another server's data there as it is: "
+          "nothing copied, the database prepared and the server started on it. The data in the old one stays as it was; "
+          "whatever stops the move leaves the server on it.",
           body=[Field("url", "string", "The new database's address (DATABASE_URL's forms; sqlite: alone for this install's "
                                        "own file).", max_length=2048),
                 Field("password", "string", "Its account's password.", optional=True, max_length=512),
@@ -1347,7 +1353,10 @@ ROUTES = [
                 Field("cert", "string", "A client certificate, a path on the server PC.", optional=True, max_length=1024),
                 Field("key", "string", "Its key, a path on the server PC.", optional=True, max_length=1024),
                 Field("key_password", "string", "The key's password.", optional=True, max_length=512),
-                Field("replace", "boolean", "Replace another OpenDMTQ server's data there (default false).", optional=True)],
+                Field("replace", "boolean", "Replace another OpenDMTQ server's data there, a backup of it made first "
+                                            "(default false).", optional=True),
+                Field("use_data", "boolean", "Use another OpenDMTQ server's data there as it is: a server with nothing of its "
+                                             "own only (default false).", optional=True)],
           answer="JobAnswer", status=202,
           errors=[(400, "bad_address", "An address that names nothing a server can open."),
                   (400, "bad_pem", "A file that is not a certificate or a key, or a key that is not the certificate's."),
@@ -1361,7 +1370,11 @@ ROUTES = [
                   (409, "db_newer", "A newer release prepared it."),
                   (409, "db_read_only", "It takes no writes (a replica)."),
                   (409, "db_other_data", "It holds tables that are not OpenDMTQ's."),
-                  (409, "db_not_empty", "It holds another OpenDMTQ server's data: replace makes the move replace it."),
+                  (409, "db_not_empty", "It holds another OpenDMTQ server's data: replace makes the move replace it, after a "
+                                        "backup of it; on a server with nothing of its own, use_data uses it as it is."),
+                  (409, "db_not_used", "use_data on a server with data of its own (only replace goes there)."),
+                  (409, "db_in_use", "Another OpenDMTQ server is running on it (its worker renewed its lease there a moment "
+                                     "ago): nothing there changes."),
                   (409, "move_running", "A move, a restore or a backup works with the server's data now.")]),
     Route("POST", "/server/database/migrate", "write", "server_database_migrate", "Database", "Runs the migrations on the "
           "server's database.", "A job: setup-db.php --migrate-only, as every part's start runs it (./opendmtq db migrate).",

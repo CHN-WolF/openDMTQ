@@ -103,6 +103,31 @@ def file_size(path):
 # or its idle limit may have ended it).
 IDLE_CHECK = 30.0
 
+# The databases whose writes this process holds back (a move's last copy and its switch: admin/database_card.py
+# hold_writes keeps every other writer out with the write guard, and this process's own writes are refused at once
+# rather than after a lock's wait), each by held_key().
+_HELD_BACK = set()
+
+
+def held_key(settings):
+    """One database as a hold names it, however its settings were written: SQLite's file by its whole path, a server's
+    database by its family (MySQL and MariaDB one), address, port, name and schema."""
+    if settings.dialect == "sqlite":
+        return ("sqlite", os.path.normcase(os.path.abspath(settings.path or "")))
+    family = "pgsql" if settings.dialect == "pgsql" else "mysql"
+    return (family, (settings.host or "").lower(), int(settings.port or 0), settings.name or "", settings.schema or "")
+
+
+def hold_back(settings):
+    """This process's writes to the database settings name refused from now on (DbError kind moved), its reads as
+    before, until let_go()."""
+    _HELD_BACK.add(held_key(settings))
+
+
+def let_go(settings):
+    """This process's writes to the database settings name taken again."""
+    _HELD_BACK.discard(held_key(settings))
+
 
 class DbError(Exception):
     """A statement or a connection that failed. state: SQLSTATE (five characters, "" when the driver gives none); code:
@@ -477,6 +502,8 @@ class Database:
         self._guards = set()
         # MySQL's step between the ids it hands out (auto_increment_increment), read at the first INSERT of several rows.
         self._id_step = None
+        # True for the connection that holds a database's writes back (hold_back): the one writer never refused there.
+        self.holds = False
 
     # ------------------------------------------------------------------------------------------------ connecting
 
@@ -905,6 +932,8 @@ class Database:
         of its own under the global guard (a restore or a move waits for it, and it for them); any statement outside a
         transaction that lost a deadlock or a lock wait had no effect and runs again. native: the text is the dialect's
         own already (native())."""
+        if _HELD_BACK and sql_module.is_write(text):
+            self._refuse_held()
         if self.dialect != "sqlite" and self._depth == 0 and sql_module.is_write(text):
             return self.write("", lambda tx: tx._run(text, params, native))
         if self._depth > 0:
@@ -921,6 +950,13 @@ class Database:
                 if not e.retryable() or attempt >= TRIES:
                     raise
                 self._retried(e, attempt)
+
+    def _refuse_held(self):
+        """A write to a database whose writes this process holds back (hold_back), refused at once: nothing written
+        there after a move's last copy would reach the database the server starts on."""
+        if not self.holds and held_key(self.settings) in _HELD_BACK:
+            raise DbError("the server's data is moving to another database: nothing is written here meanwhile",
+                          kind="moved")
 
     def _reopen(self):
         """The connection made again with the same settings, after the server ended the one before."""
@@ -941,6 +977,8 @@ class Database:
         """Runs a statement once for each of rows (inserts in batches: PyMySQL makes one statement of many rows;
         PostgreSQL's driver sends them one by one), in one transaction on a network database outside one."""
         rows = list(rows)
+        if _HELD_BACK:
+            self._refuse_held()
         if self.dialect == "sqlite":
             return self._sqlite_many(text, rows)
         if self._depth == 0:
@@ -1182,6 +1220,8 @@ class Database:
     def _begin(self, guard):
         """Opens the write transaction for guard: SQLite's whole file; elsewhere the global guard (shared, or alone for
         a restore) and the guard's own lock, each held until COMMIT or ROLLBACK whatever happens to the request."""
+        if _HELD_BACK:
+            self._refuse_held()
         alone = guard == "restore"
         self._broken = None
         self._guards = set()

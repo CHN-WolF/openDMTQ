@@ -306,8 +306,9 @@ def connected(s, role="cli"):
 def step_look(env):
     """The server's database as the Database group shows it: its settings (described()), state (ok, none: no SQLite file
     yet, preparing: behind this release's schema, newer: ahead of it, read_only, down), version, size, plays, players and
-    schema version, and why it cannot be reached."""
-    data_db, _, data_schema, _ = _layer()
+    schema version, and why it cannot be reached; what it holds of its own (holds: players, plays, accounts, webhooks)
+    and its database id (db_id), which a move tells this server's own copies by."""
+    data_db, data_move, data_schema, _ = _layer()
     s, refused = parsed(env)
     # A DATABASE_URL that names nothing a server can open: down, with the parser's own words.
     if refused:
@@ -352,6 +353,9 @@ def step_look(env):
                 except data_db.DbError:
                     # A table a hand-made database lacks: no figure, not a failure.
                     out[key] = None
+            # What it holds of its own (a server with none may take another server's data as it is), and its id.
+            out["holds"] = data_move.holdings(d)
+            out["db_id"] = data_move.database_id(d)
     except data_db.DbError as e:
         # Lost while looking: down, as a connection that never came.
         out.update({"state": "down", "why": e.why or "other", "detail": str(e)})
@@ -360,17 +364,19 @@ def step_look(env):
     return out
 
 
-def step_test(env):
+def step_test(env, own_id=None):
     """Whether the database env names answers and could take this server's data (DESIGN.md 5.3 step 1, the Database
-    group's Test): data.move.check_target's answer, with its settings (described()) and its size when it answers."""
+    group's Test): data.move.check_target's answer, with its settings (described()) and its size when it answers. own_id:
+    this server's database id (step_look's db_id), which tells a copy of its own data there from another server's."""
     data_db, data_move, _, _ = _layer()
     s, refused = parsed(env)
     # An address that names nothing: the parser's refusal is the test's answer.
     if refused:
         return refused
     out = dict(described(s))
-    # The data layer's test (it answers, its version, the account's rights, what it holds), over the settings' own words.
-    out.update(data_move.check_target(s.for_tool()))
+    # The data layer's test (it answers, its version, the account's rights, what it holds and whose, a server on it),
+    # over the settings' own words.
+    out.update(data_move.check_target(s.for_tool(), own_id=own_id))
     out["size"] = None
     if out.get("ok") and s.dialect == "sqlite":
         # The file's size with its log and the log's shared memory, where there is one already (as the server's is told).

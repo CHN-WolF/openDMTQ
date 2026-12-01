@@ -384,10 +384,11 @@ def run():
     look("database", "widest", "database")
     check("the data on PostgreSQL is the data that was on SQLite", job["state"] == "done" and game_dump(token) == before)
 
-    # Back to MariaDB, which holds this server's older copy: asked first, then replaced.
-    job, page, words = move(b, dict(mariadb, password=PASSWORD))
-    check("a move to a database holding an OpenDMTQ server's data is refused until asked",
-          job["state"] == "refused" and any("Replace it with this server's?" in w for w in job["log"]), job)
+    # MariaDB holds this server's older copy (its database id: the move that went there): no other server's data, so a
+    # move back there would ask nothing (another server's data is asked about and kept in a backup: test_admin_backends).
+    words = test_typed(b, dict(mariadb, password=PASSWORD))
+    check("a database holding this server's own older copy is no other server's",
+          "The database answered in" in words and "Replace it with this server's?" not in words, words)
 
     # PostgreSQL back to this install's own SQLite file: the file there kept aside.
     job, page, words = move(b, {"kind": "sqlite", "file": ""})

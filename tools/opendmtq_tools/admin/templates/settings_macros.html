@@ -94,16 +94,29 @@
         <legend class="step-title">{{ t('db.go_title') }}</legend>
         <p class="recap"><span>{{ t('db.recap') }}</span><b data-recap></b><button type="button" class="linkish" data-goto="kind">{{ t('set.change') }}</button></p>
         <ol class="happens">{% for line in happens %}<li>{{ line }}</li>{% endfor %}</ol>
-        <label class="check set-replace" data-replace hidden><input type="checkbox" name="replace" value="yes"><span>{{ t('db.field_replace') }}</span></label>
+        {# Another server's data where it goes (the check says so): on a server with nothing of its own yet, used as it is
+           or replaced; else replaced only when ticked. Either way kept in a backup before anything of it goes. #}
+        {% if g.fresh %}
+        <fieldset class="there" data-replace hidden>
+          <legend class="group-title">{{ t('db.there_title') }}</legend>
+          <div class="picks">
+            <label class="pick-card"><input type="radio" name="there" value="use" checked><span class="tile-ico">{{ icon('db') }}</span><b>{{ t('db.there_use') }}</b><span>{{ t('db.there_use_fact') }}</span></label>
+            <label class="pick-card"><input type="radio" name="there" value="replace"><span class="tile-ico">{{ icon('swap') }}</span><b>{{ t('db.there_replace') }}</b><span>{{ t('db.there_replace_fact') }}</span></label>
+          </div>
+        </fieldset>
+        {% else %}
+        <div class="set-replace" data-replace hidden><label class="check"><input type="checkbox" name="replace" value="yes"><span>{{ t('db.field_replace') }}</span></label><p class="meta">{{ t('db.there_replace_fact') }}</p></div>
+        {% endif %}
         <div class="go-inline"><button class="btn btn-primary">{{ go }}</button></div>
       </fieldset>
 {% endmacro %}
-{# A move under way, followed in its sheet: its stages as the job's log names them, each done, under way or to come; then
-   where it goes once done (the restart's wait), once the job is gone, or where it says why it failed. #}
+{# A move under way, followed in its sheet: its stages as the job's log names them (those it goes through: no maintenance
+   where no player could start a song, a backup only before a replace), each done, under way or to come; then where it
+   goes once done (the restart's wait), once the job is gone, or where it says why it failed. #}
 {% macro moving_page(job, title, done, gone, failed='', failed_words='') %}
     <div class="page" data-page="moving" data-path="job" aria-live="polite">
       <h3 class="step-title">{{ title }}</h3>
-      <ol class="moving" data-stages>{% for key in ['db.step_test', 'db.step_check', 'db.step_quiet', 'db.step_prepare', 'db.step_copy', 'db.step_compare', 'db.step_switch'] %}<li data-line="{{ tp(key, n='{n}') }}"><span class="mark" aria-hidden="true"></span><span>{{ t(key, n='…') }}</span></li>{% endfor %}</ol>
+      <ol class="moving" data-stages>{% for key in move_stages(job) %}<li data-line="{{ tp(key, n='{n}') }}"><span class="mark" aria-hidden="true"></span><span>{{ t(key, n='…') }}</span></li>{% endfor %}</ol>
       <pre class="log" id="log" data-job="{{ url_for('job_status', job_id=job) }}" data-done="{{ done }}"{% if failed %} data-failed="{{ failed }}"{% endif %} data-gone="{{ gone }}">{{ t('app.starting') }}</pre>
       {% if failed_words %}<p class="flash bad" id="job-failed" role="status" hidden>{{ failed_words }}</p>{% endif %}
     </div>

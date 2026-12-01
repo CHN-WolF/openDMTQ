@@ -46,9 +46,10 @@
     {# The move: the new database's kind, where it is, its certificates where it needs them, the check, what happens. #}
     <form class="flow" id="db-move-form" method="post" action="{{ url_for('settings_db_move') }}" enctype="multipart/form-data" novalidate data-flow-form="move">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="which" value="move">
+      {# The maintenance's line only where a player could start a song meanwhile. #}
       {{ move_steps(g, 'db-m', url_for('settings_db_test'), 'db-move-check', t('db.move_go'),
-                    [t('db.go_copy', size=g.current.size or '0 B'), t('db.go_quiet', time=g.move_time), t('db.go_switch'),
-                     t('db.go_keep', source=g.look.shown or '')]) }}
+                    [t('db.go_copy', size=g.current.size or '0 B')] + ([t('db.go_quiet', time=g.move_time)] if g.look.players else [])
+                    + [t('db.go_switch'), t('db.go_keep', source=g.look.shown or '')]) }}
     </form>
     {% if g.can_change %}
     {# The change: the same database reached another way: its sign-in and encryption, its time limits, the check, Apply. #}

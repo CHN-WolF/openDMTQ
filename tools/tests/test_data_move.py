@@ -189,8 +189,41 @@ class Checks(FreshDatabases):
         finally:
             self.net._raw("DROP TABLE odq_someone_elses")
         wrong = st.DbSettings(s.dialect, host=s.host, port=s.port, name=s.name, user=s.user, password=s.password + "x")
-        self.assertEqual(move.check_target(wrong)["why"], "login")
+        # The password, or a client certificate where a MySQL or MariaDB server offers TLS (DB-151).
+        self.assertIn(move.check_target(wrong)["why"], ("login", "login_cert"))
         self.assertTrue(move.check_target(sqlite_settings(self.folder, "new.db3"))["ok"])
+
+    def test_whose_data_is_there_and_a_server_that_runs_on_it(self):
+        # DB-154: what a server keeps there counts (players, plays, accounts, webhooks), not what the migrations make with
+        # a database (its keys, its id, the settings' first rows); a copy of this server's own data (the same database id,
+        # an earlier move) is told from another server's; a database a running server works on (its worker's lease held)
+        # is refused. Before: any row was another server's data, this server's own copy too, and a live server's
+        # database was replaced while it ran on it.
+        s = backend_settings()
+        if s is None:
+            self.skipTest("no network database: OPENDMTQ_TEST_DATABASE_URL is not set")
+        self.net.execute("INSERT INTO ServerKey (name, secret, made_at) VALUES ('internal', 'k', 1)")
+        self.net.execute("INSERT INTO ServerState (name, value, changed_at) VALUES ('db_id', '\"theirs\"', 1)")
+        report = move.check_target(s, own_id="mine")
+        self.assertTrue(report["ok"], report)
+        self.assertEqual((report["has_data"], report["own"]), (False, False))
+        # A server's data (seed: its own id, made-up-id, with it).
+        self.net.execute("DELETE FROM ServerState WHERE name = 'db_id'")
+        seed(self.net, plays=6)
+        report = move.check_target(s, own_id="mine")
+        self.assertEqual((report["has_data"], report["own"]), (True, False))
+        self.assertEqual({k: report["holds"][k] for k in ("players", "plays", "accounts", "webhooks")},
+                         {"players": 23, "plays": 6, "accounts": 4, "webhooks": 1})
+        # This server's own data there (its id): no other server's.
+        report = move.check_target(s, own_id="made-up-id")
+        self.assertEqual((report["ok"], report["has_data"], report["own"]), (True, False, True))
+        # A server that runs on it: its worker's lease renewed a moment ago.
+        now = int(time.time())
+        self.net.execute("INSERT INTO Lease (name, holder, until, note) VALUES ('worker', 'host-1', ?, 'worker')", (now + 25,))
+        self.assertEqual(move.check_target(s, own_id="mine")["why"], "in_use")
+        # One that stopped without giving it back: its lease ran out.
+        self.net.execute("UPDATE Lease SET until = ? WHERE name = 'worker'", (now - 5,))
+        self.assertTrue(move.check_target(s, own_id="mine")["ok"])
 
 
 def keep_fixture(live, backup):

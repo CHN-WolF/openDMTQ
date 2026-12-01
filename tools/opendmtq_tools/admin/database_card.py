@@ -10,12 +10,14 @@ command that makes them (./opendmtq db set and db move; helm upgrade). Each acti
 below) and its command line twin (cli/opendmtq_cli/db.py).
 """
 
+import errno
 import json
 import math
 import os
 import re
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import threading
 import time
@@ -25,7 +27,7 @@ from ..data import db as dbm
 from ..data import move as data_move
 from ..data import schema as data_schema
 from ..data import settings as data_settings
-from . import api, core, jobs, lifecycle, settings, setup
+from . import api, core, insights, jobs, lifecycle, logs, settings, setup
 from .core import Refused, changed, t, tp
 
 # How the kinds are named (db.kind_server's {kind}), and the oldest version of each that the server works with.
@@ -49,11 +51,17 @@ ROWS_A_SECOND = 20000
 COPY_ROUNDS = 3
 # How long after a move's or a change's last step the restart is asked for: the page following it sees it end first.
 RESTART_AFTER = 3.0
+# How long a move holds the source's writes back after its last copy at most, waiting for the restart that ends this
+# process: a restart that never comes lets them go then (hold_writes).
+HOLD_LIMIT = 300.0
+# How many times the hold tries to take the source's write guard, each try waiting the source's own time limit for the
+# writers that hold it then.
+HOLD_TRIES = 6
 # The API's error for a target that cannot take this server's data, by the test's reason (DESIGN 10.5's codes); any
 # other reason (it did not answer, its certificate, its client certificate) is db_unreachable.
 API_CODES = {"login": "db_login", "login_cert": "db_login", "privileges": "db_privileges", "no_access": "db_privileges",
              "public": "db_privileges", "old": "db_version", "newer": "db_newer", "read_only": "db_read_only",
-             "other_data": "db_other_data"}
+             "other_data": "db_other_data", "in_use": "db_in_use"}
 # ServerState's row a move leaves in the new database for the page it lands on: where from, where to, whether the
 # maintenance notice was on before, and whether the page has said it.
 MOVE_ROW = "db_move"
@@ -72,7 +80,8 @@ def why_words(why, detail="", where=None):
               "client_cert_refused": "db.why_client_cert_refused", "client_cert_needed": "db.why_client_cert_needed",
               "driver": "db.why_driver", "other_data": "db.why_other_data", "read_only": "db.why_read_only",
               "password_file": "db.why_password_file", "key_password_file": "db.why_key_password_file",
-              "same": "db.why_same", "another": "db.why_another", "busy": "db.why_busy", "no_php": "db.why_no_php"}
+              "same": "db.why_same", "another": "db.why_another", "busy": "db.why_busy", "no_php": "db.why_no_php",
+              "in_use": "db.why_in_use"}
     if why in simple:
         return t(simple[why])
     if why == "refused":
@@ -240,7 +249,7 @@ CHECK_STEPS = (("reach", ("refused", "name", "timeout", "driver", "other", "same
                ("login", ("login", "login_cert", "no_database", "no_access", "client_cert", "client_cert_refused",
                           "client_cert_needed", "password_file", "key_password_file")),
                ("version", ("old",)),
-               ("data", ("privileges", "public", "read_only", "other_data", "newer", "no_schema")))
+               ("data", ("privileges", "public", "read_only", "other_data", "newer", "no_schema", "in_use")))
 
 
 def tile(look_):
@@ -293,8 +302,8 @@ def checklist(out, target_look, own=False):
         "login": t("db.check_as", user=target_look.get("user")) if target_look.get("user") else "",
         "version": " ".join(x for x in (KINDS.get(out.get("dialect"), ""), version_words(out.get("version") or "")) if x),
         "data": (t("db.check_own") if own else t("db.check_file_kept") if sqlite and out.get("has_data")
-                 else t("db.check_file") if sqlite else t("db.check_has_data") if out.get("has_data")
-                 else t("db.check_empty")),
+                 else t("db.check_file") if sqlite else holds_words(out.get("holds") or {}) if out.get("has_data")
+                 else t("db.check_own_copy") if out.get("own") else t("db.check_empty")),
     }
     items = []
     for i, (key, _) in enumerate(steps):
@@ -309,6 +318,14 @@ def checklist(out, target_look, own=False):
             state, note = "skip", ""
         items.append({"key": key, "label": t(CHECK_LABELS[key]), "state": state, "note": str(note)})
     return items
+
+
+def holds_words(holds):
+    """Another server's data where a move goes, as the check's item says it: its players and plays where it has them."""
+    if holds.get("players") or holds.get("plays"):
+        return t("db.check_has_data_n", players=f"{int(holds.get('players') or 0):,}",
+                 plays=f"{int(holds.get('plays') or 0):,}")
+    return t("db.check_has_data")
 
 
 # The check items' names (db.check_*), shared with the cache's.
@@ -385,7 +402,10 @@ def view():
             "form": form_values(look_), "tile": tile(look_), "current": current_of(look_),
             # On Kubernetes a helm upgrade to another database starts the release on it with no data: the way that keeps
             # it is a backup, the upgrade, and the restore of that backup (docs/kubernetes.md), in the sheet's steps.
-            "by_backup": settings.install_kind() == "kubernetes"}
+            "by_backup": settings.install_kind() == "kubernetes",
+            # A server with nothing of its own yet: another server's data where it moves may be used as it is (the move's
+            # last step offers it), else only replaced.
+            "fresh": bool(here) and nothing_of_its_own()}
 
 
 def form_values(look_):
@@ -558,7 +578,7 @@ def test(target=None):
         return {"ok": ok, "why": own.get("why"), "detail": own.get("detail", ""), "ms": own.get("ms"),
                 "dialect": own.get("dialect"), "version": own.get("version", ""), "size": own.get("size"),
                 "has_data": None, "words": words}
-    out = data_move.check_target(target.for_tool())
+    out = data_move.check_target(target.for_tool(), own_id=own_id())
     look_ = dict(described(target), **out)
     size = None
     if out.get("ok") and target.dialect == "sqlite":
@@ -714,11 +734,13 @@ def prepare(target, password, key_password):
     return None
 
 
-def copy_rounds(source, target, say, folder):
+def copy_rounds(source, target, say, folder, hold=None, held=None):
     """A move's copy (DESIGN 5.3 steps 5 and 6) on a server that runs: the source's snapshot (one consistent read) loaded
     into the target, the target held to the snapshot (their dumps the same bytes), then the source held to the snapshot;
     rows that changed meanwhile (a game left open signing in, going on air) are copied again, up to COPY_ROUNDS times.
-    Returns (rows by table, None) or (None, (why, table))."""
+    hold: called once the first copy is in (hold_writes), so that the look for rows written since, their copy and the
+    switch after it happen with nothing written to the source meanwhile; what it returns (the way to let the writes go)
+    goes into held, a list the caller reads whatever happens. Returns (rows by table, None) or (None, (why, table))."""
     for round_ in range(COPY_ROUNDS):
         path = os.path.join(folder, f"snapshot-{round_}.db3")
         data_move.snapshot(source, path, whole=True)
@@ -736,8 +758,12 @@ def copy_rounds(source, target, say, folder):
                 data_move.compare(snap, target)
             except data_move.MoveError as e:
                 return None, ("differ", e.table)
+            if hold is not None and held is not None and not held:
+                # From here on nothing else writes to the source: what it holds now is what the server has when it
+                # starts again on the target.
+                held.append(hold())
             # What the source wrote since the snapshot (the maintenance notice keeps songs from starting, not a game left
-            # open from signing in): copied again.
+            # open from signing in): copied again, under the hold where there is one.
             ours, ours_rows = data_move.digests(source)
             theirs, _ = data_move.digests(snap)
             late = sorted(name for name in set(ours) | set(theirs) if ours.get(name) != theirs.get(name))
@@ -752,11 +778,163 @@ def copy_rounds(source, target, say, folder):
     return None, ("differ", late[0])
 
 
+def hold_writes(s, limit=None):
+    """Every write to the database s names held back from now until this process ends (the restart a move asks for),
+    limit seconds pass (HOLD_LIMIT: a restart that never comes), or the function it returns is called (a move that
+    stopped): a connection of its own takes the data layer's write guard alone (SQLite's write lock, the global guard on
+    the others) and keeps it, so that every other writer (the game server, the players' site) waits at its own guard and
+    is refused past its wait; and this process's own writes there are refused at once (data.db.hold_back), so that its
+    pages and jobs say so rather than wait. Nothing written after a move's last copy is lost then: it is refused. Raises
+    DbError where the guard cannot be taken (writers that held it past every try)."""
+    limit = HOLD_LIMIT if limit is None else limit
+    holder = dbm.Database.connect(s.for_tool(), "move", timed=False)
+    # The holder itself writes nothing; it is the one connection the hold does not refuse.
+    holder.holds = True
+    for attempt in range(1, HOLD_TRIES + 1):
+        try:
+            holder._begin("restore")
+            break
+        except dbm.DbError as e:
+            holder._rollback()
+            # A writer that held the guard past this try's wait: another try, as a write transaction would.
+            if attempt == HOLD_TRIES or e.kind not in ("busy", "lock_wait", "deadlock", "serialization"):
+                holder.close()
+                raise
+    dbm.hold_back(s)
+    gone = threading.Event()
+
+    def keep():
+        # Held until the restart ends this process, or let go (a move that stopped, or a restart that never came).
+        gone.wait(limit)
+        dbm.let_go(s)
+        holder._rollback()
+        holder.close()
+
+    threading.Thread(target=keep, name="move-hold", daemon=True).start()
+    return gone.set
+
+
+logs.CHANGE_WORDS["server_settings:database-use"] = "db.change_use"
+
+
+def own_id():
+    """This server's database id (data.move.database_id: ServerState db_id), None where it cannot be read: a database
+    with the same id holds a copy of this server's own data."""
+    try:
+        with settings.Opened() as db:
+            return data_move.database_id(db)
+    except (dbm.DbError, data_settings.SettingsError):
+        return None
+
+
+def own_holdings():
+    """What this server's database holds of its own (data.move.holdings: players, plays, accounts, webhooks), None where it
+    cannot be read."""
+    try:
+        with settings.Opened() as db:
+            return data_move.holdings(db)
+    except (dbm.DbError, data_settings.SettingsError):
+        return None
+
+
+def nothing_of_its_own(found=None):
+    """True for a server with nothing of its own yet (no player, play, site account or webhook): a new one, which may take
+    a database that holds another server's data as it is (use the data there) instead of copying its own over it."""
+    found = own_holdings() if found is None else found
+    return found is not None and not data_move.holds_data(found)
+
+
+def stop_words(e, where=None):
+    """Why a move stopped, in the page's words for what went wrong: never the system's or a driver's own text, which goes
+    to the log (the caller logs the error whole). where: what a connection's reason names (where_of() of the target)."""
+    if isinstance(e, OSError):
+        if e.errno == errno.ENOSPC:
+            return t("err.disk_full")
+        # A file or a folder the move needs on this PC (the snapshot beside the backups, .env, a file kept aside).
+        return t("db.why_file", path=e.filename or core.BACKUPS)
+    if isinstance(e, data_move.MoveError):
+        if e.why == "differ":
+            return t("db.why_differ", table=e.table or "-")
+        if e.why in ("older", "newer"):
+            return t("db.why_source", why=t("db.state_preparing") if e.why == "older" else
+                     t("db.state_newer", v=e.detail))
+        return t("err.see_log")
+    if isinstance(e, dbm.DbError):
+        if e.why:
+            # A connection's reason (either database's): the words the Test says it with.
+            return why_words(e.why, "", where or {})
+        if e.kind in ("busy", "lock_wait", "deadlock", "serialization", "moved"):
+            return t("err.db_busy")
+        if e.kind == "read_only":
+            return t("db.why_read_only")
+    return t("err.see_log")
+
+
+def backup_target(target, folder):
+    """The data another server keeps in target, in a backup of this server's Backups page before a move replaces it
+    (opendmtq-server-backup-<time>-before-replace.tar.gz: its database's snapshot alone, at its schema's version, which
+    the page restores as any backup). Returns the archive's name."""
+    from . import backups
+    os.makedirs(core.BACKUPS, exist_ok=True)
+    path = backups.new_backup_path("before-replace")
+    snap = os.path.join(folder, "replaced.db3")
+    db = dbm.Database.connect(target.for_tool(), "move", timed=False)
+    try:
+        data_move.snapshot(db, snap)
+    finally:
+        db.close()
+    # Under another name until it is whole: a stop must not leave half an archive on the list with a Restore button.
+    partial = path + ".part"
+    try:
+        with backups.private_file(partial) as out, tarfile.open(fileobj=out, mode="w:gz") as tar:
+            tar.add(snap, arcname="dmtq.db3")
+    except (OSError, tarfile.TarError):
+        if os.path.exists(partial):
+            os.remove(partial)
+        raise
+    os.replace(partial, path)
+    return os.path.basename(path)
+
+
+def yes(value):
+    """A form's or the API's yes (yes, true, 1, on)."""
+    return str(value or "").strip().lower() in ("yes", "true", "1", "on")
+
+
+# What a move under way goes through, as its log names each stage (db.step_*), for its sheet: maintenance only where
+# players could start a song, the backup only before a replace; taking another server's data as it is, no copy.
+STAGES_MOVE = ("db.step_test", "db.step_check", "db.step_quiet", "db.step_prepare", "db.step_backup", "db.step_copy",
+               "db.step_compare", "db.step_switch")
+STAGES_USE = ("db.step_test", "db.step_prepare", "db.step_use")
+
+
+def stages_of(use, quiet, replace):
+    """The stages a move goes through (STAGES_MOVE, STAGES_USE), those it skips left out."""
+    if use:
+        return list(STAGES_USE)
+    return [key for key in STAGES_MOVE if (key != "db.step_quiet" or quiet) and (key != "db.step_backup" or replace)]
+
+
+@core.app.template_global()
+def move_stages(job_id):
+    """The stages of the move job_id runs, for its sheet (settings_macros.html moving_page): the ones its job said it goes
+    through, else every stage of a move."""
+    from . import jobs
+    job = jobs._jobs.get(job_id) if job_id else None
+    stages = job.get("stages") if job else None
+    return list(stages) if isinstance(stages, (list, tuple)) and stages else stages_of(False, True, False)
+
+
 def start_move(form, files):
     """The Move form's Move (POST /server/database/move): the target tested at once (an answer the page can say before
-    any job), then the move as a job (DESIGN 5.3): this server's data checked, the maintenance notice on, the target
-    prepared, every table copied and compared, the move's record left in the new database, .env, and the restart. The
-    source is never written; whatever stops the move leaves the server on it. Returns the job's id."""
+    any job), then the move as a job (DESIGN 5.3): this server's data checked, the maintenance notice on where it has
+    players, the target prepared, every table copied and compared, the move's record left in the new database, .env, and
+    the restart. Another server's data there (the form's replace, or its "there" choice): kept in a backup of the Backups
+    page, then replaced; or, on a server with nothing of its own yet (use_data, "there" = use), taken as it is: the target
+    prepared and the server started on it, nothing copied. A copy of this server's own data there (an earlier move) is
+    replaced without asking. A database another running server works on is refused. From the last copy to the restart,
+    the source takes no write (hold_writes). The source is never written; whatever stops the move leaves the server on
+    it. Returns the job's id."""
     refuse_unless_here()
     target, password, key_password = target_from_form(form, files, prefix="target")
     source = settings.database_settings()
@@ -772,14 +950,30 @@ def start_move(form, files):
                       t("db.move_failed", why=why_words(checked.get("why"), checked.get("detail", ""),
                                                         where_of(dict(described(target), **checked))),
                         source=shown(source)))
-    if checked.get("has_data") and target.dialect != "sqlite" and str(form.get("replace") or "") not in ("yes", "true", "1"):
-        raise Refused(409, "db_not_empty", t("db.move_replace"))
+    network = target.dialect != "sqlite"
+    # Another server's data there (has_data: a copy of this server's own, from an earlier move, is no one else's).
+    other = bool(checked.get("has_data")) and network
+    # What becomes of another server's data there: used as it is (the page's choice "use", the API's use_data) or
+    # replaced (the page's "replace" or its box, the API's replace); nothing there, a move as any other.
+    there = str(form.get("there") or "").strip()
+    use = other and (there == "use" or yes(form.get("use_data")))
+    replace = other and (there == "replace" or yes(form.get("replace")))
+    fresh = nothing_of_its_own() if other else False
+    if use and not fresh:
+        # Taking another server's data as it is: only a server with nothing of its own (its own would be left behind).
+        raise Refused(409, "db_not_used", t("db.move_failed", why=t("db.why_use_own"), source=shown(source)))
+    if other and not (use or replace):
+        raise Refused(409, "db_not_empty", t("db.move_there_fresh") if fresh else t("db.move_replace"))
     # A "MySQL or MariaDB" server named by what it said it is: .env and the words then say mariadb:// for a MariaDB, and its
     # starts need not ask again.
     if target.dialect in ("mysql", "mariadb") and checked.get("dialect") in ("mysql", "mariadb"):
         target.dialect = checked["dialect"]
     # The answer of the test, and what the page said of it, before the job starts its log.
     tested = core.plain(checked["words"])
+    # Maintenance only where a player could start a song meanwhile (a new server has none).
+    quiet = bool(src.get("players")) and not use
+    backup_first = replace
+    stages = stages_of(use, quiet, backup_first)
 
     def work(say):
         said = []
@@ -787,19 +981,62 @@ def start_move(form, files):
         say(tested)
         from . import song_pages
         was_on = bool(song_pages.songs.maintenance()[0])
-        quiet = False
+        quieted = False
+        # The way to let the source's writes go again (hold_writes), once they are held.
+        held = []
         folder = tempfile.mkdtemp(prefix=".moving-", dir=core.BACKUPS if os.path.isdir(core.BACKUPS) else None)
 
         def stopped(why):
-            # The way back: the maintenance notice as it was, the server on its own database, and why.
-            if quiet and not was_on:
+            # The way back: the source's writes let go, the maintenance notice as it was, the server on its own
+            # database, and why.
+            for let_go in held:
+                let_go()
+            if quieted and not was_on:
                 try:
                     song_pages.set_notice(False, "")
                 except Exception:  # noqa: BLE001 - the move's words come first; the notice is the owner's to end then
                     core.app.logger.exception("the maintenance notice could not be ended after a move stopped")
             return [("bad", t("db.move_failed", why=why, source=shown(source)))], False
 
+        def switch(record, kind):
+            # The move's record and its line in the record of changes, in the new database (the source is never
+            # written, and the server reads the new one from its restart on), then .env and the restart.
+            dst_db = dbm.Database.connect(target.for_tool(), "move", timed=False)
+            try:
+                dst_db.execute("INSERT INTO ServerState (name, value, changed_at) VALUES (?, ?, ?) ON CONFLICT (name) "
+                               "DO UPDATE SET value = excluded.value, changed_at = excluded.changed_at",
+                               (MOVE_ROW, json.dumps(record), record["at"]))
+                try:
+                    # Whoever sent the form or the API's call, as the job acts for them (core.acting_as).
+                    insights.audit_note(dst_db, kind, f"{shown(source)} > {shown(target)}",
+                                        who=getattr(core._acting, "who", None) or "")
+                except dbm.DbError as e:
+                    # The record of changes never stands in the move's way (core.note_change's rule).
+                    core.app.logger.warning("the record of changes could not take the move: %s", e)
+            finally:
+                dst_db.close()
+            write_env(target, password, key_password)
+            restart_soon()
+
         try:
+            if use:
+                # Another server's data, taken as it is on a server with nothing of its own: the target brought to this
+                # release's schema (an older one upgrades as every start does), then the switch; nothing is copied.
+                say(tp("db.step_prepare"))
+                failed = prepare(target, password, key_password)
+                if failed:
+                    why, detail = failed
+                    core.app.logger.warning("a move: the new database could not be prepared: %s", detail)
+                    return stopped(t("db.why_no_php") if why == "no_php" else t("db.why_prepare"))
+                say(tp("db.step_use"))
+                # From here to the restart nothing written to the file the server leaves is lost: it is refused.
+                held.append(hold_writes(source))
+                holds = checked.get("holds") or {}
+                switch({"from": shown(source), "to": shown(target), "at": int(time.time()), "kind": "use",
+                        "maintenance_was": was_on, "said": False, "ended": False, "players": holds.get("players", 0),
+                        "plays": holds.get("plays", 0)}, "server_settings:database-use")
+                said.append(("ok", t("db.step_use")))
+                return said, True
             say(tp("db.step_check"))
             src_db = dbm.Database.connect(source.for_tool(), "move", timed=False)
             try:
@@ -812,10 +1049,11 @@ def start_move(form, files):
                     tables = sorted({r[0] for r in rows})
                     named = "; ".join(f"{r[0]} {r[2]}: {r[1]}" for r in rows[:10])
                     return stopped(t(key, n=len(rows), table=", ".join(tables), rows=named))
-            say(tp("db.step_quiet"))
-            if not was_on:
-                song_pages.set_notice(True, "")
-            quiet = True
+            if quiet:
+                say(tp("db.step_quiet"))
+                if not was_on:
+                    song_pages.set_notice(True, "")
+                quieted = True
             say(tp("db.step_prepare"))
             if target.dialect == "sqlite" and os.path.exists(target.path):
                 # A file there already is kept aside, never written over (DESIGN 5.3 step 8).
@@ -823,71 +1061,139 @@ def start_move(form, files):
             failed = prepare(target, password, key_password)
             if failed:
                 why, detail = failed
-                return stopped(t("db.why_no_php") if why == "no_php" else t("db.why_prepare", detail=detail))
+                core.app.logger.warning("a move: the new database could not be prepared: %s", detail)
+                return stopped(t("db.why_no_php") if why == "no_php" else t("db.why_prepare"))
+            backup = None
+            if backup_first:
+                # The data another server keeps there, on this server's Backups page before anything of it goes: read
+                # once it is at this release's schema (an older one upgraded as its own start would), as every backup.
+                say(tp("db.step_backup"))
+                backup = backup_target(target, folder)
             src_db = dbm.Database.connect(source.for_tool(), "move", timed=False)
             try:
                 dst_db = dbm.Database.connect(target.for_tool(), "move", timed=False)
                 try:
-                    counts, failure = copy_rounds(src_db, dst_db, say, folder)
+                    counts, failure = copy_rounds(src_db, dst_db, say, folder, hold=lambda: hold_writes(source), held=held)
                     if failure:
                         return stopped(t("db.why_differ", table=failure[1]))
-                    # The move's record in the new database, for the page the server lands on after its restart.
-                    record = {"from": shown(source), "to": shown(target), "at": int(time.time()),
-                              "maintenance_was": was_on, "said": False, "not_utf8": report.get("not_utf8", 0),
-                              "rows": sum(counts.values()) if counts else 0}
-                    dst_db.execute("INSERT INTO ServerState (name, value, changed_at) VALUES (?, ?, ?) ON CONFLICT (name) "
-                                   "DO UPDATE SET value = excluded.value, changed_at = excluded.changed_at",
-                                   (MOVE_ROW, json.dumps(record), record["at"]))
                 finally:
                     dst_db.close()
             finally:
                 src_db.close()
             say(tp("db.step_switch"))
-            write_env(target, password, key_password)
-            changed("server_settings:database-move", f"{shown(source)} > {shown(target)}")
-            restart_soon()
+            # The move's record, for the start on the new database (the maintenance notice as it was before the move)
+            # and the page it lands on (where the data is now, once).
+            switch({"from": shown(source), "to": shown(target), "at": int(time.time()), "kind": "move",
+                    "maintenance_was": was_on, "quieted": quieted, "said": False, "ended": False,
+                    "not_utf8": report.get("not_utf8", 0), "rows": sum(counts.values()) if counts else 0,
+                    "backup": backup}, "server_settings:database-move")
             said.append(("ok", t("db.step_switch")))
+            if backup:
+                said.append(("ok", t("db.replaced_kept", name=backup)))
             if report.get("not_utf8"):
                 said.append(("ok", t("db.not_utf8", n=report["not_utf8"])))
             return said, True
         except (dbm.DbError, data_move.MoveError, OSError) as e:
+            # The error itself in the log; the page says what went wrong in its own words.
             core.app.logger.exception("a move to another database stopped")
-            return stopped(why_words(getattr(e, "why", None) or "other", str(e)))
+            return stopped(stop_words(e, where_of(described(target))))
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
     try:
-        return lifecycle.beside_no_restore("db-move", work, target=shown(target))
+        return lifecycle.beside_no_restore("db-move", work, target=shown(target), stages=stages)
     except Refused as e:
         if e.code == "busy":
             raise Refused(409, "move_running", t("db.move_failed", why=t("db.why_busy"), source=shown(source))) from e
         raise
 
 
-def landing():
-    """After a move, on the first look at the Server page from the new database: the maintenance notice as it was
-    before the move, the record of changes, and the words of where the data is now, once. Returns those words, or []."""
+def move_record():
+    """The record a move left in the server's database (MOVE_ROW), and its row's text as it was read: (None, None) for
+    none, or a database that cannot be read."""
     try:
         with settings.Opened() as db:
             raw = db.value("SELECT value FROM ServerState WHERE name = ?", (MOVE_ROW,))
-            record = json.loads(raw) if isinstance(raw, str) else None
-            if not isinstance(record, dict) or record.get("said"):
-                return []
-            # Said once, whichever replica or look comes first.
-            record["said"] = True
-            db.execute("UPDATE ServerState SET value = ? WHERE name = ? AND value = ?", (json.dumps(record), MOVE_ROW, raw))
-            if db.changes() != 1:
-                return []
-    except (dbm.DbError, data_settings.SettingsError, ValueError):
-        return []
+    except (dbm.DbError, data_settings.SettingsError):
+        return None, None
+    try:
+        record = json.loads(raw) if isinstance(raw, str) else None
+    except ValueError:
+        return None, None
+    return (record, raw) if isinstance(record, dict) else (None, None)
+
+
+def mark_record(record, raw, **changes):
+    """The move's record with changes, written only over the text read (raw): True for the one look that wrote it, so
+    that whichever replica or look comes first does each thing once."""
+    new = dict(record, **changes)
+    try:
+        with settings.Opened() as db:
+            db.execute("UPDATE ServerState SET value = ? WHERE name = ? AND value = ?", (json.dumps(new), MOVE_ROW, raw))
+            return db.changes() == 1
+    except (dbm.DbError, data_settings.SettingsError):
+        return False
+
+
+def after_move():
+    """At this service's start (core.at_start), on the database a move went to: the maintenance notice the move put on
+    ended, unless it was on before the move, and the start on it in the record of changes; once, whatever looks at
+    the pages (the server's game took no song's start until then). True once done, or with nothing to do; False while
+    the database cannot be read (the next request tries again)."""
+    record, raw = move_record()
+    if raw is None:
+        # No move, or the database away: away is tried again at the next request.
+        try:
+            with settings.Opened():
+                return True
+        except (dbm.DbError, data_settings.SettingsError):
+            return False
+    if record.get("ended", True):
+        # Ended already, or a move's record from before this release (its page's look ends it, landing()).
+        return True
+    if not mark_record(record, raw, ended=True):
+        return True
     if not record.get("maintenance_was"):
         from . import song_pages
         try:
-            song_pages.set_notice(False, "")
+            # Only a notice the move turned on (one on before it stays on: its owner's).
+            if song_pages.songs.maintenance()[0]:
+                song_pages.set_notice(False, "")
+        except Exception:  # noqa: BLE001 - the game's notice ends at the next look of the Server page then
+            core.app.logger.exception("the maintenance notice could not be ended after a move")
+            return True
+    core.note_change("server_settings:database-moved", str(record.get("to", "")), "", {})
+    return True
+
+
+core.at_start(after_move)
+
+
+def landing():
+    """After a move, on the first look at the Server page (or the setup's address step) from the new database: the
+    maintenance notice ended where the start has not done it yet (a record from before this release), and the words of
+    where the data is now, once. Returns those words, or []."""
+    record, raw = move_record()
+    if record is None or record.get("said"):
+        return []
+    ended = record.get("ended", False)
+    # Said once, whichever replica or look comes first.
+    if not mark_record(record, raw, said=True, ended=True):
+        return []
+    if not ended and not record.get("maintenance_was"):
+        from . import song_pages
+        try:
+            if song_pages.songs.maintenance()[0]:
+                song_pages.set_notice(False, "")
         except Exception:  # noqa: BLE001 - the words of the move come first
             core.app.logger.exception("the maintenance notice could not be ended after a move")
-    changed("server_settings:database-moved", str(record.get("to", "")))
+        changed("server_settings:database-moved", str(record.get("to", "")))
+    if record.get("kind") == "use":
+        return [t("db.used", target=record.get("to", ""), source=record.get("from", ""),
+                  players=f"{int(record.get('players') or 0):,}", plays=f"{int(record.get('plays') or 0):,}")]
     said = [t("db.moved", target=record.get("to", ""), source=record.get("from", ""))]
+    if record.get("backup"):
+        said.append(t("db.replaced_kept", name=record["backup"]))
     if record.get("not_utf8"):
         said.append(t("db.not_utf8", n=record["not_utf8"]))
     return said

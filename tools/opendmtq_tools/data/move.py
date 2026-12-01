@@ -769,16 +769,73 @@ def start_of(values):
     return ", ".join(parts)
 
 
-def check_target(target_settings):
+def holdings(db):
+    """What of a server's own db holds: its game players (the server's own check aside), plays, site accounts and
+    webhooks, each a count (0 for a table it does not have). A database that holds none of them holds no server's data:
+    what the migrations make with it (its keys, its id, the settings' first rows) is no one's yet."""
+    out = {}
+    for key, statement, params in (
+            ("players", "SELECT COUNT(*) FROM Member WHERE udid IS NOT ? AND guid IS NOT NULL", (CHECK_UDID,)),
+            ("plays", "SELECT COUNT(*) FROM PlayLog", ()),
+            ("accounts", "SELECT COUNT(*) FROM SiteUser", ()),
+            ("webhooks", "SELECT COUNT(*) FROM Webhook", ())):
+        try:
+            out[key] = int(db.value(statement, params) or 0)
+        except DbError:
+            out[key] = 0
+    # A server that was played on holds plays even where its logged ones were cleared (Play keeps the bests).
+    if not out["plays"] and has_plays(db):
+        out["plays"] = 1
+    return out
+
+
+def holds_data(found):
+    """True when holdings() found anything of a server's own."""
+    return any(found.values())
+
+
+def database_id(db):
+    """db's own id (ServerState db_id, made with the database by the migrations, copied by a move with every other row),
+    or None: two databases with one id hold one server's data, the one a move copied from and its copy."""
+    try:
+        raw = db.value("SELECT value FROM ServerState WHERE name = 'db_id'")
+    except DbError:
+        return None
+    try:
+        value = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError:
+        value = raw
+    return str(value) if value else None
+
+
+def in_use(db, now=None):
+    """True while a running OpenDMTQ server works on db: its worker's lease there held (renewed every 10 s for 30 s by the
+    server that runs the worker, given back when it stops, run out 30 s after one that stopped without a word)."""
+    now = int(time.time()) if now is None else now
+    try:
+        until = db.value("SELECT until FROM Lease WHERE name = 'worker'")
+    except DbError:
+        return False
+    try:
+        return until is not None and int(until) >= now
+    except (TypeError, ValueError):
+        return False
+
+
+def check_target(target_settings, own_id=None):
     """Whether a database can take this server's data (a move's first step, and the Database card's Test): it answers within
     the connect time limit, its version is supported, the account may make, change and drop a table there (and, on
     PostgreSQL, a function and citext), it takes writes, and it is empty or holds only OpenDMTQ's tables at this schema's
-    version or an older one. Returns {"ok", "why", "detail", "dialect", "version", "ms", "schema_version", "has_data"}:
-    why one of the pages' reasons (refused, name, timeout, login, no_database, certificate, tls_needed, no_tls, old,
-    privileges, public, read_only, other_data, newer), has_data whether another OpenDMTQ server's data is there (the move
-    replaces it only after the page or the command line asks)."""
+    version or an older one, and no running OpenDMTQ server works on it. own_id: this server's database id
+    (database_id()), which tells a copy of this server's own data from another server's. Returns {"ok", "why", "detail",
+    "dialect", "version", "ms", "schema_version", "has_data", "own", "holds"}: why one of the pages' reasons (refused,
+    name, timeout, login, no_database, certificate, tls_needed, no_tls, old, privileges, public, read_only, other_data,
+    newer, in_use), has_data whether another OpenDMTQ server's data is there (holdings(): players, plays, accounts,
+    webhooks), own whether what is there is a copy of this server's own data instead (a move that went there before),
+    holds the counts: another server's data is replaced only after the page or the command line asks, and kept in a
+    backup first."""
     out = {"ok": False, "why": None, "detail": "", "dialect": target_settings.dialect, "version": "", "ms": None,
-           "schema_version": None, "has_data": False}
+           "schema_version": None, "has_data": False, "own": False, "holds": {}}
     if target_settings.dialect == "sqlite":
         # A move back to SQLite makes its file from the snapshot; a file there already is kept aside.
         out["ok"] = True
@@ -825,7 +882,16 @@ def check_target(target_settings):
             out["why"] = "newer"
             out["detail"] = str(version)
             return out
-        out["has_data"] = any(table_has_rows(db, t) for t in names if t not in ("OdqSchema", "BoardStamp", "OdqLock"))
+        if "Lease" in names and in_use(db):
+            # A server that runs on it now: neither its data replaced nor taken while it writes there.
+            out["why"] = "in_use"
+            return out
+        # What a server keeps there of its own (the migrations' keys, id and first rows are no one's yet), and whose: a
+        # copy of this server's own data (an earlier move) is no other server's.
+        out["holds"] = holdings(db) if "Member" in names else {}
+        found = holds_data(out["holds"])
+        out["own"] = bool(found and own_id and database_id(db) == own_id)
+        out["has_data"] = found and not out["own"]
         out["ok"] = True
         return out
     finally:
@@ -839,11 +905,6 @@ def table_names(db):
                                       "current_schema() AND table_type = 'BASE TABLE'").fetchall()]
     return [r[0] for r in db._raw("SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() "
                                   "AND table_type = 'BASE TABLE'").fetchall()]
-
-
-def table_has_rows(db, name):
-    """True when a table of the target holds a row."""
-    return bool(db._raw(f"SELECT 1 FROM {db.q(name)} LIMIT 1").fetchall())
 
 
 def probe_rights(db):

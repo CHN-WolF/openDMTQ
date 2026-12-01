@@ -13,6 +13,10 @@ Flask is installed in the tools image only; outside it these tests are skipped (
 import json
 import os
 import re
+import shutil
+import sqlite3
+import tarfile
+import tempfile
 import time
 import unittest
 from unittest import mock
@@ -264,3 +268,152 @@ class BackendsTest(unittest.TestCase):
                     self.assertEqual(page_words(a, now), page_words(b, now))
                 else:
                     self.assertEqual(normal(a, now), normal(b, now))
+
+
+@unittest.skipUnless(HAVE_FLASK and shutil.which("php"), "needs Flask and PHP's command line (the tools image)")
+class DataThere(unittest.TestCase):
+    """ADM-485, ADM-486, ADM-487, ADM-488: a move to the run's second network database while it holds another OpenDMTQ
+    server's data (two players, three plays, an account, its own database id), through the Settings card as a host install
+    has it: a new server (nothing of its own: the first setup) uses that data as it is, nothing copied over it; a server
+    with data of its own replaces it only when asked, and only after a backup of it on the Backups page; a database a
+    running server works on is refused, whatever was asked; this server's own earlier copy there is replaced without a
+    question. Before: the replace's box wiped the other server's data with no copy kept, even while it ran on it, and a
+    new server had no way to use the data there."""
+
+    def setUp(self):
+        from tests import test_settings
+        self.settings_tests = test_settings
+        first = backend_settings()
+        if first is None:
+            self.skipTest("no network database: OPENDMTQ_TEST_DATABASE_URL is not set")
+        # The run's second database (tests/data/run.sh makes opendmtq_b beside opendmtq, the same account's): the other
+        # server's, apart from the first that BackendsTest empties.
+        self.net = first.copy(name=first.name + "_b")
+        self.schema = admin.core.schema()
+        self.handle = dbm.connect(self.net, "test", timed=False, schema=self.schema)
+        self.addCleanup(self.handle.close)
+        # The other server's data, as its migrations and its players left it.
+        make_schema(self.handle, self.schema)
+        self.handle.executemany("INSERT INTO Member (id, nickname, guid, puid, udid) VALUES (?, ?, ?, ?, ?)",
+                                [(1, "Sena", "1", "acc-1", "phone-a"), (2, "Yuna", "2", "acc-2", "phone-b")])
+        self.handle.executemany("INSERT INTO PlayLog (user_id, pattern_id, score, grade, judgement, is_record, played_at) "
+                                "VALUES (?, ?, ?, ?, ?, ?, ?)", [(1, 11, 900000, "S", 950, 1, T0), (1, 12, 800000, "A", 900, 1, T0 + 1),
+                                                               (2, 11, 700000, "B", 850, 1, T0 + 2)])
+        self.handle.execute("INSERT INTO SiteUser (name, pass, note, admin, created_at, off) VALUES ('sena', 'x', '', 0, 1, 0)")
+        self.handle.execute("INSERT INTO ServerState (name, value, changed_at) VALUES ('db_id', '\"the-other-server\"', 1)")
+
+    def fields(self, **more):
+        """The Move form's fields for the run's second database."""
+        kind = "pgsql" if self.net.dialect == "pgsql" else "mysql"
+        return dict({"kind": kind, "host": self.net.host, "port": str(self.net.port), "name": self.net.name,
+                     "user": self.net.user, "password": self.net.password or ""}, **more)
+
+    def check(self, place, csrf):
+        """The move's check step against the second database, as its sheet runs it: the checklist's region."""
+        page = place.client.post("/opendmtq/admin/server/settings/db/test", follow_redirects=True,
+                                 data=self.fields(csrf=csrf, which="move", step="check")).get_data(as_text=True)
+        return re.search(r'<div class="check-wrap" id="db-move-check".*?</div>', page, re.S).group(0)
+
+    def players_there(self):
+        return [r[0] for r in self.handle.rows("SELECT nickname FROM Member ORDER BY id")]
+
+    def move(self, place, csrf, **form):
+        with mock.patch.object(self.settings_tests.database_card, "RESTART_AFTER", 0.01), \
+                mock.patch.object(self.settings_tests.database_card, "HOLD_LIMIT", 0.5, create=True):
+            r = place.client.post("/opendmtq/admin/server/settings/db/move", data=self.fields(csrf=csrf, **form))
+            if r.status_code != 302 or "job=" not in r.headers.get("Location", ""):
+                return None, place.client.get(r.headers.get("Location") or "/opendmtq/admin/server").get_data(as_text=True)
+            job = r.headers["Location"].split("job=")[1]
+            for _ in range(1200):
+                if admin.jobs._jobs[job]["state"] != "running":
+                    break
+                time.sleep(0.05)
+            time.sleep(0.7)
+        return admin.jobs._jobs[job], None
+
+    def test_a_new_server_uses_the_data_there(self):
+        # ADM-485: the first setup's case: the check says whose data is there and what it holds; Use the data there takes
+        # it as it is (nothing copied, nothing backed up, no maintenance); its page then says so.
+        with self.settings_tests.Place() as place:
+            csrf = place.sign_in()
+            region = self.check(place, csrf)
+            self.assertIn('data-has-data="1"', region)
+            self.assertIn("Holds another OpenDMTQ server&#39;s data: 2 players, 3 plays", region)
+            # The sheet offers the choice (a server with nothing of its own).
+            self.assertIn('name="there" value="use" checked', place.page())
+            job, page = self.move(place, csrf)
+            self.assertIsNone(job)
+            self.assertIn("Use that data, or replace it with this server's.", page)
+            job, _ = self.move(place, csrf, there="use")
+            self.assertEqual(job["state"], "done", job["log"])
+            self.assertIn("Switching to the data there and restarting", job["log"])
+            self.assertNotIn("Copying", "\n".join(job["log"]))
+            self.assertEqual(self.players_there(), ["Sena", "Yuna"])
+            self.assertEqual(json.loads(self.handle.value("SELECT value FROM ServerState WHERE name = 'db_id'")), "the-other-server")
+            self.assertEqual([n for n in os.listdir(place.path("data/backups")) if "before-replace" in n], [])
+            self.assertFalse(admin.songs.maintenance()[0])
+            env = place.env_file()
+            self.assertTrue(env["DATABASE_URL"].endswith(f":{self.net.port}/{self.net.name}"), env)
+            # On the other server's data after the restart: said once.
+            with mock.patch.dict(os.environ, {"DATABASE_URL": env["DATABASE_URL"], "DATABASE_PASSWORD": self.net.password or ""}), \
+                    self.settings_tests.own_handle(place):
+                with mock.patch.object(admin.core, "_start_work", [self.settings_tests.database_card.after_move]):
+                    admin.core.run_start_work()
+                record = json.loads(self.handle.value("SELECT value FROM ServerState WHERE name = 'db_move'"))
+                self.assertEqual((record["kind"], record["players"], record["plays"]), ("use", 2, 3))
+
+    def test_a_server_with_data_replaces_it_after_a_backup(self):
+        # ADM-486: the replace keeps the data there in a backup of the Backups page first; a server with data of its own
+        # cannot take another server's data as it is.
+        with self.settings_tests.Place() as place:
+            own = dbm.Database.connect(self.settings_tests.data_settings.parse("sqlite:" + place.db), "test")
+            try:
+                own.execute("INSERT INTO Member (id, nickname, guid, puid, udid) VALUES (5, 'Mina', '5', 'acc-5', 'phone-c')")
+                # Its own database id, as the migrations make it with every database.
+                own.execute("INSERT INTO ServerState (name, value, changed_at) VALUES ('db_id', '\"this-server\"', 1)")
+            finally:
+                own.close()
+            csrf = place.sign_in()
+            self.assertNotIn('name="there"', place.page())
+            job, page = self.move(place, csrf, there="use")
+            self.assertIsNone(job)
+            self.assertIn("only a server with no players, plays, accounts or webhooks of its own", page)
+            job, page = self.move(place, csrf)
+            self.assertIsNone(job)
+            self.assertIn("Replace it with this server's?", page)
+            self.assertEqual(self.players_there(), ["Sena", "Yuna"])
+            job, _ = self.move(place, csrf, replace="yes")
+            self.assertEqual(job["state"], "done", job["log"])
+            self.assertIn("Backing up the data there", job["log"])
+            self.assertEqual(self.players_there(), ["Mina"])
+            kept = [n for n in os.listdir(place.path("data/backups")) if n.endswith("-before-replace.tar.gz")]
+            self.assertEqual(len(kept), 1, os.listdir(place.path("data/backups")))
+            self.assertIn(f"The data that was there is in the backup {kept[0]}.", "\n".join(str(w) for _, w in job["said"]))
+            # The backup holds the other server's players, as the Backups page restores it.
+            folder = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, folder, True)
+            with tarfile.open(place.path("data/backups/" + kept[0])) as tar:
+                tar.extract("dmtq.db3", folder)
+            con = sqlite3.connect(os.path.join(folder, "dmtq.db3"))
+            try:
+                self.assertEqual([r[0] for r in con.execute("SELECT nickname FROM Member ORDER BY id")], ["Sena", "Yuna"])
+            finally:
+                con.close()
+            # ADM-488: now this server's own copy is there (its database id): replaced without a question, no backup.
+            region = self.check(place, csrf)
+            self.assertIn("Holds an earlier copy of this server&#39;s data", region)
+            self.assertNotIn('data-has-data="1"', region)
+
+    def test_a_database_a_running_server_works_on_is_refused(self):
+        # ADM-487: its worker's lease renewed a moment ago: neither replaced nor used, whatever was asked.
+        self.handle.execute("INSERT INTO Lease (name, holder, until, note) VALUES ('worker', 'host-1', ?, 'worker')",
+                            (int(time.time()) + 25,))
+        with self.settings_tests.Place() as place:
+            csrf = place.sign_in()
+            region = self.check(place, csrf)
+            self.assertIn("another OpenDMTQ server is using it now", region)
+            for choice in ({"there": "use"}, {"replace": "yes"}):
+                job, page = self.move(place, csrf, **choice)
+                self.assertIsNone(job)
+                self.assertIn("another OpenDMTQ server is using it now", page)
+            self.assertEqual(self.players_there(), ["Sena", "Yuna"])

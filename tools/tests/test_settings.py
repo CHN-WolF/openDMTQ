@@ -778,11 +778,25 @@ class TestWords(unittest.TestCase):
                     self.assertEqual([i["state"] for i in items], ["ok", "ok", "bad", "skip", "skip"], why)
 
 
+def move_job(place, csrf, target, wait=True, **form):
+    """A move to target (a SQLite file) through the Move form, its job's id; waited for to its end with wait."""
+    r = place.client.post("/opendmtq/admin/server/settings/db/move",
+                          data=dict({"csrf": csrf, "kind": "sqlite", "file": target}, **form))
+    assert r.status_code == 302, (r.status_code, r.get_data(as_text=True)[:400])
+    job = r.headers["Location"].split("job=")[1]
+    for _ in range(600 if wait else 0):
+        if admin.jobs._jobs[job]["state"] != "running":
+            break
+        time.sleep(0.05)
+    return job
+
+
 @unittest.skipUnless(HAVE_FLASK and PHP, "needs Flask and PHP's command line (the tools image with the server's runner)")
 class MoveOnSqlite(unittest.TestCase):
-    """ADM-451, ADM-452: a move to another SQLite file through the page, end to end: the target prepared by setup-db.php,
-    every row copied and compared, .env and the restart, and on the new database the landing's notice once, the
-    maintenance notice off again."""
+    """ADM-451, ADM-452, ADM-481, ADM-482: a move to another SQLite file through the page, end to end: the target prepared
+    by setup-db.php, every row copied and compared, .env and the restart, the source's writes held from the last copy
+    to the restart, and on the new database the maintenance notice ended at the admin service's start, the landing's
+    words once."""
 
     def test_move_and_landing(self):
         with Place() as place:
@@ -796,18 +810,38 @@ class MoveOnSqlite(unittest.TestCase):
             csrf = place.sign_in()
             target = place.path("data/elsewhere/moved.db3")
             os.makedirs(os.path.dirname(target))
-            with mock.patch.object(database_card, "RESTART_AFTER", 0.01):
-                r = place.client.post("/opendmtq/admin/server/settings/db/move",
-                                      data={"csrf": csrf, "kind": "sqlite", "file": target})
-                self.assertEqual(r.status_code, 302)
-                job = r.headers["Location"].split("job=")[1]
-                for _ in range(600):
-                    if admin.jobs._jobs[job]["state"] != "running":
-                        break
-                    time.sleep(0.05)
+            with mock.patch.object(database_card, "RESTART_AFTER", 0.01), mock.patch.object(database_card, "HOLD_LIMIT", 3, create=True):
+                job = move_job(place, csrf, target)
                 said = admin.jobs._jobs[job]
                 self.assertEqual(said["state"], "done", said["log"])
                 time.sleep(0.2)
+                # ADM-481: from the last copy to the restart, the file the server leaves takes no write: this process's
+                # own are refused at once (a page says the database cannot be written now), the game server's wait and
+                # are refused past their wait; nothing written then is lost on the way to the new database. Before: an
+                # account made 2 s after the move went into the old file.
+                started = time.monotonic()
+                with self.assertRaises(dbm.DbError) as caught:
+                    with admin.core.db() as con:
+                        con.execute("INSERT INTO SiteUser (name, pass, note, admin, created_at, off) VALUES "
+                                    "('late', 'x', '', 0, 1, 0)")
+                self.assertEqual(caught.exception.kind, "moved")
+                self.assertLess(time.monotonic() - started, 1)
+                r = place.client.post("/opendmtq/admin/setup/player", data={"csrf": csrf, "name": "tester"})
+                self.assertEqual(r.status_code, 503)
+                other = sqlite3.connect(place.db, timeout=0.3)
+                try:
+                    with self.assertRaises(sqlite3.OperationalError):
+                        other.execute("INSERT INTO SiteUser (name, pass, note, admin, created_at, off) VALUES "
+                                      "('late2', 'x', '', 0, 1, 0)")
+                        other.commit()
+                finally:
+                    other.close()
+                self.assertEqual(rows_of(place.db, "SELECT COUNT(*) FROM SiteUser WHERE name IN ('late', 'tester', 'late2')"),
+                                 [(0,)])
+                # A restart that never comes: the writes taken again after the hold's limit.
+                time.sleep(3.5)
+                with admin.core.db() as con:
+                    con.execute("DELETE FROM ServerState WHERE name = 'never'")
 
             log = "\n".join(said["log"])
             for step in ("Testing the new database", "Checking this server's data", "Maintenance on", "Preparing the new database",
@@ -816,19 +850,83 @@ class MoveOnSqlite(unittest.TestCase):
             # The rows there, the move's record beside them, .env and the restart.
             self.assertEqual(rows_of(target, "SELECT nickname FROM Member"), [("민호",)])
             record = json.loads(rows_of(target, "SELECT value FROM ServerState WHERE name = 'db_move'")[0][0])
-            self.assertEqual((record["from"], record["to"], record["said"]), (place.db, target, False))
+            self.assertEqual((record["from"], record["to"], record["said"], record["ended"]), (place.db, target, False, False))
             self.assertEqual(place.env_file()["DATABASE_URL"], "sqlite:" + target)
             self.assertTrue(os.path.exists(place.path("run/restart.request")))
             self.assertTrue(admin.songs.maintenance()[0])
             # The source as it was (nothing written there by the move).
             self.assertEqual(rows_of(place.db, "SELECT COUNT(*) FROM ServerState WHERE name = 'db_move'"), [(0,)])
-            # ADM-452: the server started on the new file: its page says where the data is, once, and the maintenance
-            # notice is off again (it was off before the move).
             with mock.patch.dict(os.environ, {"DATABASE_URL": "sqlite:" + target}):
+                # ADM-482: the admin service started on the new file ends the maintenance notice the move put on at its
+                # start (core.at_start), before anyone looks at a page: the game takes songs' starts again. Before: only
+                # a look at the Server page or the setup's address step ended it (through the API alone, never).
+                with mock.patch.object(admin.core, "_start_work", [database_card.after_move]):
+                    admin.core.run_start_work()
+                self.assertFalse(admin.songs.maintenance()[0])
+                record = json.loads(rows_of(target, "SELECT value FROM ServerState WHERE name = 'db_move'")[0][0])
+                self.assertEqual((record["ended"], record["said"]), (True, False))
+                # The start on it in the new database's record of changes.
+                self.assertEqual(rows_of(target, "SELECT COUNT(*) FROM AuditLog WHERE what = 'server_settings:database-moved'"),
+                                 [(1,)])
+                # ADM-452: its page says where the data is, once.
                 first = place.page()
                 self.assertIn(f"The server now keeps its data in {target}. The data in {place.db} stays as it was.", first)
                 self.assertNotIn("now keeps its data", place.page())
             self.assertFalse(admin.songs.maintenance()[0])
+
+    def test_a_server_with_no_players_moves_without_maintenance(self):
+        # ADM-483: a server no player could start a song on (a new one, the first setup's move) puts no maintenance
+        # notice on, says no such stage in its log or its sheet. Before: "Maintenance on: players cannot start a song".
+        with Place() as place:
+            csrf = place.sign_in()
+            target = place.path("data/elsewhere/new.db3")
+            os.makedirs(os.path.dirname(target))
+            maintained = []
+            real = admin.song_pages.set_notice
+            with mock.patch.object(database_card, "RESTART_AFTER", 0.01), mock.patch.object(database_card, "HOLD_LIMIT", 0.5, create=True), \
+                    mock.patch.object(admin.song_pages, "set_notice", lambda on, m: maintained.append(on) or real(on, m)):
+                job = move_job(place, csrf, target)
+                said = admin.jobs._jobs[job]
+                self.assertEqual(said["state"], "done", said["log"])
+                self.assertNotIn("Maintenance", "\n".join(said["log"]))
+                self.assertEqual(maintained, [])
+                self.assertEqual(said["stages"], ["db.step_test", "db.step_check", "db.step_prepare", "db.step_copy",
+                                                  "db.step_compare", "db.step_switch"])
+                for lang in ("en", "ko"):
+                    place.client.set_cookie("opendmtq_lang", lang, path="/")
+                    with mock.patch.object(admin.jobs, "nothing_to_follow", lambda job_id: False):
+                        page = place.client.get(f"/opendmtq/admin/server?job={job}").get_data(as_text=True)
+                    stages = page[page.index('<ol class="moving"'):]
+                    stages = stages[:stages.index("</ol>")]
+                    self.assertEqual(len(re.findall(r'<li data-line="', stages)), 6)
+                    self.assertNotIn(place_words(lang, "db.step_quiet").split(":")[0], stages)
+                time.sleep(0.6)
+
+    def test_a_stop_says_why_in_words(self):
+        # ADM-484: a move that stops on a file this PC refused, on a statement a database refused: why in the page's
+        # words, in both languages, the system's own text in the log alone. Before: "응답: [Errno 30] Read-only file
+        # system: ..." on the Korean page.
+        refused = OSError(30, "Read-only file system", "/srv/opendmtq/data/backups/.moving-1/snapshot-0.db3")
+        for lang, words in (("en", "The move stopped: /srv/opendmtq/data/backups/.moving-1/snapshot-0.db3 could not be "
+                                   "written. Nothing changed"),
+                            ("ko", "옮기기를 멈췄습니다: /srv/opendmtq/data/backups/.moving-1/snapshot-0.db3 파일을 쓸 수 "
+                                   "없습니다. 바뀐 것은 없으며")):
+            with Place() as place:
+                csrf = place.sign_in()
+                place.client.set_cookie("opendmtq_lang", lang, path="/")
+                target = place.path("data/elsewhere/new.db3")
+                os.makedirs(os.path.dirname(target))
+                with mock.patch.object(database_card.data_move, "snapshot", side_effect=refused):
+                    job = move_job(place, csrf, target)
+                said = admin.jobs._jobs[job]
+                self.assertEqual(said["state"], "failed")
+                text = "\n".join(str(w) for _, w in said["said"])
+                self.assertIn(words, text)
+                for raw in ("Errno", "Read-only file system", "it answered", "응답:"):
+                    self.assertNotIn(raw, text)
+                # The server goes on where it was: its writes taken again at once.
+                with admin.core.db() as con:
+                    con.execute("DELETE FROM ServerState WHERE name = 'never'")
 
     def test_a_move_is_followed_in_its_sheet(self):
         # ADM-467: a move under way is followed in the Database sheet, which opens at its stages (the page has no card of

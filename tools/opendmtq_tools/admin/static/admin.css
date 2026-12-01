@@ -1535,7 +1535,13 @@ details.more-settings > .fields { margin-top: 14px; }
 .happens li .copy-box { margin-top: 8px; }
 .happens li { position: relative; padding-left: 34px; font-size: var(--t-md); line-height: 1.5; overflow-wrap: anywhere; counter-increment: happen; }
 .happens li::before { content: counter(happen); position: absolute; left: 0; top: 1px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; font: 700 var(--t-xs)/1 var(--text-face); color: var(--chalk); background: #0f1317; box-shadow: inset 1px 1px 3px rgba(0, 0, 0, 0.6); }
-.check.set-replace { display: flex; gap: 10px; align-items: flex-start; }
+/* Another server's data where the move goes: the box that replaces it, the backup said under it beside the box's words;
+   on a server with nothing of its own yet, the two choices as cards under their small heading. */
+.set-replace .check { display: flex; gap: 10px; align-items: flex-start; }
+.set-replace .meta { margin: 6px 0 0 30px; }
+.there { min-width: 0; margin: 0; padding: 0; border: 0; }
+.there > .group-title { float: left; width: 100%; margin: 0 0 12px; padding: 0; }
+.there > .group-title + * { clear: both; }
 /* A move under way: its steps, each done, under way (turning) or to come; the log under them. */
 .moving { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
 .moving li { display: grid; grid-template-columns: 22px minmax(0, 1fr); column-gap: 12px; align-items: center; padding: 10px 0; color: var(--ash); font-size: var(--t-md); }
