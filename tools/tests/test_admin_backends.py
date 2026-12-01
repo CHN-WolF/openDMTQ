@@ -400,9 +400,20 @@ class DataThere(unittest.TestCase):
             finally:
                 con.close()
             # ADM-488: now this server's own copy is there (its database id): replaced without a question, no backup.
+            # ADM-496: so too while this server's own worker's lease there has not run out (it ran on it a moment ago),
+            # which is no other server's (before: "another OpenDMTQ server is using it now", and the move refused).
+            self.handle.execute("DELETE FROM Lease WHERE name = 'worker'")
+            self.handle.execute("INSERT INTO Lease (name, holder, until, note) VALUES ('worker', 'host-1', ?, 'worker')",
+                                (int(time.time()) + 25,))
             region = self.check(place, csrf)
             self.assertIn("Holds an earlier copy of this server&#39;s data", region)
             self.assertNotIn('data-has-data="1"', region)
+            self.assertNotIn("using it now", region)
+            job, page = self.move(place, csrf)
+            self.assertIsNotNone(job, page)
+            self.assertEqual(job["state"], "done", job["log"])
+            self.assertNotIn("Backing up the data there", job["log"])
+            self.assertEqual(self.players_there(), ["Mina"])
 
     def test_a_database_a_running_server_works_on_is_refused(self):
         # ADM-487: its worker's lease renewed a moment ago: neither replaced nor used, whatever was asked.

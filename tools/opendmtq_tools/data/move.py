@@ -867,14 +867,14 @@ def check_target(target_settings, own_id=None):
     """Whether a database can take this server's data (a move's first step, and the Database card's Test): it answers within
     the connect time limit, its version is supported, the account may make, change and drop a table there (and, on
     PostgreSQL, a function and citext), it takes writes, and it is empty or holds only OpenDMTQ's tables at this schema's
-    version or an older one, and no running OpenDMTQ server works on it. own_id: this server's database id
-    (database_id()), which tells a copy of this server's own data from another server's. Returns {"ok", "why", "detail",
-    "dialect", "version", "ms", "schema_version", "has_data", "own", "holds"}: why one of the pages' reasons (refused,
-    name, timeout, login, no_database, certificate, tls_needed, no_tls, old, privileges, public, read_only, other_data,
-    newer, in_use), has_data whether another OpenDMTQ server's data is there (holdings(): players, plays, accounts,
-    webhooks), own whether what is there is a copy of this server's own data instead (a move that went there before),
-    holds the counts: another server's data is replaced only after the page or the command line asks, and kept in a
-    backup first."""
+    version or an older one, and no other running OpenDMTQ server works on it. own_id: this server's database id
+    (database_id()), which tells this server's own data (the database it runs on, a copy of it) from another server's.
+    Returns {"ok", "why", "detail", "dialect", "version", "ms", "schema_version", "has_data", "own", "holds"}: why
+    one of the pages' reasons (refused, name, timeout, login, no_database, certificate, tls_needed, no_tls, old,
+    privileges, public, read_only, other_data, newer, in_use), has_data whether another OpenDMTQ server's data is there
+    (holdings(): players, plays, accounts, webhooks), own whether what is there is a copy of this server's own data
+    instead (a move that went there before), holds the counts: another server's data is replaced only after the page or
+    the command line asks, and kept in a backup first."""
     out = {"ok": False, "why": None, "detail": "", "dialect": target_settings.dialect, "version": "", "ms": None,
            "schema_version": None, "has_data": False, "own": False, "holds": {}}
     if target_settings.dialect == "sqlite":
@@ -923,15 +923,19 @@ def check_target(target_settings, own_id=None):
             out["why"] = "newer"
             out["detail"] = str(version)
             return out
-        if "Lease" in names and in_use(db):
-            # A server that runs on it now: neither its data replaced nor taken while it writes there.
+        # Whose data is there by its database id: this server's own (the database it runs on, which the Change form
+        # reaches another way, or an earlier copy of its data from a move) or another server's.
+        mine = bool(own_id) and database_id(db) == own_id
+        if "Lease" in names and not mine and in_use(db):
+            # Another server that runs on it now: neither its data replaced nor taken while it writes there. This
+            # server's own worker's lease there (it runs on it, or left it less than 30 s ago) is no other server's.
             out["why"] = "in_use"
             return out
         # What a server keeps there of its own (the migrations' keys, id and first rows are no one's yet), and whose: a
         # copy of this server's own data (an earlier move) is no other server's.
         out["holds"] = holdings(db) if "Member" in names else {}
         found = holds_data(out["holds"])
-        out["own"] = bool(found and own_id and database_id(db) == own_id)
+        out["own"] = bool(found and mine)
         out["has_data"] = found and not out["own"]
         out["ok"] = True
         return out

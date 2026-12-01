@@ -760,6 +760,12 @@ class TestWords(unittest.TestCase):
         # One that holds data: its size.
         answer = {"ok": True, "dialect": "mariadb", "version": "12.3.3-MariaDB-ubu2404-log", "ms": 9, "has_data": True}
         self.assertEqual(self.said("en", answer, 3 * 1024 * 1024), "The database answered in 9 ms: MariaDB 12.3.3, 3 MB.")
+        # ADM-495: this server's own data there (the database it runs on, which the Change form tests, or an earlier copy
+        # of it) is no other server's and no empty database either: its size (before: "empty").
+        answer = {"ok": True, "dialect": "mariadb", "version": "12.3.3-MariaDB-ubu2404-log", "ms": 9, "has_data": False,
+                  "own": True}
+        self.assertEqual(self.said("en", answer, 3 * 1024 * 1024), "The database answered in 9 ms: MariaDB 12.3.3, 3 MB.")
+        self.assertEqual(self.said("ko", answer, 3 * 1024 * 1024), "데이터베이스가 9ms 만에 응답했습니다: MariaDB 12.3.3, 3 MB.")
 
     def test_an_address_that_names_nothing_in_the_pages_words(self):
         # ADM-490: what the address parser refuses (fields left empty, a whole address of another kind, a port that is no

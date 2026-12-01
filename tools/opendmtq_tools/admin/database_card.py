@@ -639,10 +639,12 @@ def test(target=None):
     out["size"] = size
     if out.get("ok"):
         # Another database's own size says nothing of what it holds (an empty PostgreSQL database is some megabytes of its
-        # own catalogue, an empty MySQL one 0 B): one that holds no data is said to be empty.
+        # own catalogue, an empty MySQL one 0 B): one that holds no data is said to be empty; one with data, another
+        # server's or this server's own (the database it runs on, an earlier copy), its size.
+        held = out.get("has_data") or out.get("own")
         out["words"] = t("db.tested", ms=out.get("ms") or 0, kind=KINDS.get(out.get("dialect"), ""),
                          version=version_words(out.get("version", "")),
-                         size=core.human(size or 0) if out.get("has_data") else t("db.size_empty"))
+                         size=core.human(size or 0) if held else t("db.size_empty"))
     else:
         out["words"] = t("db.test_failed", why=why_words(out.get("why"), out.get("detail", ""), where_of(look_)))
     return out

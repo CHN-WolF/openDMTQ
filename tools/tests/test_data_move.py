@@ -256,6 +256,24 @@ class Checks(FreshDatabases):
         self.net.execute("UPDATE Lease SET until = ? WHERE name = 'worker'", (now - 5,))
         self.assertTrue(move.check_target(s, own_id="mine")["ok"])
 
+    def test_this_servers_own_database_with_its_lease_is_no_other_servers(self):
+        # DB-166: the database this server runs on (the Change form reaches it another way: its own worker holds the
+        # lease there) and one it left a moment ago (its stopped worker's lease not run out yet) hold its own data, by
+        # its database id: never "another server is using it". Before: both were refused as in use.
+        s = backend_settings()
+        if s is None:
+            self.skipTest("no network database: OPENDMTQ_TEST_DATABASE_URL is not set")
+        # This server's data there (seed: its id, made-up-id), its worker's lease renewed a moment ago.
+        seed(self.net, plays=6)
+        now = int(time.time())
+        self.net.execute("INSERT INTO Lease (name, holder, until, note) VALUES ('worker', 'host-1', ?, 'worker')", (now + 25,))
+        report = move.check_target(s, own_id="made-up-id")
+        self.assertEqual((report["ok"], report["why"], report["own"], report["has_data"]), (True, None, True, False), report)
+        # The same lease for another server (another id): in use, refused.
+        self.assertEqual(move.check_target(s, own_id="mine")["why"], "in_use")
+        # A server that cannot tell its own id (none given): in use as well, never taken for its own.
+        self.assertEqual(move.check_target(s)["why"], "in_use")
+
 
 def keep_fixture(live, backup):
     """Today's server (live) and a backup's database (backup), as the keep rules' test has them."""
