@@ -971,6 +971,44 @@ class MoveOnSqlite(unittest.TestCase):
                 self.assertLess(time.monotonic() - started, 2)
                 self.assertFalse(os.path.exists(place.path("run/restart.request")))
 
+    def test_rows_written_during_the_copy_are_copied_again(self):
+        # ADM-494: a row the game writes while the first copy is made (after its snapshot, before the writes are held) is
+        # found by the look under the hold, the hold let go for the copy again and taken again for the next look: the row
+        # is in the new database, and nothing waits on a hold left behind.
+        with Place() as place:
+            db = dbm.Database.connect(data_settings.parse("sqlite:" + place.db), "test")
+            try:
+                db.execute("INSERT INTO Member (id, nickname, guid, udid) VALUES (1, 'Mina', '1', 'device-1')")
+            finally:
+                db.close()
+            csrf = place.sign_in()
+            target = place.path("data/elsewhere/again.db3")
+            os.makedirs(os.path.dirname(target))
+            real = database_card.data_move.snapshot
+            calls = []
+
+            def snapshot(source, path, **kw):
+                out = real(source, path, **kw)
+                calls.append(path)
+                if len(calls) == 1:
+                    # The game's own write, after the first snapshot: another connection to the file.
+                    other = sqlite3.connect(place.db, timeout=5)
+                    other.execute("INSERT INTO Member (id, nickname, guid, udid) VALUES (2, 'Late', '2', 'device-2')")
+                    other.commit()
+                    other.close()
+                return out
+
+            with mock.patch.object(database_card.data_move, "snapshot", snapshot), \
+                    mock.patch.object(database_card, "RESTART_AFTER", 0.01), \
+                    mock.patch.object(database_card, "HOLD_LIMIT", 1, create=True):
+                job = move_job(place, csrf, target)
+                said = admin.jobs._jobs[job]
+                self.assertEqual(said["state"], "done", said["log"])
+            self.assertIn("Rows changed during the copy: copying them again", said["log"])
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(rows_of(target, "SELECT nickname FROM Member ORDER BY id"), [("Mina",), ("Late",)])
+            time.sleep(1.2)
+
     def test_a_stop_says_why_in_words(self):
         # ADM-484: a move that stops on a file this PC refused, on a statement a database refused: why in the page's
         # words, in both languages, the system's own text in the log alone. Before: "응답: [Errno 30] Read-only file

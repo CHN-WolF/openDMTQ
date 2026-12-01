@@ -459,6 +459,7 @@ it runs ([testing.md](testing.md)):
 | ADM-491 | The first setup's database line on Docker Compose | Each command named by what it is for and copied by its own button: a database server of the owner's (`db move <address>`), MariaDB and PostgreSQL on this PC beside the server (`db use mariadb`, `db use postgres`); no `db set` (before: `db move` and `db set` one under the other, nothing saying which, and no `db use`) | `tools/tests/test_setup.py#test_where_the_pages_do_not_keep_it_the_commands_do` | unit |
 | ADM-492 | Plays and players counted where the Database tile, its details, a move's check and its words say them | One and more in both languages: "1 play, 1 player", "1,200 plays, 2 players" / "플레이 1회, 플레이어 1명" (before: "1 plays, 1 players") | `tools/tests/test_settings.py#test_one_play_and_one_player` | unit |
 | ADM-493 | A move that stops after its last copy (`.env` cannot be written) on a server with players | The source's writes taken again at once, the maintenance notice the move put on ended, no restart asked for, why in words | `tools/tests/test_settings.py#test_a_stop_after_the_last_copy_lets_everything_go` | unit |
+| ADM-494 | A row the game writes during a move's first copy (after its snapshot, before the writes are held) | Found by the look under the hold, the hold let go for the copy again and taken again for the next look: the row in the new database, the move done | `tools/tests/test_settings.py#test_rows_written_during_the_copy_are_copied_again` | unit |
 
 ## TS-API: the HTTP API
 

@@ -817,6 +817,10 @@ def copy_rounds(source, target, say, folder, hold=None, held=None):
                     os.remove(path + suffix)
         if not late:
             return counts, None
+        if held and round_ < COPY_ROUNDS - 1:
+            # Let go for the copy again (its load takes the target's own write guard, which on one PostgreSQL database
+            # with two schemas is the source's too), and taken again before the next look for late rows.
+            held.pop()()
         say(tp("db.step_again"))
     return None, ("differ", late[0])
 
