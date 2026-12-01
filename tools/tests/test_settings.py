@@ -461,6 +461,16 @@ class TheCard(unittest.TestCase):
     """ADM-446 to ADM-450: the card on the Server page, its Monitoring Save, the Database group's Test, the groups where
     the command line changes them."""
 
+    def test_the_figures_address_breaks_only_after_a_slash(self):
+        # ADM-509: on a phone the Monitoring tile split "metr|ics" when its address did not fit a line whole (a LAN
+        # address of 14 characters): a line may break after a slash of its path, and nowhere inside a word.
+        with Place() as place:
+            place.sign_in()
+            for lang, words in (("en", "Figures at "), ("ko", "지표 주소: ")):
+                html = place.page(lang)
+                tile = re.search(r'<article class="set-tile" id="set-mon"[\s\S]*?</article>', html).group(0)
+                self.assertIn(f'<p class="tile-sum">{words}http://{HOST}/<wbr>opendmtq/<wbr>metrics</p>', tile)
+
     def test_four_groups_in_both_languages(self):
         # ADM-446: the database's rows (SQLite, as a new server has it), the cache's none, monitoring's rows with their
         # sources and its scrape at this server's address, HTTPS on a host install; every line in the page's language.

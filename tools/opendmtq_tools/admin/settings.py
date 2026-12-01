@@ -344,6 +344,13 @@ def metrics_address():
     return f"http://{core.PUBLIC_HOST}/opendmtq/metrics"
 
 
+def address_words(url):
+    """An address as the pages show it in running text, a line break allowed after each slash of its path (<wbr>) and
+    nowhere inside a word: on a phone the Monitoring tile split "metr|ics" when the address did not fit its line whole."""
+    # After a slash of the path: not between the scheme's two, nor right after them (the host stays with its scheme).
+    return Markup("<wbr>").join(escape(part) for part in re.split(r"(?<=/)(?<!://)(?!/)", url) if part)
+
+
 def scrape_example(who):
     """A scrape for Prometheus' configuration at this server's address (mon.scrape), with the token's file where only a
     token reads the figures."""
@@ -372,7 +379,7 @@ def monitoring_view(kept=None):
     on = rows["METRICS"]["value"] != "off"
     address = metrics_address()
     # The tile: where the figures are read (or that there are none), and the logs' format and level.
-    tile = {"sentence": t("mon.tile_on", address=address) if on else t("mon.tile_off"),
+    tile = {"sentence": t("mon.tile_on", address=address_words(address)) if on else t("mon.tile_off"),
             "facts": [t("mon.fact_logs", form=rows["LOG_FORMAT"]["words"], level=rows["LOG_LEVEL"]["words"])]}
     return {"on": on, "rows": rows, "address": address, "scrape": scrape_example(rows["METRICS_FROM"]["value"]),
             "state": t("mon.state_on", who=rows["METRICS_FROM"]["words"]) if on else t("mon.off"),
