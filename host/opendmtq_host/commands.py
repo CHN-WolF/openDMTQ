@@ -490,6 +490,11 @@ def ask_running_program(name, body):
     os.replace(os.path.join(RUN, name + ".new"), os.path.join(RUN, name))
 
 
+# The repair's status for a database that is gone while the server had one (opendmtq_tools.repair.DATABASE_MISSING: this
+# program reads the tools' answers by their status, as it runs them in a process of their own).
+REPAIR_DATABASE_MISSING = 3
+
+
 def cmd_repair(args):
     """Checks and repairs what the server can make again by itself (opendmtq_tools.repair), the app built when it has to
     be; then a running server starts again with all of it."""
@@ -497,6 +502,17 @@ def cmd_repair(args):
     found = programs()
     make_folders()
     status = tool("repair", "--build", values=values, found=found)
+    if status == REPAIR_DATABASE_MISSING:
+        # The database is gone while the server had one (the repair named its newest backup): a start makes a new, empty
+        # one in its place, which nothing would then tell apart from the server's own. A running server is left as it
+        # is, its admin pages' Backups page restoring into the missing one's place; a stopped one restores once it runs.
+        if running_pid():
+            tell("The database is missing. The admin pages' Backups page restores the newest backup into its place. The "
+                 "server was not started again: its start makes a new, empty database there.")
+        else:
+            tell("The database is missing. Once the server runs again (its start makes a new, empty database), the admin "
+                 "pages' Backups page restores the newest backup in its place.")
+        return status
     if running_pid():
         # Its programs read what was put back at their start.
         restart_running(values)

@@ -332,6 +332,38 @@ class RepairStepsTest(unittest.TestCase):
         self.assertTrue(owner.password_ok(stored, "pw"))
         self.assertEqual(repair.owner_file(self.layout, "admin", ""), ("skip", ""))
 
+    def test_a_database_gone_beside_what_the_server_made_is_missing(self):
+        # The file gone while the server's backups, its app and its key are beside it: "missing", with the newest backup
+        # of its own (an uploaded one came from elsewhere); a new server with none of them: nothing to say yet (ADM-520;
+        # before, "skip" in both cases, and the next start made a new, empty database without a word).
+        os.remove(self.layout.db)
+        write(os.path.join(self.root, "backups", "opendmtq-20260103-000000-uploaded.tar.gz"))
+        self.assertEqual(repair.database(self.layout), ("missing", "opendmtq-20260102-000000-daily.tar.gz"))
+        # No backup here, an app built: still missing, with no backup to name.
+        for name in os.listdir(os.path.join(self.root, "backups")):
+            os.remove(os.path.join(self.root, "backups", name))
+        self.assertEqual(repair.database(self.layout), ("missing", ""))
+        # Nothing the server makes beside its database once it has one: a new server's.
+        os.remove(os.path.join(self.root, "apk", "out", "latest.json"))
+        self.assertEqual(repair.database(self.layout), ("skip", ""))
+        write(os.path.join(self.root, "apk", "keystore", "opendmtq.jks"), b"k")
+        self.assertEqual(repair.database(self.layout), ("missing", ""))
+
+    def test_the_command_says_the_missing_database_and_ends_with_its_own_status(self):
+        # Both command lines start no server on it (the status is theirs to read), and the line names the restore.
+        os.remove(self.layout.db)
+        out = io.StringIO()
+        with mock.patch.object(repair.server_data, "Layout", return_value=self.layout), \
+                mock.patch.object(repair, "install_root", return_value=""), mock.patch.dict(os.environ, {"ADMIN_PASSWORD": ""}), \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(repair.main([]), repair.DATABASE_MISSING)
+        self.assertIn("database: missing; the newest backup, opendmtq-20260102-000000-daily.tar.gz, holds the server's "
+                      "data: the admin pages' Backups page restores it (with Docker Compose also ./opendmtq restore "
+                      "opendmtq-20260102-000000-daily.tar.gz)", out.getvalue())
+        self.assertIn('"database": "missing"', out.getvalue())
+        # Nothing of the repair made an empty database in its place.
+        self.assertFalse(os.path.exists(self.layout.db))
+
     def test_the_app_for_this_address_or_not(self):
         write(os.path.join(self.root, "apk", "out", "latest.json"), json.dumps({"file": "OpenDMTQ-x.apk", "host": "192.168.1.10"}).encode())
         self.assertEqual(repair.app(self.layout, "192.168.1.10"), ("ok", "OpenDMTQ-x.apk"))
@@ -1328,6 +1360,45 @@ class DeleteAndRepairTest(unittest.TestCase):
         self.assertEqual(json.loads(admin_db.secret(self.inst.db, "owner"))["name"], "admin")
         # latest.json names no app: built again, as the App page builds it.
         build.assert_called_once()
+
+    def test_the_repair_says_a_missing_database_with_the_backup_that_holds_it(self):
+        # The database gone while the server runs, its backups beside it: Check and repair says so with the newest backup,
+        # and leaves no empty database in its place (ADM-521; before, it said "Database: none yet. The server makes it at
+        # its start.").
+        name = admin.backups.make_backup("manual")
+        os.remove(self.inst.path("state/dmtq.db3"))
+        with mock.patch.object(admin.apps, "start_build", return_value=("job1", "192.168.0.10")):
+            r = self.inst.client.post("/opendmtq/admin/server/repair", data={"csrf": self.csrf})
+            self.assertEqual(r.status_code, 302)
+            job = max(admin.jobs.listing(), key=lambda j: j["started"])
+            self.wait(job["id"])
+        said = {words: tone for tone, words in job["said"]}
+        missing = next((w for w in said if "Database: missing." in w), None)
+        self.assertIsNotNone(missing, said)
+        self.assertIn(f"<code>{name}</code>", missing)
+        self.assertIn("restore it on the Backups page", missing)
+        self.assertEqual(said[missing], "bad")
+        self.assertFalse(os.path.exists(self.inst.path("state/dmtq.db3")))
+
+    def test_a_backup_restores_into_a_missing_databases_place(self):
+        # That backup's Restore puts it back, with nothing of now to save first (ADM-521; before, it refused: "the current
+        # state could not be saved first").
+        name = admin.backups.make_backup("manual")
+        os.remove(self.inst.path("state/dmtq.db3"))
+        before = sorted(os.listdir(self.inst.path("backups")))
+        with mock.patch.object(admin.songs, "rebuild"):
+            self.inst.client.post(f"/opendmtq/admin/backups/{name}", data={"csrf": self.csrf, "action": "restore"})
+        job = max(admin.jobs.listing(), key=lambda j: j["started"])
+        self.wait(job["id"])
+        self.assertIn("The server had no database: it now holds that backup's data.",
+                      " ".join(str(words) for _, words in job["said"]))
+        con = sqlite3.connect(self.inst.path("state/dmtq.db3"))
+        try:
+            self.assertEqual(sorted(r[0] for r in con.execute("SELECT nickname FROM Member")), ["one", "two"])
+        finally:
+            con.close()
+        # Nothing of now to save: no backup made before it.
+        self.assertEqual(sorted(os.listdir(self.inst.path("backups"))), before)
 
 
 if __name__ == "__main__":

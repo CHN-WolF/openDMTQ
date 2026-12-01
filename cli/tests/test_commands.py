@@ -565,6 +565,49 @@ class HostPasswordCommandTest(unittest.TestCase):
         self.assertIn("10 to 64 characters", said)
 
 
+class HostRepairCommandTest(unittest.TestCase):
+    """opendmtq repair on a host install (OpenDMTQ.exe repair on Windows): a running server started again with what was
+    put back, but not onto a new, empty database in the place of one that is gone (CLI-243)."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "host"))
+        from opendmtq_host import commands
+        cls.commands = commands
+
+    def run_repair(self, status, running):
+        """The command with the repair's status and the server running or not: (exit status, what it said, restarted)."""
+        said, restarted = [], []
+        patches = [mock.patch.object(self.commands, "require_settings", lambda: {"PUBLIC_HOST": "192.168.0.10:8791"}),
+                   mock.patch.object(self.commands, "programs", lambda: {}),
+                   mock.patch.object(self.commands, "make_folders", lambda: None),
+                   mock.patch.object(self.commands, "tool", lambda *a, **k: status),
+                   mock.patch.object(self.commands, "running_pid", lambda: running),
+                   mock.patch.object(self.commands, "restart_running", lambda values: restarted.append(True)),
+                   mock.patch.object(self.commands, "tell", said.append)]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        return self.commands.cmd_repair(None), " ".join(said), bool(restarted)
+
+    def test_a_running_server_starts_again_with_what_was_put_back(self):
+        self.assertEqual(self.run_repair(0, 4242), (0, "", True))
+
+    def test_a_missing_database_is_not_made_anew_by_a_restart(self):
+        # The repair's status for a database gone while the server had one (repair.DATABASE_MISSING): a running server
+        # stays as it is (its start would make a new, empty database there), the Backups page restoring into its place;
+        # a stopped one is said to restore once it runs (before, the server started again on a new, empty database).
+        from opendmtq_tools import repair
+        self.assertEqual(self.commands.REPAIR_DATABASE_MISSING, repair.DATABASE_MISSING)
+        code, said, restarted = self.run_repair(repair.DATABASE_MISSING, 4242)
+        self.assertEqual((code, restarted), (repair.DATABASE_MISSING, False))
+        self.assertIn("The database is missing. The admin pages' Backups page restores the newest backup into its place.",
+                      said)
+        code, said, restarted = self.run_repair(repair.DATABASE_MISSING, None)
+        self.assertEqual((code, restarted), (repair.DATABASE_MISSING, False))
+        self.assertIn("Once the server runs again", said)
+
+
 class HostNameCommandTest(unittest.TestCase):
     """opendmtq name on a host install (OpenDMTQ.exe name on Windows), the twin of the Server page's Change the name: the
     app's name shown, or SERVER_NAME in .env changed from the next start, with a running server started again on Linux

@@ -873,6 +873,10 @@ TOOLS_PATHS = {"OPENDMTQ_DB": "/data/state/dmtq.db3", "OPENDMTQ_APK": "/apk", "O
 # The parts of the data, in the Server page's order (tools/opendmtq_tools/server_data.py PARTS).
 DATA_PARTS = ("database", "recordings", "songs", "apps", "backups", "logs", "game")
 
+# The repair's status for a database that is gone while the server had one (tools/opendmtq_tools/repair.py
+# DATABASE_MISSING: the two packages do not import each other).
+REPAIR_DATABASE_MISSING = 3
+
 
 def tools_env(**more):
     """What the tools' modules that read the server's data are given (the repair, the data's parts): where each part is
@@ -929,6 +933,14 @@ def cmd_repair(args):
     values = env.load(ENV_FILE)
     extra = tools_env(ADMIN_USER=values.get("ADMIN_USER", ""), ADMIN_PASSWORD=values.get("ADMIN_PASSWORD", ""))
     status = system.tool("repair", container_env=extra).returncode
+    if status == REPAIR_DATABASE_MISSING:
+        # The database is gone while the server had one: a start now would make a new, empty one in its place, and nothing
+        # would show it was gone. The server is left as it is, with the way back.
+        newest = backup.newest_own()
+        back = (f"the newest backup, {newest}, holds the server's data: ./opendmtq restore {newest} puts it back, and "
+                "./opendmtq up starts the server with it" if newest else "no backup of this server's is here to restore it from")
+        die(f"the database data/state/dmtq.db3 is missing; {back}. The server was not started: its start makes a new, "
+            "empty database in the missing one's place")
     # Every part again, with the images and certificates as they are now; the builder makes the app when it has to.
     since = time.time()
     system.compose("up", "-d", "--force-recreate", "server", "admin", "edge")

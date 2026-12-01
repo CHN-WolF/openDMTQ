@@ -46,7 +46,7 @@ REMOVE_WORDS = {"folder": "server.removes_folder", "firewall": "server.removes_f
 REPAIR_WORDS = {
     ("folders", "ok"): "repair.folders_ok", ("folders", "fixed"): "repair.folders_fixed", ("folders", "bad"): "repair.folders_bad",
     ("database", "ok"): "repair.database_ok", ("database", "bad"): "repair.database_bad",
-    ("database", "skip"): "repair.database_skip",
+    ("database", "skip"): "repair.database_skip", ("database", "missing"): "repair.database_missing",
     ("owner", "ok"): "repair.owner_ok", ("owner", "fixed"): "repair.owner_fixed", ("owner", "bad"): "repair.owner_bad",
     ("songs", "fixed"): "repair.songs_fixed", ("songs", "bad"): "repair.songs_bad", ("songs", "skip"): "repair.songs_skip",
     ("app", "ok"): "repair.app_ok", ("app", "fixed"): "repair.app_fixed", ("app", "bad"): "repair.app_bad",
@@ -667,10 +667,14 @@ def start_repair():
             if step == "files" and state == "skip" and install_kind() not in ("windows", "host"):
                 continue
             key = REPAIR_WORDS.get((step, state))
+            # A database gone with no backup of this server's beside it: said without one to restore.
+            if (step, state) == ("database", "missing") and not detail:
+                key = "repair.database_missing_none"
             if key:
-                said.append(("bad" if state == "bad" else "ok", t(key, detail=detail)))
-        changed("server:repair", ", ".join(f"{s} {results[s][0]}" for s in results if results[s][0] in ("fixed", "bad")))
-        return said, not any(state == "bad" for state, _ in results.values())
+                said.append(("bad" if state in repairing.NOT_RIGHT else "ok", t(key, detail=detail)))
+        changed("server:repair", ", ".join(f"{s} {results[s][0]}" for s in results
+                                           if results[s][0] in ("fixed",) + repairing.NOT_RIGHT))
+        return said, not any(state in repairing.NOT_RIGHT for state, _ in results.values())
 
     return beside_no_restore("repair", work)
 

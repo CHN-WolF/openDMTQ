@@ -100,6 +100,26 @@ class RepairTest(unittest.TestCase):
             self.assertEqual(sb.call(app.cmd_repair), 0, sb.output())
             self.assertIn("files changed from this folder's commit: server/portal/login.php", sb.output())
 
+    def test_a_missing_database_leaves_the_server_as_it_is_with_the_restore(self):
+        # The repair in the tools container finds the database gone while backups of the server's are beside it (its
+        # status for that, repair.DATABASE_MISSING): the server is not started, as its start would make a new, empty
+        # database in its place, and the restore of the newest backup is said (CLI-243; before, the repair said
+        # "database: skip", started the server on a new, empty database, and the players were gone without a word).
+        with Sandbox("PUBLIC_HOST=192.168.0.10\nADMIN_PASSWORD=pw\n") as sb:
+            sb.programs[("git", "-C")] = done(128)
+            sb.write("data/backups/opendmtq-server-backup-20261126-191900-stop.tar.gz", b"x")
+            sb.write("data/backups/opendmtq-server-backup-20261126-192000-uploaded.tar.gz", b"x")
+            sb.tools["repair"] = lambda args, extra: app.REPAIR_DATABASE_MISSING
+            self.assertEqual(sb.call(app.cmd_repair), 1, sb.output())
+            self.assertIn("the database data/state/dmtq.db3 is missing; the newest backup, "
+                          "opendmtq-server-backup-20261126-191900-stop.tar.gz, holds the server's data: ./opendmtq restore "
+                          "opendmtq-server-backup-20261126-191900-stop.tar.gz puts it back", sb.output())
+            self.assertFalse([c for c in sb.compose_calls if c[:1] == ("up",)], sb.compose_calls)
+            self.assertNotIn("the server runs again", sb.output())
+        # The status is the repair module's own.
+        from opendmtq_tools import repair
+        self.assertEqual(app.REPAIR_DATABASE_MISSING, repair.DATABASE_MISSING)
+
 
 class UninstallTest(unittest.TestCase):
     """./opendmtq uninstall (DEP-49)."""

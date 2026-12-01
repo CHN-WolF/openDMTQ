@@ -280,6 +280,12 @@ def database_problem(archive):
     return None if {"Member", "Play"} <= tables else "it does not hold a game database"
 
 
+def newest_own(leave_out=("-uploaded",)):
+    """The newest backup this server made itself (an uploaded one came from elsewhere), or None; leave_out: the kinds left
+    out by their name's part."""
+    return next((f for f in listing() if not any(part in f for part in leave_out)), None)
+
+
 def listing():
     """Backup file names, newest first."""
     if not os.path.isdir(BACKUPS):

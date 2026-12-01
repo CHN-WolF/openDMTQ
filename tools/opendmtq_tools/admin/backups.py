@@ -802,24 +802,36 @@ def restore_backup(name, path):
             return [("bad", t("bak.not_restored", detail=why(e)))], False
         # The way back first. A live database too damaged to copy is the case a backup is for: kept as a file instead.
         saved = kept = None
+        # A SQLite database that is not there at all (deleted, or gone with its folder): nothing of it to save or keep, and
+        # the backup takes its place whole. The repair names this restore for it; a start would make a new, empty one.
+        settings = core.database_settings()
+        missing = settings.dialect == "sqlite" and not os.path.isfile(settings.path)
+        if not missing:
+            try:
+                saved = make_backup("before-restore", protect=name)
+            except (*DB_ERRORS, OSError, tarfile.TarError) as e:
+                if not (isinstance(e, sqlite3.DatabaseError) and database_is_damaged()):
+                    # Nothing has changed yet, and nothing changes without the way back.
+                    return [("bad", t("bak.not_saved", detail=why(e)))], False
+                kept = set_damaged_aside()
         try:
-            saved = make_backup("before-restore", protect=name)
-        except (*DB_ERRORS, OSError, tarfile.TarError) as e:
-            if not (isinstance(e, sqlite3.DatabaseError) and database_is_damaged()):
-                # Nothing has changed yet, and nothing changes without the way back.
-                return [("bad", t("bak.not_saved", detail=why(e)))], False
-            kept = set_damaged_aside()
-        try:
-            if core.database_settings().dialect == "sqlite":
-                swap_restored(restored, damaged=kept is not None)
-                if kept is not None:
-                    # The owner's sign-in to the site, which the damaged database held: made again from .env, as at a
-                    # start (owner.pass beside the database kept it before 0.12.0).
+            if settings.dialect == "sqlite":
+                if missing:
+                    # Its folder too, where it went with it: the restored file is made there.
+                    os.makedirs(os.path.dirname(settings.path), exist_ok=True)
+                # Nothing to keep of a database set aside as damaged, or of none.
+                swap_restored(restored, damaged=kept is not None or missing)
+                if kept is not None or missing:
+                    # The owner's sign-in to the site, which the damaged (or missing) database held: made again from
+                    # .env, as at a start (owner.pass beside the database kept it before 0.12.0).
                     auth.owner_file_write()
             else:
                 load_restored(restored)
         except (*DB_ERRORS, OSError, move.MoveError) as e:
             app.logger.exception("restore of %s failed", name)
+            if missing:
+                # Nothing was saved first, as there was nothing to save: why alone.
+                return [("bad", t("bak.not_restored", detail=why(e)))], False
             return [("bad", t("bak.restore_failed", detail=why(e), saved=saved or kept))], False
         restored_custom = os.path.join(tmp, "custom")
         if os.path.isdir(restored_custom):
@@ -829,7 +841,8 @@ def restore_backup(name, path):
             if not_rebuilt:
                 # Without client data there is nothing to merge them with yet; the database is back all the same.
                 app.logger.warning("restore: songs not rebuilt: %s", not_rebuilt)
-    said = [("ok", t("bak.restored_damaged", name=name, kept=kept) if kept else t("bak.restored", name=name, saved=saved))]
+    said = [("ok", t("bak.restored_missing", name=name) if missing else
+                   t("bak.restored_damaged", name=name, kept=kept) if kept else t("bak.restored", name=name, saved=saved))]
     # The signing key stays this server's. A backup from another server (a move to a new PC)
     # needs its key, or its players' phones cannot update; only the CLI puts a key back.
     theirs = key_digest_in(path)

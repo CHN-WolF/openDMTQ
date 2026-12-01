@@ -14,6 +14,7 @@ it knows it.
 
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -23,6 +24,12 @@ from .data.db import DbError
 
 # The steps, in the order they run and are shown.
 STEPS = ("folders", "database", "owner", "songs", "app", "files")
+# The states a step that is still not right ends in: "bad", and for the database a file that is gone while what the server
+# made beside it says it had one ("missing"), which a backup puts back.
+NOT_RIGHT = ("bad", "missing")
+# The command's status for that missing database (1 for anything else not right): the command lines then leave the server
+# as it is instead of starting it, which would make a new, empty database in the missing one's place.
+DATABASE_MISSING = 3
 
 
 def folders(layout):
@@ -41,9 +48,33 @@ def folders(layout):
     return ("fixed", ", ".join(made)) if made else ("ok", "")
 
 
+def newest_backup(folder, leave_out=("-uploaded",)):
+    """The newest backup this server made itself in folder, by the time in its name (as the lists sort them), or None:
+    uploaded ones came from elsewhere and say nothing of this server's data (leave_out: the kinds left out by their
+    name's part)."""
+    try:
+        names = [n for n in os.listdir(folder)
+                 if n.endswith(".tar.gz") and not any(part in n for part in leave_out)]
+    except OSError:
+        return None
+    # The time in the name, then the name: the names of 0.11.0 on and the older ones in one order.
+    stamped = sorted(names, key=lambda n: (m.group(0) if (m := re.search(r"\d{8}-\d{6}", n)) else "", n))
+    return stamped[-1] if stamped else None
+
+
+def had_a_database(layout):
+    """True when what the server made beside its database says it had one: a backup of its own, the app's signing key
+    (made at its first build, after its start made the database), or an app it built. A new server has none of these."""
+    built = os.path.join(layout.apk, "out", "latest.json")
+    key = os.path.join(layout.apk, "keystore", "opendmtq.jks")
+    return bool(newest_backup(layout.backups)) or os.path.isfile(key) or os.path.isfile(built)
+
+
 def database(layout):
     """SQLite's own full check of the database file; a network database's look: it answers and takes writes (its server
-    keeps it whole). A damaged one cannot be put back here: a backup can (the Backups page)."""
+    keeps it whole). A damaged one cannot be put back here: a backup can (the Backups page). A file that is gone while the
+    server had one (had_a_database) is "missing", with the newest backup's name: a start would make a new, empty one in
+    its place."""
     if layout.network:
         try:
             with server_data.database(layout.environ) as con:
@@ -52,6 +83,9 @@ def database(layout):
             return "bad", str(e)
         return ("bad", "the database takes no writes") if read_only else ("ok", "")
     if not os.path.isfile(layout.db):
+        if had_a_database(layout):
+            # Gone: the newest backup holds what it had (none: said without one).
+            return "missing", newest_backup(layout.backups) or ""
         # A new server: the game server makes it at its start.
         return "skip", ""
     try:
@@ -159,6 +193,12 @@ def run(layout, root="", version="", user="", password="", public_host="", say=p
         else:
             result = files(root, version)
         results[step] = result
+        if result[0] == "missing":
+            # What to do about it on the command lines, with the backup that holds what it had.
+            say(f"{step}: missing" + (f"; the newest backup, {result[1]}, holds the server's data: the admin pages' "
+                                      f"Backups page restores it (with Docker Compose also ./opendmtq restore {result[1]})"
+                                      if result[1] else "; no backup of this server's is here to restore it from"))
+            continue
         say(f"{step}: {result[0]}" + (f" ({result[1]})" if result[1] else ""))
     return results
 
@@ -193,8 +233,12 @@ def main(argv=None):
         print(f"app: {results['app'][0]}", flush=True)
     # What was found, as the last line, for whatever runs this.
     print("result " + json.dumps({step: state for step, (state, _) in results.items()}), flush=True)
+    # The database gone while the server had one: a status of its own, so that the command lines do not start the server
+    # on a new, empty database in its place (which would leave nothing to see that it was gone).
+    if results["database"][0] == "missing":
+        return DATABASE_MISSING
     # A step that is still not right: the command says so with its status.
-    return 1 if any(state == "bad" for state, _ in results.values()) else 0
+    return 1 if any(state in NOT_RIGHT for state, _ in results.values()) else 0
 
 
 if __name__ == "__main__":
