@@ -835,6 +835,21 @@ def holds_data(found):
     return any(found.values())
 
 
+# ServerState's rows that tell where a server ran, not what its data is: the address its last start served, its move to
+# another address, its move off port 80. The server's own: a server that takes another server's data as it is starts
+# without them (forget_place), so that its first start notes its own address with no move from the other one's, and
+# its pages and its players' site say no move of the other server's as this one's.
+SERVER_PLACE = ("address", "address_moved", "port_moved")
+
+
+def forget_place(db):
+    """The rows of SERVER_PLACE taken out of db (another server's data, which this server now takes as it is). Returns
+    how many there were."""
+    marks = ", ".join("?" for _ in SERVER_PLACE)
+    db.execute(f"DELETE FROM ServerState WHERE name IN ({marks})", SERVER_PLACE)
+    return db.changes()
+
+
 def database_id(db):
     """db's own id (ServerState db_id, made with the database by the migrations, copied by a move with every other row),
     or None: two databases with one id hold one server's data, the one a move copied from and its copy."""

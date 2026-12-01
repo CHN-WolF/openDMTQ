@@ -1087,6 +1087,14 @@ def start_move(form, files):
                     core.app.logger.warning("a move: the new database could not be prepared: %s", detail)
                     return stopped(t("db.why_no_php") if why == "no_php" else t("db.why_prepare"))
                 say(tp("db.step_use"))
+                # Where the other server ran is no place of this one's: its address records go, so that this server's
+                # first start there notes no move from that server's address (its site would tell players for a month
+                # that this server moved, and to install its app over theirs).
+                dst_db = dbm.Database.connect(target.for_tool(), "move", timed=False)
+                try:
+                    data_move.forget_place(dst_db)
+                finally:
+                    dst_db.close()
                 # From here to the restart nothing written to the file the server leaves is lost: it is refused.
                 held.append(hold_writes(source))
                 holds = checked.get("holds") or {}

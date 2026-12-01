@@ -256,6 +256,21 @@ class Checks(FreshDatabases):
         self.net.execute("UPDATE Lease SET until = ? WHERE name = 'worker'", (now - 5,))
         self.assertTrue(move.check_target(s, own_id="mine")["ok"])
 
+    def test_where_another_server_ran_goes_and_its_data_stays(self):
+        # DB-172: a server that takes another server's data as it is takes out that server's records of where it ran (the
+        # address its last start served, its moves), and nothing else; on SQLite and on the run's network database.
+        for d in self.dbs:
+            with self.subTest(dialect=d.dialect):
+                seed(d, plays=3)
+                d.executemany("INSERT INTO ServerState (name, value, changed_at) VALUES (?, ?, 1)",
+                              [("address", '{"host": "192.168.1.11:8791"}'),
+                               ("address_moved", '{"from": "192.168.1.9:8791", "to": "192.168.1.11:8791", "at": 1}'),
+                               ("port_moved", '{"from": 80, "to": 8791, "at": 1}')])
+                self.assertEqual(move.forget_place(d), 3)
+                self.assertEqual(sorted(r[0] for r in d.rows("SELECT name FROM ServerState")), ["db_id", "notice"])
+                self.assertEqual(d.value("SELECT COUNT(*) FROM PlayLog"), 3)
+                self.assertEqual(move.forget_place(d), 0)
+
     def test_this_servers_own_database_with_its_lease_is_no_other_servers(self):
         # DB-166: the database this server runs on (the Change form reaches it another way: its own worker holds the
         # lease there) and one it left a moment ago (its stopped worker's lease not run out yet) hold its own data, by

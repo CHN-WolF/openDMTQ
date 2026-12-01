@@ -452,7 +452,7 @@ class MoveTest(Case):
 
         runner = Stand(self.place, target=target, snapshot=snapshot, check={"ok": True, "too_long": [], "bad_value": [],
                                                                             "not_utf8": 0},
-                       copy={"ok": True, "rows": {"Member": 0}})
+                       copy={"ok": True, "rows": {"Member": 0}}, **{"forget-place": {"ok": True, "forgot": 2}})
         commands = db.Commands(self.place, runner)
         self.assertEqual(self.run_command(commands.move, url), 1)
         self.assertIn("That database holds another OpenDMTQ server's data (6 players, 6 plays). To use that data: "
@@ -466,6 +466,9 @@ class MoveTest(Case):
         self.assertEqual(self.place.values()["DATABASE_URL"], url)
         self.assertNotIn("copy", runner.seen)
         self.assertNotIn("snapshot", runner.seen)
+        # Where the other server ran is taken out there, so that this server's first start notes no move from its
+        # address (DB-172).
+        self.assertIn("forget-place", runner.seen)
         self.assertIn("ok The server now uses the data in mariadb://opendmtq@192.168.1.20:3306/opendmtq: 6 players, 6 "
                       "plays.", self.place.said())
         self.assertFalse(os.path.exists(self.place.default_sqlite()))

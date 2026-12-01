@@ -301,6 +301,11 @@ class DataThere(unittest.TestCase):
                                                                (2, 11, 700000, "B", 850, 1, T0 + 2)])
         self.handle.execute("INSERT INTO SiteUser (name, pass, note, admin, created_at, off) VALUES ('sena', 'x', '', 0, 1, 0)")
         self.handle.execute("INSERT INTO ServerState (name, value, changed_at) VALUES ('db_id', '\"the-other-server\"', 1)")
+        # Where the other server ran: the address its last start served, its move to it, its move off port 80.
+        self.handle.executemany("INSERT INTO ServerState (name, value, changed_at) VALUES (?, ?, 1)",
+                                [("address", '{"host": "192.168.1.11:8791"}'),
+                                 ("address_moved", '{"from": "192.168.1.9:8791", "to": "192.168.1.11:8791", "at": 1}'),
+                                 ("port_moved", '{"from": 80, "to": 8791, "address": "192.168.1.11:8791", "at": 1}')])
 
     def fields(self, **more):
         """The Move form's fields for the run's second database."""
@@ -350,6 +355,10 @@ class DataThere(unittest.TestCase):
             self.assertNotIn("Copying", "\n".join(job["log"]))
             self.assertEqual(self.players_there(), ["Sena", "Yuna"])
             self.assertEqual(json.loads(self.handle.value("SELECT value FROM ServerState WHERE name = 'db_id'")), "the-other-server")
+            # Where the other server ran is gone with the use: this server's first start there notes its own address,
+            # with no move from the other one's (DB-172; before, the site said for a month that this server had moved).
+            self.assertEqual(self.handle.rows("SELECT name FROM ServerState WHERE name IN ('address', 'address_moved', "
+                                              "'port_moved')"), [])
             self.assertEqual([n for n in os.listdir(place.path("data/backups")) if "before-replace" in n], [])
             self.assertFalse(admin.songs.maintenance()[0])
             env = place.env_file()

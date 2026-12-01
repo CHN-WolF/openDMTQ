@@ -520,6 +520,24 @@ def step_restore_into(env, path):
         d.close()
 
 
+def step_forget_place(env):
+    """Another server's records of where it ran (its address, its moves: data/move.py SERVER_PLACE) taken out of the
+    database env names, which this server now takes as it is: {"ok", "forgot": how many}."""
+    data_db, data_move, _, _ = _layer()
+    s, refused = parsed(env)
+    if refused:
+        return refused
+    d, refused = connected(s, "move")
+    if refused:
+        return dict(refused, **described(s))
+    try:
+        return {"ok": True, "forgot": data_move.forget_place(d)}
+    except data_db.DbError as e:
+        return {"ok": False, "why": e.why or e.kind, "detail": str(e)}
+    finally:
+        d.close()
+
+
 def registry_path():
     """server/schema/settings.json, beside the schema the data layer reads (OPENDMTQ_SCHEMA's folder, the images'
     OPENDMTQ_APP/schema, or the repository's)."""
@@ -666,7 +684,7 @@ def step_cache_empty(env):
 
 # Every step by its name, for the tools container's main() and the runner in this process.
 STEPS = {"look": step_look, "test": step_test, "check": step_check, "copy": step_copy, "dump": step_dump,
-         "snapshot": step_snapshot, "restore-into": step_restore_into,
+         "snapshot": step_snapshot, "restore-into": step_restore_into, "forget-place": step_forget_place,
          "registry": step_registry, "kept-settings": step_kept_settings, "keep-setting": step_keep_setting,
          "cache-look": step_cache_look, "cache-test": step_cache_test, "cache-empty": step_cache_empty}
 
@@ -1259,6 +1277,12 @@ class Commands:
         code, said = self.place.migrate(env, ["--migrate-only"])
         if code != 0:
             self.place.die("Nothing changed: the new database could not be prepared: " + (last_words(said) or f"exit {code}"))
+        # Where the other server ran is no place of this one's: its address records go, so that this server's first start
+        # there notes no move from that server's address (data/move.py forget_place).
+        forgot = self.runner.run("forget-place", env)
+        if not forgot.get("ok"):
+            self.place.die("Nothing changed: the new database could not be prepared: "
+                           + why_words(forgot.get("why"), forgot.get("detail", ""), where_of(forgot)))
         if typed:
             updates["DATABASE_PASSWORD_FILE"] = self.keep_typed(typed)
         self.place.save({k: v for k, v in updates.items() if v is not None},
