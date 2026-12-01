@@ -453,6 +453,23 @@ def guide_check(app, site, out, tag, problems):
             if (slider is None or area.canvas.canvasy(0) != 0 or slider.winfo_rooty() < top
                     or slider.winfo_rooty() + slider.winfo_height() > bottom):
                 problems.append("%s: the volume is not in view without scrolling" % name)
+            # What a first start needs and nothing more: the game's volume and the display's mode, two settings (the
+            # other volumes, the frames and the counter are the Sound and Screen pages'; main asked seven things here).
+            asked = [x for x in widgets_of(area.inner) if x.winfo_ismapped()
+                     and isinstance(x, (widgets.Slider, widgets.Segmented, widgets.Toggle, widgets.Select))]
+
+            def row_name(control):
+                # The name of the setting's row the control stands in, as shown (widgets.setting_row keeps its name in
+                # every language).
+                row = control.master
+                while row is not None and not hasattr(row, "odq_names"):
+                    row = row.master
+                names = row.odq_names if row is not None else ()
+                return next((words for words in (w("sound.volume"), w("screen.mode")) if words in names), "/".join(names))
+            said = sorted("%s %s" % (type(x).__name__, row_name(x)) for x in asked)
+            if said != sorted(["Slider " + w("sound.volume"), "Segmented " + w("screen.mode")]):
+                problems.append("%s: the step asks %d things (%s), not the volume and the display's mode" % (
+                    name, len(asked), ", ".join(said)))
         if key == "stage":
             slab_check(app.root, guide.play_slab, seen, name, problems)
             # The ready check alone before the first song: no card of how to play (usage is in the docs).

@@ -650,8 +650,6 @@ TEXT = {
     # The step named as its page names it (Sound and screen), one name for one step (main: SOUND CHECK in the column).
     "guide.sound.name": ("SOUND & SCREEN", "SOUND & SCREEN"),
     "guide.sound.title": ("Sound and screen", "소리와 화면"),
-    # The step's card of the screen beside the volumes: the display's mode and the frames.
-    "guide.sound.screen": ("Screen", "화면"),
     "guide.stage.name": ("STAGE START", "STAGE START"),
     "guide.stage.title": ("Ready for stage 1", "1스테이지 준비 끝"),
     "guide.stage.text": ("PLAY starts the game with these settings. The launcher waits while you play.",

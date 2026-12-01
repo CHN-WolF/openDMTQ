@@ -282,7 +282,8 @@ def main():
     actions_module.sign_in(app.state, stub.ACCOUNT, stub.PASSWORD)
     app.state.save()
 
-    # ---- The guide's SOUND & SCREEN: VSync switched with Space keeps the step's place and the keyboard.
+    # ---- The guide's SOUND & SCREEN: the display's mode switched with the arrow keys, and back, keeps the step where it
+    # is and the keyboard on the mode (its hint keeps the room of the longer of its two, so nothing under it moves).
     app.state.guide_done = False
     app.state.save()
     app.show()
@@ -293,21 +294,24 @@ def main():
     area = app.guide.body
     area.canvas.yview_moveto(1.0)
     shots.settle(app)
-    toggle = next((x for x in shots.widgets_of(area.inner) if isinstance(x, widgets.Toggle)), None)
-    toggle.focus_set()
+    mode = next((x for x in shots.widgets_of(area.inner) if isinstance(x, widgets.Segmented)), None)
+    mode.focus_set()
     app.root.update()
     before = area.canvas.canvasy(0)
-    vsync = app.state.values["vsync"]
-    toggle.event_generate("<space>")
+    display = app.state.values["display"]
+    mode.event_generate("<Right>" if display == "fullscreen" else "<Left>")
     shots.settle(app)
     focus = app.root.focus_get()
-    if app.state.values["vsync"] == vsync:
-        problems.append("SOUND & SCREEN: Space did not switch VSync")
-    if before <= 0 or abs(area.canvas.canvasy(0) - before) > 1:
-        problems.append("SOUND & SCREEN: switching VSync moved the step from %d px to %d" % (before,
-                                                                                         area.canvas.canvasy(0)))
-    if not isinstance(focus, widgets.Toggle):
-        problems.append("SOUND & SCREEN: after VSync's switch the keyboard is on %r" % (focus,))
+    if app.state.values["display"] == display:
+        problems.append("SOUND & SCREEN: the arrow key did not switch the display's mode")
+    if abs(area.canvas.canvasy(0) - before) > 1:
+        problems.append("SOUND & SCREEN: switching the mode moved the step from %d px to %d" % (
+            before, area.canvas.canvasy(0)))
+    if not isinstance(focus, widgets.Segmented):
+        problems.append("SOUND & SCREEN: after the mode's switch the keyboard is on %r" % (focus,))
+    # Back as it was, for the checks after this one.
+    mode.event_generate("<Left>" if display == "fullscreen" else "<Right>")
+    shots.settle(app)
 
     # ---- The guide's Tab order: the step's page, then the bar left to right (Skip, Back, Next).
     app.guide.back()

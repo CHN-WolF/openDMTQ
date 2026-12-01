@@ -788,12 +788,30 @@ def check_row(check, w, on_play=False, in_guide=False, installed=False, ended=Fa
 # -------------------------------------------------------------------------------------------- Screen
 
 
-def screen_rows(app, parent, full=True, frames_in=None):
-    """The Screen page's settings in their cards, which the guide's SOUND & SCREEN shows too (full=False: the ones a
-    first start needs, in one card of the screen in `frames_in`, beside the volumes: the display's mode first, then the
-    frames; a card of the mode alone across the step held a single setting). Every row is made once: a choice changes
-    its own control, the hints that follow from it and the rows it brings or takes (shown or hidden in place,
-    widgets.RowList), never the page (client/tests/ui/flicker.py)."""
+def mode_row(app, body, then):
+    """The display's mode, full screen or a window, as a setting's row in `body`: the Screen page's and the guide's SOUND &
+    SCREEN's, one setting. Its hint keeps the room of the longer of the two (widgets.keep_room): on the Screen page a
+    window brings the window's size with it. `then()` follows a choice: the rows and hints that come from it, in
+    place."""
+    ui, w, v = app.ui, app.words, app.state.values
+
+    def chosen(value):
+        app.changed("display", value)
+        then()
+
+    row = widgets.setting_row(
+        body, ui, w("screen.mode"),
+        lambda p: widgets.Segmented(p, ui, [("fullscreen", w("screen.mode.fullscreen")), ("window", w("screen.mode.window"))],
+                                    v["display"], chosen),
+        w("screen.mode.hint." + v["display"]), hints=[w("screen.mode.hint." + m) for m in ("fullscreen", "window")])
+    row.pack(fill="x")
+    return row
+
+
+def screen_rows(app, parent):
+    """The Screen page's settings in their cards. Every row is made once: a choice changes its own control, the hints that
+    follow from it and the rows it brings or takes (shown or hidden in place, widgets.RowList), never the page
+    (client/tests/ui/flicker.py)."""
     ui, w, v = app.ui, app.words, app.state.values
     display = displays.main_display(app.root)
     found = displays.connected()
@@ -804,54 +822,37 @@ def screen_rows(app, parent, full=True, frames_in=None):
         # The rows and hints that follow from it, in place.
         follow()
 
-    # The groups side by side where the page is wide, one height (one under another in a narrow window): on the page,
-    # Display and Quality, then Frames across the page under them; in the guide, the screen's one card beside the
-    # volumes.
-    if full:
-        left, right = _columns(parent, ui, weights=(1, 1))
-        card = _card(left, ui, w("screen.display"), last=True, fill=True)
-    else:
-        card = _card(frames_in, ui, w("guide.sound.screen"), last=True, fill=True)
+    # The groups side by side where the page is wide, one height (one under another in a narrow window): Display and
+    # Quality, then Frames across the page under them.
+    left, right = _columns(parent, ui, weights=(1, 1))
+    card = _card(left, ui, w("screen.display"), last=True, fill=True)
     shown = widgets.RowList(card.body, ui)
     shown.pack(fill="x")
+    rows["mode"] = mode_row(app, shown.add().body, lambda: follow())
+    # Sizes that fit the display with room for the title bar and the taskbar (values.fits, which --set window= uses
+    # too); fitted always stays.
+    sizes = [size for size in choices.WINDOW_SIZES if choices.fits(size, display)]
+    if v["window"] not in sizes:
+        # A size set on the command line keeps its row.
+        sizes.append(v["window"])
+    options = [(size, w("screen.size.auto") if size == "auto" else size.replace("x", " × ")) for size in sizes]
+    rows["size_slot"] = shown.add(shown=v["display"] == "window")
+    widgets.setting_row(rows["size_slot"].body, ui, w("screen.size"),
+                        lambda p: widgets.Select(p, ui, options, v["window"], lambda size: setter("window", size),
+                                                 width=22),
+                        w("screen.size.hint")).pack(fill="x")
     slot = shown.add()
-    # Its hint keeps the room of the longer of the two (widgets.keep_room): a window brings the window's size with it.
-    rows["mode"] = widgets.setting_row(
-        slot.body, ui, w("screen.mode"),
-        lambda p: widgets.Segmented(p, ui, [("fullscreen", w("screen.mode.fullscreen")), ("window", w("screen.mode.window"))],
-                                    v["display"], lambda value: setter("display", value)),
-        w("screen.mode.hint." + v["display"]), hints=[w("screen.mode.hint." + m) for m in ("fullscreen", "window")])
-    rows["mode"].pack(fill="x")
-    if full:
-        # Sizes that fit the display with room for the title bar and the taskbar (values.fits, which --set window= uses
-        # too); fitted always stays.
-        sizes = [size for size in choices.WINDOW_SIZES if choices.fits(size, display)]
-        if v["window"] not in sizes:
-            # A size set on the command line keeps its row.
-            sizes.append(v["window"])
-        options = [(size, w("screen.size.auto") if size == "auto" else size.replace("x", " × ")) for size in sizes]
-        rows["size_slot"] = shown.add(shown=v["display"] == "window")
-        widgets.setting_row(rows["size_slot"].body, ui, w("screen.size"),
-                            lambda p: widgets.Select(p, ui, options, v["window"], lambda size: setter("window", size),
-                                                     width=22),
-                            w("screen.size.hint")).pack(fill="x")
-        slot = shown.add()
-        widgets.label(slot.body, ui, displays_line(w, display, found), font=ui.fonts.small, fg=theme.MUTED,
-                      wrap_margin=0).pack(fill="x")
+    widgets.label(slot.body, ui, displays_line(w, display, found), font=ui.fonts.small, fg=theme.MUTED,
+                  wrap_margin=0).pack(fill="x")
     # The frame limits: the display's own rate, every rate up to the fastest display's, and no limit (fps_options).
     # The main display's rate as it runs a game (game_rate), for the hints when the displays are not listed.
     hz = game_rate(display)
-    if full:
-        # Quality beside Display, made before Frames: Tab goes as the page reads, the pair, then the line under it.
-        quality = _card(right, ui, w("screen.picture"), last=True, fill=True)
-        card = widgets.Card(parent, ui, w("screen.frames"))
-        card.pack(fill="x", pady=(ui.px(CARD_GAP), 0))
-        frames = widgets.RowList(card.body, ui)
-        frames.pack(fill="x")
-    else:
-        # The guide's frames in the same card's rows, under the mode.
-        quality = None
-        frames = shown
+    # Quality beside Display, made before Frames: Tab goes as the page reads, the pair, then the line under it.
+    quality = _card(right, ui, w("screen.picture"), last=True, fill=True)
+    card = widgets.Card(parent, ui, w("screen.frames"))
+    card.pack(fill="x", pady=(ui.px(CARD_GAP), 0))
+    frames = widgets.RowList(card.body, ui)
+    frames.pack(fill="x")
     rows["vsync"] = widgets.setting_row(
         frames.add().body, ui, w("screen.vsync"),
         lambda p: widgets.Toggle(p, ui, v["vsync"] == "on", lambda on: setter("vsync", "on" if on else "off")), " ")
@@ -874,29 +875,28 @@ def screen_rows(app, parent, full=True, frames_in=None):
                         lambda p: widgets.Select(p, ui, options, v["fps_position"],
                                                  lambda corner: setter("fps_position", corner), width=22),
                         w("screen.counter.position.hint")).pack(fill="x")
-    if full:
-        picture = widgets.RowList(quality.body, ui)
-        picture.pack(fill="x")
-        options = [(scale, w("screen.scale.full") if scale == "100" else "%s%%" % scale) for scale in choices.RENDER_SCALE]
-        widgets.setting_row(picture.add().body, ui, w("screen.scale"),
-                            lambda p: widgets.Select(p, ui, options, v["render_scale"],
-                                                     lambda scale: setter("render_scale", scale), width=22),
-                            w("screen.scale.hint")).pack(fill="x")
-        # What makes the picture of a lower scale the area's size, there only below 100 %; its hint says what the
-        # chosen one does.
-        options = [(kind, w("screen.upscaler." + kind)) for kind in choices.UPSCALER]
-        rows["upscaler_slot"] = picture.add(shown=v["render_scale"] != "100")
-        rows["upscaler"] = widgets.setting_row(
-            rows["upscaler_slot"].body, ui, w("screen.upscaler"),
-            lambda p: widgets.Select(p, ui, options, v["upscaler"], lambda kind: setter("upscaler", kind), width=22), " ")
-        rows["upscaler"].pack(fill="x")
-        # The edges smoothed, at any scale; its hint says what the chosen one does.
-        options = [(kind, w("screen.aa." + kind)) for kind in choices.ANTI_ALIASING]
-        rows["aa"] = widgets.setting_row(
-            picture.add().body, ui, w("screen.aa"),
-            lambda p: widgets.Select(p, ui, options, v["anti_aliasing"], lambda kind: setter("anti_aliasing", kind),
-                                     width=22), " ")
-        rows["aa"].pack(fill="x")
+    picture = widgets.RowList(quality.body, ui)
+    picture.pack(fill="x")
+    options = [(scale, w("screen.scale.full") if scale == "100" else "%s%%" % scale) for scale in choices.RENDER_SCALE]
+    widgets.setting_row(picture.add().body, ui, w("screen.scale"),
+                        lambda p: widgets.Select(p, ui, options, v["render_scale"],
+                                                 lambda scale: setter("render_scale", scale), width=22),
+                        w("screen.scale.hint")).pack(fill="x")
+    # What makes the picture of a lower scale the area's size, there only below 100 %; its hint says what the
+    # chosen one does.
+    options = [(kind, w("screen.upscaler." + kind)) for kind in choices.UPSCALER]
+    rows["upscaler_slot"] = picture.add(shown=v["render_scale"] != "100")
+    rows["upscaler"] = widgets.setting_row(
+        rows["upscaler_slot"].body, ui, w("screen.upscaler"),
+        lambda p: widgets.Select(p, ui, options, v["upscaler"], lambda kind: setter("upscaler", kind), width=22), " ")
+    rows["upscaler"].pack(fill="x")
+    # The edges smoothed, at any scale; its hint says what the chosen one does.
+    options = [(kind, w("screen.aa." + kind)) for kind in choices.ANTI_ALIASING]
+    rows["aa"] = widgets.setting_row(
+        picture.add().body, ui, w("screen.aa"),
+        lambda p: widgets.Select(p, ui, options, v["anti_aliasing"], lambda kind: setter("anti_aliasing", kind),
+                                 width=22), " ")
+    rows["aa"].pack(fill="x")
 
     def follow():
         """The hints and the rows that follow from the settings as they are now, in place."""
@@ -912,11 +912,10 @@ def screen_rows(app, parent, full=True, frames_in=None):
         counter = values["show_fps"] == "on"
         rows["counter"].say(w("screen.counter.hint." + ("on" if counter else "off")))
         frames.show(rows["corner_slot"], counter)
-        if full:
-            shown.show(rows["size_slot"], values["display"] == "window")
-            picture.show(rows["upscaler_slot"], values["render_scale"] != "100")
-            rows["upscaler"].say(w("screen.upscaler.hint." + values["upscaler"]))
-            rows["aa"].say(w("screen.aa.hint." + values["anti_aliasing"]))
+        shown.show(rows["size_slot"], values["display"] == "window")
+        picture.show(rows["upscaler_slot"], values["render_scale"] != "100")
+        rows["upscaler"].say(w("screen.upscaler.hint." + values["upscaler"]))
+        rows["aa"].say(w("screen.aa.hint." + values["anti_aliasing"]))
 
     follow()
     return follow
@@ -1093,30 +1092,56 @@ BAND_LEAST = 150
 BANDS_ACROSS = 3 * (BAND_LEAST + 70) + 2 * CARD_GAP
 
 
-def sound_rows(app, parent, full=True, fill=False):
-    """The Sound page's settings in their cards, which the guide's SOUND & SCREEN shows too (full=False: the volumes
-    alone). On the page, Volume and Output side by side, one height (one under another in a narrow window), the
-    equaliser across the page under them: its preset, then its three bands side by side. Made once: a choice changes its
-    own control and the hints and controls that follow from it, in place (an equaliser's preset moves its bands, a band
-    moved makes it Custom); the devices, when the player lists them, take the place of the line that waited for them.
-    Returns follow(), which shows the settings as they are now (values the player's in-game menu wrote back)."""
+def volume_row(app, body, name, title, hint):
+    """A volume's row in `body`, its slider setting `name` as it moves: the Sound page's three and the guide's SOUND &
+    SCREEN's one, the same setting under the name its place gives it."""
+    ui = app.ui
+    row = widgets.setting_row(
+        body, ui, title,
+        lambda p: widgets.Slider(p, ui, app.state.values[name], lambda value: app.changed(name, value), fill=True), hint)
+    row.pack(fill="x")
+    return row
+
+
+def first_start_rows(app, parent):
+    """The guide's SOUND & SCREEN: what a first start needs and nothing more, one card of two settings: the game's whole
+    volume (the Sound page's Master, named Volume where no other volume stands beside it) and the display's mode, each
+    the same setting as on its page with its hint. The other volumes, the frames and the frame counter are the Sound and
+    Screen pages'. Returns follow(), which shows the settings as they are now (the in-game menu writes the sound back)."""
+    ui, w = app.ui, app.words
+    card = _card(parent, ui, None, last=True)
+    rows = widgets.RowList(card.body, ui)
+    rows.pack(fill="x")
+    volume = volume_row(app, rows.add().body, "volume", w("sound.volume"), w("sound.volume.master.hint"))
+    mode = mode_row(app, rows.add().body, lambda: follow())
+
+    def follow():
+        """The volume and the mode's hint as the settings are now, in place."""
+        values = app.state.values
+        if not volume.winfo_exists():
+            # The step went before a late change came.
+            return
+        volume.control.set(values["volume"])
+        mode.say(w("screen.mode.hint." + values["display"]))
+
+    return follow
+
+
+def sound_rows(app, parent):
+    """The Sound page's settings in their cards: Volume and Output side by side, one height (one under another in a
+    narrow window), the equaliser across the page under them: its preset, then its three bands side by side. Made once:
+    a choice changes its own control and the hints and controls that follow from it, in place (an equaliser's preset
+    moves its bands, a band moved makes it Custom); the devices, when the player lists them, take the place of the line
+    that waited for them. Returns follow(), which shows the settings as they are now (values the player's in-game menu
+    wrote back)."""
     ui, w, v = app.ui, app.words, app.state.values
     rows, bands = {}, {}
-    if full:
-        left, right = _columns(parent, ui, weights=(1, 1))
-        card = _card(left, ui, w("sound.volume"), last=True, fill=True)
-    else:
-        # The guide's: in its place beside the screen's Frames (`fill`: as tall as they are).
-        card = _card(parent, ui, w("sound.volume"), last=True, fill=fill)
+    left, right = _columns(parent, ui, weights=(1, 1))
+    card = _card(left, ui, w("sound.volume"), last=True, fill=True)
     volumes = widgets.RowList(card.body, ui)
     volumes.pack(fill="x")
     for name, key in (("volume", "master"), ("music_volume", "music"), ("effects_volume", "effects")):
-        rows[name] = widgets.setting_row(
-            volumes.add().body, ui, w("sound.volume." + key),
-            lambda p, name=name: widgets.Slider(p, ui, v[name], lambda value, name=name: app.changed(name, value),
-                                                fill=True),
-            w("sound.volume.%s.hint" % key))
-        rows[name].pack(fill="x")
+        rows[name] = volume_row(app, volumes.add().body, name, w("sound.volume." + key), w("sound.volume.%s.hint" % key))
 
     def follow():
         """The controls and hints as the settings are now, in place."""
@@ -1126,16 +1151,12 @@ def sound_rows(app, parent, full=True, fill=False):
             return
         for name in choices.VOLUMES:
             rows[name].control.set(values[name])
-        if full:
-            rows["eq"].control.set(values["eq"])
-            rows["eq"].say(w("sound.eq.hint." + values["eq"]))
-            for band in choices.EQ_BANDS:
-                bands[band].set(values[band])
-            rows["mode"].say(w("sound.mode.hint." + values["audio_mode"]))
-            rows["buffer"].say(w("sound.buffer.hint." + values["audio_buffer"]))
-
-    if not full:
-        return follow
+        rows["eq"].control.set(values["eq"])
+        rows["eq"].say(w("sound.eq.hint." + values["eq"]))
+        for band in choices.EQ_BANDS:
+            bands[band].set(values[band])
+        rows["mode"].say(w("sound.mode.hint." + values["audio_mode"]))
+        rows["buffer"].say(w("sound.buffer.hint." + values["audio_buffer"]))
 
     # The output beside the volumes: the device, how the game has it, its buffer, and how the last game's sound went.
     card = _card(right, ui, w("sound.output"), last=True, fill=True)
