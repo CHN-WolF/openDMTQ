@@ -30,6 +30,7 @@ import re
 import shutil
 import struct
 import time
+import urllib.error
 import urllib.request
 
 from . import runtime, signing
@@ -47,7 +48,11 @@ RELEASES = runtime.RELEASES
 # In data/apk: why the last fetch failed. The file's own time says when, and so when the next one may be tried.
 FAILED = "client-windows-error.txt"
 # How long a failed fetch keeps the next one off: each try waits for an answer (runtime.TIMEOUT) on a network with no way out.
+# A build asked for by hand (the App page's Build, ./opendmtq apk) and a setup try again whatever it says (find's retry).
 RETRY_AFTER = 24 * 60 * 60
+# How long a fetch whose server answered with an error waits before its one more try: a release's store refuses a link it
+# handed out a moment before now and then (GitHub's "jwt:expired"), and the same file comes whole a few seconds later.
+AGAIN_AFTER = 5
 # How old a copy in data/apk gets before the latest release's is fetched in its place: a copy fetched once would otherwise
 # never change, whatever later releases bring. It stays as it is when the fetch fails (and the next try is a day later).
 REFRESH_AFTER = 7 * 24 * 60 * 60
@@ -201,10 +206,49 @@ def fresh(path, limit):
     return 0 <= age < limit
 
 
-def find(apk_dir):
+def answered(e):
+    """True when a failure came from a server that answered with an error (HTTP's status), here or behind what said it:
+    the network has a way out, and the next try may well work."""
+    while e is not None:
+        if isinstance(e, urllib.error.HTTPError):
+            return True
+        e = e.__cause__
+    return False
+
+
+def fetch_again(releases, path):
+    """fetch(), and once more after AGAIN_AFTER seconds where its server answered with an error (answered()); a network with
+    no way out is not waited on twice."""
+    try:
+        fetch(releases, path)
+    except Exception as e:  # noqa: BLE001 - whatever the first try met, the second meets it again or works
+        if not answered(e):
+            raise
+        print(f"builder: the installer for Windows: {e}; trying again in {AGAIN_AFTER} s", flush=True)
+        time.sleep(AGAIN_AFTER)
+        fetch(releases, path)
+
+
+def failed_fetch(apk_dir):
+    """The last fetch that failed within the day (its note in `apk_dir`): {"at": its Unix seconds, "next": when the next
+    build tries again by itself, "why": the builder's words}; None when there is none, or it is older than a day."""
+    path = os.path.join(apk_dir, FAILED)
+    if not fresh(path, RETRY_AFTER):
+        return None
+    at = os.path.getmtime(path)
+    try:
+        with open(path, encoding="utf-8") as f:
+            why = f.read().strip()
+    except OSError:
+        why = ""
+    return {"at": int(at), "next": int(at + RETRY_AFTER), "why": why}
+
+
+def find(apk_dir, retry=False):
     """The installer to hand out, and its version: the copy beside this code, else the one in `apk_dir` (data/apk), else
     the latest release's, fetched there. A copy in `apk_dir` a week old gives way to the latest release's when that can
-    be had, and after a fetch that failed none is tried for a day. (None, None) when there is none to be had."""
+    be had, and after a fetch that failed none is tried for a day, unless `retry` (a build asked for by hand, a setup).
+    (None, None) when there is none to be had."""
     path, version = bundled()
     if path:
         return path, version
@@ -223,12 +267,13 @@ def find(apk_dir):
         return path, version
     # A fetch failed lately: the network is likely still without a way out, and each try waits for an answer.
     failed = os.path.join(apk_dir, FAILED)
-    if fresh(failed, RETRY_AFTER):
+    if not retry and fresh(failed, RETRY_AFTER):
         if not path:
-            print("builder: no installer for Windows (the last fetch failed less than a day ago)", flush=True)
+            print("builder: no installer for Windows (the last fetch failed less than a day ago; a build asked for by "
+                  "hand tries again now)", flush=True)
         return path, version
     try:
-        fetch(RELEASES, placed)
+        fetch_again(RELEASES, placed)
     except Exception as e:  # noqa: BLE001 - no internet, no release with one, a damaged download: what there was stays
         print(f"builder: could not fetch the installer for Windows ({e}); the next try is in a day", flush=True)
         try:
@@ -296,11 +341,11 @@ def clear_parts(out_dir):
         remove(os.path.join(out_dir, name))
 
 
-def keep(out_dir, installer=None):
+def keep(out_dir, installer=None, retry=False):
     """Puts the installer in `out_dir` (data/apk/out) for the portal, with windows.json, unless the one there is the same
     file; older players for Windows (the zips of 0.6 and 0.7, each the size of the app, and what those versions kept in
     data/apk for them) go. Returns the installer's file name, or None when there is none to be had. `installer`: an
-    installer to use rather than the one find() gives."""
+    installer to use rather than the one find() gives; `retry`: find's, a fetch that failed within the day tried again."""
     # First what an earlier run left half made: this run may stop before it gets to its own.
     clear_parts(out_dir)
     # The players for Windows that came with the app in them, from before the installer, and one of them half made: gone.
@@ -310,7 +355,7 @@ def keep(out_dir, installer=None):
     # And what those versions kept in data/apk for them.
     for old in OLD_IN_APK:
         remove(os.path.join(os.path.dirname(os.path.abspath(out_dir)), old))
-    path, version = bundled(installer) if installer else find(os.path.dirname(os.path.abspath(out_dir)))
+    path, version = bundled(installer) if installer else find(os.path.dirname(os.path.abspath(out_dir)), retry=retry)
     if not path:
         return None
     target = os.path.join(out_dir, SETUP_NAME)

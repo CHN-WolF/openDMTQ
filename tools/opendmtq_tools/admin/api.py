@@ -420,7 +420,19 @@ def app_windows_updates(args):
                       for name, about in sorted((kept.get("files") or {}).items())],
             "full": kept.get("full"), "delta": kept.get("delta"), "delta_from": kept.get("delta_from"),
             "signed_by": kept.get("signed_by"), "source": kept.get("source"), "kept_at": kept.get("kept_at"),
-            "refused": [plain(said) for said in refused]}
+            "refused": [plain(said) for said in refused], "installer_not_fetched": not_fetched_view()}
+
+
+def not_fetched_view():
+    """The installer's fetch that failed within the day, as GET /app/windows/updates says it (apps.installer_not_fetched),
+    or None."""
+    failed = apps.installer_not_fetched()
+    if not failed:
+        return None
+    # Times as the API's other ones (kept_at): the server's clock, to the second.
+    def iso(at):
+        return datetime.datetime.fromtimestamp(at).replace(microsecond=0).isoformat()
+    return {"at": iso(failed["at"]), "next": iso(failed["next"]), "words": plain(failed["words"])}
 
 
 @handler

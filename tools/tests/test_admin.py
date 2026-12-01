@@ -479,6 +479,24 @@ class AppPageTest(unittest.TestCase):
             self.assertNotIn("/opendmtq/admin/app/download/", page)
             self.assertNotIn("/opendmtq/admin/app/prune", page)
 
+    def test_an_installer_that_could_not_be_downloaded_is_said_with_its_next_try(self):
+        # DEP-364: the installer's fetch that failed within the day, while the site hands out none: when, the next try by
+        # itself, and that a build now tries at once, in both languages (main said nothing: core.refusal leaves a fetch
+        # that only failed out, and the site went without the installer for a day).
+        with Install() as inst, mock.patch.object(admin.setup, "has_base_apk", lambda: True):
+            inst.write("apk/client-windows-error.txt", "could not fetch https://example.com/x-setup.exe: HTTP Error 618\n")
+            page = self.page(inst)
+            self.assertRegex(page, r'<p class="meta">The installer for Windows could not be downloaded (\d+ min ago|just now)\. '
+                                   r"The app(&#39;|')s next build after \d\d-\d\d \d\d:\d\d tries again; building it now tries at "
+                                   r"once\.</p>")
+            inst.client.get("/opendmtq/admin/lang?to=ko&next=/opendmtq/admin/app")
+            page = inst.client.get("/opendmtq/admin/app").get_data(as_text=True)
+            self.assertIn("Windows용 설치 파일을 다운로드하지 못했습니다(", page)
+            # A day on, or an installer handed out: nothing to say.
+            old = time.time() - 25 * 3600
+            os.utime(inst.path("apk/client-windows-error.txt"), (old, old))
+            self.assertNotIn("설치 파일을 다운로드하지 못했습니다", inst.client.get("/opendmtq/admin/app").get_data(as_text=True))
+
     def test_the_offered_app_is_at_the_top_and_the_others_say_why_not(self):
         # With the client to build from: the card for another address shows then (ADM-551).
         with Install() as inst, mock.patch.object(admin.setup, "has_base_apk", lambda: True):

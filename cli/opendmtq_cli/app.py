@@ -1333,6 +1333,12 @@ def cmd_setup(args):
              "./opendmtq import --songs <folder with your game files>, or one by one on the admin pages")
 
     step("3/5  Server (also builds the phone app)")
+    # A setup tries the installer for Windows again whatever a fetch that failed within the day says: its note (the
+    # tools' windows_client.FAILED) is what holds the builder's next fetch off for a day.
+    try:
+        os.remove(os.path.join(DATA, "apk", "client-windows-error.txt"))
+    except OSError:
+        pass
     cmd_up(args)
     # As up left it: a server set up on port 80 before 0.11.0 has moved to its new port there.
     host = require_host()

@@ -190,6 +190,52 @@ class FindTest(unittest.TestCase):
             # It worked: the failure's note goes.
             self.assertFalse(os.path.exists(failed))
 
+    def test_a_build_asked_for_by_hand_tries_again_within_the_day(self):
+        # DEP-364: a fetch that failed holds the builder's next one off for a day (a server without a way out would wait at
+        # every start), but a build asked for by hand (the App page's Build, ./opendmtq apk: the builder's --force) and a
+        # setup try again at once (main: one failed download during the first setup left the site without the installer
+        # for 24 hours, and no page said so).
+        with Place() as p:
+            windows_client.find(p.apk)
+            failed = os.path.join(p.apk, windows_client.FAILED)
+            self.assertIsNotNone(windows_client.failed_fetch(p.apk))
+            fetched = Answer(b"MZ" + bytes(windows_client.SMALLEST), "https://objects.example.com/c3d4")
+            with mock.patch.object(windows_client.urllib.request, "urlopen", side_effect=release(fetched, "2.0.0")) as urlopen:
+                self.assertEqual(windows_client.find(p.apk), (None, None))
+                urlopen.assert_not_called()
+                path, version = windows_client.find(p.apk, retry=True)
+            self.assertEqual((os.path.basename(path), version), (windows_client.SETUP_NAME, "2.0.0"))
+            self.assertFalse(os.path.exists(failed))
+            self.assertIsNone(windows_client.failed_fetch(p.apk))
+
+    def test_an_error_the_server_answered_is_tried_once_more(self):
+        # DEP-364: the release's store refusing a link it had just handed out (GitHub's 618 "jwt:expired") is tried again
+        # after a few seconds, and the same file comes; a network with no way out is not waited on twice.
+        with Place() as p:
+            fetched = Answer(b"MZ" + bytes(windows_client.SMALLEST), "https://objects.example.com/c3d4")
+            good = release(fetched, "2.0.0")
+            tries = []
+
+            def once_refused(url, timeout=None):
+                # The installer's own download refused the first time it is asked for, as GitHub's store did.
+                if not isinstance(url, urllib.request.Request) and url.endswith("-setup.exe") and not tries:
+                    tries.append(url)
+                    raise urllib.error.HTTPError(url, 618, "jwt:expired", {}, None)
+                return good(url, timeout)
+
+            with mock.patch.object(windows_client.urllib.request, "urlopen", side_effect=once_refused), \
+                    mock.patch.object(windows_client.time, "sleep") as slept:
+                path, version = windows_client.find(p.apk)
+            self.assertEqual((os.path.basename(path), version), (windows_client.SETUP_NAME, "2.0.0"))
+            slept.assert_called_once_with(windows_client.AGAIN_AFTER)
+            self.assertEqual(len(tries), 1)
+            # No way out: one try, its failure noted.
+            with mock.patch.object(windows_client.time, "sleep") as slept:
+                os.remove(path)
+                windows_client.find(p.apk)
+            slept.assert_not_called()
+            self.assertTrue(os.path.isfile(os.path.join(p.apk, windows_client.FAILED)))
+
     def test_a_damaged_download_replaces_nothing(self):
         with Place() as p:
             placed = installer(os.path.join(p.apk, windows_client.SETUP_NAME), body=b"good", version="1.0.0")

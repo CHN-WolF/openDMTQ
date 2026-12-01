@@ -2824,6 +2824,15 @@ The PC client's updates the site hands to the launchers that play on this server
 - `source` (string, or null): Where the builder took them from. One of `beside the code`, `data/apk`, `the release`.
 - `kept_at` (string, or null): When the builder put them there (YYYY-MM-DDTHH:MM:SS).
 - `refused` (list of string): What the builder refused of a release, the installer or these updates, each said in a sentence: a file the OpenDMTQ project did not sign, or any other refusal with the builder's own words after what it was of. A fetch that only failed is not among them: what was handed out stays.
+- `installer_not_fetched` ([InstallerNotFetched](#installernotfetched), or null): The installer's fetch that failed within the day while the site hands out none, as the App page says it; null otherwise.
+
+#### InstallerNotFetched
+
+The installer for Windows that could not be fetched: the next app build after a day tries again by itself, and a build asked for now (POST /builds) tries at once.
+
+- `at` (string): When the fetch failed (YYYY-MM-DDTHH:MM:SS).
+- `next` (string): When an app build tries again by itself (YYYY-MM-DDTHH:MM:SS).
+- `words` (string): The App page's sentence for it.
 
 #### UpdateFile
 

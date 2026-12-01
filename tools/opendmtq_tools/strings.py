@@ -834,6 +834,8 @@ STRINGS = {
         "app.offer_none": "No app yet. Build one for this server.",
         "app.offer_none_yet": "No app yet.",
         "app.rebuild": "Build again",
+        # The installer for Windows that could not be fetched (apps.installer_not_fetched).
+        "app.installer_not_fetched": "The installer for Windows could not be downloaded {ago}. The app's next build after {next} tries again; building it now tries at once.",
         "app.built_on": "built {when}",
         "app.other_title": "Build for another address",
         "app.other_lead": "For a test on another network. The build stays here for download; players keep the app on offer.",
@@ -2177,6 +2179,7 @@ STRINGS = {
         "app.offer_none": "아직 앱이 없습니다. 이 서버용으로 만드세요.",
         "app.offer_none_yet": "아직 앱이 없습니다.",
         "app.rebuild": "다시 만들기",
+        "app.installer_not_fetched": "Windows용 설치 파일을 다운로드하지 못했습니다({ago}). {next} 이후에 앱을 만들 때 다시 다운로드하고, 지금 만들면 바로 다시 다운로드합니다.",
         "app.built_on": "{when}에 만듦",
         "app.other_title": "다른 주소용 앱",
         "app.other_lead": "다른 네트워크에서 테스트할 때 씁니다. 여기서 다운로드만 할 수 있고, 플레이어에게는 제공 중인 앱이 그대로 나갑니다.",

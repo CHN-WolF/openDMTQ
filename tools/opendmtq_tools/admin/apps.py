@@ -281,6 +281,7 @@ def app_page():
     offer, state, _ = offer_state(listed)
     typed = job.get("host") or request.args.get("host") or ""
     updates, refused = pc_updates()
+    not_fetched = installer_not_fetched()
     # Play on this PC, for a visit from the server PC (this_pc.py), and its press while it runs.
     from . import this_pc
     # The game's Android app the app is made of: without it no build can start, and the page says where it comes from.
@@ -290,6 +291,7 @@ def app_page():
                            job=wanted or None, running=jobs.running_build(), host=typed if typed != core.PUBLIC_HOST else "",
                            icon=os.path.isfile(os.path.join(core.APK, "out", "app-icon.png")), updates=updates,
                            updates_size=updates_size(updates), refused=refused, here=this_pc.offer(),
+                           not_fetched=not_fetched,
                            here_job=this_pc.following(request.args.get("here", "")))
 
 
@@ -364,6 +366,19 @@ def pc_updates():
         pass
     refused = [said for said in (core.refusal(note, general) for note, general in notes) if said is not None]
     return client_updates.kept(os.path.join(core.APK, "out")), refused
+
+
+def installer_not_fetched():
+    """The installer for Windows the site does not hand out because its fetch failed within the day: the App page's line
+    (when, the next try by itself, and that Build tries now) as {"at", "next", "words"}; None while the site hands one out
+    or nothing failed. A fetch that only failed is no refusal (pc_updates leaves it out), and said here instead."""
+    if windows_offer():
+        return None
+    failed = windows_client.failed_fetch(core.APK)
+    if not failed:
+        return None
+    nxt = datetime.datetime.fromtimestamp(failed["next"]).strftime("%m-%d %H:%M")
+    return dict(failed, words=t("app.installer_not_fetched", ago=core.ago(failed["at"]), next=nxt))
 
 
 def updates_size(updates):

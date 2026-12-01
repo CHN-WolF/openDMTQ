@@ -277,7 +277,14 @@ SHAPES = {
         Field("kept_at", "string", "When the builder put them there (YYYY-MM-DDTHH:MM:SS).", nullable=True),
         Field("refused", "[string]", "What the builder refused of a release, the installer or these updates, each said "
               "in a sentence: a file the OpenDMTQ project did not sign, or any other refusal with the builder's own words "
-              "after what it was of. A fetch that only failed is not among them: what was handed out stays.")]),
+              "after what it was of. A fetch that only failed is not among them: what was handed out stays."),
+        Field("installer_not_fetched", "InstallerNotFetched", "The installer's fetch that failed within the day while the "
+              "site hands out none, as the App page says it; null otherwise.", nullable=True)]),
+    "InstallerNotFetched": Shape("The installer for Windows that could not be fetched: the next app build after a day "
+                                 "tries again by itself, and a build asked for now (POST /builds) tries at once.", [
+        Field("at", "string", "When the fetch failed (YYYY-MM-DDTHH:MM:SS)."),
+        Field("next", "string", "When an app build tries again by itself (YYYY-MM-DDTHH:MM:SS)."),
+        Field("words", "string", "The App page's sentence for it.")]),
     "UpdateFile": Shape("One file of the PC client's updates.", [
         Field("file", "string", "Its name, as the release has it and /updates/ hands it out."),
         Field("size", "integer", "Its size (bytes)."),

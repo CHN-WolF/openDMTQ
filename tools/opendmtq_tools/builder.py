@@ -160,13 +160,14 @@ def note_new_app(before, after):
         print(f"builder: the new app is not noted for the site: {short_reason(e)}", flush=True)
 
 
-def windows_installer():
+def windows_installer(retry=False):
     """The installer for Windows beside the app, for the site to hand out (windows_client.py), after build.json says the
     app is done. Its failure stops nothing: phones get their app all the same. A stop while it runs (docker stop's
     SIGTERM, through stopped(); Ctrl-C) ends it there, its half-copied file removed, and the app stays done: the next run
-    puts it there."""
+    puts it there. retry: a build asked for by hand (--force) fetches it again whatever a failed fetch within the day
+    says."""
     try:
-        name = windows_client.keep(OUT)
+        name = windows_client.keep(OUT, retry=retry)
     except Exception as e:  # noqa: BLE001 - a full disk, a damaged file: the app is still good
         print(f"builder: no installer for Windows: {short_reason(e)}", flush=True)
         return
@@ -298,8 +299,9 @@ def run_held(args):
     # A new app that phones need: the site says so (made: the app on offer before this run, read at its start).
     if name:
         note_new_app(made, current_manifest())
-    # Still under the SIGTERM handler: a docker stop ends this step at once, and build.json goes on saying done.
-    windows_installer()
+    # Still under the SIGTERM handler: a docker stop ends this step at once, and build.json goes on saying done. A build
+    # asked for by hand fetches the installer again however its last fetch went.
+    windows_installer(retry=args.force)
     return 0
 
 

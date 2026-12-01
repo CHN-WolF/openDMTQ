@@ -656,6 +656,12 @@ def CASES():
         inst.write("apk/client-windows-error.txt", "the checksums file names no file\n")
         return []
 
+    def with_failed_fetch(inst):
+        # DEP-364: the installer's fetch failed a moment ago (GitHub's store refused a link it handed out), none handed out.
+        inst.write("apk/client-windows-error.txt", "could not fetch https://example.com/x-setup.exe: HTTP Error 618: "
+                                                   "jwt:expired\n")
+        return []
+
     def with_windows_half_copied(inst):
         # windows.json says another size than the file has: a copy cut off, which is not handed out.
         return with_windows(inst, size=4)
@@ -714,8 +720,8 @@ def CASES():
           check=lambda t, inst, r: t.assertRegex(r.headers["Content-Range"], r"^bytes \*/\d+$")),
         # API-65: what the site hands the launchers that play here, and what the builder refused for its signature.
         C("app_windows_updates", "GET", "/app/windows/updates", 200,
-          check=lambda t, inst, r: t.assertEqual((r.get_json()["version"], r.get_json()["files"], r.get_json()["refused"]),
-                                                 (None, [], []))),
+          check=lambda t, inst, r: t.assertEqual((r.get_json()["version"], r.get_json()["files"], r.get_json()["refused"],
+                                                  r.get_json()["installer_not_fetched"]), (None, [], [], None))),
         C("app_windows_updates", "GET", "/app/windows/updates", 200, setup=with_updates,
           check=lambda t, inst, r: (t.assertEqual((r.get_json()["version"], r.get_json()["delta_from"]), ("0.8.1", "0.8.0")),
                                     t.assertEqual([f["file"] for f in r.get_json()["files"]],
@@ -728,6 +734,12 @@ def CASES():
           check=lambda t, inst, r: t.assertEqual(r.get_json()["refused"], [
               "The server did not take the PC client's updates: the checksums file names a twice.",
               "The server did not take the installer for Windows: the checksums file names no file."])),
+        # DEP-364: a fetch that only failed is no refusal, and is said with the next try (main: said nowhere for a day).
+        C("app_windows_updates", "GET", "/app/windows/updates", 200, setup=with_failed_fetch,
+          check=lambda t, inst, r: (t.assertEqual(r.get_json()["refused"], []),
+                                    t.assertTrue(r.get_json()["installer_not_fetched"]["words"].startswith(
+                                        "The installer for Windows could not be downloaded"), r.get_json()),
+                                    t.assertRegex(r.get_json()["installer_not_fetched"]["next"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$"))),
         C("app_windows_updates", "GET", "/app/windows/updates", 401, "no_token", token=None),
         C("app_icon", "GET", "/app/icon", 200),
         C("app_icon", "GET", "/app/icon", 404, "not_found", setup=no_icon),
