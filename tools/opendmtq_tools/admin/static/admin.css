@@ -401,6 +401,9 @@ table.players tbody tr:nth-last-child(-n+2):not(:first-child):not(:nth-child(2))
 .row-more-in:popover-open { position: fixed; inset: auto; margin: 0; border: 0; color: inherit; overflow: visible; }
 .row-more-in .btns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .row-more-in .btns .btn { width: 100%; }
+/* A panel whose buttons' words are longer than half of it (a backup's Restore the signing key): each across it, one under
+   another, on a phone too (where a table's buttons go side by side in columns of their own: style.css). */
+.row-more-in.stacked .btns { grid-template-columns: minmax(0, 1fr); grid-auto-flow: row; }
 .rename { gap: 6px; }
 .rename .input { flex: 1 1 auto; }
 @media (max-width: 700px) {

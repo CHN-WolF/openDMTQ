@@ -699,6 +699,8 @@ for (const search of document.querySelectorAll('input[type=search][data-rows]'))
   const place = more => {
     const box = more.querySelector('.row-more-in');
     if (!floats || !box || !more.open) return;
+    // On the top layer by the page itself (a scroll may place it before its toggle has made it one).
+    if (!box.popover) box.popover = 'manual';
     if (!box.matches(':popover-open')) box.showPopover();
     const at = more.querySelector('summary').getBoundingClientRect();
     // On a phone the row's width, as it was; elsewhere the panel's own 300 px; never wider than the window allows.

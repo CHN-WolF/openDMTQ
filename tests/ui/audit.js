@@ -24,7 +24,7 @@
 //   node audit.js resets   the first run's and the resets' screens of the owner's pages: the questions before the Server
 //                          page's resets, opened and measured alone at a phone's width and a laptop's in both languages;
 //                          the setup's address, its restart's wait, and its last step as it ends (DONE: an admin service
-//                          whose setup is done)
+//                          whose setup is done); a backup's More, where its signing key alone comes back
 // Exit status 1 when anything failed. Reads SITE, ADMIN (addresses), PASSWORD and OUT from the environment.
 const puppeteer = require('puppeteer');
 const fs = require('fs');
@@ -923,6 +923,49 @@ async function setupScreens(contexts) {
     }
   }
   await done.close();
+}
+
+// A backup's More on the Backups page (ADM-514), where its signing key alone comes back: a backup made by the page's own
+// button first; the first row's panel opened at a phone's width and a laptop's, in both languages, measured alone (the page
+// behind it out of the measuring) with no words cut or past their button, whole and on top. Before: its two buttons side
+// by side, "Restore the signing key" cut in its half of the panel.
+async function backupMore(contexts) {
+  const page = await contexts.signed.newPage();
+  await page.goto(`${A}/backups`, { waitUntil: 'domcontentloaded' });
+  if (!(await page.$('details.row-more'))) await press(page, 'form input[value=create] ~ button');
+  for (const [width, height, mobile] of [[360, 780, true], [1280, 900, false]]) {
+    for (const lang of ['en', 'ko']) {
+      const at = `${lang}, ${width}px`;
+      await page.setViewport({ width, height, deviceScaleFactor: mobile ? 2 : 1, isMobile: mobile, hasTouch: mobile });
+      await page.setCookie({ name: 'opendmtq_lang', value: lang, url: A });
+      await page.goto(`${A}/backups`, { waitUntil: 'networkidle2' });
+      await page.$eval('details.row-more > summary', s => s.scrollIntoView({ block: 'center' }));
+      await page.click('details.row-more > summary');
+      await page.waitForFunction(() => { const b = document.querySelector('.row-more[open] .row-more-in'); return b && b.getBoundingClientRect().height > 0; }, { timeout: 5000 }).catch(() => {});
+      await pause(300);
+      const whole = await wholeOnTop(page, '.row-more[open] .row-more-in');
+      // Each button's words inside it, a little room either side: their letters, measured against the button's box.
+      const cut = await page.evaluate(() => [...document.querySelectorAll('.row-more[open] .row-more-in .btn')].filter(b => {
+        const r = document.createRange();
+        r.selectNodeContents(b);
+        const words = r.getBoundingClientRect(), box = b.getBoundingClientRect();
+        return words.left < box.left + 4 || words.right > box.right - 4;
+      }).map(b => b.textContent.trim()));
+      // The panel alone: what is under it is out of reach while it is open.
+      await page.evaluate(() => {
+        // Every branch beside the panel's way up from it, out of the measuring.
+        const box = document.querySelector('.row-more[open] .row-more-in');
+        for (let el = box; el && el.parentElement && el !== document.body; el = el.parentElement) {
+          for (const beside of el.parentElement.children) if (beside !== el && beside.tagName !== 'SCRIPT') beside.setAttribute('aria-hidden', 'true');
+        }
+      });
+      const found = (await audit(page)).map(f => `${f.kind} ${f.at}: ${String(f.detail).slice(0, 90)}`);
+      check(`a backup's More shows its buttons whole, on top (${at})`, whole.ok && cut.length === 0 && found.length === 0,
+        `${whole.detail} cut: ${cut.join(', ')} ${found.slice(0, 4).join(' ; ')}`);
+      await page.screenshot({ path: path.join(OUT, 'shots', `backup-more-${lang}-${width}.png`) });
+    }
+  }
+  await page.close();
 }
 
 // The Server page's data, part by part (server.html's table, with a "pick" column of its own for its checkboxes): at a
@@ -4012,6 +4055,7 @@ async function myPage(contexts) {
     // setup's address, its restart's wait and its last step as it ends.
     await resetQuestions(contexts);
     await setupScreens(contexts);
+    await backupMore(contexts);
   } else if (stage === 'mine') {
     await myPage(contexts);
   } else if (stage === 'patterns') {
