@@ -561,6 +561,31 @@ class FirstRunPagesTest(unittest.TestCase):
             listed = inst.client.get("/opendmtq/api/v1/setup", headers={"Authorization": f"Bearer {token}"}).get_json()
             self.assertIn(inst.path("home/Downloads"), listed["files"]["places"])
 
+    def test_the_setups_last_step_has_the_download_pages_code(self):
+        # The Status page had the code a phone scans for the download page, the setup's last step neither it nor the way to
+        # that page, though its own module said it would (ADM-559): once the app is ready, both, beside what is ready; the
+        # step's main button stays the way to the Status page.
+        with HostInstall() as inst:
+            inst.write("apk/base/client.apk", "PK")
+            inst.app_for(HOST)
+            inst.write("apk/out/download-qr.svg", "<svg xmlns='http://www.w3.org/2000/svg'/>")
+            inst.sign_in()
+            for lang, words, caption in (("en", "Open the download page", "Or scan it to download the app"),
+                                         ("ko", "다운로드 페이지 열기", "또는 이 코드를 찍어 앱 다운로드")):
+                inst.client.set_cookie("opendmtq_lang", lang, path="/")
+                page = inst.page(BASE + "/setup?step=app")
+                ready = re.search(r'<div class="setup-app invite-in">[\s\S]*?<figure class="invite-qr">[\s\S]*?</figure>', page)
+                self.assertIsNotNone(ready, lang)
+                self.assertIn(f'<img src="{BASE}/qr.svg"', ready.group(0))
+                self.assertIn(caption, ready.group(0))
+                self.assertRegex(ready.group(0), r'<a class="btn" href="http://[^"]+/opendmtq/download.php">' + re.escape(words) + "</a>")
+            self.assertEqual(inst.client.get(BASE + "/qr.svg").status_code, 200)
+            # No code drawn (an app from before the builder drew one): no picture, the way to the page all the same.
+            os.remove(inst.path("apk/out/download-qr.svg"))
+            page = inst.page(BASE + "/setup?step=app")
+            self.assertNotIn("invite-qr", page)
+            self.assertIn(">다운로드 페이지 열기</a>", page)
+
     def test_an_imports_two_disclosures_have_two_names(self):
         # While the import ran, the tiles' Details and the job's own lines both read "자세히", one above the other, and
         # meant two things (ADM-557): the job's lines are its log, named so.

@@ -1077,6 +1077,10 @@ def setup_page():
         refused = core.refusal(failed)
         view["runtime_failed"] = refused.rstrip(".") if refused is not None else failed
         view["has_apk"] = has_base_apk()
+        # The app ready for this address: the download page players get it from, by the address this page was opened
+        # with (as the Status page's button), and the code a phone scans for it, as the builder drew it.
+        view["download_url"] = f"{core.public_url()}/opendmtq/download.php"
+        view["qr"] = view["done"]["app"] and os.path.isfile(os.path.join(core.APK, "out", "download-qr.svg"))
         # Play on this PC, for a visit from the server PC (this_pc.py), and its press while it runs.
         from . import this_pc
         view["here"] = this_pc.offer()

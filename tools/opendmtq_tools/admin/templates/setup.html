@@ -262,6 +262,9 @@
      was built it is the next thing to do, by a waiting lamp (a step to take, nothing failed: red is for failures), as the
      Status and App pages say it; with an app built, that app still works and only a new build needs the client. #}
   {% if not has_apk and not done.app %}<p class="state-line" role="status"><span class="lamp wait"></span><span>{{ t('setup.no_apk', url=url_for('setup_page', step='files')) if host_install else t('app.no_base') }}</span></p>{% endif %}
+  {# The app ready: what is ready and the build beside the code a phone scans for the download page, as the Status page's
+     card for adding a player has it, with the way to that page. #}
+  <div class="setup-app{{ ' invite-in' if qr else '' }}"><div>
   {% if done.app %}<p class="setup-state"><span class="lamp on"></span>{{ t('setup.app_ready', host=public_host) }}</p>
   {# A failed build: players still get the app on offer when there is one; otherwise only why it failed. #}
   {% elif failed and has_apk %}<p class="setup-state"><span class="lamp bad"></span>{{ t('app.offer_failed', why=failed) if offer else t('setup.build_failed', why=failed) }}</p>{% endif %}
@@ -274,7 +277,12 @@
   <form method="post" action="{{ url_for('setup_build') }}" class="setup-build">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <button class="btn {{ '' if done.app else 'btn-primary' }}" data-again data-label="{{ build_word }}" {% if running or not has_apk %}disabled{% endif %}>{{ t('app.building') if running else build_word }}</button>
+    {# The page players download it from, plain: the setup's end below has the step's main button. #}
+    {% if done.app %}<a class="btn" href="{{ download_url }}">{{ t('invite.open') }}</a>{% endif %}
   </form>
+  </div>
+  {% if qr %}<figure class="invite-qr"><img src="{{ url_for('invite_qr') }}" alt="{{ t('invite.qr') }}" width="124" height="124"><figcaption>{{ t('invite.qr_caption') }}</figcaption></figure>{% endif %}
+  </div>
   {% if job %}{{ follow(job, 'app') }}
   {% elif running %}
   {# The server's own build (at its start): no output to follow here, so the page looks again until it is done, every 5
