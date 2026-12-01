@@ -831,12 +831,15 @@ def ensure_keystore(ks_dir):
         with open(pw_file, encoding="utf-8") as f:
             return ks, f.read().strip()
     if signed_builds(os.path.join(os.path.dirname(ks_dir), "out")):
+        # The key alone back from a backup, the database and the rest as they are: the admin pages' way on every install,
+        # and Docker Compose's command line too (a host install's and the Windows bundle's have no restore).
         raise SystemExit(
             "the signing key data/apk/keystore/opendmtq.jks is missing, but the apps in data/apk/out were "
             "signed with it, and phones only install an update signed with the same key. Put it back from a "
-            "backup: ./opendmtq restore <backup> --with-key. If it is lost for good, delete the .json files in "
-            "data/apk/out to build with a new key: that app has a package of its own, so phones install it next "
-            "to the old one and can remove the old one afterwards.")
+            "backup, the database and the rest as they are: on the admin pages' Backups page, the backup's More, "
+            "then Restore the signing key (with Docker Compose also ./opendmtq restore <backup> --key-only). If it "
+            "is lost for good, delete the .json files in data/apk/out to build with a new key: that app has a "
+            "package of its own, so phones install it next to the old one and can remove the old one afterwards.")
     os.makedirs(ks_dir, exist_ok=True)
     # Random per-install password; data/ is never committed.
     password = secrets.token_urlsafe(18)

@@ -137,8 +137,12 @@ class KeyTest(unittest.TestCase):
                                                    "key_sha256": sha256(b"lost key")}))
             with self.assertRaises(SystemExit) as e:
                 w.build()
-            self.assertIn("restore", str(e.exception))
-            self.assertIn("--with-key", str(e.exception))
+            # The key alone back from a backup, the way each install has (CLI-244): the Backups page's on every one, the
+            # command line's on Docker Compose; never a whole restore, which takes the database back too.
+            self.assertIn("the admin pages' Backups page", str(e.exception))
+            self.assertIn("Restore the signing key", str(e.exception))
+            self.assertIn("./opendmtq restore <backup> --key-only", str(e.exception))
+            self.assertNotIn("--with-key", str(e.exception))
             self.assertFalse(os.path.exists(w.path("keystore/opendmtq.jks")))
 
     def test_the_builder_reports_a_lost_key_at_start(self):
@@ -553,6 +557,24 @@ class StatusTest(unittest.TestCase):
             self.assertEqual(w.status()["state"], "failed")
             self.assertNotIn("S3cret", json.dumps(w.status()))
             self.assertIn("keytool", w.status()["error"])
+
+    def test_the_patchers_advice_is_written_whole(self):
+        # The patcher's own words say what to do: written to build.json whole, however long (CLI-244; before, they were
+        # cut at 300 characters, and a lost key's advice ended "delete the .json files in data/apk/out t"). Anything else
+        # an error carries (a tool's long output in an exception) stays one line of 300 characters.
+        with Workshop() as w:
+            w.write("out/OpenDMTQ-old.apk", b"app")
+            w.write("out/latest.json", json.dumps({"file": "OpenDMTQ-old.apk", "host": HOST,
+                                                   "key_sha256": sha256(b"lost key")}))
+            with self.assertRaises(SystemExit) as e:
+                self.run_builder(w, patch_apk.main)
+            self.assertEqual(w.status()["state"], "failed")
+            self.assertGreater(len(str(e.exception.code)), 300)
+            self.assertEqual(w.status()["error"], " ".join(str(e.exception.code).split()))
+            self.assertTrue(w.status()["error"].endswith("can remove the old one afterwards."), w.status()["error"])
+        long = "x" * 900
+        self.assertEqual(builder.short_reason(SystemExit(long)), long)
+        self.assertEqual(builder.short_reason(ValueError(long)), "x" * 300)
 
     def test_a_jar_is_named_by_its_file(self):
         err = subprocess.CalledProcessError(1, ["java", "-jar", "/opt/apktool.jar", "b", "-o", "x.apk"])

@@ -74,7 +74,13 @@ def short_reason(err):
         text = "stopped part-way (interrupted)"
     else:
         text = str(err.code if isinstance(err, SystemExit) else err) or err.__class__.__name__
-    return " ".join(text.split())[:300]
+    words = " ".join(text.split())
+    # The patcher's and the builder's own words (a SystemExit with a text) say what to do, and are written whole: cut, a lost
+    # key's advice ended in the middle of a word ("delete the .json files in data/apk/out t"). Anything else an error
+    # carries (an exception's text, which may hold a tool's long output) stays one line of 300 characters.
+    if isinstance(err, SystemExit) and isinstance(err.code, str):
+        return words
+    return words[:300]
 
 
 def stopped(signum, frame):
