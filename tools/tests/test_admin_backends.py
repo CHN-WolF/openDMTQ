@@ -352,6 +352,8 @@ class DataThere(unittest.TestCase):
             job, _ = self.move(place, csrf, there="use")
             self.assertEqual(job["state"], "done", job["log"])
             self.assertIn("Switching to the data there and restarting", job["log"])
+            # Once (ADM-534).
+            self.assertEqual(job["log"].count("Switching to the data there and restarting"), 1, job["log"])
             self.assertNotIn("Copying", "\n".join(job["log"]))
             self.assertEqual(self.players_there(), ["Sena", "Yuna"])
             self.assertEqual(json.loads(self.handle.value("SELECT value FROM ServerState WHERE name = 'db_id'")), "the-other-server")

@@ -1114,7 +1114,7 @@ def start_move(form, files):
                 switch({"from": shown(source), "to": shown(target), "at": int(time.time()), "kind": "use",
                         "maintenance_was": was_on, "said": False, "ended": False, "players": holds.get("players", 0),
                         "plays": holds.get("plays", 0)}, "server_settings:database-use")
-                said.append(("ok", t("db.step_use")))
+                # Its stage said it already (the log's last line): nothing more to say until the page it lands on.
                 return said, True
             say(tp("db.step_check"))
             src_db = dbm.Database.connect(source.for_tool(), "move", timed=False)
@@ -1167,7 +1167,7 @@ def start_move(form, files):
                     "maintenance_was": was_on, "quieted": quieted, "said": False, "ended": False,
                     "not_utf8": report.get("not_utf8", 0), "rows": sum(counts.values()) if counts else 0,
                     "backup": backup}, "server_settings:database-move")
-            said.append(("ok", t("db.step_switch")))
+            # The switch's stage said it already (the log's last line, once); what more there is to say follows it.
             if backup:
                 said.append(("ok", t("db.replaced_kept", name=backup)))
             if report.get("not_utf8"):

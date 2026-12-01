@@ -897,6 +897,8 @@ class MoveOnSqlite(unittest.TestCase):
             for step in ("Testing the new database", "Checking this server's data", "Maintenance on", "Preparing the new database",
                          "Copying", "Comparing the two databases", "Switching to the new database and restarting"):
                 self.assertIn(step, log)
+            # Each stage once (ADM-534; before, the switch's line came twice, its stage's and the job's end's).
+            self.assertEqual(log.count("Switching to the new database and restarting"), 1, log)
             # The rows there, the move's record beside them, .env and the restart.
             self.assertEqual(rows_of(target, "SELECT nickname FROM Member"), [("민호",)])
             record = json.loads(rows_of(target, "SELECT value FROM ServerState WHERE name = 'db_move'")[0][0])
