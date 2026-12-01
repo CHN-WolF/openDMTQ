@@ -32,6 +32,21 @@ NOT_PROGRAM = (".env", "data", ".host", "__pycache__", ".git", "VERSION")
 # own, as they do to get.sh).
 RELEASE_URL = "https://github.com/kanggu12/openDMTQ/archive/refs/tags/v{version}.tar.gz"
 
+# The README's one command for Linux and macOS (host/get.sh as a release's tag has it, else main's): it puts the latest
+# release in its folder (~/openDMTQ, else OPENDMTQ_DIR) and installs it, over what an uninstall that kept the data left.
+ONE_COMMAND = "curl -fsSL https://raw.githubusercontent.com/kanggu12/openDMTQ/{ref}/host/get.sh | {env}sh"
+
+
+def one_command(version="", folder=""):
+    """The one command, from the tag of the release `version` names (its first part: "0.12.0" of "0.12.0-abc1234"; main
+    where it names none), into `folder` where that is not its own default."""
+    import shlex
+    release = (version or "").split("-", 1)[0]
+    ref = f"v{release}" if release and release[0].isdigit() else "main"
+    default = os.path.join(os.path.expanduser("~"), "openDMTQ")
+    env = f"OPENDMTQ_DIR={shlex.quote(folder)} " if folder and os.path.abspath(folder) != os.path.abspath(default) else ""
+    return ONE_COMMAND.format(ref=ref, env=env)
+
 
 def digest(path):
     """A file's SHA-256, read in pieces (the bundle's runtime has big files)."""

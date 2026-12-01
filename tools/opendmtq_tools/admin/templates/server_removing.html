@@ -1,10 +1,19 @@
 {% extends "base.html" %}{% block title %}{{ t('server.removing_title') }}{% endblock %}
+{% from "settings_macros.html" import copy as copy_box with context %}
 {% block body %}
-{# The last page of this server: it stops, then its program removes itself. The page asks which process answers, as the
-   stop's page does, and says once nothing does. #}
-<section class="card server-state" id="stop-wait" data-ping="{{ ping }}" data-instance="{{ instance }}" data-stopped="{{ tp('server.removing_done') }}" data-stopped-lead="">
+{# The last page of this server: it stops, then its program removes itself (the bar keeps no menu on this page). The page
+   asks which process answers, as the stop's page does: once nothing does, the server has stopped, and its program removes
+   itself within seconds (at once on Linux and macOS, the moment its window has closed on Windows), so the heading says it
+   is removed. What the removal cannot take away by itself (the command on the PATH where sudo asks for a password), and
+   with the data kept the way to install it there again: here from the start, as nothing answers afterwards. #}
+<section class="card server-state" id="stop-wait" data-ping="{{ ping }}" data-instance="{{ instance }}" data-stopped="{{ tp('server.removed') }}" data-stopped-lead="{{ tp('server.removed_kept_lead') if keep else tp('server.removed_lead') }}">
   <p class="auto-line big"><span class="lamp wait" id="stop-lamp"></span><b id="stop-head">{{ t('server.removing_title') }}</b></p>
   <p class="lead" id="stop-lead">{{ t('server.removing_lead') }}</p>
-  {% if keep %}<p class="meta">{{ t('server.removing_kept') }}</p>{% endif %}
+  {% if keep %}<p class="meta">{{ t('server.removing_kept', folder=folder) }}</p>{% endif %}
+  {% if link %}<p class="setup-state">{{ t('server.link_stays', link=link) }}</p>
+  <div class="setup-cmd">{{ copy_box('sudo rm ' ~ link) }}</div>{% endif %}
+  {% if keep and again %}<p class="setup-state">{{ t('server.install_again') }}</p>
+  <div class="setup-cmd">{{ copy_box(again) }}</div>
+  {% elif keep and kind == 'windows' %}<p class="setup-state">{{ t('server.install_again_windows') }}</p>{% endif %}
 </section>
 {% endblock %}

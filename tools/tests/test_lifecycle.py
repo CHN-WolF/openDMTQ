@@ -539,6 +539,89 @@ class ServerPageTest(unittest.TestCase):
         self.assertIn("http://192.168.0.10/", page)
         self.assertIn('data-ping="/opendmtq/admin/setup/ping"', page)
 
+    def last_page(self, inst, action, lang="en", **form):
+        """The page the Server page's Stop or Uninstall answers with, in lang, on a host install's pages."""
+        inst.sign_in()
+        if lang == "ko":
+            inst.client.get("/opendmtq/admin/lang?to=ko&next=/opendmtq/admin/server")
+        with inst.client.session_transaction("/opendmtq/admin/") as s:
+            token = s["csrf"]
+        r = inst.client.post(f"/opendmtq/admin/server/{action}", data={"csrf": token, **form})
+        self.assertEqual(r.status_code, 200)
+        return r.get_data(as_text=True)
+
+    def test_the_stopped_page_gives_the_command_to_copy_and_keeps_no_menu(self):
+        # DEP-365: the command that starts it again, in a box to copy: the one on the PATH where the install made one (it
+        # works in any folder), else the install's own by its path; on these last pages the bar keeps its name alone (no
+        # menu, sign-out or language switch, which nothing answers once the server has stopped). Main: "./opendmtq start"
+        # in a sentence, no folder, the menu still there.
+        for link, command in (("/usr/local/bin/opendmtq", "opendmtq start"), (None, "/srv/My Server/opendmtq start")):
+            with Install() as inst, self.host(inst), mock.patch.object(admin.lifecycle, "path_link", lambda: link), \
+                    mock.patch.dict(os.environ, {"OPENDMTQ_ROOT": "/srv/My Server"}):
+                for lang in ("en", "ko"):
+                    page = self.last_page(inst, "stop", lang)
+                    # The box's text as the copy takes it (its line breaks after slashes, <wbr>, are no text).
+                    shown = command if link else "&#39;/srv/My Server/opendmtq&#39; start"
+                    self.assertIn(f'<div class="copy-box"><code class="line">{shown}</code>', page.replace("<wbr>", ""), (lang, link))
+                    self.assertIn("To run it again, in a terminal on the server PC:" if lang == "en" else "다시 켜려면 서버 PC의 터미널에서:", page)
+                    self.assertNotIn('href="/opendmtq/admin/app"', page)
+                    self.assertNotIn('class="auth-form"', page)
+                    self.assertNotIn('class="lang-switch"', page)
+                    self.assertIn('class="logo"', page)
+        # Any other page keeps its menu.
+        with Install() as inst, self.host(inst):
+            inst.sign_in()
+            self.assertIn('href="/opendmtq/admin/app"', inst.client.get("/opendmtq/admin/server").get_data(as_text=True))
+
+    def test_the_removal_page_says_removed_and_the_way_back(self):
+        # DEP-366: once nothing answers, "removed" (the program removes itself within seconds of the stop); with the data
+        # kept, the folder it stays in and the one command into it (a host install) or the zip unpacked there again (the
+        # Windows zip); the command on the PATH that the removal cannot take away by itself (sudo asks for a password) and
+        # how to remove it, both in boxes to copy. Main: "is removing itself. This page was its last" for good, nothing on
+        # the way back, and the page listed the command among what it removes.
+        command = "curl -fsSL https://raw.githubusercontent.com/kanggu12/openDMTQ/v0.12.0/host/get.sh | OPENDMTQ_DIR=/srv/odq sh"
+        with Install() as inst, self.host(inst), mock.patch.multiple(admin.lifecycle, install_kind=lambda: "host",
+                                                                      link_stays=lambda: "/usr/local/bin/opendmtq"), \
+                mock.patch.dict(os.environ, {"OPENDMTQ_ROOT": "/srv/odq", "OPENDMTQ_VERSION": "0.12.0-abc1234"}):
+            page = self.last_page(inst, "uninstall", confirm="uninstall", keep="yes")
+            self.assertIn('data-stopped="OpenDMTQ is removed from this PC"', page)
+            self.assertIn('data-stopped-lead="Its program is gone. Players cannot connect to this server until it is installed '
+                          'again."', page)
+            self.assertIn("The data folder and .env stay in /srv/odq.", page)
+            self.assertIn(f'<code class="line">{html.escape(command, quote=True)}</code>', page.replace("<wbr>", ""))
+            # A line may break after each slash of it, never inside a word (a phone's width: it is long).
+            self.assertIn("raw.githubusercontent.com/<wbr>kanggu12/<wbr>openDMTQ/", page)
+            self.assertIn('<code class="line">sudo rm /usr/local/bin/opendmtq</code>', page)
+            self.assertIn("The command /usr/local/bin/opendmtq stays. To remove it with sudo's password", page)
+            self.assertNotIn('class="auth-form"', page)
+            page = self.last_page(inst, "uninstall", "ko", confirm="제거", keep="yes")
+            self.assertIn('data-stopped="이 PC에서 OpenDMTQ를 제거했습니다"', page)
+            self.assertIn("데이터와 설정 위에 다시 설치하려면 서버 PC의 터미널에서:", page)
+        # Everything removed: no way back to give, and nothing stays where sudo asks nothing.
+        with Install() as inst, self.host(inst), mock.patch.multiple(admin.lifecycle, install_kind=lambda: "host",
+                                                                      link_stays=lambda: None):
+            page = self.last_page(inst, "uninstall", confirm="uninstall")
+            self.assertIn('data-stopped-lead="Its program, its data and its settings are gone.', page)
+            self.assertNotIn("get.sh", page)
+            self.assertNotIn("sudo rm", page)
+        # The Windows zip: the zip into the same folder again, in words.
+        with Install() as inst, self.host(inst), mock.patch.multiple(admin.lifecycle, install_kind=lambda: "windows",
+                                                                      link_stays=lambda: None):
+            page = self.last_page(inst, "uninstall", confirm="uninstall", keep="yes")
+            self.assertIn("unpack the Windows zip of OpenDMTQ into the same folder", page)
+            self.assertNotIn("get.sh", page)
+
+    def test_the_one_command_names_the_release_and_the_folder(self):
+        # DEP-366: from the release's tag (main for a version that names none), and OPENDMTQ_DIR only for another folder
+        # than get.sh's own (~/openDMTQ), quoted for the shell.
+        from opendmtq_tools import manifest
+        home = os.path.expanduser("~")
+        self.assertEqual(manifest.one_command("0.12.0", os.path.join(home, "openDMTQ")),
+                         "curl -fsSL https://raw.githubusercontent.com/kanggu12/openDMTQ/v0.12.0/host/get.sh | sh")
+        self.assertEqual(manifest.one_command("", "/srv/My Server"),
+                         "curl -fsSL https://raw.githubusercontent.com/kanggu12/openDMTQ/main/host/get.sh | "
+                         "OPENDMTQ_DIR='/srv/My Server' sh")
+
 
 @unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
 class PortMoveTest(unittest.TestCase):

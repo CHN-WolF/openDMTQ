@@ -1850,7 +1850,7 @@ class StopTest(unittest.TestCase):
             r = inst.client.post(BASE + "/server/stop", data={"csrf": inst.csrf()})
             self.assertEqual(r.status_code, 200)
             # Here, not Windows: the command starts it again (the Wine test reads the Windows words).
-            self.assertIn("./opendmtq start", r.get_data(as_text=True))
+            self.assertIn("./opendmtq start", r.get_data(as_text=True).replace("<wbr>", ""))
             self.assertNotIn("OpenDMTQ.exe", r.get_data(as_text=True))
             self.assertTrue(os.path.isfile(inst.path("run/stop.request")))
 

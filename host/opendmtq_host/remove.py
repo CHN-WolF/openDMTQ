@@ -11,13 +11,16 @@ import base64
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 
-from .paths import CLI, MAC, ROOT, WINDOWS
+from .paths import MAC, ROOT, WINDOWS
 from .output import ok, say, warn
 
 # What stays when the data is kept: the data and the settings.
 KEPT = ("data", ".env")
+# Where host/install.sh puts the opendmtq command on the PATH (its link_dir()).
+LINK_FOLDERS = ("/usr/local/bin", "~/.local/bin")
 
 # Windows' flag for a program started outside its parent's job (the job must allow it: server.py sets BREAKAWAY_OK).
 CREATE_BREAKAWAY_FROM_JOB = 0x01000000
@@ -58,19 +61,22 @@ def remove_service():
 
 
 def remove_link():
-    """The opendmtq command on the PATH (host/install.sh put it there), when it is this folder's: without a password asked
-    for, where sudo needs one it is said instead."""
+    """The opendmtq command on the PATH (host/install.sh put it there), when it is this folder's. In a folder of the
+    system's through sudo: on a terminal sudo may ask for the user's password there, as the install's did; without one (the
+    admin pages' uninstall, which the running program does) only where it asks nothing, else it is said (the page said it
+    before)."""
     if WINDOWS:
         return
-    for folder in ("/usr/local/bin", os.path.expanduser("~/.local/bin")):
-        link = os.path.join(folder, "opendmtq")
+    for folder in LINK_FOLDERS:
+        link = os.path.join(os.path.expanduser(folder), "opendmtq")
         if not (os.path.islink(link) and in_folder(os.readlink(link))):
             continue
         try:
             os.remove(link)
         except OSError:
-            # A folder of the system's: sudo, only when it asks nothing.
-            if subprocess.run(["sudo", "-n", "rm", "-f", link], capture_output=True).returncode != 0:
+            terminal = sys.stdin is not None and sys.stdin.isatty()
+            if subprocess.run(["sudo"] + ([] if terminal else ["-n"]) + ["rm", "-f", link],
+                              capture_output=not terminal).returncode != 0:
                 warn(f"{link} stays (sudo rm {link} removes it)")
                 continue
         ok(f"removed {link}")
@@ -222,6 +228,16 @@ def uninstall(keep_data):
     if WINDOWS:
         windows_leftovers()
     remove_folder(keep_data)
-    say("OpenDMTQ is uninstalled." if not keep_data else
-        f"OpenDMTQ is uninstalled. Its data stays in {os.path.join(os.path.abspath(ROOT), 'data')}; the same folder "
-        f"with OpenDMTQ in it again takes it back ({CLI} setup).")
+    if not keep_data:
+        say("OpenDMTQ is uninstalled.")
+        return
+    # The way back over the data kept: the install's own lines into the same folder (the program that ran this is gone).
+    data = os.path.join(os.path.abspath(ROOT), "data")
+    if WINDOWS:
+        say(f"OpenDMTQ is uninstalled. Its data stays in {data}: the Windows zip of OpenDMTQ unpacked into the same folder "
+            "again takes it back.")
+        return
+    from opendmtq_tools import manifest
+    from .folders import version
+    say(f"OpenDMTQ is uninstalled. Its data stays in {data}; the one command into the same folder takes it back:")
+    say(f"  {manifest.one_command(version(), os.path.abspath(ROOT))}")

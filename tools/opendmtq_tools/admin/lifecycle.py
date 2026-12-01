@@ -14,6 +14,7 @@ import json
 import os
 import re
 import socket
+import subprocess
 import time
 
 from flask import abort, flash, redirect, render_template, request, session, url_for
@@ -152,6 +153,60 @@ def restart_server():
     as the setup's change of address does). These pages restart with it."""
     request_file("restart.request", str(int(time.time())))
     changed("server:restart", auth.client_ip())
+
+
+def path_link():
+    """The opendmtq command on the PATH that host/install.sh made for this install (/usr/local/bin or ~/.local/bin, a link
+    into its folder), or None (Windows, a clone run as ./opendmtq)."""
+    root = os.environ.get("OPENDMTQ_ROOT", "")
+    if os.name == "nt" or not root:
+        return None
+    for folder in ("/usr/local/bin", os.path.expanduser("~/.local/bin")):
+        link = os.path.join(folder, "opendmtq")
+        try:
+            if os.path.islink(link) and os.path.abspath(os.readlink(link)).startswith(os.path.abspath(root) + os.sep):
+                return link
+        except OSError:
+            continue
+    return None
+
+
+def start_command():
+    """How the stopped server is started again in a terminal: the command on the PATH where the install made one (it works
+    in any folder), else the install's own by its path."""
+    import shlex
+    if path_link():
+        return "opendmtq start"
+    return shlex.join([os.path.join(os.environ.get("OPENDMTQ_ROOT", "") or ".", "opendmtq"), "start"])
+
+
+def link_stays():
+    """The opendmtq command on the PATH that the removal cannot take away by itself (host/opendmtq_host/remove.py): one in a
+    folder of the system's that this user may change only through sudo, and sudo asks for a password (the running
+    program has no terminal to type it in). None where it goes with the rest."""
+    link = path_link()
+    if not link or os.access(os.path.dirname(link), os.W_OK):
+        return None
+    try:
+        asks = subprocess.run(["sudo", "-n", "true"], capture_output=True, timeout=10).returncode != 0
+    except (OSError, subprocess.SubprocessError):
+        asks = True
+    return link if asks else None
+
+
+def command_words(command):
+    """A command as a box to copy shows it: a line break allowed after each slash of its paths and addresses (<wbr>, which
+    the copy leaves out), and at its spaces, never inside a word."""
+    return settings_card().address_words(command)
+
+
+def install_again():
+    """The way back over what a removal that kept the data leaves, for the removal page: the one command into the same
+    folder on Linux and macOS; None on Windows (the zip, unpacked there again: in words)."""
+    if install_kind() != "host":
+        return None
+    from .. import manifest
+    return manifest.one_command(os.environ.get("OPENDMTQ_VERSION", ""), os.environ.get("OPENDMTQ_ROOT", ""))
 
 
 def uninstall_server(keep_data, confirm):
@@ -1034,5 +1089,9 @@ def server_uninstall():
             abort(404)
         flash(e.words, e.tone)
         return redirect(url_for("server_page") + "#remove")
+    # What stays where nothing can take it away by itself, and the way back over the data kept, said on this last page;
+    # each command a line may break after a slash of (never inside a word: it is long on a phone).
+    again = install_again() if keep else None
     return render_template("server_removing.html", kind=install_kind(), keep=keep, ping=url_for("setup_ping"),
-                           instance=setup.STARTED)
+                           instance=setup.STARTED, folder=os.environ.get("OPENDMTQ_ROOT", ""), link=link_stays(),
+                           again=command_words(again) if again else None)

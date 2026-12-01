@@ -1821,6 +1821,68 @@ class FiguresChildTest(unittest.TestCase):
             open(path, encoding="utf-8").read() for path in glob.glob(os.path.join(ROOT, "server", "**", "*.php"), recursive=True)))), 1)
 
 
+@unittest.skipIf(sys.platform == "win32", "the command on a Linux or macOS PATH")
+class HostRemoveTest(unittest.TestCase):
+    """DEP-367: the uninstall's command on the PATH in a folder of the system's (sudo): on a terminal sudo may ask for the
+    user's password there, as the install's did; without one (the admin pages' uninstall, which the running program does)
+    only where it asks nothing, else it is said. The last line with the data kept: the one command into the same folder,
+    not ./opendmtq setup, which the removal deleted (main: sudo -n always, the link left pointing at nothing, and the
+    words named a command that was gone)."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, os.path.join(ROOT, "host"))
+        from opendmtq_host import remove
+        cls.remove = remove
+
+    def removing(self, terminal):
+        """remove_link on a link into an install whose folder only sudo changes: the commands it ran, and what it said."""
+        with tempfile.TemporaryDirectory() as d:
+            root, folder = os.path.join(d, "srv", "odq"), os.path.join(d, "bin")
+            os.makedirs(root)
+            os.makedirs(folder)
+            link = os.path.join(folder, "opendmtq")
+            os.symlink(os.path.join(root, "opendmtq"), link)
+            ran, said = [], []
+            real_remove = os.remove
+
+            def refuse(path):
+                # The system's folder: this user may not change it.
+                if path == link:
+                    raise PermissionError(13, "Permission denied", path)
+                real_remove(path)
+
+            with mock.patch.multiple(self.remove, ROOT=root, LINK_FOLDERS=(folder,), WINDOWS=False,
+                                     ok=said.append, warn=said.append), \
+                    mock.patch.object(self.remove.os, "remove", refuse), \
+                    mock.patch.object(self.remove.subprocess, "run",
+                                      lambda cmd, **k: ran.append(cmd) or subprocess.CompletedProcess(cmd, 0 if terminal else 1)), \
+                    mock.patch.object(self.remove.sys, "stdin", mock.Mock(isatty=lambda: terminal)):
+                self.remove.remove_link()
+            return ran, said, link
+
+    def test_on_a_terminal_sudo_may_ask_without_one_it_is_said(self):
+        ran, said, link = self.removing(terminal=True)
+        self.assertEqual(ran, [["sudo", "rm", "-f", link]])
+        self.assertEqual(said, [f"removed {link}"])
+        ran, said, link = self.removing(terminal=False)
+        self.assertEqual(ran, [["sudo", "-n", "rm", "-f", link]])
+        self.assertEqual(said, [f"{link} stays (sudo rm {link} removes it)"])
+
+    def test_with_the_data_kept_the_way_back_is_the_one_command(self):
+        said = []
+        with tempfile.TemporaryDirectory() as d:
+            root = os.path.join(d, "My Server")
+            with mock.patch.multiple(self.remove, ROOT=root, WINDOWS=False, say=said.append, remove_service=lambda: None,
+                                     remove_link=lambda: None, remove_folder=lambda keep: None):
+                self.remove.uninstall(True)
+        last = "\n".join(said)
+        self.assertIn("the one command into the same folder takes it back:", last)
+        self.assertIn("/host/get.sh | OPENDMTQ_DIR=", last)
+        self.assertIn(root, last)
+        self.assertNotIn("./opendmtq setup", last)
+
+
 @unittest.skipIf(sys.platform in ("win32", "darwin"), "the Linux start with the computer")
 class HostServiceTest(unittest.TestCase):
     """A host install's start with the computer on a Linux without systemd (a container, a system with another init):

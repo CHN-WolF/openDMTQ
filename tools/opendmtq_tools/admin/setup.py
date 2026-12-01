@@ -1260,8 +1260,9 @@ def server_stop():
         return redirect(url_for("server_page"))
     # How to start it again: OpenDMTQ.exe on Windows, the command elsewhere. The page looks for these pages to answer
     # (data-ping): it says when the server has stopped, and when it runs again.
+    from .lifecycle import command_words, start_command
     return render_template("server_stopped.html", windows=os.name == "nt", ping=url_for("setup_ping"), instance=STARTED,
-                           address=f"http://{core.PUBLIC_HOST}/")
+                           address=f"http://{core.PUBLIC_HOST}/", start=command_words(start_command()))
 
 
 def stop_server():
