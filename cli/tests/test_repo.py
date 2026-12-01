@@ -1548,6 +1548,90 @@ class HostAdminConfTest(unittest.TestCase):
             self.assertNotIn("18791/opendmtq/admin/\"", conf)
 
 
+class HostPhpIniTest(unittest.TestCase):
+    """The Windows bundle's php.ini (host/opendmtq_host/apache.py, DEP-140): PHP loads its extensions with Windows' ANSI
+    functions, which read the folder's name in the system's code page, so the file is written in it (before 0.11.4 the
+    bundle unpacked in a user folder with Korean letters never started)."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, os.path.join(ROOT, "host"))
+        from opendmtq_host import apache
+        cls.apache = apache
+
+    def written(self, folder, code_page):
+        """php.ini's bytes as a start on Windows writes them, with the bundle in folder on a PC whose code page for
+        programs that are not Unicode is code_page (Python's name for it)."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.run_folder = tmp.name
+        found = {"phpext": folder + "\\runtime\\php\\ext"}
+        # Only php.ini is looked at: Apache's two files, the logs' settings and the data folders are another test's (and
+        # not this PC's).
+        with mock.patch.object(self.apache, "WINDOWS", True), mock.patch.object(self.apache, "RUN", tmp.name), \
+                mock.patch.object(self.apache, "log_settings", return_value={}), \
+                mock.patch.object(self.apache, "ROOT", folder, create=True), \
+                mock.patch.object(self.apache, "CODE_PAGE", code_page, create=True), \
+                mock.patch.object(self.apache, "make_folders"), \
+                mock.patch.object(self.apache, "admin_conf", return_value=""), \
+                mock.patch.object(self.apache, "httpd_conf", return_value=""):
+            self.apache.write_configs({"TZ": "Asia/Seoul"}, found)
+        with open(os.path.join(tmp.name, "php.ini"), "rb") as f:
+            return f.read()
+
+    def test_a_korean_user_folder_is_written_in_the_korean_code_page(self):
+        data = self.written("C:\\Users\\홍길동\\Open DMTQ", "cp949")
+        # The bytes PHP hands Windows are the folder's own in code page 949, which Windows reads back to the same name.
+        self.assertIn('extension_dir = "C:/Users/홍길동/Open DMTQ/runtime/php/ext"'.encode("cp949"), data)
+        # Not UTF-8's, which code page 949 reads as other letters: the folder PHP looked in before, which is not there.
+        self.assertNotIn("홍길동".encode("utf-8"), data)
+        self.assertIn(b"extension = sqlite3\n", data)
+
+    def test_a_western_name_is_written_in_its_own_code_page(self):
+        data = self.written("C:\\Users\\José\\OpenDMTQ", "cp1252")
+        self.assertIn(b'extension_dir = "C:/Users/Jos\xe9/OpenDMTQ/runtime/php/ext"', data)
+        self.assertNotIn("José".encode("utf-8"), data)
+
+    def test_plain_letters_are_written_as_before(self):
+        # A path of plain letters (spaces and all) reads alike in every code page: the file is what it always was.
+        found = {"phpext": "C:\\Users\\player\\Open DMTQ\\runtime\\php\\ext"}
+        before = self.apache.php_ini({"TZ": "Asia/Seoul"}, found).encode("utf-8")
+        self.assertEqual(self.written("C:\\Users\\player\\Open DMTQ", "cp1252"), before)
+        self.assertEqual(self.written("C:\\Users\\player\\Open DMTQ", "cp949"), before)
+
+    def test_a_name_the_code_page_has_no_letters_for_stops_the_start_with_what_to_do(self):
+        # Korean letters on a Western Windows: no bytes would name the folder, so the start says so in words and how to
+        # go on, rather than PHP's "could not find driver" after it.
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out), self.assertRaises(SystemExit):
+            self.written("C:\\Users\\홍길동\\OpenDMTQ", "cp1252")
+        said = out.getvalue()
+        self.assertIn("the server cannot start in C:\\Users\\홍길동\\OpenDMTQ", said)
+        self.assertIn("Move the OpenDMTQ folder to one whose path has plain letters, such as C:\\OpenDMTQ", said)
+        self.assertFalse(os.path.exists(os.path.join(self.run_folder, "php.ini")))
+
+    def test_a_first_start_in_such_a_folder_says_so_before_anything_is_written_or_said_of_the_server(self):
+        # The window's first start (OpenDMTQ.exe, the setup): the reason comes right after the programs found, not under
+        # the settings' lines and the password, and no .env is written in a folder the server cannot run in.
+        from opendmtq_host import server, setup
+        folder = tempfile.mkdtemp(prefix="홍길동 ")
+        self.addCleanup(shutil.rmtree, folder, True)
+        written = mock.Mock(return_value={})
+        out = io.StringIO()
+        with mock.patch.object(setup, "WINDOWS", True), mock.patch.object(server, "WINDOWS", True), \
+                mock.patch.object(server, "ROOT", folder), mock.patch.object(self.apache, "ROOT", folder, create=True), \
+                mock.patch.object(self.apache, "CODE_PAGE", "cp1252", create=True), \
+                mock.patch.object(setup, "opening", return_value={}), mock.patch.object(setup, "make_folders"), \
+                mock.patch.object(setup, "leave_port_80"), mock.patch.object(setup, "ensure_settings", written), \
+                mock.patch.object(setup, "settings", return_value={}), \
+                mock.patch.object(setup, "setup_finished", return_value=False), \
+                mock.patch.object(setup, "summary"), mock.patch.object(setup, "cmd_run"), \
+                mock.patch("sys.stdout", out), self.assertRaises(SystemExit):
+            setup.cmd_setup(argparse.Namespace(host=None, from_folder=None))
+        written.assert_not_called()
+        self.assertIn("Move the OpenDMTQ folder", out.getvalue())
+
+
 class OwnerIdRuleTest(unittest.TestCase):
     def test_the_command_line_the_admin_pages_and_the_site_take_one_owners_id(self):
         # The owner's ID as the players' site takes it, the same in the three places that say or take it (CLI-95, ADM-228).

@@ -12,7 +12,7 @@ from .output import die, ok, say, tell, warn
 from .programs import programs
 from .settings import admin_url, ensure_settings, leave_port_80, settings, site_url
 from .folders import make_folders, version
-from .server import cmd_run, open_setup
+from .server import check_folder, cmd_run, open_setup
 from .commands import app_manifest, build_status, cmd_import, cmd_start, show_address
 from .database import accounts
 
@@ -81,6 +81,10 @@ def have_base_apk():
 def cmd_setup(args):
     """First run, or again at any time: settings, files, server, app. Only what is missing is done."""
     found = opening()
+    if WINDOWS:
+        # A folder the server cannot run in is said first, before the settings are written and the window's lines
+        # about them, which a stop at the start of the run would leave above its reason.
+        check_folder()
     make_folders()
     # Off port 80 before the settings are filled in and named, for a server set up on it before 0.11.0.
     leave_port_80()

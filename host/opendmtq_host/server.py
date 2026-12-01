@@ -23,7 +23,7 @@ from .settings import (admin_port, admin_url, choose_admin_port, forget_old_admi
                        require_settings, settings, site_url)
 from .folders import php_command, server_env, tool, tools_env
 from . import apache
-from .apache import log_settings, write_configs
+from .apache import check_code_page, log_settings, write_configs
 from .database import database_problem, keeper_file
 
 # How often the running server looks at LOG_FORMAT and LOG_LEVEL again (seconds): a change on the admin pages holds
@@ -556,7 +556,8 @@ def check_address(values):
 
 
 def check_folder():
-    """The install's folder must be writable (data/ is in it); on Windows, better outside OneDrive."""
+    """The install's folder must be writable (data/ is in it), and on Windows its path one PHP can be given; on Windows,
+    better outside OneDrive."""
     probe = os.path.join(ROOT, ".write-test")
     try:
         with open(probe, "w", encoding="ascii") as f:
@@ -565,6 +566,9 @@ def check_folder():
     except OSError:
         die(f"OpenDMTQ cannot write in {ROOT}. Move the OpenDMTQ folder to one of your own (for example "
             "C:\\OpenDMTQ or your Documents) and start it there.")
+    if WINDOWS:
+        # Its letters in the code page PHP reads its extensions' folder in (apache.check_code_page).
+        check_code_page(ROOT)
 
 
 def cmd_run(args, values=None, found=None):

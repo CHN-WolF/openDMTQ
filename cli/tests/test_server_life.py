@@ -211,16 +211,37 @@ class HostRemoveTest(unittest.TestCase):
         with open(os.path.join(REPO, "host", "opendmtq_host", "server.py"), encoding="utf-8") as f:
             self.assertIn("LimitFlags = 0x2000 | 0x800", f.read())
 
+    def test_on_windows_a_folder_with_korean_letters_reaches_the_script_whole(self):
+        # DEP-142: cmd reads a script's lines in the console's code page, which a script started without a console cannot
+        # change: a folder's name written into the file came out as another name, and a folder such as a Korean user's
+        # stayed after the uninstall. The folder goes to the script in its environment, which cmd reads in Unicode; the
+        # file itself is plain ASCII and names no folder.
+        folder = "C:\\Users\\홍길동\\Open DMTQ"
+        started = []
+        with mock.patch.object(self.remove, "WINDOWS", True), mock.patch.object(self.remove, "ROOT", folder), \
+                mock.patch.object(self.remove.os.path, "abspath", lambda p: p), \
+                mock.patch.object(self.remove.subprocess, "Popen", lambda *a, **k: started.append((a, k))), \
+                mock.patch.object(self.remove.tempfile, "gettempdir", lambda: self._tmp.name), mock.patch("builtins.print"):
+            self.remove.remove_folder(False)
+        args, kwargs = started[0]
+        self.assertEqual(kwargs["env"]["OPENDMTQ_REMOVE"], folder)
+        with open(args[0][2], "rb") as f:
+            script = f.read()
+        self.assertTrue(script.isascii())
+        self.assertNotIn(folder.encode("utf-8"), script)
+
     def test_the_windows_script_waits_and_keeps_what_is_kept(self):
-        whole = self.remove.remover_script(r"C:\Users\someone\Desktop\OpenDMTQ", False)
-        self.assertIn('set "D=C:\\Users\\someone\\Desktop\\OpenDMTQ"', whole)
+        whole = self.remove.remover_script(False)
+        # The folder from the environment, the file plain ASCII.
+        self.assertIn('set "D=%OPENDMTQ_REMOVE%"', whole)
+        self.assertTrue(whole.isascii())
         self.assertIn('rd /s /q "%D%"', whole)
         # Two seconds between tries, two minutes at most, then the script itself.
         self.assertIn("ping -n 3 127.0.0.1 >nul", whole)
         self.assertIn("if %N% GEQ 60 goto done", whole)
         self.assertIn('del /f /q "%~f0"', whole)
         self.assertTrue(whole.endswith("\r\n"))
-        kept = self.remove.remover_script(r"C:\OpenDMTQ", True)
+        kept = self.remove.remover_script(True)
         self.assertIn('if /i not "%%~nxi"=="data" rd /s /q "%%i"', kept)
         self.assertIn('if /i not "%%~nxi"==".env" del /f /q "%%i"', kept)
         self.assertNotIn('rd /s /q "%D%"', kept)

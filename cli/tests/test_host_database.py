@@ -253,8 +253,11 @@ class WindowsBundleTest(HostCase):
         found = {"php": "C:/B/runtime/php/php.exe", "phpext": "C:/B/runtime/php/ext", "phpini": run}
         ran = []
         from opendmtq_host import folders
+        # Windows' code page for programs that are not Unicode, as a Western Windows has it (Python's "mbcs" is Windows'
+        # own): php.ini is written in it (apache.php_ini_bytes).
         with mock.patch.multiple(self.database, WINDOWS=True), mock.patch("opendmtq_host.programs.programs", lambda: found), \
                 mock.patch.multiple(folders, WINDOWS=True, RUN=run, make_folders=lambda: None), \
+                mock.patch("opendmtq_host.apache.CODE_PAGE", "cp1252"), \
                 mock.patch.object(self.database.subprocess, "run",
                                   lambda cmd, **k: ran.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", "")):
             code, _ = self.database.HostPlace().migrate({"DATABASE_URL": "postgres://odq@192.168.1.20/opendmtq"},

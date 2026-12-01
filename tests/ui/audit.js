@@ -2350,7 +2350,15 @@ async function portalFlows(contexts) {
   // The day and the month are held together by a no-break space (lib.php month_moment()): \s in the text, &nbsp; in the
   // markup page.content() gives.
   const startsAnew = /Starts anew on \d+(?:\s|&nbsp;)\w+ at \d\d:\d\d/.test(await month.content());
-  check("the month's tab ranks this month and keeps the months before", onPodium > 0 && monthsBefore > 0 && startsAnew, `${onPodium} on the podium, ${monthsBefore} months before, ${startsAnew}`);
+  // Someone on the podium when the database has plays of this month: the rankings count months in UTC (ranking_lib.php
+  // month_name()), and a run that crosses the turn of a month after the seed (09:00 on the 1st in Seoul) has none, which
+  // the tab is right to show as nobody. What the database held at the keys stage (run.sh's keys.json) says which it is.
+  const now = new Date();
+  const monthStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1) / 1000;
+  const held = fs.existsSync(path.join(OUT, 'keys.json')) ? JSON.parse(fs.readFileSync(path.join(OUT, 'keys.json'), 'utf8')).plays : null;
+  const playsThisMonth = held ? held.filter(play => play[4] >= monthStart).length : null;
+  check("the month's tab ranks this month and keeps the months before", (playsThisMonth === 0 || onPodium > 0) && monthsBefore > 0 && startsAnew,
+    `${onPodium} on the podium (${playsThisMonth ?? 'unknown'} plays this month in the database), ${monthsBefore} months before, ${startsAnew}`);
   await month.close();
 
   // An account linked to its game player (the owner links it on the Accounts page): the site's top shows that player's

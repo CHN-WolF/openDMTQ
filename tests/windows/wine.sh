@@ -47,6 +47,9 @@ RUN dpkg --add-architecture i386 && apt-get update -qq && DEBIAN_FRONTEND=nonint
       wine-stable-i386=11.0.0.0~bookworm-1 >/dev/null \
     && rm -rf /var/lib/apt/lists/*
 ENV PATH=/opt/wine-stable/bin:$PATH
+# The Korean locale, which Wine takes its code page for programs that are not Unicode from (949, as a Korean Windows has).
+RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends locales >/dev/null \
+    && sed -i 's/^# ko_KR.UTF-8 UTF-8/ko_KR.UTF-8 UTF-8/' /etc/locale.gen && locale-gen >/dev/null && rm -rf /var/lib/apt/lists/*
 DOCKERFILE
   network=()
   status=0
@@ -60,7 +63,9 @@ DOCKERFILE
     [ -f "$APK" ] || { echo "FAIL no such client: $APK"; exit 1; }
     client=(-v "$(cd "$(dirname "$APK")" && pwd)/$(basename "$APK"):/client.apk:ro" -e CLIENT=/client.apk)
   fi
+# A Korean Windows: its language (LANG) and a user whose name, and so whose folder, has Korean letters (WINEUSERNAME).
   docker run --rm --name "$NAME_PREFIX-wine" "${network[@]}" "${client[@]}" -e IN_WINE=1 -e PORT="$PORT" -e CLOSED="${CLOSED:-}" -e WINEDEBUG=-all \
+    -e LANG=ko_KR.UTF-8 -e USER=홍길동 -e WINEUSERNAME=홍길동 \
     -e WINEPREFIX=/tmp/wine -v "$OUT/OpenDMTQ:/bundle:ro" -v "$ROOT:/repo:ro" "$WINE_IMAGE" bash /repo/tests/windows/wine.sh \
     || status=$?
   if [ -n "${CLOSED:-}" ]; then
@@ -87,15 +92,24 @@ is() { [ "$(code "$2")" = "$1" ]; }
 if [ -n "${CLOSED:-}" ]; then
   expect "this container has no way out" sh -c '! curl -s -m 5 -o /dev/null https://github.com'
 fi
-# The bundle's copy, with the Wine changes above, in a folder with a space in its name, as under a user's own name: every
-# path the bundle writes, and every one its Apache reads, must survive it.
-cp -r /bundle "/tmp/Open DMTQ"
-cd "/tmp/Open DMTQ"
+export WINEDLLOVERRIDES="vcruntime140=n;vcruntime140_1=n"
+# What a window that went wrong shows: a Python error, a line with "error:", or the program's own stop line ("  error ...").
+WENT_WRONG='Traceback|error:|^ *error '
+# Wine sets itself up on its first program, with a line or two about it: not part of what is checked. Its user folder is
+# named after USER (a Korean name, outside), and its code page for programs that are not Unicode is the one LANG's
+# language has: 949, as on a Korean Windows.
+wine cmd /c ver >/dev/null 2>&1 || true
+# The bundle's copy, with the Wine changes above, where the README's way puts it: unpacked in the user's own folder,
+# whose name has Korean letters (and a space in the bundle's), as C:\Users\<name>\Open DMTQ. Every path the bundle
+# writes, every one its Apache reads, and the folder PHP loads its extensions from (in that code page) must survive it.
+D="$WINEPREFIX/drive_c/users/$USER/Open DMTQ"
+cp -r /bundle "$D"
+cd "$D"
 rm -f runtime/python/_wmi.pyd
 sed -i '/runtime\/python\/_wmi\.pyd$/d' app/MANIFEST.sha256 2>/dev/null || true
-export WINEDLLOVERRIDES="vcruntime140=n;vcruntime140_1=n"
-# Wine sets itself up on its first program, with a line or two about it: not part of what is checked.
-wine cmd /c ver >/dev/null 2>&1 || true
+# Or the folder would prove nothing: the code page is the one a Korean Windows has.
+code_page() { wine runtime/python/python.exe -I -c "import ctypes; print(ctypes.windll.kernel32.GetACP())" 2>/dev/null | tr -d '\r'; }
+expect "Wine's code page for programs that are not Unicode is Korean's, 949" test "$(code_page)" = 949
 
 expect "OpenDMTQ.exe starts the bundle's Python and the host program" sh -c 'wine OpenDMTQ.exe --help 2>&1 | grep -q "Run an OpenDMTQ server without containers"'
 
@@ -113,7 +127,7 @@ cp /tmp/content/songs.json /tmp/game/_info/songList.json
 (OPENDMTQ_START_WAIT=5 timeout 900 wine OpenDMTQ.exe 2>&1 | cat > /tmp/first.log &)
 for _ in $(seq 1 150); do
   grep -q '^ADMIN_PASSWORD=' .env 2>/dev/null && break
-  grep -q 'Traceback\|error:' /tmp/first.log 2>/dev/null && break
+  grep -qE "$WENT_WRONG" /tmp/first.log 2>/dev/null && break
   sleep 2
 done
 expect "a first start with no .env writes one: the address, the port, a password" \
@@ -122,13 +136,18 @@ expect "a first start with no .env writes one: the address, the port, a password
 first=$(sed -n 's/^LISTEN_PORT=\([0-9]*\).*/\1/p' .env 2>/dev/null | tr -d '\r' || true)
 for _ in $(seq 1 150); do
   case "$(code "http://127.0.0.1:${first:-1}/opendmtq/health.php")" in 200 | 503) break ;; esac
-  grep -q 'Traceback\|error:' /tmp/first.log 2>/dev/null && break
+  grep -qE "$WENT_WRONG" /tmp/first.log 2>/dev/null && break
   sleep 2
 done
 expect "and runs the server on the port it chose (${first:-none})" sh -c "case \$(curl -s -o /dev/null -w '%{http_code}' -m 10 \
   http://127.0.0.1:${first:-1}/opendmtq/health.php) in 200 | 503) exit 0 ;; esac; exit 1"
-expect "with nothing gone wrong in its window" sh -c "! grep -q 'Traceback\|error:' /tmp/first.log"
-grep -q 'Traceback\|error:' /tmp/first.log && tail -n 30 /tmp/first.log
+expect "with nothing gone wrong in its window" sh -c "! grep -qE '$WENT_WRONG' /tmp/first.log"
+grep -qE "$WENT_WRONG" /tmp/first.log && tail -n 30 /tmp/first.log
+# PHP's own parts (its database and multibyte text functions) load from the Korean user folder: php.ini names their folder
+# in the code page PHP reads it in (before 0.11.4 not one loaded there, and the server never started).
+php_has() { wine runtime/php/php.exe -c .host/run/php.ini -m 2>/dev/null | tr -d '\r' | grep -qx "$1"; }
+php_loads_its_parts() { php_has sqlite3 && php_has mbstring; }
+expect "PHP loads its extensions from the user folder" php_loads_its_parts
 # A new install's one port is 8791: the players' site, the admin pages and the API on it (DEP-46), the admin service's own
 # port elsewhere on loopback, never shown.
 expect "a new install takes port 8791 (${first:-none})" test "${first:-}" = 8791
@@ -429,7 +448,9 @@ expect "and nothing of it is left running" test -z "$(left)"
 
 # Started again as the owner did (a double-click on OpenDMTQ.exe), with the .env the first run used, Windows line ends
 # and all: the same ID and password open both doors (the owner's report: they did not).
-(timeout 600 wine OpenDMTQ.exe 2>&1 | cat > /tmp/again.log &)
+# As long as the first run's window may live: the steps after it take their time on a busy machine, where Wine starts each
+# program slowly, and a window ended by this wait would read as a server that did not start again.
+(timeout 1500 wine OpenDMTQ.exe 2>&1 | cat > /tmp/again.log &)
 for _ in $(seq 1 150); do
   case "$(code "http://127.0.0.1:$PORT/opendmtq/health.php")" in 200 | 503) break ;; esac
   sleep 2
@@ -450,13 +471,19 @@ offers() { grep -q 'action="/opendmtq/admin/server/restart"' <<<"$page" && grep 
 expect "the Server page offers Restart and Uninstall here" offers
 before=$(web "$A/setup/ping")
 web -o /dev/null --data-urlencode "csrf=$(token <<<"$page")" "$A/server/restart"
+# A restart starts every program of the server again, which takes Wine half a minute on an idle machine and minutes on a
+# busy one: five minutes, so that only a restart that does not come fails.
 restarted=no
-for _ in $(seq 1 120); do
+for _ in $(seq 1 300); do
   now=$(curl -s -m 3 "$A/setup/ping" || true)
   if [ -n "$now" ] && [ "$now" != "$before" ]; then restarted=yes; break; fi
   sleep 1
 done
 expect "Restart on the Server page starts every part again in the same window" test "$restarted" = yes
+if [ "$restarted" != yes ]; then
+  tail -n 25 /tmp/again.log | tr -d '\r'
+  tail -n 15 data/state/logs/programs.log 2>/dev/null | tr -d '\r' || true
+fi
 rm -f "$jar"
 for _ in $(seq 1 30); do
   is 200 "$A/login" && break
@@ -504,14 +531,22 @@ tail -n 4 /tmp/delete.log
 before=$(web "$A/setup/ping")
 timeout 600 wine OpenDMTQ.exe repair 2>&1 | cat > /tmp/repair.log || true
 tail -n 8 /tmp/repair.log
-expect "OpenDMTQ.exe repair checks everything and the window starts the server again with it" grep -q "the server started again with it" /tmp/repair.log
+# Its last words say the server started again, or (past its own wait, on a busy machine) that it is still starting: both
+# are right, and the next check is whether it answers.
+expect "OpenDMTQ.exe repair checks everything and the window starts the server again with it" \
+  grep -qE "the server started again with it|the server is still starting again" /tmp/repair.log
 restarted=no
-for _ in $(seq 1 120); do
+for _ in $(seq 1 300); do
   now=$(curl -s -m 3 "$A/setup/ping" || true)
   if [ -n "$now" ] && [ "$now" != "$before" ]; then restarted=yes; break; fi
   sleep 1
 done
 expect "and it answers again" test "$restarted" = yes
+# When it does not: what the window and its programs said meanwhile, for the run's log.
+if [ "$restarted" != yes ]; then
+  tail -n 25 /tmp/again.log | tr -d '\r'
+  tail -n 15 data/state/logs/programs.log 2>/dev/null | tr -d '\r' || true
+fi
 rm -f "$jar"
 for _ in $(seq 1 30); do
   is 200 "$A/login" && break
@@ -524,11 +559,11 @@ asked=$(web -o /tmp/uninstall.html -w '%{http_code}' --data-urlencode "csrf=$(we
 expect "Uninstall on the Server page is asked for ($asked)" test "$asked" = 200
 # The folder goes once the window has closed: its script tries again every two seconds.
 for _ in $(seq 1 180); do
-  [ -e "/tmp/Open DMTQ" ] || break
+  [ -e "$D" ] || break
   sleep 1
 done
-expect "and the bundle's folder is gone once its window has closed" test ! -e "/tmp/Open DMTQ"
-[ -e "/tmp/Open DMTQ" ] && { ls -A "/tmp/Open DMTQ"; tail -n 8 /tmp/again.log; }
+expect "and the bundle's folder is gone once its window has closed" test ! -e "$D"
+[ -e "$D" ] && { ls -A "$D"; tail -n 8 /tmp/again.log; }
 cd /tmp
 wineserver -k 2>/dev/null || true
 

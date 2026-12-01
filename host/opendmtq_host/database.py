@@ -146,10 +146,13 @@ class HostPlace(db.Place):
         if WINDOWS and found.get("phpext"):
             # The bundle's php.ini (its extensions: PDO's drivers among them), which a start writes: a move before the
             # first start, or with the window closed since an update, has it as this release makes it.
-            from .apache import php_ini
+            # In the code page PHP reads its extensions' folder in, as a start writes it (apache.php_ini_bytes): in UTF-8,
+            # a folder with Korean letters loads none of them on a Korean Windows.
+            from .apache import php_ini_bytes
             make_folders()
-            with open(os.path.join(found["phpini"], "php.ini"), "w", encoding="utf-8") as f:
-                f.write(php_ini(values, found))
+            data = php_ini_bytes(values, found)
+            with open(os.path.join(found["phpini"], "php.ini"), "wb") as f:
+                f.write(data)
         e = server_env(values, found)
         # The database the step is for, and only it: none of .env's (or the process's) DATABASE_* is left to count over it.
         for key in db.DATABASE_KEYS + ("OPENDMTQ_DB",):
