@@ -13,6 +13,7 @@ below) and its command line twin (cli/opendmtq_cli/db.py).
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -50,8 +51,9 @@ COPY_ROUNDS = 3
 RESTART_AFTER = 3.0
 # The API's error for a target that cannot take this server's data, by the test's reason (DESIGN 10.5's codes); any
 # other reason (it did not answer, its certificate, its client certificate) is db_unreachable.
-API_CODES = {"login": "db_login", "privileges": "db_privileges", "public": "db_privileges", "old": "db_version",
-             "newer": "db_newer", "read_only": "db_read_only", "other_data": "db_other_data"}
+API_CODES = {"login": "db_login", "login_cert": "db_login", "privileges": "db_privileges", "no_access": "db_privileges",
+             "public": "db_privileges", "old": "db_version", "newer": "db_newer", "read_only": "db_read_only",
+             "other_data": "db_other_data"}
 # ServerState's row a move leaves in the new database for the page it lands on: where from, where to, whether the
 # maintenance notice was on before, and whether the page has said it.
 MOVE_ROW = "db_move"
@@ -63,7 +65,8 @@ def why_words(why, detail="", where=None):
     """A connection's or a target's reason in the page's words (db.why_*; the reasons the data layers give). where: what
     the words name ({"address", "host", "name", "seconds", "dialect", "kind", "version", "v"})."""
     w = dict(where or {})
-    simple = {"login": "db.why_login", "privileges": "db.why_privileges", "public": "db.why_public",
+    simple = {"login": "db.why_login", "login_cert": "db.why_login_cert", "privileges": "db.why_privileges",
+              "public": "db.why_public",
               "certificate": "db.why_certificate", "tls_needed": "db.why_tls_needed", "no_tls": "db.why_no_tls",
               "no_schema": "db.why_no_schema", "ca": "db.why_ca", "client_cert": "db.why_client_cert",
               "client_cert_refused": "db.why_client_cert_refused", "client_cert_needed": "db.why_client_cert_needed",
@@ -80,8 +83,12 @@ def why_words(why, detail="", where=None):
         return t("db.why_timeout", address=w.get("address", ""), s=w.get("seconds", 5))
     if why == "no_database":
         return t("db.why_no_database", name=w.get("name", ""))
+    if why == "no_access":
+        # MySQL's and MariaDB's 1044: no such database, or none this account may use (the server does not say which).
+        return t("db.why_no_access", name=w.get("name", ""))
     if why == "old":
-        return t("db.why_old", min=OLDEST.get(w.get("dialect"), ""), kind=w.get("kind", ""), version=w.get("version", ""))
+        return t("db.why_old", min=OLDEST.get(w.get("dialect"), ""), kind=w.get("kind", ""),
+                 version=version_words(w.get("version", "")))
     if why == "newer":
         return t("db.why_newer", v=w.get("v") or detail)
     if why and why.startswith("url_"):
@@ -97,11 +104,24 @@ def where_of(look):
             "version": look.get("version", ""), "v": look.get("schema")}
 
 
+def version_words(version):
+    """A server's version as people name it, its numbers alone (the command line's version_words): MariaDB's without the
+    5.5.5- its protocol puts in front and the build it puts after (10.11.19, not 5.5.5-10.11.19-MariaDB-ubu2204-log),
+    PostgreSQL's without its packager's words (19.0, not 19.0 (Debian 19.0-2.pgdg13+1)); MySQL's and SQLite's as they
+    are."""
+    text = str(version or "")
+    if text.startswith("5.5.5-"):
+        text = text[len("5.5.5-"):]
+    m = re.match(r"[0-9]+(?:\.[0-9]+)*", text)
+    return m.group(0) if m else text
+
+
 def kind_words(look):
     """The database's kind as the Kind row says it."""
     if look.get("dialect") == "sqlite":
         return t("db.kind_sqlite")
-    return t("db.kind_server", kind=KINDS.get(look.get("dialect"), look.get("dialect", "")), version=look.get("version", ""))
+    return t("db.kind_server", kind=KINDS.get(look.get("dialect"), look.get("dialect", "")),
+             version=version_words(look.get("version", "")))
 
 
 def timeouts_words(timeouts):
@@ -217,8 +237,8 @@ FORM_KINDS = {"sqlite": "sqlite", "mysql": "mysql", "mariadb": "mysql", "pgsql":
 # (data.move.check_target's and the connection's own): the flow shows each passed, stopped there with why, or not reached.
 CHECK_STEPS = (("reach", ("refused", "name", "timeout", "driver", "other", "same", "another")),
                ("tls", ("certificate", "tls_needed", "no_tls", "ca")),
-               ("login", ("login", "no_database", "client_cert", "client_cert_refused", "client_cert_needed",
-                          "password_file", "key_password_file")),
+               ("login", ("login", "login_cert", "no_database", "no_access", "client_cert", "client_cert_refused",
+                          "client_cert_needed", "password_file", "key_password_file")),
                ("version", ("old",)),
                ("data", ("privileges", "public", "read_only", "other_data", "newer", "no_schema")))
 
@@ -271,7 +291,7 @@ def checklist(out, target_look, own=False):
         "reach": t("db.check_ms", ms=out.get("ms")) if out.get("ms") is not None else "",
         "tls": t(TLS_WORDS.get(target_look.get("tls"), "db.tls_prefer")),
         "login": t("db.check_as", user=target_look.get("user")) if target_look.get("user") else "",
-        "version": " ".join(x for x in (KINDS.get(out.get("dialect"), ""), out.get("version") or "") if x),
+        "version": " ".join(x for x in (KINDS.get(out.get("dialect"), ""), version_words(out.get("version") or "")) if x),
         "data": (t("db.check_own") if own else t("db.check_file_kept") if sqlite and out.get("has_data")
                  else t("db.check_file") if sqlite else t("db.check_has_data") if out.get("has_data")
                  else t("db.check_empty")),
@@ -532,9 +552,9 @@ def test(target=None):
         own = look()
         ok = own["state"] in ("ok", "read_only", "preparing")
         size = core.human(own["size"]) if own.get("size") is not None else ""
-        words = (t("db.tested", ms=own.get("ms") or 0, kind=KINDS.get(own.get("dialect"), ""), version=own.get("version", ""),
-                   size=size) if ok else t("db.test_failed", why=why_words(own.get("why"), own.get("detail", ""),
-                                                                            where_of(own))))
+        words = (t("db.tested", ms=own.get("ms") or 0, kind=KINDS.get(own.get("dialect"), ""),
+                   version=version_words(own.get("version", "")), size=size)
+                 if ok else t("db.test_failed", why=why_words(own.get("why"), own.get("detail", ""), where_of(own))))
         return {"ok": ok, "why": own.get("why"), "detail": own.get("detail", ""), "ms": own.get("ms"),
                 "dialect": own.get("dialect"), "version": own.get("version", ""), "size": own.get("size"),
                 "has_data": None, "words": words}
@@ -555,8 +575,11 @@ def test(target=None):
             size = None
     out["size"] = size
     if out.get("ok"):
+        # Another database's own size says nothing of what it holds (an empty PostgreSQL database is some megabytes of its
+        # own catalogue, an empty MySQL one 0 B): one that holds no data is said to be empty.
         out["words"] = t("db.tested", ms=out.get("ms") or 0, kind=KINDS.get(out.get("dialect"), ""),
-                         version=out.get("version", ""), size=core.human(size or 0))
+                         version=version_words(out.get("version", "")),
+                         size=core.human(size or 0) if out.get("has_data") else t("db.size_empty"))
     else:
         out["words"] = t("db.test_failed", why=why_words(out.get("why"), out.get("detail", ""), where_of(look_)))
     return out

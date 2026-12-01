@@ -473,9 +473,9 @@ SHAPES = {
         Field("state", "string", "ok; preparing (behind this release's schema: the migrations prepare it); newer (a newer "
               "release prepared it); read_only (it takes no writes: scores are not saved); down (it cannot be reached).",
               enum=["ok", "preparing", "newer", "read_only", "down"]),
-        Field("why", "string", "Why it cannot be reached (refused, name, timeout, login, no_database, privileges, "
-              "certificate, tls_needed, no_tls, no_schema, ca, client_cert, client_cert_refused, client_cert_needed, driver, "
-              "old, other), else null.", nullable=True),
+        Field("why", "string", "Why it cannot be reached (refused, name, timeout, login, login_cert, no_database, "
+              "no_access, privileges, certificate, tls_needed, no_tls, no_schema, ca, client_cert, client_cert_refused, "
+              "client_cert_needed, driver, old, other), else null.", nullable=True),
         Field("why_words", "string", "The same, as the tile says it.", nullable=True),
         Field("version", "string", "Its server's version.", nullable=True),
         Field("schema", "integer", "The schema's version it is at.", nullable=True),

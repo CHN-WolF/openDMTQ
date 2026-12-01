@@ -188,10 +188,12 @@ class ClientCertificate(TlsTest):
 
     def test_refused(self):
         pgsql = self.s.dialect == "pgsql"
-        # None given: PostgreSQL says it wants one; MySQL and MariaDB say only that the sign-in failed (1045).
-        self.assertEqual(self.why(self.with_cert(cert="", key="")), "client_cert_needed" if pgsql else "login")
-        # Without TLS at all: PostgreSQL's rule takes encrypted connections only; MySQL's sign-in fails.
-        self.assertEqual(self.why(self.with_cert(cert="", key="", tls="off")), "tls_needed" if pgsql else "login")
+        # None given: PostgreSQL says it wants one; MySQL and MariaDB say only that the sign-in failed (1045), which over
+        # TLS is the password or a client certificate (DB-151).
+        self.assertEqual(self.why(self.with_cert(cert="", key="")), "client_cert_needed" if pgsql else "login_cert")
+        # Without TLS at all: PostgreSQL's rule takes encrypted connections only; MySQL's sign-in fails, and again over
+        # TLS without a certificate.
+        self.assertEqual(self.why(self.with_cert(cert="", key="", tls="off")), "tls_needed" if pgsql else "login_cert")
         # Expired, or of an authority the server does not trust: the server refuses it in the handshake.
         self.assertEqual(self.why(self.with_cert("client-expired.pem", "client-expired.key")), "client_cert_refused")
         self.assertEqual(self.why(self.with_cert("other-client.pem", "other-client.key")), "client_cert_refused")

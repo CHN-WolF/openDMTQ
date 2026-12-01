@@ -3141,7 +3141,7 @@ The server's database, as the Database tile shows it. Never a password or a key'
 - `persistent` (boolean, or null): True when each of the game server's processes keeps one connection.
 - `timeouts` (list of integer, or null): Its time limits in seconds: connecting, waiting for a lock, a query (0: none).
 - `state` (string): ok; preparing (behind this release's schema: the migrations prepare it); newer (a newer release prepared it); read_only (it takes no writes: scores are not saved); down (it cannot be reached). One of `ok`, `preparing`, `newer`, `read_only`, `down`.
-- `why` (string, or null): Why it cannot be reached (refused, name, timeout, login, no_database, privileges, certificate, tls_needed, no_tls, no_schema, ca, client_cert, client_cert_refused, client_cert_needed, driver, old, other), else null.
+- `why` (string, or null): Why it cannot be reached (refused, name, timeout, login, login_cert, no_database, no_access, privileges, certificate, tls_needed, no_tls, no_schema, ca, client_cert, client_cert_refused, client_cert_needed, driver, old, other), else null.
 - `why_words` (string, or null): The same, as the tile says it.
 - `version` (string, or null): Its server's version.
 - `schema` (integer, or null): The schema's version it is at.

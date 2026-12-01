@@ -727,6 +727,57 @@ class TheCard(unittest.TestCase):
             self.assertFalse(os.path.exists(place.path("run/restart.request")))
 
 
+@unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
+class TestWords(unittest.TestCase):
+    """ADM-480: another database's Test in the page's words, in both languages: a server's version by its numbers (as
+    MariaDB 10.11 and 12.3, MySQL 8.4 and PostgreSQL 19 from Debian's packages named themselves to the drivers); a
+    database that holds no data said to be empty, not 0 B or the megabytes of PostgreSQL's own catalogue; MySQL's and
+    MariaDB's 1044 and 1045 said as what they may be (DB-150, DB-151)."""
+
+    VERSIONS = (("5.5.5-10.11.19-MariaDB-ubu2204-log", "mariadb", "MariaDB 10.11.19"),
+                ("12.3.3-MariaDB-ubu2404-log", "mariadb", "MariaDB 12.3.3"),
+                ("8.4.13", "mysql", "MySQL 8.4.13"),
+                ("19.0 (Debian 19.0-2.pgdg13+1)", "pgsql", "PostgreSQL 19.0"))
+
+    def said(self, lang, answer, size):
+        """test()'s words for another database whose check gives answer and whose size is size."""
+        target = data_settings.parse("mariadb://odq@192.168.1.20:3306/opendmtq")
+        handle = mock.Mock(size=mock.Mock(return_value=size))
+        with admin.app.test_request_context(headers={"Cookie": f"opendmtq_lang={lang}"}), \
+                mock.patch.object(database_card.data_move, "check_target", return_value=dict(answer)), \
+                mock.patch.object(dbm.Database, "connect", return_value=handle):
+            return str(database_card.test(target)["words"])
+
+    def test_versions_by_their_numbers_and_no_data_as_empty(self):
+        for raw, dialect, shown in self.VERSIONS:
+            answer = {"ok": True, "dialect": dialect, "version": raw, "ms": 141, "has_data": False}
+            self.assertEqual(self.said("en", answer, 8_065_024), f"The database answered in 141 ms: {shown}, empty.")
+            self.assertEqual(self.said("ko", answer, 0), f"데이터베이스가 141ms 만에 응답했습니다: {shown}, 비어 있음.")
+            # The check's version item names it alike.
+            with admin.app.test_request_context():
+                items = database_card.checklist(answer, {"dialect": dialect, "user": "odq"})
+            self.assertEqual(items[3]["note"] if dialect != "sqlite" else "", shown)
+        # One that holds data: its size.
+        answer = {"ok": True, "dialect": "mariadb", "version": "12.3.3-MariaDB-ubu2404-log", "ms": 9, "has_data": True}
+        self.assertEqual(self.said("en", answer, 3 * 1024 * 1024), "The database answered in 9 ms: MariaDB 12.3.3, 3 MB.")
+
+    def test_what_mysql_does_not_say_apart(self):
+        where = {"name": "opendmtq_none"}
+        for lang, no_access, login_cert in (
+                ("en", "there is no database named opendmtq_none, or the account may not use it",
+                 "the user or the password is not right, or the account signs in with a client certificate only"),
+                ("ko", "이름이 opendmtq_none인 데이터베이스가 없거나, 이 계정이 쓸 수 없습니다",
+                 "사용자 이름이나 비밀번호가 맞지 않거나, 클라이언트 인증서로만 로그인하는 계정입니다")):
+            with admin.app.test_request_context(headers={"Cookie": f"opendmtq_lang={lang}"}):
+                self.assertEqual(str(database_card.why_words("no_access", "", where)), no_access)
+                self.assertEqual(str(database_card.why_words("login_cert", "", where)), login_cert)
+                # Both stop the check at its sign-in.
+                for why in ("no_access", "login_cert"):
+                    items = database_card.checklist({"ok": False, "why": why, "dialect": "mariadb"},
+                                                    {"dialect": "mariadb", "name": "opendmtq_none"})
+                    self.assertEqual([i["state"] for i in items], ["ok", "ok", "bad", "skip", "skip"], why)
+
+
 @unittest.skipUnless(HAVE_FLASK and PHP, "needs Flask and PHP's command line (the tools image with the server's runner)")
 class MoveOnSqlite(unittest.TestCase):
     """ADM-451, ADM-452: a move to another SQLite file through the page, end to end: the target prepared by setup-db.php,

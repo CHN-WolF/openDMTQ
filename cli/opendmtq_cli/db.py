@@ -85,7 +85,8 @@ OWN_COMMANDS = {"DATABASE": "db move (another database) or db set (the same one)
 
 def why_words(why, detail="", where=None):
     """A connection's or a target's reason in the pages' words (DESIGN.md 10.2 db.why_*, and the reasons the two data
-    layers added: no_tls, no_schema, driver, ca, client_cert, client_cert_refused, client_cert_needed), for the terminal.
+    layers added: login_cert, no_access, no_tls, no_schema, driver, ca, client_cert, client_cert_refused,
+    client_cert_needed), for the terminal.
     where: what the reason names ({"address", "host", "name", "seconds", "dialect", "kind", "version", "v"})."""
     w = dict(where or {})
     words = {
@@ -93,7 +94,11 @@ def why_words(why, detail="", where=None):
         "name": f"the name {w.get('host', '')} is not found",
         "timeout": f"no answer from {w.get('address', 'that address')} within {w.get('seconds', 5)} seconds",
         "login": "the user or the password is not right",
+        # MySQL's and MariaDB's 1045 over TLS with no client certificate: the server says the same for both.
+        "login_cert": "the user or the password is not right, or the account signs in with a client certificate only",
         "no_database": f"there is no database named {w.get('name', '')}",
+        # MySQL's and MariaDB's 1044: the server does not say which of the two.
+        "no_access": f"there is no database named {w.get('name', '')}, or the account may not use it",
         "privileges": "the account may not make tables there",
         "public": "the account may not make tables in the public schema of a database it does not own",
         "certificate": "its certificate is not one this server trusts",
@@ -1000,8 +1005,11 @@ class Commands:
         t = self.runner.run("test", env)
         if not t.get("ok"):
             self.place.die(f"The database did not answer: {why_words(t.get('why'), t.get('detail', ''), where_of(t))}")
-        # db.tested: its time, kind, version and size (a SQLite file answers without a time of its own).
+        # db.tested: its time, kind, version and size (a SQLite file answers without a time of its own); another database
+        # that holds no data is said to be empty (an empty PostgreSQL database is megabytes of its own catalogue).
         size = f", {size_words(t['size'])}" if t.get("size") is not None else ""
+        if url and not t.get("has_data"):
+            size = ", empty"
         if t.get("dialect") == "sqlite":
             self.place.ok(f"SQLite {t.get('version', '')}{size}: {self.place.on_this_pc(t.get('path', ''))}.")
         else:

@@ -8,6 +8,7 @@ import socket
 import threading
 import time
 import unittest
+from unittest import mock
 
 from opendmtq_tools.data import db as dbm
 from opendmtq_tools.data import settings as st
@@ -553,12 +554,14 @@ class Failures(unittest.TestCase):
                                                 password=s.password)), "refused")
         self.assertEqual(self.why(st.DbSettings(s.dialect, host="no-such-host.invalid", port=s.port, name=s.name, user=s.user,
                                                 password=s.password)), "name")
-        self.assertEqual(self.why(st.DbSettings(s.dialect, host=s.host, port=s.port, name=s.name, user=s.user,
-                                                password=s.password + "-wrong")), "login")
-        # MySQL and MariaDB answer an account with no right on a database (1044) whether it is there or not: the reason
-        # is the account's rights there (the PHP layer's alike); PostgreSQL says the database is not there.
+        # A wrong password: PostgreSQL says so; MySQL and MariaDB say 1045 alike for it and for an account that takes a
+        # client certificate only, which over TLS (a server that offers it) cannot be told apart (DB-151).
+        wrong = st.DbSettings(s.dialect, host=s.host, port=s.port, name=s.name, user=s.user, password=s.password + "-wrong")
+        self.assertEqual(self.why(wrong), "login_cert" if s.dialect != "pgsql" and self.tls_offered(s) else "login")
+        # MySQL and MariaDB answer an account with no right on a database (1044) whether it is there or not: either, in
+        # the reason (DB-150); PostgreSQL says the database is not there.
         self.assertEqual(self.why(st.DbSettings(s.dialect, host=s.host, port=s.port, name="no_such_database", user=s.user,
-                                                password=s.password)), "no_database" if s.dialect == "pgsql" else "privileges")
+                                                password=s.password)), "no_database" if s.dialect == "pgsql" else "no_access")
         far = st.DbSettings(s.dialect, host="10.255.255.1", port=s.port, name=s.name, user=s.user, password=s.password,
                             connect_timeout=1)
         started = time.monotonic()
@@ -566,7 +569,7 @@ class Failures(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 5)
         # A database's name with a space reaches the server as that name.
         self.assertIn(self.why(st.DbSettings(s.dialect, host=s.host, port=s.port, name="no such db", user=s.user,
-                                             password=s.password)), ("no_database", "privileges"))
+                                             password=s.password)), ("no_database", "no_access"))
         if s.dialect == "pgsql":
             # A schema the search path cannot reach: refused, never public in its place.
             self.assertEqual(self.why(with_settings(s, schema="odq_not_there")), "no_schema")
@@ -627,6 +630,94 @@ class Failures(unittest.TestCase):
         else:
             self.assertEqual(self.why(with_settings(s, tls="on")), "no_tls")
             self.assertEqual(self.why(with_settings(s, tls="verify")), "no_tls")
+
+
+class RefusedSignIn(unittest.TestCase):
+    """DB-150, DB-151: MySQL's and MariaDB's refusals that say less than what happened, told apart as far as the server
+    lets anyone: 1044 is a database that is not there or one the account may not use (no_access); 1045 is a wrong
+    password, an account that takes encrypted connections only, or one that takes a client certificate only. The driver's
+    errors are the ones MariaDB 12.3 and MySQL 8.4 gave (their words, the address made up)."""
+
+    DENIED = "Access denied for user 'opendmtq'@'192.168.1.30' (using password: YES)"
+
+    def setUp(self):
+        try:
+            import pymysql
+        except ImportError:
+            self.skipTest("PyMySQL is not installed (the tools image has it)")
+        self.pymysql = pymysql
+        # What each connection the layer makes did: its options, in order.
+        self.made = []
+
+    def fake(self, first, offers_tls, again=None):
+        """The driver stood in for: the layer's connection fails with first (an error or None), its server offering TLS
+        or not; a second connection (the layer's try over TLS) fails with again or is made."""
+        test = self
+        flags = (self.pymysql.constants.CLIENT.SSL if offers_tls else 0) | self.pymysql.constants.CLIENT.PROTOCOL_41
+
+        class Connection:
+            def __init__(self, defer_connect=False, **options):
+                # The layer's own look at the driver (pymysql_prefers) names no server: not a connection.
+                if options:
+                    test.made.append(options)
+                self.server_capabilities = 0
+
+            def connect(self):
+                # The greeting read first (what the server offers), then the sign-in refused.
+                self.server_capabilities = flags
+                if first is not None:
+                    raise first
+
+        def connect(**options):
+            test.made.append(options)
+            if again is not None:
+                raise again
+            return mock.Mock()
+
+        return mock.patch.multiple(self.pymysql.connections, Connection=Connection), \
+            mock.patch.object(self.pymysql, "connect", connect)
+
+    def why(self, first, offers_tls, again=None, **settings):
+        one, two = self.fake(first, offers_tls, again)
+        s = st.DbSettings("mariadb", host="192.168.1.20", port=3306, name="opendmtq", user="opendmtq", password="pw",
+                          **settings)
+        with one, two, self.assertRaises(dbm.DbError) as caught:
+            dbm.Database.connect(s, "test", timed=False)
+        self.assertEqual(caught.exception.kind, "connect")
+        return caught.exception.why
+
+    def denied(self, code=1045, words=None):
+        return self.pymysql.err.OperationalError(code, words or self.DENIED)
+
+    def test_a_database_not_there_or_not_the_accounts(self):
+        # DB-150: 1044, which MariaDB and MySQL say for a database that is not there too (before: "may not make tables").
+        refused = self.denied(1044, "Access denied for user 'opendmtq'@'%' to database 'opendmtq_none'")
+        self.assertEqual(self.why(refused, offers_tls=True), "no_access")
+
+    def test_encrypted_connections_only(self):
+        # DB-151: encryption off, an account that takes encrypted connections only (REQUIRE SSL): the same sign-in over
+        # TLS is taken, so that is why (before: "the user or the password is not right").
+        self.assertEqual(self.why(self.denied(), offers_tls=True, tls="off"), "tls_needed")
+        # Tried once more over TLS, the certificate not checked, the same account and password.
+        self.assertEqual(len(self.made), 2)
+        self.assertNotIn("ssl_disabled", self.made[1])
+        self.assertIn("ssl", self.made[1])
+        self.assertEqual((self.made[1]["user"], self.made[1]["password"]), ("opendmtq", "pw"))
+
+    def test_a_client_certificate_or_the_password(self):
+        # Refused over TLS too (REQUIRE X509 with no certificate given, or a wrong password): the server says the same
+        # for both, and so do the words (before: the password alone).
+        self.assertEqual(self.why(self.denied(), offers_tls=True, again=self.denied(), tls="off"), "login_cert")
+        self.made.clear()
+        # Over TLS already (prefer on a server that offers it): no second try.
+        self.assertEqual(self.why(self.denied(), offers_tls=True, tls="prefer"), "login_cert")
+        self.assertEqual(len(self.made), 1)
+
+    def test_a_server_without_tls_or_a_certificate_given(self):
+        # A server that offers no TLS has no account that takes a certificate: the password.
+        self.assertEqual(self.why(self.denied(), offers_tls=False), "login")
+        self.assertEqual(self.why(self.denied(), offers_tls=False, tls="off"), "login")
+        self.assertEqual(len(self.made), 2)
 
 
 class Pooled(FreshDatabases):

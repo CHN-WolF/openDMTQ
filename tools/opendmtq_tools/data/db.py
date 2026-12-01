@@ -107,9 +107,9 @@ IDLE_CHECK = 30.0
 class DbError(Exception):
     """A statement or a connection that failed. state: SQLSTATE (five characters, "" when the driver gives none); code:
     the driver's number (MySQL's error, SQLite's result code, 0); kind: what became of it (RETRYABLE's note above);
-    why: for a connection that failed, what the pages say of it (refused, name, timeout, login, no_database, privileges,
-    certificate, tls_needed, no_tls, no_schema, ca, client_cert, client_cert_refused, client_cert_needed, driver,
-    other)."""
+    why: for a connection that failed, what the pages say of it (refused, name, timeout, login, login_cert, no_database,
+    no_access, privileges, certificate, tls_needed, no_tls, no_schema, ca, client_cert, client_cert_refused,
+    client_cert_needed, driver, other)."""
 
     def __init__(self, message, state="", code=0, why=None, kind="other"):
         super().__init__(message)
@@ -544,10 +544,18 @@ class Database:
             # PyMySQL 1.0's context: TLS when the server offers it, else plain (on, verify and a client certificate are
             # checked below). A client certificate makes prefer on: a server that asks for one takes no plain sign-in.
             options["ssl"] = tls_context(s.tls, s.ca, s.cert, s.key, s.key_password)
+        # Made first and connected after, so that a refusal can still be read beside what the server offered (its
+        # greeting's capabilities: whether it speaks TLS at all).
+        con = pymysql.connections.Connection(defer_connect=True, **options)
         try:
-            con = pymysql.connect(**options)
+            con.connect()
         except Exception as e:  # PyMySQL's errors, a socket's, a TLS handshake's, and its RuntimeError for RSA.
-            raise self._connect_error(e) from e
+            error = self._connect_error(e)
+            if error.code == 1045 and not s.cert:
+                # MySQL and MariaDB say only 1045 for a wrong password, and for an account that takes encrypted
+                # connections only or a client certificate only: told apart as far as the server lets anyone.
+                error.why = self._why_refused(con, options, CLIENT)
+            raise error from e
         self.raw = con
         # Connected: a request's statement never waits on the socket longer than its own limits allow, a tool's as long
         # as it takes (PyMySQL reads these at each read and write).
@@ -587,6 +595,36 @@ class Database:
         except Exception as e:  # The session's statements on a server that refuses one: no connection made.
             con.close()
             raise self._connect_error(e) from e
+
+    def _why_refused(self, con, options, client):
+        """Why MySQL or MariaDB refused a sign-in made with no client certificate (1045, which the server says alike for a
+        wrong password, an account that takes encrypted connections only and one that takes a client certificate only),
+        as far as the server lets anyone tell. con: the refused connection (its greeting read); options: its PyMySQL
+        options; client: PyMySQL's CLIENT flags. Over TLS: the user or the password, or a client certificate (login_cert).
+        Without TLS on a server that offers it: the same sign-in once more over TLS, its certificate not checked; taken
+        there, the account takes encrypted connections only (tls_needed), refused there too, login_cert. A server that
+        offers no TLS: the user or the password (login)."""
+        import pymysql
+        # The server's greeting says whether it speaks TLS at all (none read: a refusal before it, said as it was).
+        offered = bool((getattr(con, "server_capabilities", 0) or 0) & client.SSL)
+        if not offered:
+            return "login"
+        if self.settings.tls != "off":
+            # prefer, on and verify went over TLS (PyMySQL 1.2's own prefer, a context with 1.0): the server's 1045 there
+            # is the password's, or a client certificate's that was not given.
+            return "login_cert"
+        # Encryption off: the same account, once over TLS, the server's certificate not checked (what it says of the
+        # account is all that is asked here; nothing is read or written).
+        again = {k: v for k, v in options.items() if k != "ssl_disabled"}
+        again["ssl"] = tls_context("on", "")
+        try:
+            pymysql.connect(**again).close()
+        except pymysql.err.MySQLError as e:
+            # Refused over TLS too: the password, or a client certificate only.
+            return "login_cert" if e.args and e.args[0] == 1045 else "login"
+        except Exception:  # noqa: BLE001 - a socket's or a handshake's error on the second try: the first's reason stands
+            return "login"
+        return "tls_needed"
 
     def _mysql_zone(self, cur):
         """The session's zone, the process's: by its name when the server knows zones by name, else its offset now."""
@@ -736,8 +774,9 @@ class Database:
         if module.startswith("pymysql"):
             code = e.args[0] if e.args and isinstance(e.args[0], int) else 0
             text = e.args[1] if len(e.args) > 1 else str(e)
-            # 1044: an account with no right on that database (MySQL does not say whether it is there).
-            why = {1045: "login", 1049: "no_database", 3159: "tls_needed", 1044: "privileges"}.get(code)
+            # 1044: an account with no right on that database, which MySQL and MariaDB also say of a database that is not
+            # there (no_access: either; 1049 is said only to an account that may see every database).
+            why = {1045: "login", 1049: "no_database", 3159: "tls_needed", 1044: "no_access"}.get(code)
             if code == 2026:
                 # PyMySQL 1.2's TLS asked for: the server offers none, or its handshake failed (a certificate refused).
                 why = "no_tls" if "support" in str(text) else "certificate"

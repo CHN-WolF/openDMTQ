@@ -239,6 +239,18 @@ class TestTest(Case):
         self.assertEqual(self.run_command(commands.test, "mariadb://opendmtq@192.168.1.20/opendmtq"), 1)
         self.assertIn("The database did not answer: nothing answers at 192.168.1.20:3306", self.place.said())
 
+    def test_another_database_by_its_versions_numbers_and_empty(self):
+        # DB-153: as MariaDB 10.11 names itself to the driver, its version's numbers; a database that holds no data said
+        # to be empty (before: 0 KB, or PostgreSQL's own catalogue's megabytes); one that holds data, its size.
+        answer = dict(NOTHING_THERE, ok=True, why=None, version="5.5.5-10.11.19-MariaDB-ubu2204-log", ms=141, size=0,
+                      has_data=False)
+        commands = db.Commands(self.place, Fixed(test=answer))
+        self.assertEqual(self.run_command(commands.test, "mariadb://opendmtq@192.168.1.20/opendmtq"), 0)
+        self.assertIn("The database answered in 141 ms: MariaDB 10.11.19, empty.", self.place.said())
+        commands = db.Commands(self.place, Fixed(test=dict(answer, size=3 << 20, has_data=True)))
+        self.assertEqual(self.run_command(commands.test, "mariadb://opendmtq@192.168.1.20/opendmtq"), 0)
+        self.assertIn("The database answered in 141 ms: MariaDB 10.11.19, 3.0 MB.", self.place.said())
+
     def test_an_address_that_names_nothing(self):
         # CLI-201: the parser's own sentence (url_scheme).
         self.assertEqual(self.run_command(self.commands.test, "oracle://x@y/z"), 1)
@@ -627,9 +639,9 @@ class WordsTest(unittest.TestCase):
         # added) said in words of its own, never the reason's name.
         where = {"address": "192.168.1.20:3306", "host": "dbhost", "name": "opendmtq", "seconds": 5, "dialect": "mysql",
                  "kind": "MySQL", "version": "8.0.36", "v": 7}
-        for why in ("refused", "name", "timeout", "login", "no_database", "privileges", "public", "certificate",
-                    "tls_needed", "no_tls", "no_schema", "old", "other_data", "newer", "read_only", "driver", "ca",
-                    "client_cert", "client_cert_refused", "client_cert_needed", "password_file", "key_password_file"):
+        for why in ("refused", "name", "timeout", "login", "login_cert", "no_database", "no_access", "privileges", "public",
+                    "certificate", "tls_needed", "no_tls", "no_schema", "old", "other_data", "newer", "read_only", "driver",
+                    "ca", "client_cert", "client_cert_refused", "client_cert_needed", "password_file", "key_password_file"):
             words = db.why_words(why, "", where)
             # Words of their own: never the reason's code, nor the fallback for none given.
             self.assertNotIn(why if "_" in why else f" {why} ".upper(), f" {words} ", why)
