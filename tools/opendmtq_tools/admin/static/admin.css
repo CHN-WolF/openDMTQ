@@ -948,6 +948,9 @@ table.sortable :is(th.r, th.rank)[data-sort]::after { position: absolute; margin
 /* The build's button a line's room under what stands above it: the lead, the app's state, or the red box that says why it
    waits (it sat against that box's edge). */
 .setup-build { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 12px 0 0; }
+/* The setup's last step with the app ready: what is ready and the build beside the download page's code, the code's top
+   on the first line's (a state line keeps 10 px above it). */
+.setup-app .invite-qr { margin-top: 10px; }
 /* The setup's last step on the Windows bundle's own PC: the PC client here (this_pc.html), a line's room under the build. */
 .setup-here { margin: 16px 0; }
 .setup-here .lead { margin: 0; }
