@@ -827,8 +827,8 @@ class UpTest(unittest.TestCase):
         # CLI-262: up with data/state/dmtq.db3 gone while the server's backups are beside it: the server starts (its own
         # start makes a new, empty database), the terminal says it with the backup to restore, and the admin pages find
         # the note beside the database (database-lost.json: its time, the backup, "empty"), which a restore takes away.
-        # A new server, a file that is there and a deletion made on purpose ("-before-delete") are no lost database
-        # (main started on an empty database without a word: Status read as a new server's).
+        # A new server and a file that is there are no lost database (main started on an empty database without a word:
+        # Status read as a new server's).
         with Sandbox("PUBLIC_HOST=192.168.0.10\nADMIN_PASSWORD=x\n") as sb:
             game_data(sb)
             note = os.path.join(sb.data, "state", "database-lost.json")
@@ -851,11 +851,6 @@ class UpTest(unittest.TestCase):
                     mock.patch.object(app.backup, "restore", lambda path, with_key=False: False), \
                     mock.patch.object(app, "ensure_env", lambda **k: None):
                 self.assertEqual(sb.call(app.cmd_restore, name="x.tar.gz", with_key=False, key_only=False), 0, sb.output())
-            self.assertFalse(os.path.exists(note))
-            # Deleted on purpose: its backup the newest, nothing noted.
-            sb.write("data/backups/opendmtq-server-backup-20261127-080000-before-delete.tar.gz", b"x")
-            with mock.patch.object(app.time, "sleep"):
-                self.assertEqual(sb.call(app.cmd_up), 0, sb.output())
             self.assertFalse(os.path.exists(note))
 
     def test_a_stopped_edge_is_named(self):

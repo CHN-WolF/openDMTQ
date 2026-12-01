@@ -50,10 +50,8 @@ def database_gone():
     there, on a network database, and on a new server."""
     if network_database() or os.path.isfile(DB):
         return None
+    # (delete-data's database empties its tables and keeps its file: a file that is gone was lost.)
     newest = newest_own() or ""
-    # Deleted on purpose (delete-data backs it up first, "-before-delete"): a new database is what was asked for.
-    if "-before-delete" in newest:
-        return None
     if newest or os.path.isfile(os.path.join(KEYSTORE, "opendmtq.jks")) or os.path.isfile(
             os.path.join(DATA, "apk", "out", "latest.json")):
         return newest

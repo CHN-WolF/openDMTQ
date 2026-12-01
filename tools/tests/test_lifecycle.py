@@ -392,8 +392,8 @@ class RepairStepsTest(unittest.TestCase):
     def test_a_start_notes_a_lost_database_beside_it_once(self):
         # SRV-331: the start's look (missing(): files only, no check of a whole database at every start) and its note
         # for the admin pages (database-lost.json beside the file: the time, the newest backup, the start going on with an
-        # empty one), written once; a restore or a deletion takes it away (clear_lost). A deletion made on purpose (its
-        # backup "-before-delete" the newest) is no lost database, nor is a file that is there.
+        # empty one), written once; a restore or a deletion takes it away (clear_lost). A file that is there is no lost
+        # database (deleting the database on purpose empties its tables and keeps its file).
         self.assertIsNone(repair.missing(self.layout))
         os.remove(self.layout.db)
         self.assertEqual(repair.missing(self.layout), "opendmtq-20260102-000000-daily.tar.gz")
@@ -410,9 +410,8 @@ class RepairStepsTest(unittest.TestCase):
         self.assertTrue(repair.clear_lost(folder))
         self.assertIsNone(repair.lost_note(folder))
         self.assertFalse(repair.clear_lost(folder))
-        write(os.path.join(self.root, "backups", "opendmtq-20260104-000000-before-delete.tar.gz"))
+        write(self.layout.db, b"")
         self.assertIsNone(repair.missing(self.layout))
-        self.assertEqual(repair.database(self.layout), ("skip", ""))
 
     def test_the_app_for_this_address_or_not(self):
         write(os.path.join(self.root, "apk", "out", "latest.json"), json.dumps({"file": "OpenDMTQ-x.apk", "host": "192.168.1.10"}).encode())

@@ -92,10 +92,8 @@ def missing(layout):
     path = sqlite_file(layout)
     if path is None or os.path.isfile(path) or not had_a_database(layout):
         return None
-    newest = newest_backup(layout.backups) or ""
-    # Deleted on purpose (the Server page's or the command line's deletion backs it up first, "-before-delete"): a new
-    # database is what was asked for.
-    return None if "-before-delete" in newest else newest
+    # (Deleting the database on purpose empties its tables and keeps its file: a file that is gone was lost.)
+    return newest_backup(layout.backups) or ""
 
 
 def note_lost(layout, backup):
