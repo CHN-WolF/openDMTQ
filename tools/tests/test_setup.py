@@ -286,7 +286,8 @@ class NewServerPagesTest(unittest.TestCase):
             inst.client.set_cookie("opendmtq_lang", "en", path="/")
             page = inst.page(BASE + "/")
             self.assertIn("No Android app of the game yet: the app is built from it.", page)
-            self.assertEqual(page.count('class="btn btn-primary"'), 1)
+            # One main button on the page: the setup's way on (ADM-550).
+            self.assertEqual(len(main_buttons(page)), 1)
             # The API says the same: no failure, and no client yet.
             with admin.app.test_request_context():
                 _, token = admin.tokens.make("test", "read", ("admin", True, None))
@@ -362,9 +363,9 @@ class NewServerPagesTest(unittest.TestCase):
             self.assertIn(f'<a href="{BASE}/setup?step=files">Import it in the first step</a>', page)
             self.assertIn("No app yet.", page)
             self.assertNotIn("Build one for this server", page)
-            # Both builds wait for it: this server's and another address's.
+            # This server's build waits for it; another address's is not offered until it is in (ADM-551).
             buttons = re.findall(r'<button class="btn[^"]*" data-again data-label="[^"]*"\s*(disabled)?>', page)
-            self.assertEqual(buttons, ["disabled", "disabled"])
+            self.assertEqual(buttons, ["disabled"])
             # In containers the command line brings it: its words, the same wait.
             with mock.patch.object(setup, "HOST_INSTALL", False):
                 self.assertIn("import the game's Android app first", inst.page(BASE + "/app"))
@@ -412,6 +413,82 @@ class NewServerPagesTest(unittest.TestCase):
             self.assertNotIn('id="plays"', page)
             for title in ("Plays, last 30 days", "Best records by grade", "Recent plays"):
                 self.assertIn(title, page)
+
+
+def main_buttons(page):
+    """The buttons and links of a page drawn as its main button (btn-primary among their classes): [(tag, its words)]."""
+    return [(tag, re.sub(r"<[^>]+>", "", words).strip())
+            for tag, words in re.findall(r'<(a|button) class="btn[^"]*\bbtn-primary\b[^"]*"[^>]*>(.*?)</\1>', page, re.S)]
+
+
+def tile(page, label):
+    """A Status tile's figure and the classes of its figure, by the tile's label: (classes, figure, the line under it)."""
+    found = re.search(r'<span class="lbl">' + re.escape(label) + r'</span><span class="num([^"]*)">([^<]*)</span>'
+                      r'(?:<span class="tile-meter[^"]*"><span[^>]*></span></span>)?<span class="tile-sub[^"]*">(.*?)</span>', page, re.S)
+    return (found.group(1).split(), found.group(2), re.sub(r"<[^>]+>", " ", found.group(3)).strip()) if found else None
+
+
+@unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
+class FirstRunPagesTest(unittest.TestCase):
+    """What a new server's own pages and its setup show to someone who opens them for the first time, and what they show
+    after a reset (ADM-550 on)."""
+
+    def test_a_new_servers_status_page_has_the_setup_as_its_one_main_button(self):
+        # The setup's line said the next step with a plain button while Make an account was the page's amber one; once the
+        # setup was done, Make an account and the app's Download were both amber; the Maintenance tile said the server was
+        # down while it ran and waited for the game's files; the Backups tile was amber before anything was worth a backup
+        # (ADM-550).
+        with HostInstall() as inst, mock.patch.object(admin.core, "server_health", lambda fresh=False: WAITING):
+            inst.sign_in()
+            for lang, words, label, waiting, maint, backups in (
+                    ("en", "Continue the setup", "Maintenance", "Players can get in once the game files are in", "The server is down", "Backups"),
+                    ("ko", "설정 계속하기", "점검", "게임 파일을 가져오면 접속 가능", "서버 꺼짐", "백업")):
+                inst.client.set_cookie("opendmtq_lang", lang, path="/")
+                page = inst.page(BASE + "/")
+                self.assertEqual(main_buttons(page), [("a", words)], lang)
+                self.assertIn(f'<a class="btn btn-sm btn-primary" href="{BASE}/setup">{words}</a>', page)
+                self.assertEqual(tile(page, label)[2], waiting, lang)
+                self.assertNotIn(maint, page)
+                # Nothing worth a backup yet: the figure plain, not amber.
+                self.assertNotIn("warnc", tile(page, backups)[0], lang)
+        # A game server that does not answer at all is down.
+        with HostInstall() as inst:
+            inst.sign_in()
+            self.assertEqual(tile(inst.page(BASE + "/"), "Maintenance")[2], "The server is down")
+        # The setup done, an app on offer: Make an account the one main button; the app's Download plain; no backup yet now
+        # a step to take, in amber.
+        done = {s: True for s in setup.STEPS}
+        with HostInstall() as inst, mock.patch.object(setup, "steps_done", lambda: done), \
+                mock.patch.object(admin.core, "server_health", lambda fresh=False: dict(WAITING, ok=True, game_data=True)):
+            inst.write("apk/base/client.apk", "PK")
+            inst.app_for(HOST)
+            inst.sign_in()
+            page = inst.page(BASE + "/")
+            self.assertEqual(main_buttons(page), [("a", "Make an account")])
+            self.assertIn(f'<a class="btn" href="{BASE}/app/download/OpenDMTQ-x.apk">Download</a>', page)
+            self.assertIn("warnc", tile(page, "Backups")[0])
+            self.assertEqual(tile(page, "Maintenance")[2], "Players can get in")
+
+    def test_the_app_page_offers_no_build_for_another_address_before_the_client_is_in(self):
+        # Its field and its button stood there, the button drawn as one that waits but nothing saying for what, while the
+        # page's own build said it waited for the game's Android app; the field's example was English on the Korean page
+        # (ADM-551).
+        with HostInstall() as inst, mock.patch.object(admin.core, "server_health", lambda fresh=False: WAITING):
+            inst.sign_in()
+            for lang, title in (("en", "Build for another address"), ("ko", "다른 주소용 앱")):
+                inst.client.set_cookie("opendmtq_lang", lang, path="/")
+                page = inst.page(BASE + "/app")
+                self.assertNotIn(title, page)
+                self.assertNotIn('name="host" value=""', page)
+            inst.write("apk/base/client.apk", "PK")
+            for lang, title, hint in (("en", "Build for another address", "address:port"), ("ko", "다른 주소용 앱", "주소:포트")):
+                inst.client.set_cookie("opendmtq_lang", lang, path="/")
+                page = inst.page(BASE + "/app")
+                self.assertIn(title, page)
+                self.assertIn(f'placeholder="{hint}"', page)
+                self.assertNotIn('placeholder="host:port"', page)
+                # Both builds can start now.
+                self.assertEqual(re.findall(r'<button class="btn[^"]*" data-again data-label="[^"]*"\s*(disabled)?>', page), ["", ""])
 
 
 @unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")

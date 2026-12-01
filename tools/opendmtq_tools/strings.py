@@ -773,6 +773,8 @@ STRINGS = {
         "dash.maint_off": "Players can get in",
         "dash.maint_on": "Players see the notice",
         "dash.maint_down": "The server is down",
+        # A server that runs and waits for the game's files (the setup's first step): nothing is down.
+        "dash.maint_files": "Players can get in once the game files are in",
         "dash.of_total": "of {total}",
         "dash.recordings_n": "Recordings: {n}",
         "dash.records_n": "Records: {n}",
@@ -817,6 +819,8 @@ STRINGS = {
         "app.name_label": "App name",
         "app.name_where": "Its name is TECHNIKA Q and the server's name, or the server's address while it has none, set on the <a href=\"{url}\">Server</a> page.",
         "app.address": "Address to build for",
+        # The field's example, in the page's words.
+        "app.address_hint": "address:port",
         "app.build": "Build",
         "app.building": "Building…",
         "app.starting": "Starting…",
@@ -2093,6 +2097,7 @@ STRINGS = {
         "dash.maint_off": "플레이어 접속 가능",
         "dash.maint_on": "플레이어에게 안내 표시 중",
         "dash.maint_down": "서버 꺼짐",
+        "dash.maint_files": "게임 파일을 가져오면 접속 가능",
         "dash.of_total": "전체 {total}",
         "dash.recordings_n": "녹화 {n}개",
         "dash.records_n": "기록 {n}개",
@@ -2136,6 +2141,7 @@ STRINGS = {
         "app.name_label": "앱 이름",
         "app.name_where": "앱 이름은 TECHNIKA Q와 서버 이름이고, 서버 이름이 없으면 서버 주소가 들어갑니다. <a href=\"{url}\">서버</a> 페이지에서 바꿉니다.",
         "app.address": "앱을 만들 주소",
+        "app.address_hint": "주소:포트",
         "app.build": "만들기",
         "app.building": "만드는 중…",
         "app.starting": "시작하는 중…",

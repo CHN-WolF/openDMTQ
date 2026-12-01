@@ -50,18 +50,22 @@
 {# Play on this PC, for a visit from the Windows bundle's own PC alone (this_pc.py): the PC client installed and opened
    here. Elsewhere nothing: how to play from a Windows PC is the docs' (play.md), not a card's. #}
 {% if here and here.kind == 'windows' %}<section class="card" id="this-pc">{{ play_here(here, here_job, 'app') }}</section>{% endif %}
-{# A build for another address, for a test on another network: kept here for download, never offered to players. #}
+{# A build for another address, for a test on another network: kept here for download, never offered to players. Only
+   with the game's Android app to build from: before it a field and a button that could not work would stand there
+   (the card above says what the builds wait for). #}
+{% if client %}
 <section class="card">
   <h2>{{ t('app.other_title') }}</h2>
   <p class="lead">{{ t('app.other_lead') }}</p>
   {# Checked on the page (admin.js, novalidate): empty, it would build for this server's own address, which the button
-     above is for. #}
+     above is for. Its example in the page's words. #}
   <form method="post" class="form-row" novalidate>
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <label class="field grow">{{ t('app.address') }} <input class="input" name="host" value="{{ host }}" placeholder="host:port" autocapitalize="none" spellcheck="false" required data-bad="{{ tp('app.need_host') }}"></label>
-    <button class="btn" data-again data-label="{{ tp('app.build') }}" {% if running or not client %}disabled{% endif %}>{{ t('app.building') if running else t('app.build') }}</button>
+    <label class="field grow">{{ t('app.address') }} <input class="input" name="host" value="{{ host }}" placeholder="{{ t('app.address_hint') }}" autocapitalize="none" spellcheck="false" required data-bad="{{ tp('app.need_host') }}"></label>
+    <button class="btn" data-again data-label="{{ tp('app.build') }}" {% if running %}disabled{% endif %}>{{ t('app.building') if running else t('app.build') }}</button>
   </form>
 </section>
+{% endif %}
 {# Every other build, each saying why it is not the one on offer (the reason in one span: where the table stacks on a
    phone, it stays one sentence beside its label). #}
 <section class="card">

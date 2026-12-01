@@ -7,8 +7,9 @@
 {% if attention %}
 <section class="attention" aria-label="{{ t('alert.title') }}">
   {% for level, text, link, words in attention %}
-  {# With no backup at all the line's button makes one, as it says: one press, not a walk to another page first. #}
-  <div class="alert {{ level }}"><i></i><span>{{ text }}</span>{% if link == 'backup-now' %}<form method="post" action="{{ url_for('backups_page') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="create"><button class="btn btn-sm" data-busy="{{ t('bak.working') }}">{{ words }}</button></form>{% else %}<a class="btn btn-sm" href="{{ link }}">{{ words }}</a>{% endif %}</div>
+  {# With no backup at all the line's button makes one, as it says: one press, not a walk to another page first. The line
+     that is the page's next step (main_link: the setup's way on while it is not done) has the page's one main button. #}
+  <div class="alert {{ level }}"><i></i><span>{{ text }}</span>{% if link == 'backup-now' %}<form method="post" action="{{ url_for('backups_page') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="create"><button class="btn btn-sm" data-busy="{{ t('bak.working') }}">{{ words }}</button></form>{% else %}<a class="btn btn-sm{{ ' btn-primary' if link == main_link else '' }}" href="{{ link }}">{{ words }}</a>{% endif %}</div>
   {% endfor %}
 </section>
 {% endif %}
@@ -29,9 +30,13 @@
      figure when little is left. #}
   {% set used = 100 * (usage.total - usage.free) / usage.total %}
   <a class="stat" href="{{ url_for('recordings_page') }}"><span class="lbl">{{ t('dash.disk') }}</span><span class="num{% if used > 90 %} badc{% endif %}">{{ usage.free|human }}</span><span class="tile-meter{% if used > 90 %} over{% endif %}"><span style="width: {{ used }}%"></span></span><span class="tile-sub">{{ t('dash.of_total', total=usage.total|human) }}</span></a>
-  <a class="stat" href="{{ url_for('backups_page') }}"><span class="lbl">{{ t('dash.backups') }}</span><span class="num{% if not last_backup or backup_old %} warnc{% endif %}">{{ backup_ago or t('dash.never') }}</span><span class="tile-sub file-name">{{ last_backup or t('dash.no_backup') }}</span></a>
+  {# None yet is a step to take once the server is set up (amber, as the line above says); before that there is nothing
+     worth a backup, and the tile is plain. #}
+  <a class="stat" href="{{ url_for('backups_page') }}"><span class="lbl">{{ t('dash.backups') }}</span><span class="num{% if (not last_backup and not setting_up) or backup_old %} warnc{% endif %}">{{ backup_ago or t('dash.never') }}</span><span class="tile-sub file-name">{{ last_backup or t('dash.no_backup') }}</span></a>
   <a class="stat" href="{{ url_for('app_page') }}"><span class="lbl">{{ t('dash.app') }}</span><span class="num{% if build_failed or app_other_host %} badc{% elif not build %} warnc{% endif %}">{{ build.built_at[:10] if build else t('dash.never') }}</span><span class="tile-sub">{% if app_other_host %}{{ t('dash.app_other_short') }}{% elif build %}{{ build.size|human }}{% if build.runtime %} · arm32{% endif %}{% else %}{{ t('dash.no_app') }}{% endif %}</span></a>
-  <a class="stat" href="{{ url_for('maintenance_page') }}#maintenance"><span class="lbl">{{ t('dash.maintenance') }}</span><span class="num{% if maintenance %} warnc{% endif %}">{{ t('mark.on') if maintenance else t('state.off') }}</span><span class="tile-sub">{{ t('dash.maint_on') if maintenance else t('dash.maint_off') if server_ok else t('dash.maint_down') }}</span></a>
+  {# What players meet: the notice, the game, or, while the server waits for the game's files (it runs, nothing is down),
+     the game once they are in. #}
+  <a class="stat" href="{{ url_for('maintenance_page') }}#maintenance"><span class="lbl">{{ t('dash.maintenance') }}</span><span class="num{% if maintenance %} warnc{% endif %}">{{ t('mark.on') if maintenance else t('state.off') }}</span><span class="tile-sub">{{ t('dash.maint_on') if maintenance else t('dash.maint_off') if server_ok else t('dash.maint_files') if server_waiting else t('dash.maint_down') }}</span></a>
 </section>
 
 <div class="dash-grid">
@@ -58,7 +63,8 @@
     <div class="invite-in">
       <div>
         <p class="meta">{{ t('invite.lead') }}</p>
-        <div class="btn-line"><a class="btn btn-primary" href="{{ url_for('accounts_page') }}">{{ t('acc.create') }}</a>{% if server_ok and build and not app_other_host %}<a class="btn" href="{{ invite_url }}">{{ t('invite.open') }}</a>{% endif %}</div>
+        {# The page's one main button once nothing above is its next step: adding players. #}
+        <div class="btn-line"><a class="btn{{ '' if main_link else ' btn-primary' }}" href="{{ url_for('accounts_page') }}">{{ t('acc.create') }}</a>{% if server_ok and build and not app_other_host %}<a class="btn" href="{{ invite_url }}">{{ t('invite.open') }}</a>{% endif %}</div>
       </div>
       {% if qr %}<figure class="invite-qr"><img src="{{ url_for('invite_qr') }}" alt="{{ t('invite.qr') }}" width="124" height="124"><figcaption>{{ t('invite.qr_caption') }}</figcaption></figure>{% endif %}
     </div>
@@ -151,9 +157,10 @@
     {% if not client %}
     <p class="state-line" role="status"><span class="lamp wait"></span><span>{% if build %}{{ t('setup.no_apk_rebuild', url=url_for('setup_page', step='files')) if host_install else t('app.no_base') }}{% else %}{{ t('setup.no_apk', url=url_for('setup_page', step='files')) if host_install else t('app.no_base') }}{% endif %}</span></p>
     {% elif not build %}<p class="empty">{{ t('dash.no_app') }}</p>{% endif %}
+    {# Plain: the page has one main button, above (the setup's way on, or adding players). #}
     {% if build or client %}
     <div class="btn-line">
-      {% if build %}<a class="btn btn-primary" href="{{ url_for('app_download', name=build.file) }}">{{ t('btn.download') }}</a><a class="btn" href="{{ url_for('app_page') }}">{{ t('dash.manage_app') }}</a>{% else %}<a class="btn btn-primary" href="{{ url_for('app_page') }}">{{ t('dash.build_app') }}</a>{% endif %}
+      {% if build %}<a class="btn" href="{{ url_for('app_download', name=build.file) }}">{{ t('btn.download') }}</a><a class="btn" href="{{ url_for('app_page') }}">{{ t('dash.manage_app') }}</a>{% else %}<a class="btn" href="{{ url_for('app_page') }}">{{ t('dash.build_app') }}</a>{% endif %}
     </div>
     {% endif %}
   </section>

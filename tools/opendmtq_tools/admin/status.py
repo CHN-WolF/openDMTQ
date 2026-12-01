@@ -32,13 +32,14 @@ def recent_plays(con, limit=6):
              "ago": ago(r["played_at"]), "at": r["played_at"]} for r in rows]
 
 
-def attention(health, counts, saved, backup_age, on, build, failed, usage):
-    """What the owner may want to look at, in plain words, each with the way to it: (severity, text, link, link's words)."""
+def attention(health, counts, saved, backup_age, on, build, failed, usage, steps=None):
+    """What the owner may want to look at, in plain words, each with the way to it: (severity, text, link, link's words).
+    steps: the setup's steps as setup.steps_done() gives them, when the caller has them already."""
     out = []
     # A server not set up yet: the setup first (admin/setup.py). Its steps cover the files, the accounts and the app, so
     # the lines below about those wait until it is done.
     from .setup import STEPS, step_words, steps_done
-    steps = steps_done()
+    steps = steps if steps is not None else steps_done()
     setting_up = not all(steps.values())
     if setting_up:
         # The step the setup opens at: the first not done.
@@ -482,14 +483,21 @@ def dashboard():
     # in place of the six that would each say it (the plays by day and by hour, who and which songs most, the latest, the
     # grades), until the first play.
     no_plays = bool(counts) and not counts["records"] and not recent and not charts_view.get("days_total")
+    # The setup's steps, looked at once for the lines above the tiles and the tiles themselves: a server not set up yet has
+    # its setup as the page's next step (the setup's line has the page's one main button), and nothing worth a backup.
+    from .setup import steps_done
+    steps = steps_done()
+    setting_up = not all(steps.values())
+    main_link = url_for("setup_page") if setting_up else None
     return render_template("dashboard.html", health=health, counts=counts, usage=usage, client=f["client"], no_plays=no_plays,
+                           setting_up=setting_up, main_link=main_link,
                            last_backup=saved[0][0] if saved else None, build=build, build_failed=failed,
                            app_other_host=(health or {}).get("apk_matches_host") is False,
                            maintenance=on, recent=recent, recordings=f["recordings"],
                            backup_ago=ago(time.time() - backup_age) if saved else None,
                            backup_old=saved and backup_age > 7 * 86400, chart=charts_view, disk_chart=disk_chart, disk_own=disk_own,
                            disk_own_total=human(own_total) if own_total else "", machine=machine_view(usage),
-                           attention=attention(health, counts, saved, backup_age, on, build, failed, usage),
+                           attention=attention(health, counts, saved, backup_age, on, build, failed, usage, steps),
                            invite_url=invite_url,
                            site_url=windows_client.site_url(core.site_scheme(health) == "https", core.PUBLIC_HOST),
                            qr=os.path.isfile(os.path.join(core.APK, "out", "download-qr.svg")) and bool(build) and (health or {}).get("apk_matches_host") is not False,
