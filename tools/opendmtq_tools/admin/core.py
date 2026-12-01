@@ -846,8 +846,13 @@ def database_failed(e):
         # Not saved, said so; the restart's wait follows the server starting again (these pages start again with it),
         # then goes back where the person was, to send it again there (a form's page; the page itself for a look).
         from . import setup
-        back = request.referrer if request.method != "GET" else request.url
-        if not back or not back.startswith(request.host_url):
+        # By its path: behind the server's own proxy this service sees another host than the browser's address.
+        if request.method == "GET":
+            back = request.full_path.rstrip("?")
+        else:
+            ref = urllib.parse.urlsplit(request.referrer or "")
+            back = ref.path + (f"?{ref.query}" if ref.query else "")
+        if not back.startswith(BASE + "/"):
             back = url_for("dashboard")
         return render_template("moving_now.html", ping=url_for("setup_ping"), instance=setup.STARTED, back=back), 503
     app.logger.exception("database failure on %s", request.path)

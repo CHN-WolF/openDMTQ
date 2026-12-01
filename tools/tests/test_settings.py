@@ -932,7 +932,7 @@ class MoveOnSqlite(unittest.TestCase):
                 # to send it again there; no way to the backups from here (before: a still page with Status and Backups).
                 self.assertIn("was not saved", held_page)
                 self.assertIn(f'id="restart-wait" data-ping="/opendmtq/admin/setup/ping" data-instance="{admin_setup.STARTED}" '
-                              'data-back="http://localhost/opendmtq/admin/setup?step=players"', held_page)
+                              'data-back="/opendmtq/admin/setup?step=players"', held_page)
                 self.assertNotIn("/opendmtq/admin/backups", held_page[held_page.index("<main"):])
                 # The API's answer the same refusal, in its own words.
                 api = place.client.post("/opendmtq/api/v1/accounts", json={"name": "late3"},
