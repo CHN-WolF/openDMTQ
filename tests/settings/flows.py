@@ -305,7 +305,7 @@ def run():
     page = server_page(b)
     rows = text_of(page, "set-db-more")
     check("the database: SQLite, connected, its size with the plays and players",
-          "Connected" in text_of(page, "set-db") and "SQLite, a file on this PC" in rows and "2 plays, 3 players" in rows,
+          "Connected" in text_of(page, "set-db") and "SQLite, a file on the server PC" in rows and "2 plays, 3 players" in rows,
           rows)
     _, page, _ = b.post("/server/settings/db/test", {"csrf": csrf_of(page)})
     check("the Test of the server's own", any(w.startswith("The database answered in") for w in said(page)), said(page))
@@ -393,7 +393,7 @@ def run():
     # PostgreSQL back to this install's own SQLite file: the file there kept aside.
     job, page, words = move(b, {"kind": "sqlite", "file": ""})
     check("the move back to SQLite", job["state"] == "done", job)
-    check("back on SQLite, the data the same", job["state"] == "done" and "SQLite, a file on this PC" in text_of(page, "set-db-more")
+    check("back on SQLite, the data the same", job["state"] == "done" and "SQLite, a file on the server PC" in text_of(page, "set-db-more")
           and game_dump(token) == before)
     check(".env names no database again (the install's own file)", "DATABASE_URL=\n" in open("/install/.env").read()
           if os.path.exists("/install/.env") else True)

@@ -225,10 +225,10 @@ class WhereValuesComeFrom(unittest.TestCase):
             self.assertEqual([s["key"] for s in settings.registry()], list(settings.BEHAVIOUR))
             self.assertEqual(settings.value_of("METRICS_FROM"), ("lan", "default"))
             csrf = place.sign_in()
-            self.assertIn("<td>Who may read them</td><td>This PC and the local network</td>", place.page())
+            self.assertIn("<td>Who may read them</td><td>The server PC and the local network</td>", place.page())
             r = place.client.post("/opendmtq/admin/server/settings/monitoring", follow_redirects=True,
                                   data={"csrf": csrf, "metrics": "on", "metrics_from": "local", "log_format": "text"})
-            self.assertIn("Who may read the figures now: This PC only.", r.get_data(as_text=True))
+            self.assertIn("Who may read the figures now: The server PC only.", r.get_data(as_text=True))
 
     def test_each_source_on_each_install(self):
         # ADM-441: .env on a host install (handed to the parts in their environment too), the environment where .env does
@@ -477,15 +477,15 @@ class TheCard(unittest.TestCase):
         with Place() as place:
             place.sign_in()
             html = place.page("en")
-            for words in ("Settings", "Database", "Connected", "SQLite, a file on this PC", "Cache", "Not used", "Monitoring",
-                          "On: This PC and the local network", f"http://{HOST}/opendmtq/metrics", f'targets: [&#34;{HOST}&#34;]',
+            for words in ("Settings", "Database", "Connected", "SQLite, a file on the server PC", "Cache", "Not used", "Monitoring",
+                          "On: The server PC and the local network", f"http://{HOST}/opendmtq/metrics", f'targets: [&#34;{HOST}&#34;]',
                           '<td class="set-from">Default</td>', "HTTPS", "This install answers on plain HTTP alone",
                           "Change the database", "Turn on a cache", "Set the figures"):
                 self.assertIn(words, html)
             self.assertEqual(len(re.findall(r'class="set-tile"', html)), 4)
             ko = place.page("ko")
-            for words in ("설정", "데이터베이스", "연결됨", "SQLite, 이 PC의 파일", "캐시", "쓰지 않음", "모니터링",
-                          "켜짐: 이 PC와 로컬 네트워크", '<td class="set-from">기본값</td>', "이 설치는 일반 HTTP로만 응답합니다",
+            for words in ("설정", "데이터베이스", "연결됨", "SQLite, 서버 PC의 파일", "캐시", "쓰지 않음", "모니터링",
+                          "켜짐: 서버 PC와 로컬 네트워크", '<td class="set-from">기본값</td>', "이 설치는 일반 HTTP로만 응답합니다",
                           "데이터베이스 바꾸기", "캐시 켜기", "지표 설정"):
                 self.assertIn(words, ko)
             # One primary button on the page as it shows: the repair's; each sheet's main button shows only with its sheet.
@@ -567,9 +567,9 @@ class TheCard(unittest.TestCase):
         with Place() as place:
             place.sign_in()
             for lang, sentence, facts, goes in (
-                    ("en", "A file on this PC (SQLite), ", "0 plays, 0 players",
+                    ("en", "A file on the server PC (SQLite), ", "0 plays, 0 players",
                      ("Change the database", "Turn on a cache", "Set the figures")),
-                    ("ko", "이 PC의 파일(SQLite), ", "플레이 0회, 플레이어 0명", ("데이터베이스 바꾸기", "캐시 켜기", "지표 설정"))):
+                    ("ko", "서버 PC의 파일(SQLite), ", "플레이 0회, 플레이어 0명", ("데이터베이스 바꾸기", "캐시 켜기", "지표 설정"))):
                 page = place.page(lang)
                 tiles = re.findall(r'<article class="set-tile" id="(set-\w+)".*?</article>', page, re.S)
                 self.assertEqual(tiles, ["set-db", "set-cache", "set-mon", "set-https"])

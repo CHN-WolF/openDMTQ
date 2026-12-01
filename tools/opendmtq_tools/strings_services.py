@@ -8,7 +8,7 @@ STRINGS = {
         "job.stopped_replica": "The admin service that ran it stopped.",
         "tok.scope_metrics": "Figures only",
         # The setup's address step: where the data is, and the quiet link to the Database group's move fields.
-        "setup.db_file": "The server keeps its data in a file on this PC.",
+        "setup.db_file": "The server keeps its data in a file on the server PC.",
         "setup.db_in": "The server keeps its data in {where}.",
         "setup.db_other": "Use another database",
         "setup.db_lead": "The server starts again on that database.",
@@ -19,7 +19,7 @@ STRINGS = {
     "ko": {
         "job.stopped_replica": "작업하던 관리자 서비스가 멈췄습니다.",
         "tok.scope_metrics": "지표만 읽기",
-        "setup.db_file": "서버는 이 PC의 파일에 데이터를 둡니다.",
+        "setup.db_file": "서버는 서버 PC의 파일에 데이터를 둡니다.",
         "setup.db_in": "서버는 {where}에 데이터를 둡니다.",
         "setup.db_other": "다른 데이터베이스 쓰기",
         "setup.db_lead": "서버가 그 데이터베이스로 다시 시작합니다.",

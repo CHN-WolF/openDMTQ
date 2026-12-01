@@ -818,12 +818,12 @@ class FilesOnThisPcTest(unittest.TestCase):
             inst.sign_in()
             with mock.patch.object(setup.os, "scandir", wraps=setup.os.scandir) as looked:
                 page = inst.page(BASE + "/setup?step=files&dir=" + urllib.parse.quote("\\\\nas\\share"))
-            self.assertIn("Only folders on this PC open here. Find the folder below.", page)
+            self.assertIn("Only folders on the server PC open here. Find the folder below.", page)
             # Never looked at; the picker opens where it opens by default.
             self.assertFalse([c for c in looked.call_args_list if "nas" in str(c)])
             self.assertIn('aria-current="location">Downloads</b>', page)
             answer = inst.client.get(BASE + "/setup/what?path=" + urllib.parse.quote("//nas/share/game.apk")).get_json()
-            self.assertEqual(answer, {"ok": False, "text": "Only folders on this PC open here. Find the folder below."})
+            self.assertEqual(answer, {"ok": False, "text": "Only folders on the server PC open here. Find the folder below."})
 
     def test_a_whole_drive_or_the_home_is_too_wide_to_import(self):
         with HostInstall() as inst:
@@ -1007,7 +1007,7 @@ class FilesOnThisPcTest(unittest.TestCase):
                 mock.patch.object(admin.songs, "base_song_list", lambda: []):
             inst.sign_in()
             page = inst.page(BASE + "/songs")
-            self.assertIn("Import yours from a folder on this PC", page)
+            self.assertIn("Import yours from a folder on the server PC", page)
             self.assertIn(f'href="{BASE}/setup?step=files#found">Choose the folder</a>', page)
         # In a container the command line does it, as the page says.
         with HostInstall(host_install=False) as inst, mock.patch.object(admin.songs, "has_game_data", lambda: True), \
@@ -1456,7 +1456,7 @@ class DatabaseChoiceTest(unittest.TestCase):
         with HostInstall() as inst, self.group(self.HERE):
             inst.sign_in()
             page = inst.page(BASE + "/setup?step=address")
-            self.assertIn('<p class="meta">The server keeps its data in a file on this PC. <a href="#setup-db-sheet" role="button" '
+            self.assertIn('<p class="meta">The server keeps its data in a file on the server PC. <a href="#setup-db-sheet" role="button" '
                           'data-sheet="setup-db-sheet" aria-haspopup="dialog">Use another database</a></p>', page)
             # The move's steps in a sheet the words open (the Settings card's, settings_macros.html), sent to the Database
             # group's Test and Move; the old panel's classes are gone (before: the fields all at once in a panel).
@@ -1486,7 +1486,7 @@ class DatabaseChoiceTest(unittest.TestCase):
             self.assertIn(f'href="{BASE}/setup?step=players">Next', page)
             inst.client.get(BASE + "/lang?to=ko&next=" + BASE + "/")
             page = inst.page(BASE + "/setup?step=address")
-            self.assertIn("서버는 이 PC의 파일에 데이터를 둡니다.", page)
+            self.assertIn("서버는 서버 PC의 파일에 데이터를 둡니다.", page)
             self.assertIn("다른 데이터베이스 쓰기", page)
 
     def test_a_test_says_what_came_of_it_on_the_step(self):
@@ -1609,7 +1609,7 @@ class DatabaseChoiceTest(unittest.TestCase):
                 mock.patch.object(admin.settings, "install_kind", lambda: "docker"):
             inst.sign_in()
             page = inst.page(BASE + "/setup?step=address")
-            self.assertIn("The server keeps its data in a file on this PC.</p>", page)
+            self.assertIn("The server keeps its data in a file on the server PC.</p>", page)
             self.assertNotIn("Use another database", page)
             self.assertNotIn('id="setup-db-sheet"', page)
             self.assertIn("This server&#39;s database is set in .env.", page)
@@ -1617,8 +1617,8 @@ class DatabaseChoiceTest(unittest.TestCase):
             ways = ways[:ways.index("</ul>")]
             self.assertEqual(re.findall(r"<li><span>([^<]+)</span>.*?<code class=\"line\">([^<]+)</code>", ways),
                              [("A database server you run", "./opendmtq db move &lt;address&gt;"),
-                              ("MariaDB on this PC, beside the server", "./opendmtq db use mariadb"),
-                              ("PostgreSQL on this PC, beside the server", "./opendmtq db use postgres")])
+                              ("MariaDB beside the server, on the server PC", "./opendmtq db use mariadb"),
+                              ("PostgreSQL beside the server, on the server PC", "./opendmtq db use postgres")])
             self.assertEqual(ways.count("data-copy"), 3)
             self.assertNotIn("db set", page)
 

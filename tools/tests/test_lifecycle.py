@@ -404,7 +404,7 @@ class ServerPageTest(unittest.TestCase):
                  (("game.example.com:8790", "no", False, False), "http://localhost:8790/opendmtq/admin/",
                   "--admin-public</code> puts them on the public port over HTTPS."),
                  (("game.example.com:8790", "yes", True, False), "http://localhost:8790/opendmtq/admin/",
-                  "A visit that comes through a proxy, one on this PC too, is one from elsewhere.</p>"),
+                  "A visit that comes through a proxy, one on the server PC too, is one from elsewhere.</p>"),
                  (("game.example.com:8790", "no", False, True), "http://localhost:8000/opendmtq/admin/",
                   "to port 8000 of the api pod opens them."))
         for (host, public, host_install, kubernetes), address, words in cases:
@@ -578,7 +578,7 @@ class PortMoveTest(unittest.TestCase):
             with mock.patch.object(admin.lifecycle, "port_free", lambda port: False):
                 taken = inst.client.post("/opendmtq/api/v1/server/port", json={"port": 8792}, headers=headers)
             self.assertEqual((taken.status_code, taken.get_json()["error"]["code"]), (409, "port_taken"))
-            self.assertIn("Port 8792 is taken on this computer by another program", taken.get_json()["error"]["message"])
+            self.assertIn("Port 8792 is taken on the server PC by another program", taken.get_json()["error"]["message"])
             # A port below 1024 that this computer keeps from the server's user: said so, never as another program's.
             with mock.patch.object(admin.lifecycle, "port_free", lambda port: False), \
                     mock.patch.object(admin.lifecycle, "port_allowed", lambda port: False):
@@ -651,15 +651,15 @@ class PortMoveTest(unittest.TestCase):
         cases = (({"from": 80, "to": 8791, "address": "game.example.com:8791"},
                   "The server moved from port 80 to 8791 at its first start with this version: http://game.example.com:8791/. "
                   "Phones install the app again from that address, and PCs connect to it. "
-                  "On the router, forward TCP 8791 to port 8791 of this PC, in place of the forward of TCP 80.",
+                  "On the router, forward TCP 8791 to port 8791 of the server PC, in place of the forward of TCP 80.",
                   "이 버전으로 처음 시작할 때 서버가 80번 포트에서 8791번 포트로 옮겨졌습니다: http://game.example.com:8791/. "
                   "휴대폰은 이 주소에서 앱을 다시 설치하고, PC는 이 주소로 연결합니다. "
-                  "공유기에서 TCP 80번 포트 포워딩 대신 TCP 8791번 포트를 이 PC의 8791번 포트로 포워딩하세요."),
+                  "공유기에서 TCP 80번 포트 포워딩 대신 TCP 8791번 포트를 서버 PC의 8791번 포트로 포워딩하세요."),
                  ({"from": 80, "to": 8791, "address": "game.example.com:8443"},
                   "The server moved from port 80 to 8791 at its first start with this version; its address stays "
-                  "http://game.example.com:8443/. On the router, forward TCP 8443 to port 8791 of this PC in place of port 80.",
+                  "http://game.example.com:8443/. On the router, forward TCP 8443 to port 8791 of the server PC in place of port 80.",
                   "이 버전으로 처음 시작할 때 서버가 80번 포트에서 8791번 포트로 옮겨졌습니다. 주소는 http://game.example.com:8443/ "
-                  "그대로입니다. 공유기에서 TCP 8443번 포트를 이 PC의 80번 포트 대신 8791번 포트로 포워딩하세요."))
+                  "그대로입니다. 공유기에서 TCP 8443번 포트를 서버 PC의 80번 포트 대신 8791번 포트로 포워딩하세요."))
         for moved, english, korean in cases:
             for lang, words in (("en", english), ("ko", korean)):
                 with Install() as inst, self.host(inst), mock.patch.object(admin.core, "PUBLIC_HOST", moved["address"]):
@@ -703,13 +703,13 @@ class PortMoveTest(unittest.TestCase):
         env_after, said, got, answer = self.moved_behind_a_router("game.example.com:8791", 9000)
         self.assertIn("PUBLIC_HOST=game.example.com:9000\nLISTEN_PORT=9000\n", env_after)
         self.assertIn("Saved. From the server's next start it answers here: http://game.example.com:9000/ (these pages under "
-                      "/opendmtq/admin/). Restart above to move it now. On the router, forward TCP 9000 to port 9000 of this "
-                      "PC, in place of the forward of TCP 8791.", said)
+                      "/opendmtq/admin/). Restart above to move it now. On the router, forward TCP 9000 to port 9000 of the "
+                      "server PC, in place of the forward of TCP 8791.", said)
         self.assertEqual((got["next_address"], got["next_port"]), ("http://game.example.com:9000/", 9000))
         self.assertEqual(answer, {"port": 9000, "address": "http://game.example.com:9000/", "from_next_start": True, "new_app": True,
                                   "router": {"public": 9000, "to": 9000, "was": 8791}})
         _, said, _, _ = self.moved_behind_a_router("game.example.com:8791", 9000, lang="ko")
-        self.assertIn("공유기에서 TCP 8791번 포트 포워딩 대신 TCP 9000번 포트를 이 PC의 9000번 포트로 포워딩하세요.", said)
+        self.assertIn("공유기에서 TCP 8791번 포트 포워딩 대신 TCP 9000번 포트를 서버 PC의 9000번 포트로 포워딩하세요.", said)
         # A local network address has no router between: nothing of one.
         env_after, said, _, answer = self.moved_behind_a_router("192.168.0.10:8791", 9000)
         self.assertNotIn("router", said.lower())
@@ -723,14 +723,14 @@ class PortMoveTest(unittest.TestCase):
         self.assertIn("PUBLIC_HOST=game.example.com:8443\nLISTEN_PORT=9000\n", env_after)
         self.assertIn("Saved. From the server's next start it listens on port 9000; its address stays "
                       "http://game.example.com:8443/, and phones keep the app they have. Restart above to move it now. On the "
-                      "router, forward TCP 8443 to port 9000 of this PC in place of port 8791.", said)
+                      "router, forward TCP 8443 to port 9000 of the server PC in place of port 8791.", said)
         self.assertIn('<span class="lamp wait"></span>From the next start: port 9000, at the same address</p>', said)
         self.assertEqual((got["next_address"], got["next_port"]), (None, 9000))
         self.assertEqual(answer, {"port": 9000, "address": "http://game.example.com:8443/", "from_next_start": True, "new_app": False,
                                   "router": {"public": 8443, "to": 9000, "was": 8791}})
         _, said, _, _ = self.moved_behind_a_router("game.example.com:8443", 9000, lang="ko")
         self.assertIn("저장했습니다. 서버가 다음에 시작하면 9000번 포트에서 열리고, 주소는 http://game.example.com:8443/ 그대로라 "
-                      "휴대폰은 지금 앱을 그대로 씁니다. 바로 옮기려면 위에서 다시 시작하세요. 공유기에서 TCP 8443번 포트를 이 PC의 "
+                      "휴대폰은 지금 앱을 그대로 씁니다. 바로 옮기려면 위에서 다시 시작하세요. 공유기에서 TCP 8443번 포트를 서버 PC의 "
                       "8791번 포트 대신 9000번 포트로 포워딩하세요.", said)
 
     def test_the_port_and_the_name_it_runs_with_take_a_waiting_change_back(self):

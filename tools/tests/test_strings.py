@@ -101,6 +101,18 @@ class AdminStrings(unittest.TestCase):
                 self.assertNotIn(old, text, key)
             self.assertIsNone(re.search(r"(?<!휴대)(?<!아이)폰", text), key)
 
+    def test_the_server_pc_has_one_name(self):
+        # The computer the server runs on is the server PC (서버 PC) wherever the admin pages name it: they open from any
+        # computer, and "this PC" read on the owner's laptop is the laptop. Only Play on this PC keeps the words, the name of
+        # what its card does, shown on the server PC itself alone (here.*: this_pc.py) (ADM-554).
+        for lang, others in (("en", ("this PC", "This PC", "this computer", "This computer", "this machine", "This machine")),
+                             ("ko", ("이 PC", "이 컴퓨터"))):
+            for key, text in strings.STRINGS[lang].items():
+                if key.startswith("here."):
+                    continue
+                for other in others:
+                    self.assertNotIn(other, text, f"{lang} {key}")
+
     def test_an_accounts_switch_has_one_name(self):
         # The log of changes names an account's switch with its button's word and the state it leaves (Disable, Disabled:
         # 비활성화, 비활성), not a word of its own ("Switched an account off", 계정 끄기) (ADM-241).

@@ -1201,10 +1201,10 @@ async function settingsCard(contexts) {
   };
   const local = await save('local');
   check("the Monitoring sheet's Save answers in place with the server's words and closes the sheet",
-    !local.open && /This PC only/.test(local.rows) && /This page/.test(local.rows) && /Who may read the figures now: This PC only\./.test(local.band),
+    !local.open && /The server PC only/.test(local.rows) && /This page/.test(local.rows) && /Who may read the figures now: The server PC only\./.test(local.band),
     JSON.stringify(local));
   const back = await save('lan');
-  check('and back to this PC and the local network', /This PC and the local network/.test(back.rows), JSON.stringify(back));
+  check('and back to this PC and the local network', /The server PC and the local network/.test(back.rows), JSON.stringify(back));
   await page.close();
 }
 

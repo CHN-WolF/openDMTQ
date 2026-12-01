@@ -2416,7 +2416,7 @@ class PathTest(unittest.TestCase):
                                                  ("POST", "/setup/import", {"json": {"path": typed}})):
                             r = inst.ask(method, path, **kw)
                             self.assertEqual((r.status_code, r.get_json()["error"]["code"]), (400, "network_path"), (typed, path))
-                            self.assertEqual(r.get_json()["error"]["message"], "Only folders on this PC open here. Find the folder below.")
+                            self.assertEqual(r.get_json()["error"]["message"], "Only folders on the server PC open here. Find the folder below.")
                 self.assertEqual(looked, [])
             finally:
                 for p in patches:
