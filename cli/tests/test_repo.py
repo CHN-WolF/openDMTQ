@@ -1399,14 +1399,19 @@ UNREACHED = [
     "W: Failed to fetch http://security.ubuntu.com/ubuntu/dists/jammy-security/InRelease  Could not connect to "
     "security.ubuntu.com:80 (91.189.92.24), connection timed out",
     "W: Some index files failed to download. They have been ignored, or old ones used instead."]
+# In Korean where the system speaks it and nothing says otherwise (LC_ALL), as apt's translated messages do.
+KOREAN = os.environ.get("LANG", "").startswith("ko") and os.environ.get("LC_ALL") not in ("C", "C.UTF-8")
+if KOREAN:
+    UNREACHED = [line.replace("W: Failed to fetch ", "W: 다음을 가져오는데 실패했습니다: ") for line in UNREACHED]
 if "update" in sys.argv:
     if os.environ.get("OPENDMTQ_TEST_APT_FAILS") == "update":
         print("E: Failed to fetch http://archive.ubuntu.com/ubuntu/dists/noble/InRelease  Temporary failure resolving "
               "'archive.ubuntu.com'", file=sys.stderr)
         sys.exit(100)
-    if os.environ.get("OPENDMTQ_TEST_APT_FAILS") == "unreached":
-        # None of the sources reached: apt warns and goes on with the lists it had (none), as Ubuntu 22.04's did.
-        for line in UNREACHED:
+    if os.environ.get("OPENDMTQ_TEST_APT_FAILS") in ("unreached", "partial"):
+        # None of the sources reached (or, partial, one of them): apt warns and goes on with the lists it had (none on a
+        # new system), as Ubuntu 22.04's did.
+        for line in UNREACHED[:1] if os.environ["OPENDMTQ_TEST_APT_FAILS"] == "partial" else UNREACHED:
             print(line, file=sys.stderr)
         sys.exit(0)
     for n in range(1, 5):
@@ -1415,10 +1420,12 @@ if "update" in sys.argv:
 if os.environ.get("OPENDMTQ_TEST_APT_FAILS") == "install":
     print("E: Unable to locate package php-pgsql", file=sys.stderr)
     sys.exit(100)
-if os.environ.get("OPENDMTQ_TEST_APT_FAILS") == "unreached":
-    for name in ("apache2", "libapache2-mod-php", "php-cli"):
-        print("E: Unable to locate package %s" % name, file=sys.stderr)
-    print("E: Package 'xz-utils' has no installation candidate", file=sys.stderr)
+if os.environ.get("OPENDMTQ_TEST_APT_FAILS") in ("unreached", "partial"):
+    names = ("apache2", "libapache2-mod-php", "php-cli") if os.environ["OPENDMTQ_TEST_APT_FAILS"] == "unreached" else ("python3-qrcode",)
+    for name in names:
+        print(("E: %s 패키지를 찾을 수 없습니다" if KOREAN else "E: Unable to locate package %s") % name, file=sys.stderr)
+    if os.environ["OPENDMTQ_TEST_APT_FAILS"] == "unreached":
+        print("E: Package 'xz-utils' has no installation candidate", file=sys.stderr)
     sys.exit(100)
 for n, pct in ((1, 0.0), (2, 33.3333), (3, 66.6667), (3, 100.0)):
     status("dlstatus:%d:%.4f:Retrieving file %d of 3" % (n, pct, n))
@@ -1429,10 +1436,16 @@ for i, pkg in enumerate(("apache2", "php8.3-cli", "default-jre-headless")):
     status("pmstatus:%s:%.4f:Installed %s (amd64)" % (pkg, i * 33.3333 + 30, pkg))
 '''
 
-    def install_apt(self, fails=None, terminal=False):
+    def install_apt(self, fails=None, terminal=False, lists=False, lang=None):
         """install.sh's install_apt with the stand-ins first on the PATH and the Python environment's stand-in in place:
-        (exit code, what it said, its .host/apt.log or None)."""
+        (exit code, what it said, its .host/apt.log or None). lists: apt keeps lists of packages (some source answered
+        once); lang: the system's language (LANG)."""
         with tempfile.TemporaryDirectory() as d:
+            apt_lists = os.path.join(d, "lists")
+            os.makedirs(apt_lists)
+            if lists:
+                with open(os.path.join(apt_lists, "archive.ubuntu.com_ubuntu_dists_jammy_main_binary-amd64_Packages"), "w") as f:
+                    f.write("Package: apache2\n")
             stubs = os.path.join(d, "bin")
             os.makedirs(stubs)
             # The stand-in apt-get in this Python, by its path: the PATH's python3 is a stand-in too.
@@ -1450,7 +1463,11 @@ for i, pkg in enumerate(("apache2", "php8.3-cli", "default-jre-headless")):
                 f.write("#!/bin/sh\nexit 0\n")
             os.chmod(os.path.join(local, "venv", "bin", "python"), 0o755)
             script = f'set -euo pipefail; source "{ROOT}/host/install.sh"; LOCAL="{local}"; SUDO=sudo; KIT=""; install_apt'
-            env = dict(os.environ, PATH=f"{stubs}:{os.environ['PATH']}", TERM="xterm-256color")
+            env = dict(os.environ, PATH=f"{stubs}:{os.environ['PATH']}", TERM="xterm-256color", APT_LISTS=apt_lists)
+            if lang:
+                env["LANG"] = lang
+            for name in ("LC_ALL", "LANGUAGE") if lang else ():
+                env.pop(name, None)
             # The colours as a terminal with 256 of them shows them: no setting of the caller's says otherwise.
             for name in ("NO_COLOR", "COLORTERM"):
                 env.pop(name, None)
@@ -1547,6 +1564,22 @@ for i, pkg in enumerate(("apache2", "php8.3-cli", "default-jre-headless")):
                       "packages; all it said is in ", said)
         self.assertNotIn("Unable to locate package", said)
         self.assertIn("E: Unable to locate package apache2", kept)
+        # DEP-369: on a system that speaks Korean, apt's words in English all the same (the install reads them), and so
+        # the same reason (before: Korean lines the install did not read, and "could not install" alone).
+        code, said, kept = self.install_apt(fails="unreached", lang="ko_KR.UTF-8")
+        self.assertEqual(code, 1, said)
+        self.assertIn("apt could not reach this system's package sources (the lines above)", said)
+        self.assertNotIn("패키지를", kept)
+
+    def test_packages_missing_where_a_source_answered_are_named(self):
+        # DEP-370: where apt keeps lists (some source answered) and one source failed, the packages not found are named by
+        # apt's own lines, never "found none of the packages" (before: the sources' line for any failed fetch, the four
+        # packages missing unnamed).
+        code, said, kept = self.install_apt(fails="partial", lists=True)
+        self.assertEqual(code, 1, said)
+        self.assertIn("E: Unable to locate package python3-qrcode", said)
+        self.assertIn("apt could not install the system's packages (the lines above; all it said is in ", said)
+        self.assertNotIn("found none of the packages", said)
 
     def test_a_system_too_old_stops_before_apt_installs_anything(self):
         # DEP-360: PHP and Python as apt would install them, held to the oldest the server runs on (PHP 8.1, Python 3.9),

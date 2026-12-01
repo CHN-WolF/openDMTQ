@@ -94,6 +94,38 @@ class LookTest(unittest.TestCase):
         with mock.patch.object(sys, "stdout", io.StringIO()):
             self.assertEqual(repair.line("folders", "ok", ""), "  ok    the server's folders are in place")
 
+    def test_the_repair_on_a_host_installs_python_draws_its_marks(self):
+        # CLI-273: a host install runs its tools as `python -I -m opendmtq_tools.<tool>`, whose path is the environment's
+        # opendmtq.pth (host/install.sh): with the command line's modules on it, as the Windows bundle's python312._pth
+        # has them, the repair's lines are drawn in their colours on a terminal (before: tools/ alone, the look not found,
+        # every mark plain grey while the start's ok beside them was green).
+        with open(os.path.join(ROOT, "host", "install.sh"), encoding="utf-8") as f:
+            install = f.read()
+        written = re.search(r"^  printf '%s\\n' (.*) > \"\$site/opendmtq\.pth\"$", install, re.M).group(1)
+        paths = [p.strip('"').replace("$REPO", ROOT) for p in written.split()]
+        self.assertEqual([os.path.basename(p) for p in paths], ["tools", "cli"])
+        with open(os.path.join(ROOT, "host", "windows", "build.sh"), encoding="utf-8") as f:
+            self.assertIn("..\\..\\app\\tools\n..\\..\\app\\cli\n", f.read())
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as site:
+            with open(os.path.join(site, "opendmtq.pth"), "w", encoding="utf-8") as f:
+                f.write("\n".join(paths) + "\n")
+            tty = terminal()
+            try:
+                code = ("import site, sys; site.addsitedir(sys.argv[1]); from opendmtq_tools import repair; "
+                        "print(repair.line('folders', 'ok', ''), flush=True)")
+                env = {k: v for k, v in os.environ.items() if k not in ("NO_COLOR", "PYTHONPATH")}
+                env["TERM"] = "xterm-256color"
+                done = subprocess.run([sys.executable, "-I", "-c", code, site], stdout=tty.fileno(), stderr=subprocess.PIPE,
+                                      env=env, timeout=60)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                said = os.read(tty.leader, 4096).decode("utf-8", "replace")
+            finally:
+                close(tty)
+        self.assertIn("the server's folders are in place", said)
+        self.assertIn("\x1b[38;5;119mok\x1b[0m", said)
+
     def test_no_colour_with_no_color(self):
         tty = terminal()
         try:

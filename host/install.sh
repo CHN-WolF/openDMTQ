@@ -16,6 +16,8 @@ set -euo pipefail
 # The clone this script is in, and this install's own folder in it.
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 LOCAL=$REPO/.host
+# Where apt keeps the lists of packages it fetched from the system's sources (none at all: no source ever answered).
+APT_LISTS=${APT_LISTS:-/var/lib/apt/lists}
 # sudo for the system's own folders and packages, unless this already runs as root.
 SUDO=""
 if [[ $(id -u) -ne 0 ]]; then
@@ -156,18 +158,21 @@ sha_check() {
 
 # apt-get for the system's packages (through sudo, asking nothing), how far it is said as it goes (apt_progress, from
 # apt's own report of it on its output, APT::Status-Fd), everything else it and dpkg say into .host/apt.log. On a failure
-# the last of that, and the install stops. The figures in apt's report always with a point (LC_NUMERIC).
+# the last of that, and the install stops. apt's words in English whatever the system's language (the install's own are,
+# and its failures are read by them), the figures in its report always with a point.
 apt_get() {
   local log=$LOCAL/apt.log what=packages
   [[ $1 == update ]] && what=lists
   # shellcheck disable=SC2094  # apt and apt_progress only add to the log, neither reads it.
-  if ! $SUDO env DEBIAN_FRONTEND=noninteractive LC_NUMERIC=C apt-get -qq -o APT::Status-Fd=1 "$@" 2>>"$log" \
+  if ! $SUDO env DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 LANGUAGE= apt-get -qq -o APT::Status-Fd=1 "$@" 2>>"$log" \
       | apt_progress "$log" "$what"; then
-    # Packages not found after an update that reached none of the system's sources, which apt only warns of (it goes on
-    # with the lists it had: none on a new system): that is the reason, said by the sources and what kept each away,
-    # rather than the packages it then could not find.
+    # Packages not found where the update reached none of the system's sources, which apt only warns of (it goes on with
+    # the lists it had: on a new system none at all): that is the reason, said by the sources and what kept each away,
+    # rather than the packages it then could not find. Where some source answered (it keeps lists), apt's own lines
+    # below name the packages it did not find.
     local unreached=""
-    if [[ $what == packages ]] && grep -qE "^E: (Unable to locate package|Package '.*' has no installation candidate)" "$log"; then
+    if [[ $what == packages ]] && ! compgen -G "$APT_LISTS/*_Packages*" >/dev/null \
+        && grep -qE "^E: (Unable to locate package|Package '.*' has no installation candidate)" "$log"; then
       unreached=$(grep -E '^W: Failed to fetch ' "$log" | sed -E 's#^W: Failed to fetch [a-z]+://([^/ ]+)[^ ]* +#\1: #' \
         | awk -F': ' '!seen[$1]++' | head -n 3 | cut -c1-150 || true)
     fi
@@ -418,7 +423,7 @@ main() {
   step "The tools OpenDMTQ pins"
   # The tools package and the command line's modules, found by the environment's Python in isolated mode (-I) too.
   site=$("$LOCAL/venv/bin/python" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
-  printf '%s\n' "$REPO/tools" > "$site/opendmtq.pth"
+  printf '%s\n' "$REPO/tools" "$REPO/cli" > "$site/opendmtq.pth"
   ok "Python environment in .host/venv"
   # Each from its maker, else from this repository's copy of the tested file.
   fetch "$APKTOOL_SHA" "$LOCAL/jars/apktool.jar" "$APKTOOL_URL" "$MIRROR/apktool.jar"
