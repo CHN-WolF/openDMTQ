@@ -1276,7 +1276,9 @@ class AddressTest(unittest.TestCase):
                                  + r'</code><button type="button" class="btn btn-sm" data-copy ')
             inst.client.set_cookie("opendmtq_lang", "ko", path="/")
             page = inst.page(BASE + "/setup?step=address")
-            lines = re.findall(r'<p class="meta">([^<]*(?:<[^/][^>]*>[^<]*</[^>]+>[^<]*)*)</p>\s*(?:<div class="setup-cmd">|<pre class="log">)', page)
+            # Before a command's box, or before the database's ways, each named with its command (a list of its own).
+            lines = re.findall(r'<p class="meta">([^<]*(?:<[^/][^>]*>[^<]*</[^>]+>[^<]*)*)</p>\s*'
+                               r'(?:<div class="setup-cmd">|<pre class="log">|<ul class="setup-db-ways">)', page)
             self.assertEqual(len(lines), 2, lines)
             self.assertEqual({line.strip()[-1] for line in lines}, {":"}, lines)
 
@@ -1466,7 +1468,8 @@ class DatabaseChoiceTest(unittest.TestCase):
                                        ("ko", "새 데이터베이스로 다시 켜는 중", "새 주소로 다시 켜는 중")):
                 inst.client.set_cookie("opendmtq_lang", lang, path="/")
                 body = inst.page(f"{BASE}/setup/database/restarting?instance={setup.STARTED}")
-                self.assertIn(f"<h2>{title}</h2>", body)
+                # The restart's wait, the one part every restart shows: what happens in bold by its turning mark.
+                self.assertIn(f"<b>{title}</b>", body)
                 self.assertNotIn(other, body)
 
     def test_an_address_that_names_nothing_is_said_in_the_pages_words(self):
