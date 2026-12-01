@@ -6,6 +6,77 @@ one of fixes, changes and smaller additions raises the patch number. Each releas
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-03
+
+OpenDMTQ 0.12.0 keeps a server's data in MySQL, MariaDB or PostgreSQL as well as in SQLite, with an optional Valkey or
+Redis cache and figures for Prometheus, and lets the owner choose and change all of it on the admin pages, in four tiles
+and guided steps. The first setup and every reset (a restart, a stop, a lost database, a move, a restore, an uninstall)
+were walked again on every install kind and made to hold.
+
+### Added
+
+- Database servers: a server keeps its data in SQLite as before, or in MySQL 8.4 or newer, MariaDB 10.11 or newer, or
+  PostgreSQL 14 or newer. The first setup asks where (SQLite needs nothing), the Server page's Database tile moves the
+  data from one to another and back, and `./opendmtq db` does the same on the command line. A move tests the database,
+  copies and compares every row with the server running, and restarts the server on it; a database that already holds a
+  server's data can be used as it is, or replaced after a backup of it. No server starts on, or moves onto, a database
+  another running server uses. A new password or certificate for the database in use is one change (the Database tile,
+  `./opendmtq db set`, which takes a new address of its server too), tested before it is written; while its server is
+  away the pages say why and what changes it.
+- Encrypted connections to the database and the cache, with the owner's own certificate authority and a client
+  certificate where the server asks for one.
+- A cache: Valkey or Redis, on the same PC with Docker Compose (`./opendmtq db use` and `cache use`) or anywhere, for
+  the rankings and the sign-in throttles; the server works without it and says when it does not answer.
+- Figures for Prometheus at `/opendmtq/metrics` (requests, plays, sign-ins, the database, the cache, the jobs), readable
+  from the server PC, the local network or with a token, a Grafana dashboard in English and Korean, and the logs as JSON
+  lines for a log collector (`LOG_FORMAT=json`, `LOG_LEVEL`).
+- The owner's own HTTPS certificate on the server's one port (`./opendmtq https`, the HTTPS tile), checked before use.
+- Docker Compose runs MySQL, MariaDB, PostgreSQL or Valkey on the same PC when asked; the Helm chart takes a database
+  server and scales the game, the site and the admin pages out; the server's parts can run apart by role.
+- A backup's signing key alone can be put back (a backup's More, `restore --key-only`, the API), for a server that lost
+  its key but keeps its data.
+- The API: `DELETE /status/database-lost` takes a lost database as it is, and a job's `failed_at` names the stage its
+  failure belongs to.
+
+### Changed
+
+- The Server page's settings are four tiles (Database, Cache, Monitoring, HTTPS); each change is a guided flow, one
+  question a step, in a sheet at the window's edge.
+- A new server's pages say once what it is missing, in plain words: the Status page with one main button (the setup's
+  way on until it is done), the App and Songs pages, and the first setup, whose files step shows the three files as tiles
+  with Next before the other imports, and whose last step has the download page's QR code.
+- The question before every reset (restart, stop, delete data, uninstall, password) is drawn as the launcher's dialogs,
+  red where the action cannot be undone; an import and an app build show their stages in words, and a restart says it
+  happened.
+- The Backups page's questions name a backup by its day; the restore of another server's data, kept before a move
+  replaced it, says what it does to this server's players and plays; a backup with no signing key has Delete in its row.
+- The pages name one computer "the server PC"; the commands they show have Korean placeholders on a Korean page.
+- The launcher's first-start guide asks only the volume and the display's mode, each step in one place.
+- The Linux one command says how far the system's packages are as they go, takes Debian 12, Ubuntu 22.04 and their newer
+  releases (an older system is refused before anything is installed), and says how to make a user where only root
+  exists; the host install and the tools image take their pinned programs from a second address when the maker's fails.
+- Backups and restores work from and into any of the databases; a restore on a new server keeps the backup's broadcasts.
+
+### Fixed
+
+- With the database file gone (by hand, a disk), the next start went on with a new, empty database and not a word. On a
+  host install and the Windows bundle it now says so in its window or terminal and on the Status page, which leads to the
+  backup that holds the data, or with none takes the new database as it is; `up` says it with Docker Compose. `repair`
+  and `doctor` name that backup rather than call the database skipped, and leave the server as it is.
+- The setup's import on a full disk leaves no half copy behind and says the disk is full; a folder the server may not
+  write is named; a failed import's heading says it failed.
+- The installer for Windows that could not be downloaded during the setup is tried again by the next build, not a day
+  later, and the App page says when.
+- A failed app build's reason is a sentence of its own on the App, Status and setup pages; a build stopped by its missing
+  signing key says where the key can come back from, or what comes with a new one.
+- Docker Compose's setup with no songs passes its self-check.
+- On a host install and the Windows bundle the pages' error words name the log file, as `./opendmtq logs` is not there.
+- `opendmtq uninstall --keep-data` ends with the command that installs again over the data; the command on the PATH goes
+  too where sudo asks for a password, or the last page says it stayed; the last page says when the removal is done.
+- A terminal that says its size is 0 by 0 (a serial console, with Python 3.10) no longer stops the command line.
+- The one command says what kept apt from the system's package sources, not only the packages it then did not find.
+- The first setup prints the owner's sign-in and the QR code even when its last check finds something wrong.
+
 ## [0.11.4] - 2026-12-01
 
 OpenDMTQ 0.11.4 lets the Windows bundle run from, and uninstall itself from, a folder whose name has Korean or other

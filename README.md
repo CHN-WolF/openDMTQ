@@ -59,21 +59,21 @@ On **Windows 10 or 11**, in PowerShell (the server then runs while its window is
 
 ```powershell
 cd ~
-curl.exe -fLO https://github.com/kanggu12/openDMTQ/releases/download/v0.11.4/opendmtq-server-0.11.4-windows-x64.zip
-tar.exe -xf opendmtq-server-0.11.4-windows-x64.zip
+curl.exe -fLO https://github.com/kanggu12/openDMTQ/releases/download/v0.12.0/opendmtq-server-0.12.0-windows-x64.zip
+tar.exe -xf opendmtq-server-0.12.0-windows-x64.zip
 start .\OpenDMTQ\OpenDMTQ.exe
 ```
 
 On **Debian 12** or **Ubuntu 22.04** or newer, or a **Mac** with Homebrew, as your own user:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/kanggu12/openDMTQ/v0.11.4/host/get.sh | sh
+curl -fsSL https://raw.githubusercontent.com/kanggu12/openDMTQ/v0.12.0/host/get.sh | sh
 ```
 
 With **Docker** (Compose, Python 3 and git):
 
 ```sh
-git clone --branch v0.11.4 --depth 1 https://github.com/kanggu12/openDMTQ.git && cd openDMTQ
+git clone --branch v0.12.0 --depth 1 https://github.com/kanggu12/openDMTQ.git && cd openDMTQ
 ./opendmtq setup
 ```
 
