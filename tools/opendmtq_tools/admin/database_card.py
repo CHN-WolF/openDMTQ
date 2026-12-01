@@ -706,6 +706,30 @@ def test(target=None, move=False):
 
 # ------------------------------------------------------------------------------------------------ the same database, another way
 
+def keep_password_file(base, words, name):
+    """A password kept for the server's next start in data/secrets, in a file of its own (base-<its digest's first
+    twelve hex digits>), and how .env names it (settings.env_path). The running server reads the file .env named at its
+    start (each new connection reads it again) until the restart a move or a change asks for: a new password never
+    takes that file's place, which would send the old database the new one's password meanwhile. Files of this kind
+    that neither names (an older change's) go. name: the variable that names it (DATABASE_PASSWORD_FILE)."""
+    import hashlib
+    kept = f"{base}-{hashlib.sha256(words.encode('utf-8')).hexdigest()[:12]}"
+    path = settings.keep_secret(kept, (words + "\n").encode())
+    folder = os.path.dirname(path)
+    # The one the running server reads, as its start named it (a relative one from the install's folder).
+    running = data_settings.install_file(os.environ.get(name, ""), os.environ)
+    for other in os.listdir(folder):
+        if other in (kept,) or not (other == base or other.startswith(base + "-")) or other.endswith(".tmp"):
+            continue
+        if running and os.path.abspath(os.path.join(folder, other)) == os.path.abspath(running):
+            continue
+        try:
+            os.remove(os.path.join(folder, other))
+        except OSError:
+            pass
+    return settings.env_path(path)
+
+
 def write_env(target, password, key_password, persistent=None, keep_password=False):
     """.env for the server to reach target from its next start: DATABASE_URL (empty for this install's own SQLite file,
     as before 0.12.0), the password and the key's password each in a file of data/secrets (.env never holds them) named
@@ -718,9 +742,8 @@ def write_env(target, password, key_password, persistent=None, keep_password=Fal
                         "DATABASE_KEY_PASSWORD_FILE": ""})
     else:
         if password:
-            # Named from the install's folder: data/ and .env taken elsewhere keep it (settings.env_path).
-            updates["DATABASE_PASSWORD_FILE"] = settings.env_path(settings.keep_secret("database-password",
-                                                                                       (password + "\n").encode()))
+            # In a file of its own, named from the install's folder: data/ and .env taken elsewhere keep it.
+            updates["DATABASE_PASSWORD_FILE"] = keep_password_file("database-password", password, "DATABASE_PASSWORD_FILE")
             updates["DATABASE_PASSWORD"] = ""
         elif not keep_password:
             updates.update({"DATABASE_PASSWORD_FILE": "", "DATABASE_PASSWORD": ""})
@@ -728,8 +751,8 @@ def write_env(target, password, key_password, persistent=None, keep_password=Fal
             # The password was in the address and nothing else names one: it stays there.
             updates["DATABASE_URL"] = url_of(target, password=target.password)
         if key_password:
-            updates["DATABASE_KEY_PASSWORD_FILE"] = settings.env_path(settings.keep_secret("database-key-password",
-                                                                                           (key_password + "\n").encode()))
+            updates["DATABASE_KEY_PASSWORD_FILE"] = keep_password_file("database-key-password", key_password,
+                                                                       "DATABASE_KEY_PASSWORD_FILE")
             updates["DATABASE_KEY_PASSWORD"] = ""
         elif not target.cert:
             updates.update({"DATABASE_KEY_PASSWORD_FILE": "", "DATABASE_KEY_PASSWORD": ""})

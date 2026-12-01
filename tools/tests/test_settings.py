@@ -648,6 +648,31 @@ class TheCard(unittest.TestCase):
             self.assertIn("credentials_file: /etc/prometheus/opendmtq-token", r.get_data(as_text=True))
             settings.apply_logging("text", "info")
 
+    def test_a_new_password_never_takes_the_running_servers_file(self):
+        # ADM-541: the server that runs until the restart a move or a change asks for reads the password's file its start
+        # named (each new connection reads it again): a new password goes into a file of its own, the running one's stays
+        # as it was until the next change, which takes out the files neither .env nor the running server names (before:
+        # written over in place, so the old database got the new database's password between the switch and the restart:
+        # "password authentication failed", the pages saying the database was missing or damaged meanwhile).
+        target = data_settings.parse("postgres://odq@192.0.2.20:5432/odq")
+        with Place() as place, mock.patch.dict(os.environ, {"OPENDMTQ_ROOT": place.root}):
+            database_card.write_env(target, "first-pass", None)
+            first = place.env_file()["DATABASE_PASSWORD_FILE"]
+            # The server started with it (its environment names it), then a move to another database's password.
+            with mock.patch.dict(os.environ, {"DATABASE_PASSWORD_FILE": first}):
+                database_card.write_env(target, "second-pass", None)
+                second = place.env_file()["DATABASE_PASSWORD_FILE"]
+                self.assertNotEqual(first, second)
+                self.assertEqual(place.read(first), "first-pass\n")
+                self.assertEqual(place.read(second), "second-pass\n")
+            # Started again on the second; a third: the first goes, the running one stays.
+            with mock.patch.dict(os.environ, {"DATABASE_PASSWORD_FILE": second}):
+                database_card.write_env(target, "third-pass", None)
+            third = place.env_file()["DATABASE_PASSWORD_FILE"]
+            self.assertFalse(os.path.exists(place.path(first)))
+            self.assertEqual((place.read(second), place.read(third)), ("second-pass\n", "third-pass\n"))
+            self.assertEqual(sorted(os.listdir(place.path("data/secrets"))), sorted(os.path.basename(p) for p in (second, third)))
+
     def test_the_database_test_says_how_it_answered(self):
         # ADM-448: the server's own, and a typed one that answers nothing.
         with Place() as place:
@@ -707,7 +732,7 @@ class TheCard(unittest.TestCase):
             self.assertEqual(env["DATABASE_PERSISTENT"], "yes")
             # Named from the install's folder, which a host install's admin service knows (OPENDMTQ_ROOT): data/ and .env
             # taken to another folder keep naming it (DB-174; before, this folder's absolute path).
-            self.assertEqual(env["DATABASE_PASSWORD_FILE"], "data/secrets/database-password")
+            self.assertRegex(env["DATABASE_PASSWORD_FILE"], r"^data/secrets/database-password-[0-9a-f]{12}$")
             with open(place.path(env["DATABASE_PASSWORD_FILE"]), encoding="utf-8") as f:
                 self.assertEqual(f.read(), "n3w pass\n")
             self.assertNotIn("n3w pass", place.read(".env"))
