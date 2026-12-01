@@ -492,6 +492,9 @@ class AppPageTest(unittest.TestCase):
             inst.client.get("/opendmtq/admin/lang?to=ko&next=/opendmtq/admin/app")
             page = inst.client.get("/opendmtq/admin/app").get_data(as_text=True)
             self.assertIn("Windows용 설치 파일을 다운로드하지 못했습니다(", page)
+            # Without the game's client no app is built, and the installer comes with a build: nothing to say.
+            with mock.patch.object(admin.setup, "has_base_apk", lambda: False):
+                self.assertNotIn("설치 파일을 다운로드하지 못했습니다", inst.client.get("/opendmtq/admin/app").get_data(as_text=True))
             # A day on, or an installer handed out: nothing to say.
             old = time.time() - 25 * 3600
             os.utime(inst.path("apk/client-windows-error.txt"), (old, old))

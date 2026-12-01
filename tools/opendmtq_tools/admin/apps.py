@@ -372,7 +372,9 @@ def installer_not_fetched():
     """The installer for Windows the site does not hand out because its fetch failed within the day: the App page's line
     (when, the next try by itself, and that Build tries now) as {"at", "next", "words"}; None while the site hands one out
     or nothing failed. A fetch that only failed is no refusal (pc_updates leaves it out), and said here instead."""
-    if windows_offer():
+    # (Without the game's client no app is built, and the installer comes with a build: nothing to say then.)
+    from . import setup
+    if windows_offer() or not setup.has_base_apk():
         return None
     failed = windows_client.failed_fetch(core.APK)
     if not failed:

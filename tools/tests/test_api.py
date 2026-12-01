@@ -660,7 +660,8 @@ def CASES():
         # DEP-364: the installer's fetch failed a moment ago (GitHub's store refused a link it handed out), none handed out.
         inst.write("apk/client-windows-error.txt", "could not fetch https://example.com/x-setup.exe: HTTP Error 618: "
                                                    "jwt:expired\n")
-        return []
+        # With the game's client to build from (the installer comes with a build).
+        return [mock.patch.object(admin.setup, "has_base_apk", lambda: True)]
 
     def with_windows_half_copied(inst):
         # windows.json says another size than the file has: a copy cut off, which is not handed out.
