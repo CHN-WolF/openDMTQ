@@ -7,7 +7,7 @@ import sys
 from .paths import CLI, WINDOWS
 from .output import die
 # After .paths, which puts the command line's modules on the path.
-from opendmtq_cli import db, https
+from opendmtq_cli import db, https, look
 from . import certificate, database
 from .server import cmd_run
 from .commands import (cmd_apk, cmd_check, cmd_delete_data, cmd_host, cmd_import, cmd_name, cmd_password, cmd_port,
@@ -16,6 +16,8 @@ from .setup import cmd_setup
 
 
 def main(argv=None):
+    # Help and usage at the usual width on a terminal that says it has none (look.settle_columns).
+    look.settle_columns()
     p = argparse.ArgumentParser(prog=CLI, description="Run an OpenDMTQ server without containers.")
     sub = p.add_subparsers(dest="cmd", metavar="<command>")
     s = sub.add_parser("setup", help="first run, or again at any time: settings, game files, server, phone app")

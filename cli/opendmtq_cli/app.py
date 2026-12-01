@@ -1830,6 +1830,8 @@ def database_problem():
 def main(argv=None):
     # Our lines and docker's output interleave in the right order even when piped.
     sys.stdout.reconfigure(line_buffering=True)
+    # Help and usage at the usual width on a terminal that says it has none (look.settle_columns).
+    look.settle_columns()
     # The epilog as written, its lines kept: deploy, a maintainer's command for a live server, under a heading of its own
     # there rather than in the list a newcomer reads.
     ap = argparse.ArgumentParser(prog="opendmtq", description="Run a DJMAX Technika Q server for phones on your network.",

@@ -74,6 +74,30 @@ class LookTest(unittest.TestCase):
         finally:
             close(tty)
 
+    def test_help_on_a_terminal_that_says_no_size(self):
+        # CLI-274: a terminal of 0 by 0 (Python 3.10 gives its 0): COLUMNS set to the usual width before the command
+        # lines build their parsers, so that help and usage are drawn at it (before: squeezed to a dozen columns, the
+        # help two hundred lines long); a COLUMNS set already, and a terminal that says its width, as they are.
+        import argparse
+        for told, terminal_says, settled in (("", 0, "100"), ("", 120, None), ("80", 0, "80")):
+            env = {"COLUMNS": told} if told else {}
+            with mock.patch.dict(os.environ, env, clear=False), \
+                    mock.patch.object(look.os, "get_terminal_size", lambda fd, c=terminal_says: os.terminal_size((c, 0))):
+                if not told:
+                    os.environ.pop("COLUMNS", None)
+                look.settle_columns()
+                self.assertEqual(os.environ.get("COLUMNS"), settled, (told, terminal_says))
+                if settled == "100":
+                    p = argparse.ArgumentParser(prog="opendmtq", description="Run a DJMAX Technika Q server for phones on "
+                                                "your network, with every part on one computer.")
+                    self.assertLessEqual(len(p.format_help().splitlines()), 6)
+        # Both command lines settle it before their parsers.
+        for path in (("cli", "opendmtq_cli", "app.py"), ("host", "opendmtq_host", "cli.py")):
+            with open(os.path.join(ROOT, *path), encoding="utf-8") as f:
+                source = f.read()
+            main = source[source.index("def main(argv=None):"):]
+            self.assertLess(main.index("look.settle_columns()"), main.index("argparse.ArgumentParser("), path)
+
     def test_the_repairs_lines_are_the_command_lines(self):
         # CLI-272: the repair's lines (opendmtq_tools.repair, which a host install's repair runs on its terminal) drawn as
         # the command line's own: on a terminal each mark in its colour, the green ok of the install's lines, a red error

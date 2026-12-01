@@ -157,6 +157,21 @@ def paint(text, role, stream=None, bold=False):
     return ("\033[1m" if bold else "") + _code(COLOURS[role]) + text + "\033[0m"
 
 
+def settle_columns():
+    """A terminal that says it is 0 columns wide (a serial console, a terminal a script opened; Python 3.10 and older give
+    its 0 rather than the fallback): COLUMNS set to the usual width for this process, so that argparse's help and usage are
+    drawn at it, as this module's own lines are (before: squeezed to a dozen columns, a page of help two hundred lines
+    long). A COLUMNS the caller set, or a terminal that says its width, as they are."""
+    if os.environ.get("COLUMNS", "").strip().isdigit() and int(os.environ["COLUMNS"]) > 0:
+        return
+    try:
+        columns = os.get_terminal_size(sys.__stdout__.fileno()).columns
+    except (AttributeError, ValueError, OSError):
+        return
+    if columns <= 0:
+        os.environ["COLUMNS"] = "100"
+
+
 def width(stream=None):
     """The terminal's width in columns, 100 when it does not say: Python 3.10 and older give a terminal's own 0 (a
     serial console, a terminal a script opened) rather than the fallback."""
