@@ -79,8 +79,10 @@ to hand out. The app holds none of these parts.
 | uber-apk-signer 1.3.0 | Apache License 2.0, inside its jar |
 
 `tools/Dockerfile` fetches them into the tools image, and `host/install.sh` into `.host/`. The app holds none of them.
-A host install takes PHP's and Python's database drivers from the system's packages, and on Debian 12 the newer pg8000
-(BSD 3-clause), scramp (MIT-0) and asn1crypto (MIT License) of `host/requirements-db.txt` into `.host/venv`.
+A host install takes PHP's and Python's database drivers from the system's packages, and on Debian 12 and Ubuntu 22.04
+the newer pg8000 (BSD 3-clause), scramp (MIT-0) and asn1crypto (MIT License) of `host/requirements-db.txt` into
+`.host/venv`; on Ubuntu 22.04 also redis-py (MIT License) and async-timeout (Apache License 2.0) of
+`host/requirements-cache.txt`.
 
 ## In the container images
 

@@ -8,7 +8,7 @@ MySQL, MariaDB or PostgreSQL server if you want one ([the database](database.md)
 | Way | Runs on | Needs |
 | :--- | :--- | :--- |
 | [Windows](#windows) | 64-bit Windows 10 or 11 | Nothing else: the release's zip brings what the server runs |
-| [Linux or macOS](#linux-or-macos) | Debian 12, Ubuntu 24.04, or macOS with [Homebrew](https://brew.sh) | Nothing else: it installs Apache, PHP, Java and Python from apt (asking for `sudo`) or Homebrew |
+| [Linux or macOS](#linux-or-macos) | Debian 12, Ubuntu 22.04 or 24.04, or newer, or macOS with [Homebrew](https://brew.sh) | Nothing else: it installs Apache, PHP, Java and Python from apt (asking for `sudo`) or Homebrew |
 | [Docker](#docker) | Linux, or Windows with WSL 2 | Docker 23 or newer with Compose 2.20 or newer, Python 3.9 or newer, and git |
 | [Kubernetes](#kubernetes) | A cluster | Helm, a volume with the game's files, and S3-compatible storage or a database server |
 
@@ -83,8 +83,10 @@ Each release has `opendmtq-<version>-sha256sums.txt`, the SHA-256 of every file 
 
 ## Linux or macOS
 
-On Debian or Ubuntu, or a Mac with [Homebrew](https://brew.sh), as the user who will run the server (not root); on
-another Linux, use [Docker](#docker):
+On Debian 12 or Ubuntu 22.04 or newer, or a Mac with [Homebrew](https://brew.sh), as the user who will run the server
+(not root); on another Linux or an older release, use [Docker](#docker). A computer with root alone (a new server, say)
+gets that user first, as root: `adduser <name>`, `apt-get install sudo` where there is none, then
+`usermod -aG sudo <name>`, and you sign in as them.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kanggu12/openDMTQ/v0.11.4/host/get.sh | sh
@@ -94,8 +96,8 @@ curl -fsSL https://raw.githubusercontent.com/kanggu12/openDMTQ/v0.11.4/host/get.
    another).
 2. It installs Apache, PHP, Java and Python from the system's packages, apt's (asking for your password, `sudo`) or
    Homebrew's, with PHP's and Python's drivers for MySQL, MariaDB and PostgreSQL and the cache's client (on Debian 12
-   the newer pg8000 PostgreSQL 14 and later need, from PyPI into `.host/venv`), and puts the `opendmtq` command on your
-   PATH. A Debian installed without sudo gets it first, as root:
+   and Ubuntu 22.04 the newer pg8000 PostgreSQL 14 and later need, and on Ubuntu 22.04 a newer redis-py, from PyPI into
+   `.host/venv`), and puts the `opendmtq` command on your PATH. A Debian installed without sudo gets it first, as root:
    `apt-get install sudo`, then `usermod -aG sudo <you>`, and you sign in again.
 3. It starts the server and opens the same setup as on Windows in the browser; on a computer without a screen it prints
    the setup's address instead, which another computer's browser opens. The setup looks for the game's files in the
@@ -322,7 +324,7 @@ The first says `Signature Verified Successfully`, the second `OK` for each file 
 
 ## What it runs on
 
-The server runs on 64-bit Windows 10 or 11, Debian 12, Ubuntu 24.04, macOS, or Docker, with 2 GB of memory and 1 GB of
+The server runs on 64-bit Windows 10 or 11, Debian 12, Ubuntu 22.04 or 24.04, macOS, or Docker, with 2 GB of memory and 1 GB of
 disk without the songs, 7 GB with every song.
 
 At rest the server takes about 170 MB of memory, and up to 1.6 GB for half a minute while it builds the app; on two
@@ -330,5 +332,5 @@ cores it answers hundreds of game requests a second ([measured](testing.md#measu
 120 MB and the song data 4.5 GB; each app build about 110 MB, the last ten kept. Broadcast recordings take up to 20 GB
 more. What the players' phones and PCs need: [which devices](play.md#which-devices).
 
-Tested on Windows Server 2022 and Wine, Debian 12, Ubuntu 24.04, Docker on Linux and a three-node Kubernetes cluster,
+Tested on Windows Server 2022 and Wine, Debian 12, Ubuntu 22.04 and 24.04, Docker on Linux and a three-node Kubernetes cluster,
 with a Galaxy S26 Ultra (Android 17, no 32-bit support) and the Android 11 emulator.

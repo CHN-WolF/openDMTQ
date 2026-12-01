@@ -8,7 +8,8 @@
 # goes beside the files and the setup builds the phone app from it (it never leaves this machine). Needs Docker and
 # Python 3; nothing of the game's own.
 #
-# Usage: tests/host/run.sh      (DISTRO=debian:12 for another system; PORT, default 18711; KEEP=1 leaves it running)
+# Usage: tests/host/run.sh      (DISTRO=debian:12 or ubuntu:22.04 for another system; PORT, default 18711; KEEP=1 leaves it
+#                               running)
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -65,8 +66,9 @@ fi
 # The computer: the system, sudo, and a user who may use it without a password (install.sh asks for nothing else).
 docker build -q -t "$IMAGE" - >/dev/null <<EOF
 FROM $DISTRO
-RUN if [ -n "$APT_MIRROR" ]; then sed -i -e 's|http://archive.ubuntu.com/ubuntu|$APT_MIRROR|g' \
-      -e 's|http://security.ubuntu.com/ubuntu|$APT_MIRROR|g' /etc/apt/sources.list.d/ubuntu.sources; fi
+RUN if [ -n "$APT_MIRROR" ]; then for f in /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list; do \
+      if [ -f "\$f" ]; then sed -i -e 's|http://archive.ubuntu.com/ubuntu|$APT_MIRROR|g' \
+        -e 's|http://security.ubuntu.com/ubuntu|$APT_MIRROR|g' "\$f"; fi; done; fi
 RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq sudo ca-certificates curl >/dev/null \
     && useradd -m -s /bin/bash player && echo 'player ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/player
 EOF
@@ -371,6 +373,10 @@ else
   fail "after the update the server starts"
 fi
 expect "as root it says to use a normal user" sh -c "docker exec -u root -w /home/player/OpenDMTQ $NAME sh -c 'id -u; sh < host/get.sh' 2>&1 | grep -q 'not as root'"
+# DEP-363: and on a computer with root alone (a new server, say), how to make that user, as the words for a system
+# without sudo say how to have it (main said only "not as root").
+expect "DEP-363 and how to make that user where root is all there is" sh -c "docker exec -u root -w /home/player/OpenDMTQ $NAME \
+  sh -c 'sh < host/get.sh' 2>&1 | grep -q 'as root: adduser <name>, then apt-get install sudo where there is none, and usermod -aG sudo <name>; sign in as <name> and run this again'"
 
 # 12. PHP said nothing in the server's log.
 if inside "grep -E 'PHP (Warning|Notice|Deprecated|Fatal error|Parse error)' OpenDMTQ/data/state/logs/server.log"; then

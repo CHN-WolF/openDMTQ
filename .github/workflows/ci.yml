@@ -563,7 +563,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        distro: ["ubuntu:24.04", "debian:12"]
+        # Ubuntu 22.04 too: the oldest release the one command takes (Python 3.10, PHP 8.1, its own older drivers).
+        distro: ["ubuntu:24.04", "debian:12", "ubuntu:22.04"]
     steps:
       - uses: actions/checkout@v5
 

@@ -22,10 +22,28 @@ if [[ $(id -u) -ne 0 ]]; then
   SUDO=sudo
 fi
 
-ok()   { printf '  \033[32mok\033[0m    %s\n' "$*"; }
-step() { printf '\n\033[1m%s\033[0m\n' "$*"; }
+# The command line's colours (cli/opendmtq_cli/look.py COLOURS: ok #8cf23d, bad #ff5f72), so that the install's lines and
+# the program's after them on one screen are one green: 24-bit where the terminal says it has it (COLORTERM), else the
+# nearest of the 256 colours; none on a stream that is no terminal (a log), with NO_COLOR set or TERM dumb. Decided once,
+# here, for each stream as it is: inside $(...) a stream is a pipe.
+shows_colour() { [[ -t $1 && -z ${NO_COLOR+x} && ${TERM:-} != dumb ]]; }
+OK_ON="" BAD_ON="" BOLD_ON="" OUT_OFF="" ERR_OFF=""
+if [[ ${COLORTERM:-} == truecolor || ${COLORTERM:-} == 24bit ]]; then
+  ok_code=$'\033[38;2;140;242;61m' bad_code=$'\033[38;2;255;95;114m'
+else
+  ok_code=$'\033[38;5;119m' bad_code=$'\033[38;5;203m'
+fi
+if shows_colour 1; then
+  OK_ON=$ok_code BOLD_ON=$'\033[1m' OUT_OFF=$'\033[0m'
+fi
+if shows_colour 2; then
+  BAD_ON=$bad_code ERR_OFF=$'\033[0m'
+fi
+
+ok()   { printf '  %sok%s    %s\n' "$OK_ON" "$OUT_OFF" "$*"; }
+step() { printf '\n%s%s%s\n' "$BOLD_ON" "$*" "$OUT_OFF"; }
 note() { printf '  note  %s\n' "$*"; }
-fail() { printf '  \033[31merror\033[0m %s\n' "$*" >&2; exit 1; }
+fail() { printf '  %serror%s %s\n' "$BAD_ON" "$ERR_OFF" "$*" >&2; exit 1; }
 
 # The pinned downloads: name, address, SHA-256. The same apktool and signer as the tools image (tools/Dockerfile).
 APKTOOL_URL=https://github.com/iBotPeaches/Apktool/releases/download/v2.12.1/apktool_2.12.1.jar
@@ -59,8 +77,14 @@ APT_PACKAGES=(
   ca-certificates curl xz-utils
 )
 # The oldest pg8000 the data layer signs in to PostgreSQL with (SCRAM, which PostgreSQL 14 and later ask for): Debian
-# 12's own is 1.10.6, and the release has no scramp.
+# 12's own is 1.10.6, Ubuntu 22.04's 1.23.0, and neither release has scramp.
 PG8000_OLDEST=1.30
+# The oldest redis-py the cache's client runs on (its retry rules): Ubuntu 22.04's own is 3.5.3.
+REDIS_OLDEST=4.3
+# The oldest PHP and Python the server runs on (host/opendmtq_host/programs.py): a system whose own packages are older
+# (Debian 11 and Ubuntu 20.04 have PHP 7.4) is told so before apt installs anything, with the systems that have them.
+PHP_OLDEST=8.1
+PYTHON_OLDEST=3.9
 # The folder carried in (--from), on a network with no way out: empty when things are downloaded.
 KIT=""
 
@@ -68,7 +92,7 @@ KIT=""
 # the name it has here, or downloaded from the first of its addresses that gives that file.
 #   fetch <SHA-256> <where it goes> <address>...
 fetch() {
-  local sha=$1 dest=$2 url said
+  local sha=$1 dest=$2 url said status answer host
   shift 2
   # There already, as tested (a file that is not is fetched again, without a word about the one it replaces).
   if [[ -f $dest ]] && echo "$sha  $dest" | sha_check >/dev/null 2>&1; then
@@ -82,24 +106,43 @@ fetch() {
     mv "$dest.part" "$dest"
     return 0
   fi
-  for url in "$@"; do
-    # A stalled download (under 100 KB/s for a minute) is cut and tried again rather than waited on for ever. What curl
-    # says of an address that does not give the file is kept for the note below.
-    if said=$(curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 30 --speed-limit 100000 --speed-time 60 \
-        -o "$dest.part" "$url" 2>&1); then
+  while [[ $# -gt 0 ]]; do
+    url=$1
+    shift
+    # A stalled download (under 100 KB/s for a minute) is cut and tried again rather than waited on for ever. curl's
+    # exit status and the server's answer, for the note below.
+    status=0
+    answer=$(curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 30 --speed-limit 100000 --speed-time 60 \
+      -w '%{http_code}' -o "$dest.part" "$url" 2>/dev/null) || status=$?
+    if [[ $status -eq 0 ]]; then
       if echo "$sha  $dest.part" | sha_check >/dev/null 2>&1; then
         mv "$dest.part" "$dest"
         return 0
       fi
       # A page of the maker's own, or a newer file under the old name: never taken.
-      said="not the tested file (its SHA-256 differs)"
+      said="gave another file (its SHA-256 is not the tested one's)"
+    else
+      said=$(download_words "$status" "$answer")
     fi
     rm -f "$dest.part"
-    # Said, and the next address tried: one that is down, or that no longer has the file, stops nothing while another
-    # has the same file.
-    note "$url: ${said#curl: }"
+    # Said in words, by the address's host, and the next address tried: one that is down, or that no longer has the
+    # file, stops nothing while another has the same file.
+    host=${url#*://}
+    note "$(basename "$dest"): ${host%%/*} $said${1:+; trying the next address}"
   done
   fail "could not download $(basename "$dest") as tested, from any of its addresses (above)"
+}
+
+# What an address that did not give a file did, in words, from curl's exit status ($1) and the server's answer ($2).
+download_words() {
+  case $1 in
+    22) printf 'answered %s\n' "$2" ;;
+    6) printf 'was not found (no such name)\n' ;;
+    7) printf 'took no connection\n' ;;
+    28) printf 'was too slow\n' ;;
+    35 | 51 | 58 | 59 | 60 | 77 | 80 | 83 | 90 | 91) printf 'could not be reached securely\n' ;;
+    *) printf 'stopped the download (curl %s)\n' "$1" ;;
+  esac
 }
 
 # sha256sum on Linux, shasum on macOS; reads "hash  file" lines.
@@ -219,6 +262,30 @@ uninstall() {
   ok "removed $LOCAL (data/ is left as it is)"
 }
 
+# candidate <package>: the version apt would install from the system's sources, as its numbers alone ("2:8.1+92ubuntu1"
+# is 8.1, "3.10.6-1~22.04.1" 3.10.6); nothing when apt knows none.
+candidate() {
+  apt-cache policy "$1" 2>/dev/null | sed -n 's/^ *Candidate: *//p' | head -n 1 | sed -e 's/^[0-9]*://' -e 's/[+~-].*//' \
+    -e 's/^(none)$//'
+}
+
+# older <version> <oldest>: true when the version comes before the oldest (sort -V's order).
+older() {
+  [[ $1 != "$2" ]] && [[ $(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1) == "$1" ]]
+}
+
+# The system's PHP and Python, as apt would install them, held to the oldest the server runs on: an older system stops
+# here, before apt installs anything, in words that name what it has and what it takes. One whose apt knows neither
+# goes on (apt's own words come at the install).
+system_new_enough() {
+  local php python
+  php=$(candidate php-cli)
+  python=$(candidate python3)
+  if { [[ -n $php ]] && older "$php" "$PHP_OLDEST"; } || { [[ -n $python ]] && older "$python" "$PYTHON_OLDEST"; }; then
+    fail "this system's packages are PHP ${php:-?} and Python ${python:-?}; OpenDMTQ runs on PHP $PHP_OLDEST and Python $PYTHON_OLDEST or newer, as Debian 12 and Ubuntu 22.04 and their newer releases have them. Nothing was installed; on this system, Docker Compose runs it (README)"
+  fi
+}
+
 # Debian and Ubuntu: everything from the distribution, the Python libraries included (as in the tools image).
 install_apt() {
   step "System packages (apt)"
@@ -243,6 +310,7 @@ install_apt() {
   else
     # From the system's sources: on a closed network without packages carried in, its own mirror.
     apt_get update
+    system_new_enough
     apt_get install -y --no-install-recommends "${APT_PACKAGES[@]}"
   fi
   ok "Apache, PHP, Java, Python's libraries and the database drivers"
@@ -252,28 +320,42 @@ install_apt() {
   fi
   # A Python environment that sees the distribution's libraries.
   python3 -m venv --system-site-packages "$LOCAL/venv"
-  # Where the distribution's pg8000 is older than the data layer's oldest (Debian 12): the pinned one, with the two
-  # libraries it needs, into the environment, where it comes before the system's (host/requirements-db.txt, each file
-  # by its hash; from the folder carried in with --from).
-  if ! "$LOCAL/venv/bin/python" - "$PG8000_OLDEST" <<'PY'
-import sys
+  # Where the distribution's pg8000 is older than the data layer's oldest (Debian 12, Ubuntu 22.04): the pinned one,
+  # with the two libraries it needs, into the environment, where it comes before the system's.
+  if ! has_python_library pg8000 "$PG8000_OLDEST"; then
+    pinned requirements-db.txt "the database drivers"
+    ok "pg8000 for PostgreSQL's sign-in (host/requirements-db.txt)"
+  fi
+  # The same for the cache's client where the distribution's redis-py is older than its oldest (Ubuntu 22.04).
+  if ! has_python_library redis "$REDIS_OLDEST"; then
+    pinned requirements-cache.txt "the cache's client"
+    ok "redis-py for the cache (host/requirements-cache.txt)"
+  fi
+}
+
+# has_python_library <module> <oldest>: true when the environment's Python has the module at that version or newer.
+has_python_library() {
+  "$LOCAL/venv/bin/python" - "$1" "$2" <<'PY'
+import importlib, sys
 try:
-    import pg8000
+    module = importlib.import_module(sys.argv[1])
 except ImportError:
     sys.exit(1)
-have = tuple(int(p) for p in pg8000.__version__.split(".")[:2] if p.isdigit())
-sys.exit(0 if have >= tuple(int(p) for p in sys.argv[1].split(".")) else 1)
+have = tuple(int(p) for p in str(getattr(module, "__version__", "0")).split(".")[:2] if p.isdigit())
+sys.exit(0 if have >= tuple(int(p) for p in sys.argv[2].split(".")) else 1)
 PY
-  then
-    if [[ -n $KIT ]]; then
-      [[ -d $KIT/wheels ]] || fail "$KIT/wheels is not there: this system's pg8000 needs the newer one (docs/closed-network.md)"
-      "$LOCAL/venv/bin/pip" install -q --no-index --find-links "$KIT/wheels" --no-deps --require-hashes \
-        -r "$REPO/host/requirements-db.txt" || fail "the database drivers in $KIT/wheels are not the tested ones"
-    else
-      "$LOCAL/venv/bin/pip" install -q --no-deps --require-hashes -r "$REPO/host/requirements-db.txt" \
-        || fail "could not install the database drivers of host/requirements-db.txt"
-    fi
-    ok "pg8000 for PostgreSQL's sign-in (host/requirements-db.txt)"
+}
+
+# pinned <list> <what it holds>: the files host/<list> names, each by its hash, into the environment: from PyPI, or from
+# the folder carried in with --from (its wheels).
+pinned() {
+  if [[ -n $KIT ]]; then
+    [[ -d $KIT/wheels ]] || fail "$KIT/wheels is not there: this system needs $2 of host/$1 (docs/closed-network.md)"
+    "$LOCAL/venv/bin/pip" install -q --no-index --find-links "$KIT/wheels" --no-deps --require-hashes \
+      -r "$REPO/host/$1" || fail "$2 in $KIT/wheels are not the tested ones (host/$1)"
+  else
+    "$LOCAL/venv/bin/pip" install -q --no-deps --require-hashes -r "$REPO/host/$1" \
+      || fail "could not install $2 of host/$1"
   fi
 }
 
@@ -296,7 +378,7 @@ main() {
   # The server runs as the user who installs it: as root, Apache would have to be told whom to become, and every file
   # would end up root's. sudo is asked for where it is needed.
   if [[ $(id -u) -eq 0 && ${1:-} != --uninstall ]]; then
-    fail "please run this as the user who will run the server, not as root"
+    fail "please run this as the user who will run the server, not as root. A computer with root alone gets that user first, as root: adduser <name>, then apt-get install sudo where there is none, and usermod -aG sudo <name>; sign in as <name> and run this again"
   fi
   if [[ ${1:-} == --uninstall ]]; then
     uninstall

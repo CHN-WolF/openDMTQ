@@ -1418,8 +1418,9 @@ for i, pkg in enumerate(("apache2", "php8.3-cli", "default-jre-headless")):
             stubs = os.path.join(d, "bin")
             os.makedirs(stubs)
             # The stand-in apt-get in this Python, by its path: the PATH's python3 is a stand-in too.
+            # apt-cache knows no candidate here (the system's check goes on; DEP-360 has its own stand-ins).
             for name, text in (("apt-get", self.APT.replace("PYTHON", sys.executable, 1)), ("sudo", '#!/bin/sh\nexec "$@"\n'),
-                               ("dpkg", "#!/bin/sh\nexit 1\n"),
+                               ("dpkg", "#!/bin/sh\nexit 1\n"), ("apt-cache", "#!/bin/sh\nexit 0\n"),
                                ("systemctl", "#!/bin/sh\nexit 1\n"), ("python3", "#!/bin/sh\nexit 0\n")):
                 with open(os.path.join(stubs, name), "w", encoding="utf-8") as f:
                     f.write(text)
@@ -1431,7 +1432,10 @@ for i, pkg in enumerate(("apache2", "php8.3-cli", "default-jre-headless")):
                 f.write("#!/bin/sh\nexit 0\n")
             os.chmod(os.path.join(local, "venv", "bin", "python"), 0o755)
             script = f'set -euo pipefail; source "{ROOT}/host/install.sh"; LOCAL="{local}"; SUDO=sudo; KIT=""; install_apt'
-            env = dict(os.environ, PATH=f"{stubs}:{os.environ['PATH']}")
+            env = dict(os.environ, PATH=f"{stubs}:{os.environ['PATH']}", TERM="xterm-256color")
+            # The colours as a terminal with 256 of them shows them: no setting of the caller's says otherwise.
+            for name in ("NO_COLOR", "COLORTERM"):
+                env.pop(name, None)
             if fails:
                 env["OPENDMTQ_TEST_APT_FAILS"] = fails
             if terminal:
@@ -1480,6 +1484,8 @@ for i, pkg in enumerate(("apache2", "php8.3-cli", "default-jre-headless")):
         self.assertNotIn("Unpacking", said)
         self.assertIn("debconf: delaying package configuration", kept)
         self.assertIn("Unpacking php8.3-cli (1.0) ...", kept)
+        # Off a terminal (a log) no colour codes at all, as the program writes its own there.
+        self.assertNotIn("\x1b[", said)
 
     def test_on_a_terminal_it_is_one_line_that_moves(self):
         code, said, _ = self.install_apt(terminal=True)
@@ -1488,7 +1494,9 @@ for i, pkg in enumerate(("apache2", "php8.3-cli", "default-jre-headless")):
         # cleared before the step's end is said.
         self.assertIn("\r\x1b[K  33 %  Downloading 3 packages", said)
         self.assertIn("\r\x1b[K  63 %  Installing 3 packages", said)
-        self.assertIn("\r\x1b[K  \x1b[32mok\x1b[0m    Apache, PHP", said)
+        # The step's end in the command line's own green (look.py's ok, #8cf23d, the nearest of the 256 colours), as the
+        # program's lines after it on the same screen (main drew the terminal's own green, another one).
+        self.assertIn("\r\x1b[K  \x1b[38;5;119mok\x1b[0m    Apache, PHP", said)
         # One line on the screen for all of it: no line ends between the step's heading and its end.
         between = said.split("System packages (apt)", 1)[1].split("Apache, PHP", 1)[0]
         self.assertEqual(between.count("\n"), 1, repr(between))
@@ -1505,6 +1513,40 @@ for i, pkg in enumerate(("apache2", "php8.3-cli", "default-jre-headless")):
         self.assertIn("Temporary failure resolving 'archive.ubuntu.com'", said)
         self.assertIn("apt could not update the list of packages (the lines above; all it said is in ", said)
         self.assertNotIn("Downloading", said)
+
+    def test_a_system_too_old_stops_before_apt_installs_anything(self):
+        # DEP-360: PHP and Python as apt would install them, held to the oldest the server runs on (PHP 8.1, Python 3.9),
+        # before the packages: Debian 11's and Ubuntu 20.04's PHP 7.4 stop the one command with what they have and what
+        # it takes; Ubuntu 22.04's and Debian 12's go on. Candidates as apt-cache policy printed them on those systems.
+        for name, php, python, stops in (("Debian 11", "2:7.4+76", "3.9.2-3", True),
+                                         ("Ubuntu 20.04", "2:7.4+75", "3.8.2-0ubuntu2", True),
+                                         ("Ubuntu 22.04", "2:8.1+92ubuntu1", "3.10.6-1~22.04.1", False),
+                                         ("Debian 12", "2:8.2+93", "3.11.2-1+b1", False),
+                                         ("a system whose apt knows neither", "(none)", "(none)", False)):
+            with tempfile.TemporaryDirectory() as d:
+                stubs = os.path.join(d, "bin")
+                os.makedirs(stubs)
+                policy = {"php-cli": php, "python3": python}
+                cache = "#!/bin/sh\ncase \"$2\" in\n" + "".join(
+                    f"  {p}) printf '%s:\\n  Installed: (none)\\n  Candidate: %s\\n  Version table:\\n' {p} '{v}' ;;\n"
+                    for p, v in policy.items()) + "esac\n"
+                with open(os.path.join(stubs, "apt-cache"), "w", encoding="utf-8") as f:
+                    f.write(cache)
+                os.chmod(os.path.join(stubs, "apt-cache"), 0o755)
+                script = f'set -euo pipefail; source "{ROOT}/host/install.sh"; system_new_enough; echo went-on'
+                done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60,
+                                      env=dict(os.environ, PATH=f"{stubs}:{os.environ['PATH']}"))
+                if stops:
+                    self.assertEqual(done.returncode, 1, name)
+                    self.assertNotIn("went-on", done.stdout, name)
+                    self.assertIn(f"this system's packages are PHP 7.4 and Python {python.split('-')[0]}; OpenDMTQ runs on "
+                                  "PHP 8.1 and Python 3.9 or newer, as Debian 12 and Ubuntu 22.04 and their newer releases "
+                                  "have them. Nothing was installed", done.stderr, name)
+                else:
+                    self.assertEqual((done.returncode, done.stdout.strip()), (0, "went-on"), (name, done.stderr))
+        # In the install, between the lists' update and the packages.
+        install = open(os.path.join(ROOT, "host", "install.sh"), encoding="utf-8").read()
+        self.assertRegex(install, r"apt_get update\n\s*system_new_enough\n\s*apt_get install")
 
     def test_homebrews_minutes_are_said_before_they_start(self):
         # macOS: Homebrew reports nothing of how far it is, so the step says what it does and that it takes minutes
@@ -1697,8 +1739,11 @@ class HostDownloadsTest(unittest.TestCase):
                 code, said, kept = self.fetched(what, "maker", "copies")
                 self.assertEqual(code, 0, said)
                 self.assertEqual(kept, self.tested)
-                # Said in the install's own words, curl's reason with it.
-                self.assertRegex(said, r"note  http://127\.0\.0\.1:\d+/maker/\S+: \(22\) The requested URL returned error: 618")
+                # Said in the install's own words: the file, the address's host and what it answered, and that the next
+                # address is tried (main printed curl's own "(22) The requested URL returned error").
+                self.assertRegex(said, r"note  \S+: 127\.0\.0\.1:\d+ answered 618; trying the next address\n")
+                self.assertNotIn("(22)", said)
+                self.assertNotIn("http://", said)
 
     def test_another_file_at_the_makers_address_is_never_taken(self):
         for what in ("apktool", "signer", "7zip"):
@@ -1706,8 +1751,7 @@ class HostDownloadsTest(unittest.TestCase):
                 code, said, kept = self.fetched(what, "other", "copies")
                 self.assertEqual(code, 0, said)
                 self.assertEqual(kept, self.tested)
-                self.assertIn("/other/", said)
-                self.assertIn("not the tested file (its SHA-256 differs)", said)
+                self.assertIn("gave another file (its SHA-256 is not the tested one's); trying the next address", said)
 
     def test_the_makers_address_comes_first(self):
         code, said, kept = self.fetched("signer", "maker-ok", "maker")
@@ -1720,6 +1764,27 @@ class HostDownloadsTest(unittest.TestCase):
         self.assertEqual(code, 1, said)
         self.assertIsNone(kept)
         self.assertIn("could not download uber-apk-signer.jar as tested, from any of its addresses", said)
+        # The last address tried names no next one.
+        self.assertRegex(said, r"note  uber-apk-signer\.jar: 127\.0\.0\.1:\d+ gave another file \(its SHA-256 is not the "
+                               r"tested one's\)\n")
+
+    def test_an_address_that_cannot_be_reached_is_said_in_words(self):
+        # DEP-362: curl's reasons in words: no such name, no connection; never curl's own line. A port of this machine's
+        # own that nothing listens on (bound, then let go).
+        import socket
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            closed = probe.getsockname()[1]
+        with tempfile.TemporaryDirectory() as local:
+            script = (f'set -euo pipefail; source "{ROOT}/host/install.sh"; LOCAL="{local}"; KIT=""; '
+                      f'fetch {self.sha} "{local}/x.jar" http://odq-no-such-name.invalid/x.jar http://127.0.0.1:{closed}/x.jar '
+                      f'{self.base}/copies/x.jar')
+            done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=180)
+        said = done.stdout + done.stderr
+        self.assertEqual(done.returncode, 0, said)
+        self.assertIn("note  x.jar: odq-no-such-name.invalid was not found (no such name); trying the next address\n", said)
+        self.assertIn(f"note  x.jar: 127.0.0.1:{closed} took no connection; trying the next address\n", said)
+        self.assertNotIn("curl:", said)
 
     def test_the_copies_are_the_releases_the_windows_build_falls_back_to(self):
         # The jars' second address: this repository's release named build-inputs, under the names the Windows bundle's

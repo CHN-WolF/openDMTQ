@@ -237,16 +237,20 @@ class SetupTest(HostCase):
 
 class InstallTest(unittest.TestCase):
     def test_the_install_brings_the_drivers(self):
-        # DEP-305: PHP's PDO drivers and Python's, and the cache's client, in the system's packages; Debian 12's newer
-        # pg8000 from host/requirements-db.txt by its hashes, the same files the Windows bundle pins; macOS's from PyPI.
+        # DEP-305: PHP's PDO drivers and Python's, and the cache's client, in the system's packages; Debian 12's and Ubuntu
+        # 22.04's newer pg8000 from host/requirements-db.txt by its hashes; macOS's from PyPI.
         install = read("host", "install.sh")
         packages = re.search(r"^APT_PACKAGES=\((.*?)^\)", install, re.S | re.M).group(1).split()
         # python3-dateutil too: the newer pg8000 needs it, and Debian 12's own pg8000 does not bring it.
         for package in ("php-sqlite3", "php-mysql", "php-pgsql", "python3-pymysql", "python3-pg8000", "python3-dateutil",
                         "python3-redis"):
             self.assertIn(package, packages)
-        self.assertIn('--require-hashes -r "$REPO/host/requirements-db.txt"', install)
+        # The pinned lists by their hashes, from PyPI or the folder carried in: the database's where the system's pg8000
+        # is too old, the cache's where its redis-py is (Ubuntu 22.04's 3.5.3).
+        self.assertIn('--require-hashes -r "$REPO/host/$1"', install)
         self.assertIn('--no-index --find-links "$KIT/wheels"', install)
+        self.assertIn('if ! has_python_library pg8000 "$PG8000_OLDEST"; then\n    pinned requirements-db.txt', install)
+        self.assertIn('if ! has_python_library redis "$REDIS_OLDEST"; then\n    pinned requirements-cache.txt', install)
         self.assertIn('"PyMySQL>=1.0" "pg8000>=1.30" "redis>=4.3"', install)
         wanted = [line for line in read("host", "requirements-db.txt").splitlines() if line and not line.startswith("#")]
         self.assertEqual([line.split("==")[0] for line in wanted], ["asn1crypto", "pg8000", "scramp"])
@@ -255,9 +259,10 @@ class InstallTest(unittest.TestCase):
             self.assertRegex(line, r"^[a-z0-9-]+==[0-9.]+ --hash=sha256:[0-9a-f]{64}$")
 
     def test_the_kit_guide_names_the_wheels(self):
-        # DEP-305: the folder carried in has them for Debian 12 (docs/closed-network.md).
+        # DEP-305: the folder carried in has them for Debian 12 and Ubuntu 22.04 (docs/closed-network.md).
         guide = read("docs", "closed-network.md")
-        self.assertIn("pip download --no-deps --require-hashes -r host/requirements-db.txt -d kit/wheels", guide)
+        self.assertIn("pip download --no-deps --require-hashes -r host/requirements-db.txt -r host/requirements-cache.txt "
+                      "-d kit/wheels", guide)
 
 
 class WindowsBundleTest(HostCase):
@@ -281,17 +286,40 @@ class WindowsBundleTest(HostCase):
 
     def test_the_drivers_wheels_are_pinned_alike(self):
         # DEP-307: the embedded Python's drivers (PyMySQL, pg8000 and what it needs, redis), pure Python, by their hashes;
-        # the host install's Debian 12 list is the same files.
+        # the host install's list names the same packages, asn1crypto the same file.
         windows = read("host", "windows", "requirements.txt").splitlines()
         names = [line.split("==")[0] for line in windows if line and not line.startswith("#")]
         for name in ("pymysql", "pg8000", "scramp", "asn1crypto", "python-dateutil", "tzdata", "redis"):
             self.assertIn(name, names)
         self.assertEqual(names, sorted(names, key=str.lower))
-        for line in read("host", "requirements-db.txt").splitlines():
-            if line and not line.startswith("#"):
-                self.assertIn(line, windows)
+        host = [line for line in read("host", "requirements-db.txt").splitlines() if line and not line.startswith("#")]
+        for line in host:
+            self.assertIn(line.split("==")[0], names)
+        self.assertIn(next(line for line in host if line.startswith("asn1crypto==")), windows)
         # The cache's tests pin the same redis.
         self.assertIn(read("tests", "cache", "py", "requirements.txt").strip(), windows)
+
+    def test_the_host_installs_drivers_install_on_every_python_it_takes(self):
+        # DEP-361: the host install takes Python 3.9 and newer (Ubuntu 22.04 has 3.10); scramp 1.5.0 and the pg8000
+        # 1.31.6 that asks for it install on 3.11 and newer only (their PyPI metadata, Requires-Python), so the host's
+        # list holds the newest pair that installs on 3.9: pg8000 1.31.5 (scramp>=1.4.5) and scramp 1.4.6 (main: pip found
+        # no scramp 1.5.0 on Ubuntu 22.04, after apt had installed some 120 packages). The Windows bundle (Python 3.12)
+        # keeps its newer pair. One list for every Python: the closed network's kit downloads it on any computer.
+        pins = dict(line.split(" ")[0].split("==") for line in read("host", "requirements-db.txt").splitlines()
+                    if line and not line.startswith("#"))
+        self.assertEqual(pins, {"asn1crypto": "1.5.1", "pg8000": "1.31.5", "scramp": "1.4.6"})
+        self.assertNotIn("python_version", read("host", "requirements-db.txt"))
+        install = read("host", "install.sh")
+        self.assertIn("PYTHON_OLDEST=3.9", install)
+        # The cache's client where the system's is older than 4.3: redis-py 6.4.0 (Python 3.9 and newer; 8.2, the Windows
+        # bundle's, needs 3.11) and the async-timeout it imports below Python 3.11.3, by their hashes.
+        cache = dict(line.split(" ")[0].split("==") for line in read("host", "requirements-cache.txt").splitlines()
+                     if line and not line.startswith("#"))
+        self.assertEqual(cache, {"async-timeout": "5.0.1", "redis": "6.4.0"})
+        for line in read("host", "requirements-cache.txt").splitlines():
+            if line and not line.startswith("#"):
+                self.assertRegex(line, r"^[a-z0-9-]+==[0-9.]+ --hash=sha256:[0-9a-f]{64}$")
+        self.assertIn("REDIS_OLDEST=4.3", install)
 
     def test_a_move_with_the_window_closed_writes_the_bundles_ini_first(self):
         # DEP-307: the move's migrations run the bundle's PHP with its php.ini, which only a start wrote: before the first

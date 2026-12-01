@@ -101,7 +101,9 @@ fetch_code() {
 
 main() {
   DIR=${OPENDMTQ_DIR:-$HOME/openDMTQ}
-  [ "$(id -u)" -ne 0 ] || die "please run this as the user who will run the server, not as root; it asks for sudo when it needs it"
+  # As root, the server's files would all be root's: the user who will run it installs it. A computer with root alone (a
+  # new server, say) gets such a user first, which sudo lets install the system's packages.
+  [ "$(id -u)" -ne 0 ] || die "please run this as the user who will run the server, not as root; it asks for sudo when it needs it. A computer with root alone gets that user first, as root: adduser <name>, then apt-get install sudo where there is none, and usermod -aG sudo <name>; sign in as <name> and run this again"
   command -v curl >/dev/null 2>&1 || die "curl is needed: install it, then run this again"
   command -v tar >/dev/null 2>&1 || die "tar is needed: install it, then run this again"
   # On Linux the system's packages come through sudo (host/install.sh): a system without it (Debian's minimal install)

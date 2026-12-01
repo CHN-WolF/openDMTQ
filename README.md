@@ -64,7 +64,7 @@ tar.exe -xf opendmtq-server-0.11.4-windows-x64.zip
 start .\OpenDMTQ\OpenDMTQ.exe
 ```
 
-On **Debian or Ubuntu**, or a **Mac** with Homebrew, as your own user:
+On **Debian 12** or **Ubuntu 22.04** or newer, or a **Mac** with Homebrew, as your own user:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kanggu12/openDMTQ/v0.11.4/host/get.sh | sh
@@ -156,7 +156,7 @@ database server of yours ([privacy](docs/faq.md#privacy)).
 
 ## What it runs on
 
-- **The server:** 64-bit Windows 10 or 11, Debian 12, Ubuntu 24.04, macOS, or Docker, with 2 GB of memory (the app's
+- **The server:** 64-bit Windows 10 or 11, Debian 12, Ubuntu 22.04 or 24.04, macOS, or Docker, with 2 GB of memory (the app's
   build takes up to 1.6 GB of it for half a minute) and 1 GB of disk, 7 GB with every song.
 - **Phones:** Android 5.0 or newer, 8 or newer to broadcast.
 - **PCs:** the PC client on 64-bit Windows 10 or 11, or Linux with Wine 11, with an x64 processor (Intel or AMD), a

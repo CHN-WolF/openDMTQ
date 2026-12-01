@@ -113,9 +113,10 @@ docker run --rm -v "$PWD/kit/debs:/debs" ubuntu:24.04 sh -c 'apt-get update && \
   rm -rf /debs/partial /debs/lock && chmod -R a+rX /debs'
 ```
 
-On Debian 12, whose own pg8000 cannot sign in to PostgreSQL 14 and later, the install also takes the three pure-Python
-files of `host/requirements-db.txt` from `kit/wheels`:
-`pip download --no-deps --require-hashes -r host/requirements-db.txt -d kit/wheels`.
+On Debian 12 and Ubuntu 22.04, whose own pg8000 cannot sign in to PostgreSQL 14 and later (and on Ubuntu 22.04, whose
+redis-py the cache cannot use), the install also takes the pure-Python files of `host/requirements-db.txt` and
+`host/requirements-cache.txt` from `kit/wheels`:
+`pip download --no-deps --require-hashes -r host/requirements-db.txt -r host/requirements-cache.txt -d kit/wheels`.
 
 If the closed network has a mirror of your distribution's packages, the system finds them itself: leave out `debs`. Use
 a mirror too if the server refuses these packages because they depend on versions other than the ones it has.
