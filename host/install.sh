@@ -111,6 +111,70 @@ sha_check() {
   fi
 }
 
+# apt-get for the system's packages (through sudo, asking nothing), how far it is said as it goes (apt_progress, from
+# apt's own report of it on its output, APT::Status-Fd), everything else it and dpkg say into .host/apt.log. On a failure
+# the last of that, and the install stops. The figures in apt's report always with a point (LC_NUMERIC).
+apt_get() {
+  local log=$LOCAL/apt.log what=packages
+  [[ $1 == update ]] && what=lists
+  # shellcheck disable=SC2094  # apt and apt_progress only add to the log, neither reads it.
+  if ! $SUDO env DEBIAN_FRONTEND=noninteractive LC_NUMERIC=C apt-get -qq -o APT::Status-Fd=1 "$@" 2>>"$log" \
+      | apt_progress "$log" "$what"; then
+    # apt's own words for what went wrong, as it wrote them.
+    tail -n 6 "$log" | sed 's/^/        /' >&2
+    fail "apt could not install the system's packages (the lines above; all it said is in $log)"
+  fi
+}
+
+# apt's report of how far it is, one line of it at a time on the input ("dlstatus:<file>:<percent>:Retrieving file <n> of
+# <all>" while it downloads, "pmstatus:<package>:<percent>:<what>" while it unpacks and sets up), said in the install's
+# own words with the percent in the state's column: on a terminal one line drawn again in place, cleared at the end (the
+# step's ok takes its place); elsewhere (a log) a line as each stage starts and at each quarter of it. Every other line
+# (dpkg's, apt's) goes into the log $1. $2: what apt downloads, the lists of packages (update) or the packages.
+apt_progress() {
+  local log=$1 what=$2 line pct words="" all="" drawn="" stage="" quarter=0 live=""
+  [[ -t 1 ]] && live=yes
+  while IFS= read -r line; do
+    case $line in
+      dlstatus:*)
+        # How many files in all, from its words (in English; in another language "the" stands for the number).
+        [[ $line =~ \ of\ ([0-9]+)$ ]] && all=${BASH_REMATCH[1]}
+        if [[ $what == lists ]]; then
+          words="Updating the list of packages"
+        else
+          words="Downloading ${all:-the} packages"
+        fi
+        ;;
+      pmstatus:*)
+        # As many as it downloaded (from the folder carried in, none: "the").
+        words="Installing ${all:-the} packages"
+        ;;
+      *)
+        printf '%s\n' "$line" >>"$log"
+        continue
+        ;;
+    esac
+    # The percent: the line's first field that is a figure with a point (a package's name never is one).
+    [[ $line =~ :([0-9]+)[.,][0-9]+: ]] || continue
+    pct=${BASH_REMATCH[1]}
+    if [[ -n $live ]]; then
+      # Drawn again only when what it shows changes.
+      if [[ "$pct $words" != "$drawn" ]]; then
+        printf '\r\033[K  %-6s%s' "$pct %" "$words"
+        drawn="$pct $words"
+      fi
+    elif [[ $words != "$stage" ]] || (( pct / 25 > quarter )); then
+      # A log: the stage as it starts, then each quarter it reaches.
+      [[ $words != "$stage" ]] && quarter=0
+      stage=$words
+      (( pct / 25 > quarter )) && quarter=$((pct / 25))
+      printf '  %-6s%s\n' "$pct %" "$words"
+    fi
+  done
+  # The terminal's line cleared, for the step's next line in its place.
+  [[ -z $drawn ]] || printf '\r\033[K'
+}
+
 # Where the command goes: /usr/local/bin when this user or sudo (without asking again) may write there, else
 # ~/.local/bin.
 link_dir() {
@@ -166,14 +230,17 @@ install_apt() {
   if dpkg -s apache2 >/dev/null 2>&1; then
     had_apache=yes
   fi
+  # What apt and dpkg say besides how far they are, for when it goes wrong: this run's alone.
+  mkdir -p "$LOCAL"
+  : > "$LOCAL/apt.log"
   if [[ -n $KIT && -d $KIT/debs ]]; then
     compgen -G "$KIT/debs/*.deb" >/dev/null || fail "$KIT/debs has no packages in it (docs/closed-network.md)"
     # Carried in: apt puts them in the order they need, which dpkg by itself does not.
-    $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "$KIT"/debs/*.deb >/dev/null
+    apt_get install -y --no-install-recommends "$KIT"/debs/*.deb
   else
     # From the system's sources: on a closed network without packages carried in, its own mirror.
-    $SUDO env DEBIAN_FRONTEND=noninteractive apt-get update -qq
-    $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${APT_PACKAGES[@]}" >/dev/null
+    apt_get update
+    apt_get install -y --no-install-recommends "${APT_PACKAGES[@]}"
   fi
   ok "Apache, PHP, Java, Python's libraries and the database drivers"
   if [[ $had_apache == no ]] && command -v systemctl >/dev/null && systemctl is-enabled apache2 >/dev/null 2>&1; then
@@ -211,6 +278,8 @@ PY
 install_brew() {
   step "System packages (Homebrew)"
   command -v brew >/dev/null || fail "Homebrew is needed: see https://brew.sh"
+  # Homebrew reports nothing of how far it is: what it does, and how long it takes, said before it.
+  printf '  %s\n' "Homebrew installs Apache, PHP, Java and Python. This takes a few minutes."
   brew install --quiet httpd php openjdk python@3.12 >/dev/null
   ok "Apache, PHP, Java and Python"
   # Homebrew's Apache is a service only when asked (brew services); nothing to turn off.

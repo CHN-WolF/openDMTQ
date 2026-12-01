@@ -1373,6 +1373,154 @@ class GetScriptTest(unittest.TestCase):
         self.assertTrue(said.rstrip().endswith("opendmtq setup"), said)
 
 
+@unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("bash"), "the Linux install")
+class HostAptProgressTest(unittest.TestCase):
+    """host/install.sh's system packages, the longest stretch of the README's one command (minutes): how far apt is, said
+    on the install's own line as it goes, from apt's own report of it (APT::Status-Fd), and what apt and dpkg say besides
+    kept in .host/apt.log; on a failure, the last of it on the screen (DEP-352). apt-get, sudo and dpkg are stand-ins
+    that write what Ubuntu 24.04's write (their status lines read once from the real ones)."""
+
+    # The stand-in apt-get: the status lines on the file descriptor APT::Status-Fd names (none without it), dpkg's lines
+    # on its output, debconf's note on its errors; with OPENDMTQ_TEST_APT_FAILS, the install refused as a missing package
+    # is.
+    APT = r'''#!PYTHON
+import os, sys
+fd = next((int(a.split("=", 1)[1]) for a in sys.argv if a.startswith("APT::Status-Fd=")), None)
+def status(line):
+    if fd is not None:
+        os.write(fd, (line + "\n").encode())
+if "update" in sys.argv:
+    for n in range(1, 5):
+        status("dlstatus:%d:%.4f:Retrieving file %d of 4" % (n, (n - 1) * 25.0, n))
+    sys.exit(0)
+if os.environ.get("OPENDMTQ_TEST_APT_FAILS"):
+    print("E: Unable to locate package php-pgsql", file=sys.stderr)
+    sys.exit(100)
+for n, pct in ((1, 0.0), (2, 33.3333), (3, 66.6667), (3, 100.0)):
+    status("dlstatus:%d:%.4f:Retrieving file %d of 3" % (n, pct, n))
+print("debconf: delaying package configuration, since apt-utils is not installed", file=sys.stderr)
+for i, pkg in enumerate(("apache2", "php8.3-cli", "default-jre-headless")):
+    print("Unpacking %s (1.0) ..." % pkg)
+    status("pmstatus:%s:%.4f:Unpacking %s (amd64)" % (pkg, i * 33.3333, pkg))
+    status("pmstatus:%s:%.4f:Installed %s (amd64)" % (pkg, i * 33.3333 + 30, pkg))
+'''
+
+    def install_apt(self, fails=False, terminal=False):
+        """install.sh's install_apt with the stand-ins first on the PATH and the Python environment's stand-in in place:
+        (exit code, what it said, its .host/apt.log or None)."""
+        with tempfile.TemporaryDirectory() as d:
+            stubs = os.path.join(d, "bin")
+            os.makedirs(stubs)
+            # The stand-in apt-get in this Python, by its path: the PATH's python3 is a stand-in too.
+            for name, text in (("apt-get", self.APT.replace("PYTHON", sys.executable, 1)), ("sudo", '#!/bin/sh\nexec "$@"\n'),
+                               ("dpkg", "#!/bin/sh\nexit 1\n"),
+                               ("systemctl", "#!/bin/sh\nexit 1\n"), ("python3", "#!/bin/sh\nexit 0\n")):
+                with open(os.path.join(stubs, name), "w", encoding="utf-8") as f:
+                    f.write(text)
+                os.chmod(os.path.join(stubs, name), 0o755)
+            local = os.path.join(d, ".host")
+            os.makedirs(os.path.join(local, "venv", "bin"))
+            # The environment's Python already has a new enough pg8000: nothing to fetch from PyPI.
+            with open(os.path.join(local, "venv", "bin", "python"), "w", encoding="utf-8") as f:
+                f.write("#!/bin/sh\nexit 0\n")
+            os.chmod(os.path.join(local, "venv", "bin", "python"), 0o755)
+            script = f'set -euo pipefail; source "{ROOT}/host/install.sh"; LOCAL="{local}"; SUDO=sudo; KIT=""; install_apt'
+            env = dict(os.environ, PATH=f"{stubs}:{os.environ['PATH']}")
+            if fails:
+                env["OPENDMTQ_TEST_APT_FAILS"] = "1"
+            if terminal:
+                # On a terminal of its own, as a person runs the README's line.
+                import pty
+                main, sub = pty.openpty()
+                p = subprocess.Popen(["bash", "-c", script], stdin=sub, stdout=sub, stderr=sub, env=env, close_fds=True)
+                os.close(sub)
+                chunks = []
+                while True:
+                    try:
+                        chunk = os.read(main, 4096)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                code = p.wait(timeout=60)
+                os.close(main)
+                said = b"".join(chunks).decode("utf-8", "replace")
+            else:
+                done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=60)
+                code, said = done.returncode, done.stdout + done.stderr
+            log = os.path.join(local, "apt.log")
+            kept = None
+            if os.path.isfile(log):
+                with open(log, encoding="utf-8") as f:
+                    kept = f.read()
+            return code, said, kept
+
+    def test_how_far_apt_is_is_said_as_it_goes(self):
+        # main said "System packages (apt)", then debconf's note, then nothing until apt had ended (about ten minutes on
+        # Ubuntu 24.04).
+        code, said, kept = self.install_apt()
+        self.assertEqual(code, 0, said)
+        lines = [line.strip() for line in said.splitlines()]
+        # Each stage as it starts and at each quarter of it (a log reads it so; a terminal sees one line move).
+        self.assertIn("0 %   Updating the list of packages", lines)
+        self.assertIn("0 %   Downloading 3 packages", lines)
+        self.assertIn("33 %  Downloading 3 packages", lines)
+        self.assertIn("0 %   Installing 3 packages", lines)
+        self.assertIn("63 %  Installing 3 packages", lines)
+        # Then the step's end as before, and none of apt's or dpkg's own words on the screen: they are in the log.
+        self.assertRegex(said, r"ok\S*    Apache, PHP, Java, Python's libraries and the database drivers\n$")
+        self.assertNotIn("debconf", said)
+        self.assertNotIn("Unpacking", said)
+        self.assertIn("debconf: delaying package configuration", kept)
+        self.assertIn("Unpacking php8.3-cli (1.0) ...", kept)
+
+    def test_on_a_terminal_it_is_one_line_that_moves(self):
+        code, said, _ = self.install_apt(terminal=True)
+        self.assertEqual(code, 0, said)
+        # Each new figure drawn over the one before (back to the line's start, the rest of it cleared), and the line
+        # cleared before the step's end is said.
+        self.assertIn("\r\x1b[K  33 %  Downloading 3 packages", said)
+        self.assertIn("\r\x1b[K  63 %  Installing 3 packages", said)
+        self.assertIn("\r\x1b[K  \x1b[32mok\x1b[0m    Apache, PHP", said)
+        # One line on the screen for all of it: no line ends between the step's heading and its end.
+        between = said.split("System packages (apt)", 1)[1].split("Apache, PHP", 1)[0]
+        self.assertEqual(between.count("\n"), 1, repr(between))
+
+    def test_a_failure_shows_the_last_of_what_apt_said(self):
+        code, said, kept = self.install_apt(fails=True)
+        self.assertEqual(code, 1, said)
+        self.assertIn("E: Unable to locate package php-pgsql", said)
+        self.assertIn("apt could not install the system's packages (the lines above; all it said is in ", said)
+        self.assertIn("E: Unable to locate package php-pgsql", kept)
+
+    def test_homebrews_minutes_are_said_before_they_start(self):
+        # macOS: Homebrew reports nothing of how far it is, so the step says what it does and that it takes minutes
+        # before it starts (main said the step's name, then nothing until Homebrew had ended).
+        with tempfile.TemporaryDirectory() as d:
+            stubs = os.path.join(d, "bin")
+            os.makedirs(stubs)
+            prefix = os.path.join(d, "brew")
+            os.makedirs(os.path.join(prefix, "opt", "python@3.12", "bin"))
+            # Homebrew notes when it was asked to install, and its Python makes an environment whose pip does nothing.
+            with open(os.path.join(stubs, "brew"), "w", encoding="utf-8") as f:
+                f.write(f'#!/bin/sh\nif [ "$1" = --prefix ]; then echo "{prefix}"; else echo "brew $*" >&2; fi\n')
+            with open(os.path.join(prefix, "opt", "python@3.12", "bin", "python3.12"), "w", encoding="utf-8") as f:
+                f.write('#!/bin/sh\nmkdir -p "$3/bin" && printf "#!/bin/sh\\n" > "$3/bin/pip" && chmod +x "$3/bin/pip"\n')
+            for path in (os.path.join(stubs, "brew"), os.path.join(prefix, "opt", "python@3.12", "bin", "python3.12")):
+                os.chmod(path, 0o755)
+            script = f'set -euo pipefail; source "{ROOT}/host/install.sh"; LOCAL="{d}/.host"; install_brew'
+            done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60,
+                                  env=dict(os.environ, PATH=f"{stubs}:{os.environ['PATH']}"))
+            self.assertEqual(done.returncode, 0, done.stderr)
+            # The words before Homebrew is asked (its note on the errors' stream comes after them).
+            said = done.stdout.splitlines()
+            self.assertIn("  Homebrew installs Apache, PHP, Java and Python. This takes a few minutes.", said)
+            self.assertIn("brew install --quiet httpd php openjdk python@3.12", done.stderr)
+            self.assertLess(said.index("  Homebrew installs Apache, PHP, Java and Python. This takes a few minutes."),
+                            [i for i, line in enumerate(said) if "Apache, PHP, Java and Python" in line and "ok" in line][0])
+
+
 @unittest.skipUnless(shutil.which("git") and shutil.which("bash"), "needs git")
 class InstallAgainTest(unittest.TestCase):
     """The install guide's Docker lines for installing again over what `uninstall --keep-data` left (data/ and .env alone
