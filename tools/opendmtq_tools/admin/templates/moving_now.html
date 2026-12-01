@@ -1,0 +1,8 @@
+{% extends "base.html" %}{% block title %}{{ t('db.moving_now_title') }}{% endblock %}
+{% from "restart_wait.html" import restart_wait with context %}
+{% block body %}
+{# A write sent between a move's last copy and the restart on the new database: not saved (nothing written then would
+   reach the new database), said so, and the restart's wait (the one part every restart waits in) following the server
+   as it starts again, then back where the person was (back), to send it again there. #}
+{{ restart_wait(t('db.moving_now_title'), t('db.moving_now'), t('server.restart_slow'), ping, instance, back) }}
+{% endblock %}

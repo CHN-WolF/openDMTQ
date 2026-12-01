@@ -901,6 +901,8 @@ class MoveOnSqlite(unittest.TestCase):
             finally:
                 db.close()
             csrf = place.sign_in()
+            # An API token of the owner's, made before the move, for the API's answer while the writes are held.
+            held_token = place.token()
             target = place.path("data/elsewhere/moved.db3")
             os.makedirs(os.path.dirname(target))
             with mock.patch.object(database_card, "RESTART_AFTER", 0.01), mock.patch.object(database_card, "HOLD_LIMIT", 3, create=True):
@@ -919,11 +921,24 @@ class MoveOnSqlite(unittest.TestCase):
                                     "('late', 'x', '', 0, 1, 0)")
                 self.assertEqual(caught.exception.kind, "moved")
                 self.assertLess(time.monotonic() - started, 1)
-                r = place.client.post("/opendmtq/admin/setup/player", data={"csrf": csrf, "name": "tester"})
+                r = place.client.post("/opendmtq/admin/setup/player", data={"csrf": csrf, "name": "tester"},
+                                      headers={"Referer": "http://localhost/opendmtq/admin/setup?step=players"})
                 self.assertEqual(r.status_code, 503)
                 # Said as what it is: never "missing or damaged", which would send an owner to a backup.
-                self.assertIn(place_words("en", "db.moving_now"), r.get_data(as_text=True))
-                self.assertNotIn("damaged", r.get_data(as_text=True))
+                held_page = r.get_data(as_text=True)
+                self.assertIn(html.escape(place_words("en", "db.moving_now")), held_page)
+                self.assertNotIn("damaged", held_page)
+                # ADM-539: not saved, said so; the restart's wait follows the server and then goes back to the form's page,
+                # to send it again there; no way to the backups from here (before: a still page with Status and Backups).
+                self.assertIn("was not saved", held_page)
+                self.assertIn(f'id="restart-wait" data-ping="/opendmtq/admin/setup/ping" data-instance="{admin_setup.STARTED}" '
+                              'data-back="http://localhost/opendmtq/admin/setup?step=players"', held_page)
+                self.assertNotIn("/opendmtq/admin/backups", held_page[held_page.index("<main"):])
+                # The API's answer the same refusal, in its own words.
+                api = place.client.post("/opendmtq/api/v1/accounts", json={"name": "late3"},
+                                        headers={"Authorization": "Bearer " + held_token})
+                self.assertEqual((api.status_code, api.get_json()["error"]["code"]), (503, "database_moving"))
+                self.assertIn("Not saved", api.get_json()["error"]["message"])
                 other = sqlite3.connect(place.db, timeout=0.3)
                 try:
                     with self.assertRaises(sqlite3.OperationalError):

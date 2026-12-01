@@ -431,7 +431,9 @@ STRINGS = {
         "db.n_players": "{n} players",
         # A change asked for between a move's last copy and the restart on the new database.
         "db.moving_now_title": "Starting again on the new database",
-        "db.moving_now": "The server is starting again on the database its data moved to: nothing changes until it has.",
+        "db.moving_now": "What was sent was not saved: the server is starting again on the database its data moved to. Once it has, this page goes back where it was; send it again there.",
+        # The same refusal through the API: no page to go back to.
+        "db.moving_api": "Not saved: the server is starting again on the database its data moved to. Send it again once it answers.",
         # A database as the sentences name it (database_card.named), as its tile does.
         "db.named_server": "the {kind} database {name} on {host}",
         "db.named_file": "the file on the server PC",
@@ -851,7 +853,8 @@ STRINGS = {
         "db.n_players_one": "플레이어 1명",
         "db.n_players": "플레이어 {n}명",
         "db.moving_now_title": "새 데이터베이스로 다시 켜는 중",
-        "db.moving_now": "데이터를 옮긴 데이터베이스로 서버가 다시 시작하는 중입니다. 다시 시작할 때까지는 아무것도 바뀌지 않습니다.",
+        "db.moving_now": "보낸 내용은 저장하지 않았습니다. 데이터를 옮긴 데이터베이스로 서버가 다시 켜지는 중입니다. 다시 켜지면 이 페이지가 원래 페이지로 돌아가니, 거기서 다시 보내세요.",
+        "db.moving_api": "저장하지 않았습니다: 데이터를 옮긴 데이터베이스로 서버가 다시 켜지는 중입니다. 서버가 응답하면 다시 보내세요.",
         "db.named_server": "{host}의 {kind} 데이터베이스 {name}",
         "db.named_file": "서버 PC의 파일",
         "db.named_file_at": "서버 PC의 파일 {path}",

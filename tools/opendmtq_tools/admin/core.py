@@ -842,8 +842,14 @@ def database_failed(e):
         # then would reach it), said as what it is, never as a damaged database.
         app.logger.info("a write on %s waits for the restart on the new database", request.path)
         if in_api():
-            return json_error(503, "database_moving", plain(t("db.moving_now")))
-        return render_template("error.html", title=t("db.moving_now_title"), text=t("db.moving_now")), 503
+            return json_error(503, "database_moving", plain(t("db.moving_api")))
+        # Not saved, said so; the restart's wait follows the server starting again (these pages start again with it),
+        # then goes back where the person was, to send it again there (a form's page; the page itself for a look).
+        from . import setup
+        back = request.referrer if request.method != "GET" else request.url
+        if not back or not back.startswith(request.host_url):
+            back = url_for("dashboard")
+        return render_template("moving_now.html", ping=url_for("setup_ping"), instance=setup.STARTED, back=back), 503
     app.logger.exception("database failure on %s", request.path)
     if in_api():
         return json_error(503, "database_unavailable", plain(t("err.db_text")))
