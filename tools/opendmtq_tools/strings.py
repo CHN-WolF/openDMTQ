@@ -577,6 +577,14 @@ STRINGS = {
         "setup.restart_lead": "This takes a few seconds, and the page goes on by itself.",
         "setup.restart_slow": "Still starting. The server's window on the server PC says what it is doing.",
         "alert.setup": "The server is not set up yet. Next step: {step}.",
+        # The database found gone at a start (data/state/database-lost.json, which the start writes): what came of it (a
+        # start that went on with an empty one, or one that did not), then the backup that holds the data from before (by
+        # how long ago it was made), or that there is none here; two sentences, one line.
+        "alert.db_lost": "The server's database was gone when it last started, so it started with an empty one.",
+        "alert.db_lost_stopped": "The server's database was gone when it last started.",
+        "alert.db_lost_backup": "The newest backup ({ago}) holds the data from before.",
+        "alert.db_lost_no_backup": "No backup of this server is here to bring the data back.",
+        "alert.db_lost_go": "Restore from a backup",
         "site.admin": "OpenDMTQ admin",
         "lang.label": "Language",
         "down.note": "<b>The game server is not answering.</b> Players cannot connect, and the players' site is down.",
@@ -1909,6 +1917,11 @@ STRINGS = {
         "setup.restart_lead": "몇 초 걸리며, 끝나면 페이지가 자동으로 넘어갑니다.",
         "setup.restart_slow": "아직 시작하는 중입니다. 서버 PC의 서버 창에 진행 상황이 나옵니다.",
         "alert.setup": "서버 설정이 아직 끝나지 않았습니다. 다음 단계: {step}.",
+        "alert.db_lost": "서버가 마지막으로 시작할 때 데이터베이스가 없어 빈 데이터베이스로 시작했습니다.",
+        "alert.db_lost_stopped": "서버가 마지막으로 시작할 때 데이터베이스가 없었습니다.",
+        "alert.db_lost_backup": "이전 데이터는 가장 최근 백업({ago})에 있습니다.",
+        "alert.db_lost_no_backup": "데이터를 되돌릴 이 서버의 백업이 없습니다.",
+        "alert.db_lost_go": "백업에서 복원",
         "site.admin": "OpenDMTQ 관리",
         "lang.label": "언어",
         "down.note": "<b>게임 서버가 응답하지 않습니다.</b> 플레이어가 접속할 수 없고, 플레이어 사이트도 열리지 않습니다.",

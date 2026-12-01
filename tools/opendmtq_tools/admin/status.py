@@ -8,6 +8,7 @@ import threading
 import time
 
 from flask import render_template, request, url_for
+from markupsafe import Markup
 
 from .. import songs, windows_client
 from . import apps, auth, backups, charts, core, insights, recordings, song_pages, webhooks
@@ -32,16 +33,79 @@ def recent_plays(con, limit=6):
              "ago": ago(r["played_at"]), "at": r["played_at"]} for r in rows]
 
 
+# The note a start leaves beside the database's file when it found that file gone while the server had one (repair.py's
+# "missing", the host program's start): {"at": its Unix time, "backup": the newest backup's file name the repair named, or
+# ""}, with "empty": false where that start did not go on with a new, empty database. The Status page says it until a
+# backup is restored or the database is emptied on purpose, which remove it (forget_lost_database).
+LOST_NOTE = "database-lost.json"
+
+
+def lost_note_path():
+    """Where the start leaves its note of a lost database: beside the database's file, in its folder."""
+    return os.path.join(os.path.dirname(core.DB), LOST_NOTE)
+
+
+def lost_database():
+    """The start's note of a database found gone (LOST_NOTE) as a dict, or None while there is none. A note that cannot be
+    read as one still says the database was gone: {}."""
+    try:
+        with open(lost_note_path(), encoding="utf-8") as f:
+            raw = f.read()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        # There, but not to be read here: the loss is still the thing to say.
+        return {}
+    try:
+        note = json.loads(raw)
+    except ValueError:
+        return {}
+    return note if isinstance(note, dict) else {}
+
+
+def forget_lost_database():
+    """The note of a lost database gone (a backup put the data back, or the database was emptied on purpose). Never a
+    reason for what removes it to fail."""
+    try:
+        os.remove(lost_note_path())
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        app.logger.warning("the note of a lost database stays: %s", e)
+
+
+def lost_words(note):
+    """What the Status page says of a lost database (note: lost_database()), in the page's words: what came of the start,
+    then the backup that holds the data from before by how long ago it was made, or that there is none here."""
+    first = t("alert.db_lost_stopped") if note.get("empty") is False else t("alert.db_lost")
+    # Its name alone, as the backups are named: never a path that leads out of the backups' folder.
+    name = os.path.basename(str(note.get("backup") or ""))
+    try:
+        made = os.path.getmtime(os.path.join(core.BACKUPS, name)) if name else None
+    except OSError:
+        # Named, and gone since: no backup here to bring the data back.
+        made = None
+    second = t("alert.db_lost_backup", ago=ago(made)) if made is not None else t("alert.db_lost_no_backup")
+    # Both the page's own escaped words (t): one line of two sentences, still escaped.
+    return first + Markup(" ") + second
+
+
 def attention(health, counts, saved, backup_age, on, build, failed, usage, steps=None):
     """What the owner may want to look at, in plain words, each with the way to it: (severity, text, link, link's words).
     steps: the setup's steps as setup.steps_done() gives them, when the caller has them already."""
     out = []
+    # The database found gone at the server's last start: before anything else, with the way to the backup that holds its
+    # data (the Backups page restores it).
+    lost = lost_database()
+    if lost is not None:
+        out.append(("bad", lost_words(lost), url_for("backups_page"), t("alert.db_lost_go")))
     # A server not set up yet: the setup first (admin/setup.py). Its steps cover the files, the accounts and the app, so
-    # the lines below about those wait until it is done.
+    # the lines below about those wait until it is done. A server whose database was lost is no new server: its line
+    # above says what to do, and the setup's waits behind it.
     from .setup import STEPS, step_words, steps_done
     steps = steps if steps is not None else steps_done()
     setting_up = not all(steps.values())
-    if setting_up:
+    if setting_up and lost is None:
         # The step the setup opens at: the first not done.
         step = next(s for s in STEPS if not steps[s])
         out.append(("warn", t("alert.setup", step=step_words()[step]), url_for("setup_page"), t("setup.continue")))
@@ -488,7 +552,8 @@ def dashboard():
     from .setup import steps_done
     steps = steps_done()
     setting_up = not all(steps.values())
-    main_link = url_for("setup_page") if setting_up else None
+    # Its database found gone, the restore from a backup comes first (its line's button, to the Backups page).
+    main_link = url_for("backups_page") if lost_database() is not None else url_for("setup_page") if setting_up else None
     return render_template("dashboard.html", health=health, counts=counts, usage=usage, client=f["client"], no_plays=no_plays,
                            setting_up=setting_up, main_link=main_link,
                            last_backup=saved[0][0] if saved else None, build=build, build_failed=failed,

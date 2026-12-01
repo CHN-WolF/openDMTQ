@@ -1400,6 +1400,44 @@ class DeleteAndRepairTest(unittest.TestCase):
         # Nothing of now to save: no backup made before it.
         self.assertEqual(sorted(os.listdir(self.inst.path("backups"))), before)
 
+    def lost(self, backup):
+        """The note a start leaves beside the database when it found the file gone (status.LOST_NOTE), naming backup."""
+        with open(self.inst.path("state/database-lost.json"), "w", encoding="utf-8") as f:
+            json.dump({"at": int(time.time()), "backup": backup}, f)
+
+    def test_a_lost_database_is_said_on_status_until_a_backup_is_restored(self):
+        # After a start found the database gone, the Status page read as a new server's ("Next step: Players") and nothing
+        # said the data was gone or that a backup held it: now its first line says so and names that backup by its age,
+        # with the page's one main button to the Backups page, the setup's line behind it; a restore ends it (ADM-552).
+        from tests.test_setup import main_buttons
+        name = admin.backups.make_backup("auto")
+        three_days = time.time() - 3 * 86400 - 60
+        os.utime(self.inst.path(f"backups/{name}"), (three_days, three_days))
+        self.lost(name)
+        for lang, words, go in (
+                ("en", "The server's database was gone when it last started, so it started with an empty one. The newest "
+                       "backup (3 d ago) holds the data from before.", "Restore from a backup"),
+                ("ko", "서버가 마지막으로 시작할 때 데이터베이스가 없어 빈 데이터베이스로 시작했습니다. 이전 데이터는 가장 최근 "
+                       "백업(3일 전)에 있습니다.", "백업에서 복원")):
+            self.inst.client.set_cookie("opendmtq_lang", lang, path="/")
+            page = self.inst.client.get("/opendmtq/admin/").get_data(as_text=True)
+            self.assertIn(f'<div class="alert bad"><i></i><span>{html.escape(words, quote=False)}</span>', page.replace("&#39;", "'"))
+            self.assertEqual(main_buttons(page), [("a", go)], lang)
+            self.assertIn(f'<a class="btn btn-sm btn-primary" href="/opendmtq/admin/backups">{go}</a>', page)
+            self.assertNotIn("not set up yet", page)
+            self.assertNotIn("설정이 아직 끝나지 않았습니다", page)
+        # The API says it too, as the first thing to look at.
+        with admin.app.test_request_context():
+            _, token = admin.tokens.make("test", "read", ("admin", True, None))
+        facts = self.inst.client.get("/opendmtq/api/v1/status", headers={"Authorization": f"Bearer {token}"}).get_json()
+        self.assertEqual(facts["attention"][0]["level"], "bad")
+        self.assertIn("was gone when it last started", facts["attention"][0]["text"])
+        # No backup of this server here: said so.
+        self.lost("")
+        self.inst.client.set_cookie("opendmtq_lang", "en", path="/")
+        page = self.inst.client.get("/opendmtq/admin/").get_data(as_text=True)
+        self.assertIn("No backup of this server is here to bring the data back.", page)
+
 
 if __name__ == "__main__":
     unittest.main()
