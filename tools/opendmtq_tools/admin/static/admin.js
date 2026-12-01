@@ -1390,12 +1390,9 @@ function bandOnTop(stack = document.querySelector('.bar > .said-stack')) {
       if (squeezed || past(shown[shown.length - 1])) list.classList.add('tight');
     };
     addEventListener('resize', () => { if (sheet.open) fit(); });
-    const show = page => {
-      at = page;
+    // The steps' list for the path as it is now, page the one under way: each numbered, done, under way or to come.
+    const mark = page => {
       const steps = route();
-      for (const p of pages) p.classList.toggle('on', p === page);
-      // A step off the path sends none of its fields and is not checked.
-      for (const step of sheet.querySelectorAll('fieldset.step')) step.disabled = !steps.includes(step);
       if (list) {
         let n = 0;
         let before = null;
@@ -1417,6 +1414,14 @@ function bandOnTop(stack = document.querySelector('.bar > .said-stack')) {
         list.hidden = steps.length < 2;
         fit();
       }
+    };
+    const show = page => {
+      at = page;
+      const steps = route();
+      for (const p of pages) p.classList.toggle('on', p === page);
+      // A step off the path sends none of its fields and is not checked.
+      for (const step of sheet.querySelectorAll('fieldset.step')) step.disabled = !steps.includes(step);
+      mark(page);
       foot();
       body.scrollTop = 0;
       // The keyboard's place at the step's title, which a screen reader says; the step's fields are the next Tab away.
@@ -1526,6 +1531,8 @@ function bandOnTop(stack = document.querySelector('.bar > .said-stack')) {
         return;
       }
       sending = null;
+      // The path may have changed with the answer (another server's data there adds its step): the list follows it.
+      mark(at);
       foot();
     });
     // A pick's fact on its own line under the pick (an encryption mode's, who may read the figures).
