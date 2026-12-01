@@ -486,9 +486,11 @@ class AppPageTest(unittest.TestCase):
         with Install() as inst, mock.patch.object(admin.setup, "has_base_apk", lambda: True):
             inst.write("apk/client-windows-error.txt", "could not fetch https://example.com/x-setup.exe: HTTP Error 618\n")
             page = self.page(inst)
-            self.assertRegex(page, r'<p class="meta">The installer for Windows could not be downloaded (\d+ min ago|just now)\. '
+            # ADM-567: a state line by its waiting lamp, not among the page's explanations (before: a grey line, no lamp).
+            self.assertRegex(page, r'<p class="state-line" role="status"><span class="lamp wait"></span><span>The installer for '
+                                   r'Windows could not be downloaded (\d+ min ago|just now)\. '
                                    r"The app(&#39;|')s next build after \d\d-\d\d \d\d:\d\d tries again; building it now tries at "
-                                   r"once\.</p>")
+                                   r"once\.</span></p>")
             inst.client.get("/opendmtq/admin/lang?to=ko&next=/opendmtq/admin/app")
             page = inst.client.get("/opendmtq/admin/app").get_data(as_text=True)
             self.assertIn("Windows용 설치 파일을 다운로드하지 못했습니다(", page)

@@ -764,6 +764,23 @@ def human(n):
 
 app.jinja_env.filters["human"] = human
 
+# A command's placeholders, where the pages show a command for the owner to type: in the page's language (<주소> on a
+# Korean page); the API's commands keep them as they are.
+PLACEHOLDER_WORDS = {"address": "ph.address", "name": "ph.name", "port": "ph.port", "folder": "ph.folder",
+                     "chart": "ph.chart", "user": "ph.user", "secret": "ph.secret", "password": "ph.password",
+                     "file": "ph.file"}
+PLACEHOLDER = re.compile(r"<(" + "|".join(PLACEHOLDER_WORDS) + r")>")
+
+
+def placeholders(text):
+    """text, a command, with its placeholders in the page's words (ph.*). Words the page made already (Markup) as they are."""
+    if isinstance(text, Markup):
+        return text
+    return PLACEHOLDER.sub(lambda m: f"<{tp(PLACEHOLDER_WORDS[m.group(1)])}>", str(text))
+
+
+app.jinja_env.filters["placeholders"] = placeholders
+
 
 def private_file(path, encoding=None):
     """A new file at path, readable by this user only (backups hold the signing key; .env the passwords): open for

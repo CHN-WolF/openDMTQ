@@ -31,8 +31,8 @@
   {% elif kind in command_leads %}
   {# Where these pages cannot: the commands that do it (on Windows the server's window, said in the lead). #}
   <p class="lead">{{ t(command_leads[kind]) }}</p>
-  {% if commands.stop %}<pre class="log cmd">{{ commands.stop }}
-{{ commands.restart }}</pre>{% endif %}
+  {% if commands.stop %}<pre class="log cmd">{{ commands.stop|placeholders }}
+{{ commands.restart|placeholders }}</pre>{% endif %}
   {% endif %}
 </section>
 {# The server's one port: what it carries, and a move to another, from the next start (a host install); elsewhere the
@@ -58,7 +58,7 @@
   </form>
   {% elif commands.port %}
   <p class="meta">{{ t('port.by_command_lead') }}</p>
-  <pre class="log cmd">{{ commands.port }}</pre>
+  <pre class="log cmd">{{ commands.port|placeholders }}</pre>
   {% endif %}
 </section>
 {# The app's name on phones, TECHNIKA Q and the server's name: a new one from the next start, when the app is built again
@@ -78,7 +78,7 @@
   </form>
   {% elif commands.name %}
   <p class="meta">{{ t('name.by_command_lead') }}</p>
-  <pre class="log cmd">{{ commands.name }}</pre>
+  <pre class="log cmd">{{ commands.name|placeholders }}</pre>
   {% endif %}
 </section>
 {# The owner's password: the ID and password in .env, which open these pages and the players' site. Changed here on the server
@@ -101,7 +101,7 @@
   </form>
   {% elif password_commands %}
   <p class="meta">{{ t('pw.by_command_lead') }}</p>
-  <pre class="log cmd">{{ password_commands|join('\n') }}</pre>
+  <pre class="log cmd">{{ password_commands|join('\n')|placeholders }}</pre>
   {% endif %}
 </section>
 {# The server's settings in detail: the database, the cache, monitoring and HTTPS (settings_card.html). #}
@@ -154,8 +154,8 @@
   </form>
   {% elif commands.uninstall %}
   {{ removes_list() }}
-  <pre class="log cmd">{{ commands.uninstall }}{% if kind == 'kubernetes' %}
-{{ commands.delete_data }}{% endif %}</pre>
+  <pre class="log cmd">{{ commands.uninstall|placeholders }}{% if kind == 'kubernetes' %}
+{{ commands.delete_data|placeholders }}{% endif %}</pre>
   {% endif %}
 </section>
 {% endblock %}

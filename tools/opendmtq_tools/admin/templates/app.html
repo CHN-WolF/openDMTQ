@@ -27,8 +27,9 @@
   {% if windows %}<p class="meta">{{ t('app.windows', size=windows.size|human) }}</p>{% endif %}
   {% if updates %}<p class="meta">{{ t('app.updates', v=updates.version, size=updates_size) }}</p>{% elif windows %}<p class="meta">{{ t('app.updates_none') }}</p>{% endif %}
   {% endif %}
-  {# The installer's fetch that failed within the day: when, its next try by itself, and that Build tries now. #}
-  {% if not_fetched %}<p class="meta">{{ not_fetched.words }}</p>{% endif %}
+  {# The installer's fetch that failed within the day: when, its next try by itself, and that Build tries now. A state of
+     the offer's, by its waiting lamp, not one of the page's explanations around it. #}
+  {% if not_fetched %}<p class="state-line" role="status"><span class="lamp wait"></span><span>{{ not_fetched.words }}</span></p>{% endif %}
   {# A release's file the tools refused for its signature: what the site does not hand out, and why. #}
   {% for said in refused %}<p class="flash bad" role="status">{{ said }}</p>{% endfor %}
   <p class="meta">{{ t('app.offer_rule', host=public_host) }}</p>

@@ -1534,6 +1534,14 @@ class AddressTest(unittest.TestCase):
         with HostInstall(host_install=False) as inst:
             inst.sign_in()
             self.assertIn("./opendmtq host &lt;address&gt;", inst.page(BASE + "/setup?step=address"))
+            # ADM-566: on a Korean page the commands' placeholders are Korean, as the Server page's are (before: the
+            # address step's <address> beside the Server page's <이름>).
+            inst.client.set_cookie("opendmtq_lang", "ko", path="/")
+            page = inst.page(BASE + "/setup?step=address")
+            self.assertIn("./opendmtq host &lt;주소&gt;", page)
+            self.assertIn("./opendmtq db move &lt;주소&gt;", page)
+            self.assertNotIn("&lt;address&gt;", page)
+            inst.client.set_cookie("opendmtq_lang", "en", path="/")
             self.assertEqual(self.choose(inst, "10.0.0.5").status_code, 404)
 
     def test_a_command_to_run_has_its_copy_button_and_the_lines_before_one_mark(self):
