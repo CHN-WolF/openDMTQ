@@ -445,6 +445,8 @@ for _ in $(seq 1 30); do
 done
 expect "MON-063 and the server answered through both changes" is 200 "http://127.0.0.1:$PORT/opendmtq/health.php"
 
+# A backup of the server's own first (the Backups page's Back up now): what says the server had a database, below.
+web -o /dev/null --data-urlencode "csrf=$(web "$A/backups" | token)" -d action=create "$A/backups"
 # Stopped from the admin pages (Maintenance): the window's program stops every part, says so, and ends.
 stopped=$(web -o /tmp/stopped.html -w '%{http_code}' --data-urlencode "csrf=$(web "$A/maintenance" | token)" "$A/server/stop")
 expect "the admin pages' Stop the server answers ($stopped)" test "$stopped" = 200
@@ -473,6 +475,17 @@ done
 left
 expect "and nothing of it is left running" test -z "$(left)"
 
+# CLI-265 on the Windows zip: the database's file gone while the window was closed. OpenDMTQ.exe repair names the newest
+# backup and the Backups page in the install's words, and ends with its own status; the start below notes the lost
+# database for the admin pages and says it in its window (main started on a new, empty database without a word).
+rm -f data/state/dmtq.db3 data/state/dmtq.db3-wal data/state/dmtq.db3-shm
+# (Through a pipe, as above: Python under Wine cannot start with its output going straight to a file.)
+repaired=0
+timeout 600 wine OpenDMTQ.exe repair 2>&1 | cat > /tmp/repair-lost.log || repaired=${PIPESTATUS[0]}
+tr -d '\r' < /tmp/repair-lost.log | tail -n 8
+expect "CLI-265 OpenDMTQ.exe repair with the database gone ends with its own status ($repaired)" test "$repaired" = 3
+expect "CLI-265 and names the newest backup and the Backups page" \
+  sh -c "tr -d '\r' < /tmp/repair-lost.log | grep -q \"^  error the database is missing; the newest backup, .*, holds the server's data: the admin pages' Backups page restores it\""
 # Started again as the owner did (a double-click on OpenDMTQ.exe), with the .env the first run used, Windows line ends
 # and all: the same ID and password open both doors (the owner's report: they did not).
 # As long as the first run's window may live: the steps after it take their time on a busy machine, where Wine starts each
@@ -487,6 +500,8 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 owner_signs_in "$PORT" winetest "stopped from the admin pages and started again"
+expect "CLI-265 the start notes the lost database for the admin pages" test -s data/state/database-lost.json
+expect "CLI-265 and says it in its window" grep -q "was gone: the server starts with a new, empty one" /tmp/again.log
 
 # The Server page: Restart (every part again, the window stays), then Uninstall: the window's program stops every part,
 # and a script of its own outside the folder deletes it once the window has closed (ADM-114).
