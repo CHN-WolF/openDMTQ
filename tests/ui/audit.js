@@ -1184,8 +1184,8 @@ async function settingsCard(contexts) {
   await page.setCookie({ name: 'opendmtq_lang', value: 'en', url: A });
   await page.goto(`${A}/server`, { waitUntil: 'networkidle2' });
   // The database's steps, pressed: Next without a kind says so under the cards; MySQL or MariaDB takes its port; the
-  // certificates' step comes when asked for; a file on this PC goes through its check to its last page, whose button
-  // says Move.
+  // certificates' step comes when asked for; the file the server keeps its data in already is refused at its check (a
+  // move there would copy the data onto itself), and no Move comes after it.
   await page.click('[data-sheet="sheet-db"]');
   await pause(300);
   await page.click('dialog.sheet[open] [data-next]');
@@ -1205,13 +1205,14 @@ async function settingsCard(contexts) {
   await page.click('dialog.sheet[open] [data-next]');
   await page.waitForFunction(() => { const w = document.querySelector('dialog.sheet[open] .step.on .check-wrap'); return w && w.dataset.ok !== ''; }, { timeout: 20000 }).catch(() => {});
   await pause(200);
-  const ok = await page.$eval('dialog.sheet[open] .step.on .check-wrap', w => w.dataset.ok);
+  const checked = await page.$eval('dialog.sheet[open] .step.on .check-wrap', w => ({ ok: w.dataset.ok, words: w.textContent.replace(/\s+/g, ' ') }));
   await page.click('dialog.sheet[open] [data-next]');
   await pause(150);
   const last = await page.$eval('dialog.sheet[open]', s => ({ page: s.querySelector('.on').dataset.page, main: s.querySelector('[data-next]').textContent.trim() }));
-  check("the database's steps answer real presses: a kind asked for, its port, the certificates' step, the check, Move",
-    said === 'No kind is chosen.' && port === '5432' && certs === 'certs' && ok === '1' && last.page === 'go' && last.main === 'Move',
-    JSON.stringify({ said, port, certs, ok, last }));
+  check("the database's steps answer real presses: a kind asked for, its port, the certificates' step, the file in use refused at its check",
+    said === 'No kind is chosen.' && port === '5432' && certs === 'certs' && checked.ok === '0'
+      && checked.words.includes('the server keeps its data there already') && last.page !== 'go',
+    JSON.stringify({ said, port, certs, checked: { ok: checked.ok, words: checked.words.slice(0, 160) }, last }));
   // Esc closes the sheet, the keyboard's place back on the button that opened it.
   await page.keyboard.press('Escape');
   await pause(150);
