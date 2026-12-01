@@ -1457,6 +1457,42 @@ class DatabaseChoiceTest(unittest.TestCase):
                 key = f.read()
             self.assertIn(f'data-instance="{setup.STARTED}" data-back="{BASE}/setup/start?key={key}&amp;step=address"', body)
 
+    def test_the_moves_restart_wait_says_what_restarts(self):
+        # ADM-489: after a move the wait names the new database, in both languages (before: "Starting again with the new
+        # address" / "새 주소로 다시 켜는 중", the address step's own wait).
+        with HostInstall() as inst, self.group(self.HERE):
+            inst.sign_in()
+            for lang, title, other in (("en", "Starting again on the new database", "Starting again with the new address"),
+                                       ("ko", "새 데이터베이스로 다시 켜는 중", "새 주소로 다시 켜는 중")):
+                inst.client.set_cookie("opendmtq_lang", lang, path="/")
+                body = inst.page(f"{BASE}/setup/database/restarting?instance={setup.STARTED}")
+                self.assertIn(f"<h2>{title}</h2>", body)
+                self.assertNotIn(other, body)
+
+    def test_an_address_that_names_nothing_is_said_in_the_pages_words(self):
+        # ADM-490: a Test or a Use with nothing typed, or a whole address the server cannot use, without the sheet's own
+        # checks (no scripts, an older page, the API): why in the page's words, in both languages, never DATABASE_URL
+        # (before: "DATABASE_URL names no address of the database server", in English on the Korean page too).
+        with HostInstall() as inst, self.group(self.HERE):
+            inst.sign_in()
+            for lang, empty, scheme in (
+                    ("en", "no address of the database server is given",
+                     "the whole address starts with none of mysql://, mariadb://, postgres:// and sqlite:"),
+                    ("ko", "데이터베이스 서버의 주소가 없습니다",
+                     "전체 주소가 mysql://, mariadb://, postgres://, sqlite: 중 어느 것으로도 시작하지 않습니다")):
+                inst.client.set_cookie("opendmtq_lang", lang, path="/")
+                for path in ("/setup/database/test", "/setup/database/move"):
+                    page = inst.client.post(BASE + path, follow_redirects=True, data={
+                        "csrf": inst.csrf(), "kind": "mysql", "host": "", "port": "3306", "name": "opendmtq",
+                        "user": "opendmtq"}).get_data(as_text=True)
+                    self.assertIn(empty, page, (lang, path))
+                    self.assertNotIn("DATABASE_URL", page)
+                page = inst.client.post(BASE + "/setup/database/test", follow_redirects=True, data={
+                    "csrf": inst.csrf(), "url": "oracle://opendmtq@192.168.1.20/opendmtq", "step": "check"}).get_data(as_text=True)
+                region = re.search(r'<div class="check-wrap" id="setup-db-check".*?</div>', page, re.S).group(0)
+                self.assertIn(scheme, region)
+                self.assertNotIn("DATABASE_URL", region)
+
     def test_a_move_refused_is_said_on_the_step(self):
         def start_move(form, files):
             raise admin.core.Refused(409, "db_unreachable", "The move did not start: nothing answers at 192.168.1.20.")
@@ -1486,14 +1522,25 @@ class DatabaseChoiceTest(unittest.TestCase):
             self.assertIn("nothing answers at 192.0.2.20:3306", region)
 
     def test_where_the_pages_do_not_keep_it_the_commands_do(self):
-        with HostInstall(host_install=False) as inst, self.group(self.THERE):
+        # ADM-491: on Docker Compose each command named by what it is for, Compose's own MariaDB and PostgreSQL beside the
+        # server among them, each to copy (before: db move and db set one under the other, nothing saying which, and no
+        # db use).
+        with HostInstall(host_install=False) as inst, self.group(self.THERE), \
+                mock.patch.object(admin.settings, "install_kind", lambda: "docker"):
             inst.sign_in()
             page = inst.page(BASE + "/setup?step=address")
             self.assertIn("The server keeps its data in a file on this PC.</p>", page)
             self.assertNotIn("Use another database", page)
             self.assertNotIn('id="setup-db-sheet"', page)
             self.assertIn("This server&#39;s database is set in .env.", page)
-            self.assertIn("./opendmtq db move &lt;address&gt;\n./opendmtq db set &lt;address&gt;", page)
+            ways = page[page.index('<ul class="setup-db-ways">'):]
+            ways = ways[:ways.index("</ul>")]
+            self.assertEqual(re.findall(r"<li><span>([^<]+)</span>.*?<code class=\"line\">([^<]+)</code>", ways),
+                             [("A database server you run", "./opendmtq db move &lt;address&gt;"),
+                              ("MariaDB on this PC, beside the server", "./opendmtq db use mariadb"),
+                              ("PostgreSQL on this PC, beside the server", "./opendmtq db use postgres")])
+            self.assertEqual(ways.count("data-copy"), 3)
+            self.assertNotIn("db set", page)
 
     def test_after_a_move_the_step_says_where_the_data_is_now(self):
         # The move's words once (the Database group's landing), and the database named as the group names it.

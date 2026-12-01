@@ -851,6 +851,8 @@ def database_choice():
         except core.DB_ERRORS:
             pass
     return {"words": words, "here": bool(group["here"]), "by_words": group["by_words"], "commands": group["commands"],
+            # Elsewhere the commands that do it, each named by what it is for (db use: one on this PC, beside the server).
+            "ways": [] if group["here"] else database_card.setup_ways(),
             "tls_choices": group["tls_choices"], "tls_default": group.get("tls_default", "prefer"),
             # The whole group, for the move's steps the step's sheet takes from the Settings card (settings_macros.html).
             "group": group}
@@ -909,8 +911,9 @@ def setup_database_restarting():
     """The restart's wait after the move ended (the move restarts the server on the new database itself): the process
     that ran it (?instance=, the step's page names it) is the one the page waits to see replaced, then the address step
     again, signed in."""
+    # Its own title: the server starts again on another database, not with another address.
     return render_template("setup_restart.html", back=back_after_restart("address"),
-                           instance=request.args.get("instance") or STARTED)
+                           instance=request.args.get("instance") or STARTED, title=t("setup.db_restarting"))
 
 
 @app.route(BASE + "/setup/ping")

@@ -5,7 +5,7 @@
 {# A command to run on the server PC, with its Copy button, as the Settings card has its code. #}
 {% from "settings_macros.html" import copy as copy_box with context %}
 {# The Settings card's parts for the address step's other database, named apart from the setup's own steps. #}
-{% from "settings_macros.html" import sprite, head as sheet_head, foot as sheet_foot, steps as sheet_steps, move_steps, moving_page with context %}
+{% from "settings_macros.html" import sprite, head as sheet_head, foot as sheet_foot, steps as sheet_steps, move_steps, moving_page, copy as setup_copy with context %}
 {% block body %}
 {# The setup's four steps: where the owner is, which are done. Each can be opened again later (more songs, another
    address, another player). #}
@@ -183,9 +183,10 @@
      the server on the new database). #}
   <div id="setup-db">
     <p class="meta">{{ db.words }}{% if db.here %} <a href="#setup-db-sheet" role="button" data-sheet="setup-db-sheet" aria-haspopup="dialog">{{ t('db.see_moving') if job else t('setup.db_other') }}</a>{% endif %}</p>
-    {% if db.commands and not db.here %}
+    {% if db.ways and not db.here %}
     <p class="meta">{{ db.by_words }}</p>
-    <pre class="log">{{ db.commands|join('\n') }}</pre>
+    {# Each way named by what it is for, its command to copy. #}
+    <ul class="setup-db-ways">{% for words, command in db.ways %}<li><span>{{ words }}</span>{{ setup_copy(command) }}</li>{% endfor %}</ul>
     {% endif %}
   </div>
   <div class="btn-line"><a class="btn btn-primary" href="{{ url_for('setup_page', step='players') }}">{{ t('setup.next') }}</a></div>

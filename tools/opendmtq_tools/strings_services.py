@@ -14,6 +14,7 @@ STRINGS = {
         "setup.db_lead": "The server starts again on that database.",
         "setup.db_use": "Use this database",
         "setup.db_failed": "The server stays on the database it has.",
+        "setup.db_restarting": "Starting again on the new database",
     },
     "ko": {
         "job.stopped_replica": "작업하던 관리자 서비스가 멈췄습니다.",
@@ -24,5 +25,6 @@ STRINGS = {
         "setup.db_lead": "서버가 그 데이터베이스로 다시 시작합니다.",
         "setup.db_use": "이 데이터베이스 쓰기",
         "setup.db_failed": "서버는 지금의 데이터베이스를 그대로 씁니다.",
+        "setup.db_restarting": "새 데이터베이스로 다시 켜는 중",
     },
 }
