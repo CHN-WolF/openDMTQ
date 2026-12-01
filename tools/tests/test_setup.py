@@ -374,6 +374,23 @@ class NewServerPagesTest(unittest.TestCase):
             self.assertNotIn("No Android app of the game yet", page)
             self.assertRegex(page, r'<button class="btn btn-primary" data-again data-label="[^"]*" >')
 
+    def test_a_lost_signing_key_is_said_in_the_pages_words(self):
+        # The builder's advice for a lost key is English, for its log and the command lines: the Status page, the App page
+        # and the setup's app step say it in theirs, with the way back (ADM-513).
+        advice = ("the signing key data/apk/keystore/opendmtq.jks is missing, but the apps in data/apk/out were signed with "
+                  "it, and phones only install an update signed with the same key. Put it back from a backup.")
+        with HostInstall() as inst, mock.patch.object(admin.songs, "has_game_data", lambda: True):
+            inst.write("apk/base/client.apk", "PK")
+            inst.app_for(HOST)
+            inst.status(state="failed", error=advice, time=int(time.time()) + 2)
+            inst.sign_in()
+            inst.client.set_cookie("opendmtq_lang", "ko", path="/")
+            for url in (BASE + "/", BASE + "/app", BASE + "/setup?step=app"):
+                page = inst.page(url)
+                self.assertNotIn("data/apk/keystore", page, url)
+                self.assertIn("휴대폰의 앱에 서명한 키가 없습니다. 백업 페이지에서 백업의 더 보기를 누르고 서명 키만 복원을 누르면 "
+                              "키가 돌아옵니다", page, url)
+
     def test_one_card_says_no_plays_until_the_first_play(self):
         # Six cards that each said only that there were no plays yet (ADM-504).
         with HostInstall() as inst:

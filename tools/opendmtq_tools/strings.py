@@ -796,6 +796,7 @@ STRINGS = {
         "dash.backups": "Backups",
         "build.part_way": "it stopped part-way. Build it again here or with <code>./opendmtq apk</code>.",
         "build.no_reason": "no reason given",
+        "build.why_no_key": "the signing key the phones' apps were signed with is missing: on the Backups page, a backup's More puts it back with Restore the signing key",
         # App.
         "app.title": "App",
         "app.offer_title": "App on offer",
@@ -2115,6 +2116,7 @@ STRINGS = {
         "dash.backups": "백업",
         "build.part_way": "앱을 만들다가 중간에 멈췄습니다. 여기서나 <code>./opendmtq apk</code>로 다시 만드세요.",
         "build.no_reason": "이유가 기록되지 않았습니다",
+        "build.why_no_key": "휴대폰의 앱에 서명한 키가 없습니다. 백업 페이지에서 백업의 더 보기를 누르고 서명 키만 복원을 누르면 키가 돌아옵니다",
         "app.title": "앱",
         "app.offer_title": "제공 중인 앱",
         "app.offer_rule": "플레이어는 이 앱을 다운로드합니다. <code>{host}</code>용으로 가장 최근에 만든 앱이 늘 제공되므로, 바꾸려면 다시 만드세요.",

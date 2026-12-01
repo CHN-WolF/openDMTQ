@@ -70,6 +70,23 @@ def base_changed_since(when):
         return False
 
 
+# The builder's own reasons (build.json's error: English, for its log and the command lines) that the pages say in their
+# words: a pattern of its start, and the key of the same in the page's language, which fits where the reason goes ("The
+# last build failed: ..."). Any other reason is the builder's own.
+BUILD_REASONS = (
+    # patch_apk.ensure_keystore: the key the phones' apps were signed with is gone (a backup's key alone puts it back).
+    (re.compile(r"^the signing key data/apk/keystore/opendmtq\.jks is missing"), "build.why_no_key"),
+)
+
+
+def reason_words(reason):
+    """A build's reason in the page's words where the pages know it (BUILD_REASONS), else the builder's own."""
+    for rule, key in BUILD_REASONS:
+        if reason and rule.match(reason):
+            return t(key)
+    return reason
+
+
 def build_error():
     """Why the builder's last run for this address failed (data/apk/out/build.json, which the portal
     and ./opendmtq doctor read too), or None. Also when an app for this address exists: a failed
@@ -90,7 +107,7 @@ def build_error():
     if base_changed_since(started):
         return None
     if status.get("state") == "failed":
-        return status.get("error") or t("build.no_reason")
+        return reason_words(status.get("error")) or t("build.no_reason")
     # The portal already tells players this one failed; the owner learns it here too.
     if status.get("state") == "building" and time.time() - started > STALE_BUILD:
         return t("build.part_way")
