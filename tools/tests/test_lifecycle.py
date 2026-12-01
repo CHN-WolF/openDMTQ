@@ -1410,15 +1410,18 @@ class DeleteAndRepairTest(unittest.TestCase):
         # said the data was gone or that a backup held it: now its first line says so and names that backup by its age,
         # with the page's one main button to the Backups page, the setup's line behind it; a restore ends it (ADM-552).
         from tests.test_setup import main_buttons
+        # The newest backup nine days old: the old backup's line, which leads to the Backups page too, stays plain.
         name = admin.backups.make_backup("auto")
-        three_days = time.time() - 3 * 86400 - 60
-        os.utime(self.inst.path(f"backups/{name}"), (three_days, three_days))
+        nine_days = time.time() - 9 * 86400 - 60
+        os.utime(self.inst.path(f"backups/{name}"), (nine_days, nine_days))
+        for other in os.listdir(self.inst.path("backups")):
+            os.utime(self.inst.path(f"backups/{other}"), (nine_days - 60, nine_days - 60)) if other != name else None
         self.lost(name)
         for lang, words, go in (
                 ("en", "The server's database was gone when it last started, so it started with an empty one. The newest "
-                       "backup (3 d ago) holds the data from before.", "Restore from a backup"),
+                       "backup (9 d ago) holds the data from before.", "Restore from a backup"),
                 ("ko", "서버가 마지막으로 시작할 때 데이터베이스가 없어 빈 데이터베이스로 시작했습니다. 이전 데이터는 가장 최근 "
-                       "백업(3일 전)에 있습니다.", "백업에서 복원")):
+                       "백업(9일 전)에 있습니다.", "백업에서 복원")):
             self.inst.client.set_cookie("opendmtq_lang", lang, path="/")
             page = self.inst.client.get("/opendmtq/admin/").get_data(as_text=True)
             self.assertIn(f'<div class="alert bad"><i></i><span>{html.escape(words, quote=False)}</span>', page.replace("&#39;", "'"))

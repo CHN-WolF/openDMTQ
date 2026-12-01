@@ -552,10 +552,12 @@ def dashboard():
     from .setup import steps_done
     steps = steps_done()
     setting_up = not all(steps.values())
-    # Its database found gone, the restore from a backup comes first (its line's button, to the Backups page).
-    main_link = url_for("backups_page") if lost_database() is not None else url_for("setup_page") if setting_up else None
+    # The first line above the tiles is the page's next step, its button the page's one main button: the restore of a
+    # database found gone (its line comes first), else the setup's way on while it is not done; otherwise adding players.
+    # By its place, not its link: another line may lead to the same page (an old backup's to the Backups page).
+    main_first = lost_database() is not None or setting_up
     return render_template("dashboard.html", health=health, counts=counts, usage=usage, client=f["client"], no_plays=no_plays,
-                           setting_up=setting_up, main_link=main_link,
+                           setting_up=setting_up, main_first=main_first,
                            last_backup=saved[0][0] if saved else None, build=build, build_failed=failed,
                            app_other_host=(health or {}).get("apk_matches_host") is False,
                            maintenance=on, recent=recent, recordings=f["recordings"],
