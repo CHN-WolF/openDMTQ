@@ -230,10 +230,13 @@ def key_problem(manifest):
     return None
 
 
-def newest_backup(leave_out=("-uploaded",)):
+def newest_backup(leave_out=None):
     """The newest backup in data/backups by the time in its name (as the lists sort them), or None; leave_out: the kinds
-    left out by their name's part (an uploaded one came from elsewhere, and says nothing of this server's data)."""
+    left out by their name's part, by default those that hold nothing of this server's data (backup.NOT_OWN: an uploaded
+    one came from elsewhere, and another server's data kept before a move replaced it is that server's)."""
     import re
+    from . import backup
+    leave_out = backup.NOT_OWN if leave_out is None else leave_out
     folder = os.path.join(DATA, "backups")
     try:
         names = [n for n in os.listdir(folder) if n.endswith(".tar.gz") and not any(part in n for part in leave_out)]

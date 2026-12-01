@@ -932,6 +932,8 @@ def backup_target(target, folder):
     the page restores as any backup). Returns the archive's name."""
     from . import backups
     os.makedirs(core.BACKUPS, exist_ok=True)
+    # Named as another server's data (server_data.OTHER_SERVER): its own kind on the Backups page, never this server's
+    # newest backup.
     path = backups.new_backup_path("before-replace")
     snap = os.path.join(folder, "replaced.db3")
     db = dbm.Database.connect(target.for_tool(), "move", timed=False)

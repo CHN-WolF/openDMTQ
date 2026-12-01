@@ -2964,6 +2964,63 @@ class DashboardTilesTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
+class OtherServersDataTest(unittest.TestCase):
+    """A backup of another server's data, kept before a move replaced it with this server's (opendmtq-server-backup-<time>-
+    before-replace.tar.gz): a kind of its own, never this server's newest backup (ADM-530; before, the Status page's
+    Backups tile named it as the newest, the Backups page called it "Before a change", the daily backup counted its day
+    from it, and the pruning took it in turn with this server's own)."""
+
+    OWN = "opendmtq-server-backup-20261101-120000-admin.tar.gz"
+    OTHER = "opendmtq-server-backup-20261201-181548-before-replace.tar.gz"
+
+    def files(self, inst):
+        """This server's own backup, two days old, and another server's data kept a minute ago."""
+        now = time.time()
+        for name, age in ((self.OWN, 2 * 86400), (self.OTHER, 60)):
+            inst.write(f"backups/{name}", "x" * 2048)
+            os.utime(inst.path(f"backups/{name}"), (now - age, now - age))
+
+    def test_the_status_page_names_this_servers_own_and_the_backups_page_its_kind(self):
+        with Install() as inst:
+            old_game_database(admin.core.DB, [])
+            self.files(inst)
+            inst.sign_in()
+            tile = DashboardTilesTest.tile(self, inst.client.get("/opendmtq/admin/").get_data(as_text=True), "Backups")
+            self.assertIn(self.OWN, tile)
+            self.assertNotIn(self.OTHER, tile)
+            page = inst.client.get("/opendmtq/admin/backups").get_data(as_text=True)
+            row = page[page.rindex("<tr>", 0, page.index(f">{self.OTHER}<")):]
+            self.assertIn(">Another server's data<", row[:row.index("</tr>")])
+            inst.client.set_cookie("opendmtq_lang", "ko")
+            self.assertIn(">다른 서버의 데이터<", inst.client.get("/opendmtq/admin/backups").get_data(as_text=True))
+            # The API names it so too.
+            kinds = {f["name"]: admin.api.backup_view(f)["kind"] for f in admin.backups.listing()}
+            self.assertEqual(kinds, {self.OWN: "hand", self.OTHER: "other_server"})
+
+    def test_the_daily_backup_counts_its_day_from_this_servers_own(self):
+        with Install() as inst:
+            old_game_database(admin.core.DB, [])
+            self.files(inst)
+            # This server's own newest is two days old, and its data changed since: the day's backup is due now.
+            self.assertIsNone(admin.backups.dailies(admin.backups.listing())[1])
+            made = admin.backups.auto_backup_once()
+            self.assertIsNotNone(made)
+            self.assertTrue(made.endswith("-auto.tar.gz"), made)
+
+    def test_the_pruning_keeps_it_until_it_is_deleted_by_hand(self):
+        own = [f"opendmtq-server-backup-202611{d:02d}-120000-admin.tar.gz" for d in range(1, 31)]
+        self.assertEqual(admin.backups.made_backups(own + [self.OTHER, "opendmtq-server-backup-20261201-120000-uploaded-2.tar.gz"]), own)
+
+    def test_the_figures_count_this_servers_own(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name, at in ((self.OWN, 1000), (self.OTHER, 2000)):
+                with open(os.path.join(folder, name), "wb") as f:
+                    f.write(b"x" * 10)
+                os.utime(os.path.join(folder, name), (at, at))
+            self.assertEqual(admin.metrics._newest_backups(folder), {"hand": (1000, 10)})
+
+
+@unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
 class PagesThatCannotWorkSaySoTest(unittest.TestCase):
     def test_no_database_gives_the_admin_s_own_page(self):
         with Install(database=False) as inst:

@@ -349,6 +349,26 @@ class RepairStepsTest(unittest.TestCase):
         write(os.path.join(self.root, "apk", "keystore", "opendmtq.jks"), b"k")
         self.assertEqual(repair.database(self.layout), ("missing", ""))
 
+    def test_another_servers_data_is_not_the_way_back(self):
+        # A move that replaced another server's data kept it in a backup here (before-replace), newer than any of this
+        # server's own: with the database gone, the way back is this server's own newest backup; with that backup alone,
+        # none (it would bring back the other server's players), and it still says the server had a database (ADM-531;
+        # before, the repair named the other server's data as holding this server's).
+        os.remove(self.layout.db)
+        other = "opendmtq-server-backup-20260105-000000-before-replace.tar.gz"
+        write(os.path.join(self.root, "backups", other))
+        self.assertEqual(repair.database(self.layout), ("missing", "opendmtq-20260102-000000-daily.tar.gz"))
+        for name in os.listdir(os.path.join(self.root, "backups")):
+            if name != other:
+                os.remove(os.path.join(self.root, "backups", name))
+        # Nothing else beside it that says the server had a database: that backup says so (a move is made from one).
+        os.remove(os.path.join(self.root, "apk", "out", "latest.json"))
+        self.assertEqual(repair.database(self.layout), ("missing", ""))
+        status, lines = self.run_main(host_install=True)
+        self.assertEqual(status, repair.DATABASE_MISSING)
+        self.assertIn("  error the database is missing; no backup of this server's is here to restore it from", lines)
+        self.assertNotIn(other, "\n".join(lines))
+
     def run_main(self, host_install):
         """repair.main() on this layout as a host install's or Docker Compose's command line runs it: (status, lines)."""
         out = io.StringIO()

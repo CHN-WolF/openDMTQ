@@ -363,15 +363,21 @@ def _volumes():
     return {k: v for k, v in folders.items() if v and os.path.isdir(v)}
 
 
+# The part of a backup's name that says it holds another server's data (server_data.OTHER_SERVER, not imported: this
+# module stays one the data layer can import).
+OTHER_SERVER = "-before-replace"
+
+
 def _newest_backups(folder):
-    """The newest backup of each kind in folder (auto: the daily one; hand: every other), as (time, size)."""
+    """The newest backup of each kind in folder (auto: the daily one; hand: every other), as (time, size). Another
+    server's data kept before a move replaced it is no backup of this server's: it counts as neither."""
     newest = {}
     try:
         names = os.listdir(folder) if folder else []
     except OSError:
         names = []
     for name in names:
-        if not name.endswith(".tar.gz"):
+        if not name.endswith(".tar.gz") or OTHER_SERVER in name:
             continue
         kind = "auto" if name.endswith("-auto.tar.gz") else "hand"
         try:

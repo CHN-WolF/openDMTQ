@@ -1222,14 +1222,16 @@ class Commands:
             if not out.get("ok"):
                 return None, "the data there could not be backed up: " + why_words(out.get("why"), out.get("detail", ""),
                                                                                     where_of(out))
+            # Named as holding another server's data (backup.OTHER_SERVER): never taken for this server's own newest.
+            from .backup import OTHER_SERVER
             folder = os.path.dirname(here)
             stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-            path = os.path.join(folder, f"opendmtq-server-backup-{stamp}-before-replace.tar.gz")
+            path = os.path.join(folder, f"opendmtq-server-backup-{stamp}{OTHER_SERVER}.tar.gz")
             n = 1
             while os.path.exists(path):
                 # Two in one second never write over each other.
                 n += 1
-                path = os.path.join(folder, f"opendmtq-server-backup-{stamp}-before-replace-{n}.tar.gz")
+                path = os.path.join(folder, f"opendmtq-server-backup-{stamp}{OTHER_SERVER}-{n}.tar.gz")
             # Whole or not at all, readable by its owner alone (a backup holds every player's data).
             partial = path + ".part"
             fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

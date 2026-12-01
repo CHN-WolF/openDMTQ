@@ -69,6 +69,22 @@ class CreateTest(unittest.TestCase):
             self.assertNotIn(names[0], kept)
             self.assertNotIn(names[1], kept)
 
+    def test_another_servers_data_is_kept_and_never_this_servers_newest(self):
+        # Another server's data kept before a move replaced it (before-replace) stays until it is deleted by hand, as an
+        # uploaded one does, and is never this server's newest backup (DB-170; before, the pruning took it in turn with
+        # this server's own, and the repair's way back named it).
+        with Sandbox() as sb:
+            sb.write("data/state/dmtq.db3", b"db")
+            names = thirty(sb)
+            other = sb.archive("data/backups/opendmtq-server-backup-20260101-000000-before-replace.tar.gz", {"dmtq.db3": b"o"})
+            backup.create("manual")
+            kept = sb.backups()
+            self.assertIn(other, kept)
+            self.assertNotIn(names[0], kept)
+            newer = sb.archive("data/backups/opendmtq-server-backup-20991231-000000-before-replace.tar.gz", {"dmtq.db3": b"n"})
+            self.assertNotEqual(backup.newest_own(), newer)
+            self.assertTrue(backup.newest_own().endswith("-manual.tar.gz"), backup.newest_own())
+
     def test_a_disk_that_fills_up_leaves_no_half_archive(self):
         # Under the final name it would be listed as the newest backup and push a good one out.
         with Sandbox() as sb:

@@ -68,6 +68,21 @@ BACKED_UP = ("songs", "hidden.json", "ids.json")
 # BACKUP_PREFIX): what it is, then when it was made and why, all in lower case.
 BACKUP_PREFIX = "opendmtq-server-backup-"
 
+# The part of a backup's name that says it holds another server's data: what a move to a database that held another
+# OpenDMTQ server's data kept of it before this server's replaced it (admin/database_card.py backup_target, the command
+# line's db move --replace). Nothing of this server's is in it.
+OTHER_SERVER = "-before-replace"
+# The parts of a backup's name that say it holds nothing of this server's data: one brought in by hand (uploaded, from
+# elsewhere) and another server's (OTHER_SERVER).
+NOT_OWN = ("-uploaded", OTHER_SERVER)
+
+
+def own_backup(name):
+    """Whether a backup's file name says it holds this server's own data: what the Status page's Backups tile, the daily
+    backup's day and the repair's way back for a lost database look at; an uploaded one and another server's data
+    (NOT_OWN) never stand for it."""
+    return not any(part in name for part in NOT_OWN)
+
 
 class Layout:
     """Where each part lives, from the environment as the admin service and the tools see it: OPENDMTQ_DB (the database,

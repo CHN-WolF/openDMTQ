@@ -107,6 +107,26 @@ class DoctorTest(unittest.TestCase):
                           "opendmtq-server-backup-20261126-191900-stop.tar.gz, holds the server's data: ./opendmtq restore "
                           "opendmtq-server-backup-20261126-191900-stop.tar.gz puts it back", sb.output())
 
+    def test_another_servers_data_is_never_the_way_back(self):
+        # A move that replaced another server's data kept it here (before-replace), newer than this server's own backup:
+        # doctor names this server's own, and with that one alone none (DB-170; before, it named the other server's data
+        # as holding this server's, whose restore would bring back that server's players).
+        with Sandbox() as sb:
+            install(sb)
+            sb.state = "exited"
+            self.backup_with_players(sb, "opendmtq-server-backup-20261126-191900-stop.tar.gz", 5)
+            self.backup_with_players(sb, "opendmtq-server-backup-20261201-181548-before-replace.tar.gz", 2)
+            self.assertGreaterEqual(checks.doctor(), 2, sb.output())
+            self.assertIn("the newest backup, opendmtq-server-backup-20261126-191900-stop.tar.gz, holds the server's data",
+                          sb.output())
+            self.assertNotIn("before-replace", sb.output())
+        with Sandbox() as sb:
+            install(sb)
+            sb.write("data/state/dmtq.db3", b"made anew")
+            self.backup_with_players(sb, "opendmtq-server-backup-20261201-181548-before-replace.tar.gz", 2)
+            self.assertEqual(checks.doctor(), 0, sb.output())
+            self.assertNotIn("holds no players", sb.output())
+
     def test_no_players_beside_a_backup_that_holds_them_fails(self):
         # The server's start made a new, empty database in the lost one's place: it answers with no players, while the
         # newest backup of its own holds five (CLI-242; before, doctor said "All good").

@@ -29,6 +29,13 @@ DB = os.path.join(DATA, "state", "dmtq.db3")
 KEYSTORE = os.path.join(DATA, "apk", "keystore")
 # Enough history to go back a few weeks of daily use; each archive is a few KB.
 KEEP = 30
+# The part of a backup's name that says it holds another server's data: what a move to a database that held another
+# OpenDMTQ server's data kept of it before this server's replaced it (db.py backup_target, the admin pages' move; the
+# tools' server_data.OTHER_SERVER). Nothing of this server's is in it.
+OTHER_SERVER = "-before-replace"
+# The parts of a backup's name that say it holds nothing of this server's data: one brought in by hand on the admin pages
+# (uploaded, from elsewhere) and another server's (OTHER_SERVER).
+NOT_OWN = ("-uploaded", OTHER_SERVER)
 # Past this many bytes of added songs a backup is stored without compression (their music and video hardly shrink):
 # the same limit as STORE_ONLY_FROM in tools/opendmtq_tools/admin.
 STORE_ONLY_FROM = 64 * 1024 * 1024
@@ -230,12 +237,13 @@ def create(reason="manual", protect=None):
 def prune(protect=None):
     """Keep the newest KEEP backups, and protect (a path) whatever its age."""
     keep = os.path.abspath(protect) if protect else None
-    # One brought in by hand on the admin page stays until it is deleted by hand: nothing else would make it again.
+    # One brought in by hand on the admin page stays until it is deleted by hand, and so does another server's data kept
+    # before a move replaced it (NOT_OWN): nothing else would make either again.
     # Named before 0.11.0 ("opendmtq-"), since ("opendmtq-server-backup-") or as 0.11.0's first builds did
     # ("OpenDMTQ-Server-Backup-"): oldest first by the time in the name, which every way of naming shares (letter by
     # letter the ways sort apart from each other).
     files = sorted((f for f in os.listdir(BACKUPS) if f.lower().startswith("opendmtq-") and f.endswith(".tar.gz")
-                    and not f.endswith("-uploaded.tar.gz")),
+                    and not any(part in f for part in NOT_OWN)),
                    key=lambda f: (re.search(r"\d{8}-\d{6}", f).group(0) if re.search(r"\d{8}-\d{6}", f) else f))
     for old in files[:-KEEP]:
         if os.path.abspath(os.path.join(BACKUPS, old)) != keep:
@@ -322,9 +330,10 @@ def database_problem(archive):
     return None if {"Member", "Play"} <= tables else "it does not hold a game database"
 
 
-def newest_own(leave_out=("-uploaded",)):
-    """The newest backup this server made itself (an uploaded one came from elsewhere), or None; leave_out: the kinds left
-    out by their name's part."""
+def newest_own(leave_out=NOT_OWN):
+    """The newest backup of this server's own data (an uploaded one came from elsewhere, and another server's data kept
+    before a move replaced it holds nothing of this server's), or None; leave_out: the kinds left out by their name's
+    part."""
     return next((f for f in listing() if not any(part in f for part in leave_out)), None)
 
 

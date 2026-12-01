@@ -119,10 +119,10 @@ Database tile's **Change the database**, on the admin pages' Server page, does t
 1. It tests the new database: it answers, its version is one the server works with, the account may make tables
    there, and it is empty or holds this server's tables and nothing else. Another OpenDMTQ server's data there is
    replaced only with `--replace`, after a backup of it beside this server's backups
-   (`opendmtq-server-backup-<time>-before-replace.tar.gz`, which the Backups page restores); a server with no players,
-   plays, accounts or webhooks of its own yet uses that data as it is with `--use-data` instead. An earlier copy of
-   this server's own data there is replaced without asking. A database another OpenDMTQ server is running on is
-   refused.
+   (`opendmtq-server-backup-<time>-before-replace.tar.gz`, which the Backups page lists as another server's data and
+   restores, and which never counts as this server's newest backup); a server with no players, plays, accounts or
+   webhooks of its own yet uses that data as it is with `--use-data` instead. An earlier copy of this server's own data
+   there is replaced without asking. A database another OpenDMTQ server is running on is refused.
 2. It checks this server's data: values longer than the new database takes in a key stop the move before anything is
    written, each named with its table and row; texts that are not UTF-8 are stored as UTF-8, and the move says how
    many.

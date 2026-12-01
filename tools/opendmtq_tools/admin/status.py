@@ -10,7 +10,7 @@ import time
 from flask import render_template, request, url_for
 from markupsafe import Markup
 
-from .. import songs, windows_client
+from .. import server_data, songs, windows_client
 from . import apps, auth, backups, charts, core, insights, recordings, song_pages, webhooks
 from .core import DB_ERRORS, ago, app, BASE, db, human, t, tp
 
@@ -485,8 +485,8 @@ def facts():
         counts, recent, figures = None, [], None
     usage = shutil.disk_usage(os.path.dirname(core.DB))
     # When the newest was made; older than a week reads as a warning. An uploaded archive backs up nothing of
-    # this server's present state, so it does not count.
-    saved = [b for b in backups.backup_files() if "-uploaded" not in b[0]]
+    # this server's present state, nor does another server's data kept before a move replaced it: neither counts.
+    saved = [b for b in backups.backup_files() if server_data.own_backup(b[0])]
     backup_age = time.time() - saved[0][1] if saved else None
     on, _ = songs.maintenance()
     build = next((b for b in apps.builds() if b["current"]), None)

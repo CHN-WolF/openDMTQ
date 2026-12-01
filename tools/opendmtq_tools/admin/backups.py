@@ -27,7 +27,7 @@ import zlib
 from flask import flash, redirect, render_template, request, send_file, url_for
 from werkzeug.exceptions import NotFound
 
-from .. import metrics, shared, songs
+from .. import metrics, server_data, shared, songs
 from ..data import db as dbm
 from ..data import move
 from ..data import settings as db_settings
@@ -61,9 +61,11 @@ BACKUP_PREFIX = "opendmtq-server-backup-"
 
 
 def made_backups(names):
-    """The backups among names that this server made (not one brought in by hand, which stays until deleted by hand),
-    oldest first by the time in their names, whichever way they are named."""
-    made = [n for n in names if n.lower().startswith("opendmtq-") and n.endswith(".tar.gz") and not n.endswith("-uploaded.tar.gz")]
+    """The backups among names that this server made of its own data, oldest first by the time in their names, whichever
+    way they are named: the ones the pruning keeps to KEEP_BACKUPS. Not one brought in by hand, nor another server's data
+    kept before a move replaced it (server_data.own_backup): nothing would make either again, so each stays until it is
+    deleted by hand."""
+    made = [n for n in names if n.lower().startswith("opendmtq-") and n.endswith(".tar.gz") and server_data.own_backup(n)]
     return by_stamp(made)
 
 
@@ -532,10 +534,12 @@ def listing():
 
 def dailies(files):
     """The daily backups kept (newest first, as many as are kept), and when the next one comes, or None when it is due
-    already: a day after the newest backup made here (an uploaded one does not count), at the first look after it (every
-    half an hour), if the game's data changed meanwhile."""
+    already: a day after the newest backup of this server's own data (an uploaded one and another server's do not
+    count), at the first look after it (every half an hour), if the game's data changed meanwhile."""
     daily = [f for f in files if f["kind"] == "bak.kind_auto"][:KEEP_AUTO_BACKUPS]
-    made_here = [f["made"] for f in files if f["kind"] != "bak.kind_uploaded"]
+    # Backups of this server's own data: an uploaded one, or another server's data kept before a move replaced it, backs
+    # up nothing of this server's.
+    made_here = [f["made"] for f in files if server_data.own_backup(f["name"])]
     due = max(made_here) + 86400 if made_here else None
     return daily, (due if due and due > time.time() else None)
 
@@ -592,6 +596,10 @@ def backup_kind(name):
         return "bak.kind_auto"
     if "-uploaded" in name:
         return "bak.kind_uploaded"
+    # Another server's data, kept before a move replaced it with this server's: its own kind, before the changes of this
+    # server's own that a backup is made before ("-before-delete" and the like).
+    if server_data.OTHER_SERVER in name:
+        return "bak.kind_other"
     if "-before-" in name:
         return "bak.kind_before"
     if "-deploy" in name:
@@ -1068,7 +1076,9 @@ def auto_backup_once():
     """One look: make the backup if it is due. Quietly: the page shows the result in its list."""
     if not core.settings().get("auto_backup"):
         return None
-    made = [b for b in backup_files() if "-uploaded" not in b[0]]
+    # The newest backup of this server's own data: an uploaded one and another server's (server_data.own_backup) are
+    # none, and leave the day's backup due.
+    made = [b for b in backup_files() if server_data.own_backup(b[0])]
     s = core.database_settings()
     if s.dialect == "sqlite":
         # The file's own time says when the database last changed, as before 0.12.0.

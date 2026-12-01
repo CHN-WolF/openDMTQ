@@ -1261,7 +1261,8 @@ def recording_delete(args):
 
 # ------------------------------------------------------------------------------ backups
 
-KINDS = {"bak.kind_auto": "daily", "bak.kind_uploaded": "uploaded", "bak.kind_before": "before", "bak.kind_deploy": "deploy", "bak.kind_hand": "hand"}
+KINDS = {"bak.kind_auto": "daily", "bak.kind_uploaded": "uploaded", "bak.kind_other": "other_server", "bak.kind_before": "before",
+         "bak.kind_deploy": "deploy", "bak.kind_hand": "hand"}
 
 
 def backup_view(f):

@@ -55,10 +55,10 @@ def folders(layout):
     return ("fixed", ", ".join(made)) if made else ("ok", "")
 
 
-def newest_backup(folder, leave_out=("-uploaded",)):
-    """The newest backup this server made itself in folder, by the time in its name (as the lists sort them), or None:
-    uploaded ones came from elsewhere and say nothing of this server's data (leave_out: the kinds left out by their
-    name's part)."""
+def newest_backup(folder, leave_out=server_data.NOT_OWN):
+    """The newest backup of this server's own data in folder, by the time in its name (as the lists sort them), or None:
+    uploaded ones came from elsewhere, and another server's data kept before a move replaced it holds nothing of this
+    server's, so neither says anything of what it had (leave_out: the kinds left out by their name's part)."""
     try:
         names = [n for n in os.listdir(folder)
                  if n.endswith(".tar.gz") and not any(part in n for part in leave_out)]
@@ -70,11 +70,14 @@ def newest_backup(folder, leave_out=("-uploaded",)):
 
 
 def had_a_database(layout):
-    """True when what the server made beside its database says it had one: a backup of its own, the app's signing key
+    """True when what the server made beside its database says it had one: a backup it made (of its own data, or of
+    another server's data before a move replaced it with its own: a move is made from a database), the app's signing key
     (made at its first build, after its start made the database), or an app it built. A new server has none of these."""
     built = os.path.join(layout.apk, "out", "latest.json")
     key = os.path.join(layout.apk, "keystore", "opendmtq.jks")
-    return bool(newest_backup(layout.backups)) or os.path.isfile(key) or os.path.isfile(built)
+    # Any backup but an uploaded one, which came from elsewhere.
+    made = newest_backup(layout.backups, leave_out=("-uploaded",))
+    return bool(made) or os.path.isfile(key) or os.path.isfile(built)
 
 
 def sqlite_file(layout):
