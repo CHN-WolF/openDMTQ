@@ -262,7 +262,7 @@ class TestTest(Case):
         # Another database: this server's own look first (its database id), then the test there.
         commands = db.Commands(self.place, Stand(self.place, target=NOTHING_THERE))
         self.assertEqual(self.run_command(commands.test, "mariadb://opendmtq@192.168.1.20/opendmtq"), 1)
-        self.assertIn("The database did not answer: nothing answers at 192.168.1.20:3306", self.place.said())
+        self.assertIn("The database cannot be used: nothing answers at 192.168.1.20:3306", self.place.said())
 
     def test_another_database_by_its_versions_numbers_and_empty(self):
         # DB-155: as MariaDB 10.11 names itself to the driver, its version's numbers; a database that holds no data said
@@ -307,14 +307,16 @@ class TestTest(Case):
         # Another server runs on it: the test and a move say so in words.
         runner.answers["target"] = dict(NOTHING_THERE, why="in_use", detail="")
         self.assertEqual(self.run_command(commands.test, url), 1)
-        self.assertIn("The database did not answer: another OpenDMTQ server is using it now", self.place.said())
+        # It answered: why it cannot be used, never that it did not answer (DB-171).
+        self.assertIn("The database cannot be used: another OpenDMTQ server is using it now", self.place.said())
+        self.assertNotIn("did not answer", self.place.said())
         self.assertEqual(self.run_command(commands.move, url), 1)
         self.assertIn("The move stopped: another OpenDMTQ server is using it now. Nothing changed", self.place.said())
 
     def test_an_address_that_names_nothing(self):
         # CLI-201: the parser's own sentence (url_scheme).
         self.assertEqual(self.run_command(self.commands.test, "oracle://x@y/z"), 1)
-        self.assertIn("The database did not answer: DATABASE_URL names no database this server works with",
+        self.assertIn("The database cannot be used: DATABASE_URL names no database this server works with",
                       self.place.said())
 
 

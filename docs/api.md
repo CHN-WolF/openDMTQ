@@ -1085,7 +1085,7 @@ Refusals:
 - `400 bad_pem`: A file that is not a certificate or a key, an ended certificate, a key that is not the certificate's (the message says which).
 - `409 by_command`: Docker Compose, Kubernetes, or a setting the environment fixes: the message names the command.
 - `409 sqlite`: The server keeps its data in SQLite: nothing of this is a file's.
-- `409 db_unreachable`: With these settings the database did not answer (nothing changed; the message says why).
+- `409 db_unreachable`: With these settings the database cannot be used (nothing changed; the message says why).
 - `409 another`: These settings reach another database: POST /server/database/move moves the data there.
 
 #### `POST /server/database/test`
@@ -1134,7 +1134,7 @@ Refusals:
 - `409 by_command`: Docker Compose, Kubernetes, or a setting the environment fixes: the message names the command.
 - `409 db_source`: The server's own database cannot be copied now (the message says why).
 - `409 same_database`: The server keeps its data there already.
-- `409 db_unreachable`: The new database did not answer (the message says why).
+- `409 db_unreachable`: The new database could not be reached: no answer, or its encryption or certificates refused (the message says why).
 - `409 db_login`: The user or the password is not right.
 - `409 db_privileges`: The account may not make tables there.
 - `409 db_version`: An older server than this release works with.

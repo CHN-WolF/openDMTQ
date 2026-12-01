@@ -656,7 +656,7 @@ class TheCard(unittest.TestCase):
             r = place.client.post("/opendmtq/admin/server/settings/db/test", follow_redirects=True,
                                   data={"csrf": csrf, "which": "move", "kind": "pgsql", "host": "127.0.0.1", "port": "9",
                                         "name": "odq", "user": "odq"})
-            self.assertIn("The database did not answer: nothing answers at 127.0.0.1:9", r.get_data(as_text=True))
+            self.assertIn("The database cannot be used: nothing answers at 127.0.0.1:9", r.get_data(as_text=True))
 
     def test_the_command_line_changes_it_on_docker_and_kubernetes(self):
         # ADM-449: no Change, Move or Use there: the commands, and the forms refused with them.
@@ -720,7 +720,7 @@ class TheCard(unittest.TestCase):
             with mock.patch.object(database_card, "test", return_value=refused):
                 r = place.client.post("/opendmtq/admin/server/settings/db/change", follow_redirects=True,
                                       data={"csrf": csrf, "tls": "off", "ca_path": "", "cert_path": "", "key_path": ""})
-            self.assertIn("Nothing changed: with these settings the database did not answer: the user or the password is not right",
+            self.assertIn("Nothing changed: with these settings the database cannot be used: the user or the password is not right",
                           r.get_data(as_text=True))
             self.assertEqual(place.read(".env"), before)
             time.sleep(0.1)

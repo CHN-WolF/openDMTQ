@@ -1031,7 +1031,8 @@ class Commands:
         own = self.runner.run("look", self.place.environ()) if url else {}
         t = self.runner.run("test", env, own.get("db_id"))
         if not t.get("ok"):
-            self.place.die(f"The database did not answer: {why_words(t.get('why'), t.get('detail', ''), where_of(t))}")
+            # Why it cannot be used, which a database that answered says too (in use, encrypted connections only).
+            self.place.die(f"The database cannot be used: {why_words(t.get('why'), t.get('detail', ''), where_of(t))}")
         # db.tested: its time, kind, version and size (a SQLite file answers without a time of its own); another database
         # that holds no data is said to be empty (an empty PostgreSQL database is megabytes of its own catalogue).
         size = f", {size_words(t['size'])}" if t.get("size") is not None else ""
@@ -1301,7 +1302,7 @@ class Commands:
         env, updates, typed = self.target(url, password_file)
         t = self.runner.run("test", env)
         if not t.get("ok"):
-            self.place.die("Nothing changed: with these settings the database did not answer: "
+            self.place.die("Nothing changed: with these settings the database cannot be used: "
                            f"{why_words(t.get('why'), t.get('detail', ''), where_of(t))}")
         if not same_database(t, source):
             self.place.die(f"{where_shown(t)} is another database than the server's: {self.place.cli} db move {url} "
