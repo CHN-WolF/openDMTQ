@@ -982,8 +982,8 @@ class MoveOnSqlite(unittest.TestCase):
 
     def test_rows_written_during_the_copy_are_copied_again(self):
         # ADM-494: a row the game writes while the first copy is made (after its snapshot, before the writes are held) is
-        # found by the look under the hold, the hold let go for the copy again and taken again for the next look: the row
-        # is in the new database, and nothing waits on a hold left behind.
+        # found by the look under the hold and its table copied again, the writes still held: the row is in the new
+        # database, and nothing waits on a hold left behind.
         with Place() as place:
             db = dbm.Database.connect(data_settings.parse("sqlite:" + place.db), "test")
             try:
@@ -1016,6 +1016,57 @@ class MoveOnSqlite(unittest.TestCase):
             self.assertIn("Rows changed during the copy: copying them again", said["log"])
             self.assertEqual(len(calls), 2)
             self.assertEqual(rows_of(target, "SELECT nickname FROM Member ORDER BY id"), [("Mina",), ("Late",)])
+            time.sleep(1.2)
+
+    def test_a_move_goes_through_while_something_writes_all_the_time(self):
+        # ADM-533: the game writes a row at every snapshot the move takes (a server written to every few seconds): the
+        # first copy, then the writes held, the changed table alone copied again under the hold, done; what the game wrote
+        # after the hold was refused, never lost (before: each round let the writes go and copied every table again, and
+        # the move stopped after three: "after the copy the two databases do not hold the same").
+        with Place() as place:
+            db = dbm.Database.connect(data_settings.parse("sqlite:" + place.db), "test")
+            try:
+                db.execute("INSERT INTO Member (id, nickname, guid, udid) VALUES (1, 'Mina', '1', 'device-1')")
+            finally:
+                db.close()
+            csrf = place.sign_in()
+            target = place.path("data/elsewhere/busy.db3")
+            os.makedirs(os.path.dirname(target))
+            real = database_card.data_move.snapshot
+            calls, written = [], []
+
+            def snapshot(source, path, **kw):
+                out = real(source, path, **kw)
+                calls.append(kw.get("tables"))
+                # The game's own write after each snapshot: another connection, which a hold makes wait and refuses.
+                n = len(calls) + 1
+                other = sqlite3.connect(place.db, timeout=0.5)
+                try:
+                    other.execute("INSERT INTO Member (id, nickname, guid, udid) VALUES (?, ?, ?, ?)",
+                                  (n, f"Late {n}", str(n), f"device-{n}"))
+                    other.commit()
+                    written.append(n)
+                except sqlite3.OperationalError:
+                    pass
+                finally:
+                    other.close()
+                return out
+
+            with mock.patch.object(database_card.data_move, "snapshot", snapshot), \
+                    mock.patch.object(database_card, "RESTART_AFTER", 0.01), \
+                    mock.patch.object(database_card, "HOLD_LIMIT", 1, create=True):
+                job = move_job(place, csrf, target)
+                said = admin.jobs._jobs[job]
+                self.assertEqual(said["state"], "done", said["log"])
+            # The first snapshot every table, the second the changed ones alone (the players' table, and the rankings'
+            # change number that follows it).
+            self.assertEqual((len(calls), calls[0]), (2, None))
+            self.assertIn("Member", calls[1])
+            self.assertNotIn("PlayLog", calls[1])
+            self.assertEqual(said["log"].count("Rows changed during the copy: copying them again"), 1)
+            # The row written before the hold is in the new database; the one tried under it was refused.
+            self.assertEqual(written, [2])
+            self.assertEqual(rows_of(target, "SELECT nickname FROM Member ORDER BY id"), [("Mina",), ("Late 2",)])
             time.sleep(1.2)
 
     def test_a_stop_says_why_in_words(self):

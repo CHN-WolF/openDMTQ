@@ -177,6 +177,36 @@ class Moves(FreshDatabases):
         self.net.execute("INSERT INTO Member (id, nickname, guid, puid, udid) VALUES (77, 'new', '77', '77', 'x')")
         self.assertGreater(self.net.value(f"SELECT MAX({rowid}) FROM Member"), copied)
 
+    def test_the_tables_that_changed_copied_again_alone(self):
+        # DB-175: a move's copy again under its hold: the tables that changed alone, snapshotted and loaded without the
+        # target's guards (the hold keeps the source's; nothing else writes to the target), committed, the two the same
+        # by those tables' dumps and by the whole dump; a load that fails puts nothing in.
+        seed(self.lite, plays=12)
+        move.copy(self.lite, self.net, work=self.folder)
+        self.lite.execute("INSERT INTO Member (id, nickname, guid, puid, udid) VALUES (501, 'late', '501', '501', 'z')")
+        # What changed: the players' table and the rankings' change number that follows it, nothing else.
+        ours, theirs = move.digests(self.lite)[0], move.digests(self.net)[0]
+        late = sorted(n for n in set(ours) | set(theirs) if n and ours.get(n) != theirs.get(n))
+        self.assertEqual(late, ["BoardStamp", "Member"])
+        again = os.path.join(self.folder, "again.db3")
+        counts = move.snapshot(self.lite, again, whole=True, tables=late)
+        self.assertEqual(sorted(counts), late)
+        self.assertEqual(move.load(self.net, again, whole=True, tables=late, guarded=False)["Member"], 24)
+        move.compare(self.lite, self.net, tables=late)
+        move.compare(self.lite, self.net)
+        # Committed: another connection sees it.
+        other = self.connect()
+        self.assertEqual(other.value("SELECT nickname FROM Member WHERE id = 501"), "late")
+        # A load that fails (a table the snapshot does not hold: one of the network database's own of its players alone)
+        # rolls back, the target as it was.
+        partial = os.path.join(self.folder, "partial.db3")
+        move.snapshot(self.net, partial, whole=True, tables=["Member"])
+        self.net.execute("UPDATE Member SET nickname = 'changed after' WHERE id = 501")
+        with self.assertRaises(move.MoveError):
+            move.load(self.net, partial, whole=True, tables=["Member", "PlayLog"], guarded=False)
+        self.assertEqual(other.value("SELECT nickname FROM Member WHERE id = 501"), "changed after")
+        self.assertEqual(other.value("SELECT COUNT(*) FROM PlayLog"), 12)
+
     def test_a_difference_is_named(self):
         seed(self.lite)
         move.copy(self.lite, self.net, work=self.folder)

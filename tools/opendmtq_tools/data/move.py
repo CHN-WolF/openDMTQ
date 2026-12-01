@@ -188,15 +188,17 @@ def insert_sqlite(target, table, columns, rows):
         raise target._error(e) from e
 
 
-def snapshot(db, path, whole=False, progress=None):
+def snapshot(db, path, whole=False, progress=None, tables=None):
     """A SQLite file at path holding db's data at the schema's version: a backup's tables (whole: every table but the
-    process' own, as a move copies them). From SQLite, the online backup, as today, without the rows of the tables a
+    process' own, as a move copies them; tables: those of them alone, by name, as a move's copy again of the tables that
+    changed takes them). From SQLite, the online backup, as today, without the rows of the tables a
     backup leaves out (the keys, the sessions, the throttles), their bytes overwritten with zeros (secure_delete) so that
     none stays in the file; from the network databases, one consistent read into a file made from the schema's SQLite
     rendering, the change
     number's sixteen rows as their sum. Ends with SQLite's own check of the file. Returns the rows copied by table."""
     schema = schema_of(db)
-    tables = copied_tables(schema, whole)
+    names = tables
+    tables = [t for t in copied_tables(schema, whole) if names is None or t.name in names]
     counts = {}
     if db.dialect == "sqlite":
         for suffix in ("", "-wal", "-shm", "-journal"):
@@ -346,17 +348,47 @@ def open_snapshot(path):
     return snap
 
 
-def load(db, path, whole=True, progress=None):
+def load(db, path, whole=True, progress=None, tables=None, guarded=True):
     """A snapshot's rows into db, nothing kept back (a move: the new database becomes this server's data), under the
-    restore guard (every other writer waits). whole: every table but the process' own, else a backup's. Returns the rows
-    by table."""
+    restore guard (every other writer waits). whole: every table but the process' own, else a backup's; tables: those of
+    them alone, by name. guarded=False: in a transaction of the database's own, without the layer's guards: a move's copy
+    again while the source's writes are held, where nothing else writes to the database a move goes to, and where on one
+    PostgreSQL database with two schemas the target's guard is the very one the hold keeps (it would wait for itself).
+    Returns the rows by table."""
     schema = schema_of(db)
-    tables = copied_tables(schema, whole)
+    copied = [t for t in copied_tables(schema, whole) if tables is None or t.name in tables]
     snap = open_snapshot(path)
     try:
-        return db.write("restore", lambda tx: fill(tx, snap, tables, progress))
+        if guarded:
+            return db.write("restore", lambda tx: fill(tx, snap, copied, progress))
+        return unguarded(db, lambda tx: fill(tx, snap, copied, progress))
     finally:
         snap.close()
+
+
+def unguarded(db, work):
+    """work(db) in one transaction of the database's own (SQLite's write lock, a network database's BEGIN), committed at
+    its end or rolled back, without the layer's guards (load()'s guarded=False). The work runs the layer's own raw
+    statements (fill())."""
+    if db.dialect == "sqlite":
+        db._raw_sqlite("BEGIN IMMEDIATE")
+    elif db.dialect == "pgsql":
+        db._raw("BEGIN")
+    else:
+        db._raw("START TRANSACTION")
+    try:
+        out = work(db)
+        if db.dialect == "sqlite":
+            db._raw_sqlite("COMMIT")
+        else:
+            try:
+                db.raw.commit()
+            except Exception as e:  # The driver's errors, whatever their class.
+                raise db._error(e) from e
+    except BaseException:
+        db._rollback()
+        raise
+    return out
 
 
 # ------------------------------------------------------------------------------------------------ the keep rules
@@ -684,14 +716,17 @@ def row_line(values):
     return json.dumps(values, ensure_ascii=False, separators=(",", ":"))
 
 
-def dump_lines(db, secrets=True):
+def dump_lines(db, secrets=True, tables=None):
     """The canonical dump's lines, table by table: the dump's own first line, then for each table a line naming it and
     its columns, then its rows, each as JSON (ints as ints, reals as reals, text as UTF-8 text, NULL as null), in its
     key's order (table_lines); BoardStamp as its sum. secrets=False (a dump for support): no secret of the server's in it,
-    each by its digest alone (SECRET_COLUMNS), so that two dumps of the same data still hold the same bytes."""
+    each by its digest alone (SECRET_COLUMNS), so that two dumps of the same data still hold the same bytes. tables: those
+    tables alone, by name (a move's look at the ones it copied again)."""
     schema = schema_of(db)
     yield json.dumps({"opendmtq-dump": DUMP_FORMAT, "schema": db.schema_version()})
     for table in dumped_tables(schema):
+        if tables is not None and table.name not in tables:
+            continue
         if table.name == "BoardStamp":
             yield json.dumps({"table": "BoardStamp", "sum": board_stamp(db)})
             continue
@@ -725,12 +760,13 @@ def dump(db, out, secrets=False):
     return n
 
 
-def digests(db):
-    """The dump's SHA-256 by table ("" for the dump's first line), and its rows by table: what a move compares."""
+def digests(db, tables=None):
+    """The dump's SHA-256 by table ("" for the dump's first line), and its rows by table: what a move compares. tables:
+    those tables alone, by name."""
     hashes, rows = {}, {}
     current, h = None, None
     with consistent_read(db):
-        for line in dump_lines(db):
+        for line in dump_lines(db, tables=tables):
             # A line of the dump's own or a table's starts a part (an object); a row is an array.
             if line.startswith("{"):
                 if current is not None:
@@ -745,10 +781,11 @@ def digests(db):
     return hashes, rows
 
 
-def compare(source, target):
-    """Raises MoveError(differ) naming the first table whose dump differs between the two databases."""
-    a, a_rows = digests(source)
-    b, b_rows = digests(target)
+def compare(source, target, tables=None):
+    """Raises MoveError(differ) naming the first table whose dump differs between the two databases (tables: of those
+    alone, by name)."""
+    a, a_rows = digests(source, tables)
+    b, b_rows = digests(target, tables)
     for name in list(a) + [n for n in b if n not in a]:
         if a.get(name) != b.get(name):
             raise MoveError("differ", f"{name}: {a_rows.get(name)} rows against {b_rows.get(name)}", table=name or "-")

@@ -46,8 +46,9 @@ CHECK_UDID = "opendmtq-check"
 # Rows a move copies a second, for the time its question names (A.8: 198,273 rows in about 2 to 4 s a step; a move is a
 # snapshot, a load and two dumps).
 ROWS_A_SECOND = 20000
-# How many times a move copies again rows that changed during its copy (a game left open signs in and goes on air while
-# the maintenance notice keeps songs from starting), before it stops.
+# How many rounds a move's copy takes at most (copy_rounds): the first, of every table while the server runs, then the
+# tables whose rows changed meanwhile (a game left open signs in and goes on air while the maintenance notice keeps songs
+# from starting), under the hold, where one round is enough; one more for what still changed, before it stops.
 COPY_ROUNDS = 3
 # How long after a move's or a change's last step the restart is asked for: the page following it sees it end first.
 RESTART_AFTER = 3.0
@@ -783,50 +784,60 @@ def prepare(target, password, key_password):
 
 def copy_rounds(source, target, say, folder, hold=None, held=None):
     """A move's copy (DESIGN 5.3 steps 5 and 6) on a server that runs: the source's snapshot (one consistent read) loaded
-    into the target, the target held to the snapshot (their dumps the same bytes), then the source held to the snapshot;
-    rows that changed meanwhile (a game left open signing in, going on air) are copied again, up to COPY_ROUNDS times.
-    hold: called once the first copy is in (hold_writes), so that the look for rows written since, their copy and the
-    switch after it happen with nothing written to the source meanwhile; what it returns (the way to let the writes go)
-    goes into held, a list the caller reads whatever happens. Returns (rows by table, None) or (None, (why, table))."""
+    into the target, the target held to the snapshot (their dumps the same bytes); then the source's writes held (hold),
+    and the tables whose rows changed since the snapshot (a game left open signing in, going on air, a write through the
+    API) copied again, those alone, with the writes still held: nothing changes the source meanwhile, so such a round
+    makes the two the same (before, each round let the writes go and copied every table again, and a server written to
+    every few seconds never got there). hold: called once the first copy is in (hold_writes); what it returns (the way to
+    let the writes go) goes into held, a list the caller reads whatever happens. Returns (rows by table, None) or (None,
+    (why, table)): why "differ" (the target is not the snapshot it was given), "changing" (rows changed even under the
+    hold: something writes past it)."""
+    late = None
+    counts = {}
     for round_ in range(COPY_ROUNDS):
+        if late is not None and not late:
+            return counts, None
         path = os.path.join(folder, f"snapshot-{round_}.db3")
-        data_move.snapshot(source, path, whole=True)
+        # The first round every table; then the ones that changed alone.
+        data_move.snapshot(source, path, whole=True, tables=late)
         snap = dbm.Database.connect(data_settings.parse("sqlite:" + path), "move", timed=False)
         try:
-            total = sum(int(snap.value(f"SELECT COUNT(*) FROM {t_.name}") or 0)
-                        for t_ in data_move.copied_tables(data_move.schema_of(snap), whole=True)
-                        if snap.table_exists(t_.name))
             if round_ == 0:
+                total = sum(int(snap.value(f"SELECT COUNT(*) FROM {t_.name}") or 0)
+                            for t_ in data_move.copied_tables(data_move.schema_of(snap), whole=True)
+                            if snap.table_exists(t_.name))
                 say(tp("db.step_copy", n=f"{total:,}"))
-            counts = data_move.load(target, path, whole=True)
+            else:
+                say(tp("db.step_again"))
+            # Under the hold, a transaction of the target's own: nothing else writes there, and on one PostgreSQL
+            # database with two schemas its guard is the one the hold keeps.
+            counts.update(data_move.load(target, path, whole=True, tables=late, guarded=not held))
             if round_ == 0:
                 say(tp("db.step_compare"))
             try:
-                data_move.compare(snap, target)
+                data_move.compare(snap, target, tables=late)
             except data_move.MoveError as e:
                 return None, ("differ", e.table)
             if hold is not None and held is not None and not held:
                 # From here on nothing else writes to the source: what it holds now is what the server has when it
                 # starts again on the target.
                 held.append(hold())
-            # What the source wrote since the snapshot (the maintenance notice keeps songs from starting, not a game left
-            # open from signing in): copied again, under the hold where there is one.
-            ours, ours_rows = data_move.digests(source)
-            theirs, _ = data_move.digests(snap)
-            late = sorted(name for name in set(ours) | set(theirs) if ours.get(name) != theirs.get(name))
+            # What the source wrote since this snapshot (the maintenance notice keeps songs from starting, not a game left
+            # open from signing in): those tables copied again in the next round, under the hold.
+            ours, _ = data_move.digests(source, late)
+            theirs, _ = data_move.digests(snap, late)
+            # The dump's own first line ("") names no table: a schema that changed meanwhile stops the move below.
+            late = sorted(name for name in set(ours) | set(theirs) if name and ours.get(name) != theirs.get(name))
+            if ours.get("") != theirs.get(""):
+                return None, ("differ", "-")
         finally:
             snap.close()
             for suffix in ("", "-wal", "-shm", "-journal"):
                 if os.path.exists(path + suffix):
                     os.remove(path + suffix)
-        if not late:
-            return counts, None
-        if held and round_ < COPY_ROUNDS - 1:
-            # Let go for the copy again (its load takes the target's own write guard, which on one PostgreSQL database
-            # with two schemas is the source's too), and taken again before the next look for late rows.
-            held.pop()()
-        say(tp("db.step_again"))
-    return None, ("differ", late[0])
+    if not late:
+        return counts, None
+    return None, ("changing", late[0])
 
 
 def hold_writes(s, limit=None):
@@ -1143,7 +1154,8 @@ def start_move(form, files):
                 try:
                     counts, failure = copy_rounds(src_db, dst_db, say, folder, hold=lambda: hold_writes(source), held=held)
                     if failure:
-                        return stopped(t("db.why_differ", table=failure[1]))
+                        return stopped(t("db.why_changing" if failure[0] == "changing" else "db.why_differ",
+                                         table=failure[1]))
                 finally:
                     dst_db.close()
             finally:
