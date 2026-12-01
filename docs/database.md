@@ -54,8 +54,8 @@ DATABASE_PASSWORD_FILE=/srv/opendmtq/db-password
 | `mariadb://<user>@<host>[:3306]/<database>` | MariaDB |
 | `postgres://<user>@<host>[:5432]/<database>` | PostgreSQL; `postgresql://` too |
 
-The password comes from the first line of the file `DATABASE_PASSWORD_FILE` names (a Docker or Kubernetes secret), else
-from `DATABASE_PASSWORD`, else from the address itself, percent-encoded
+The password comes from the first line of the file `DATABASE_PASSWORD_FILE` names (a Docker or Kubernetes secret; a
+relative path from the install's folder), else from `DATABASE_PASSWORD`, else from the address itself, percent-encoded
 (`mysql://opendmtq:pa%40ss@192.168.1.20/opendmtq`). The address the pages, the logs and `./opendmtq db` show never holds
 it. Options go after `?`, joined by `&`:
 
@@ -137,8 +137,8 @@ Database tile's **Change the database**, on the admin pages' Server page, does t
 
 A move that stops at any step changes nothing: the server keeps its data where it was. The old database keeps its data
 after the move too. The password, from `--password-file` or asked once when there is none, is kept in
-`data/secrets/database-password`, readable by its owner alone, which `.env` names as `DATABASE_PASSWORD_FILE`: data/ and
-`.env` taken to another PC keep it.
+`data/secrets/database-password`, readable by its owner alone, which `.env` names from the install's folder as
+`DATABASE_PASSWORD_FILE=data/secrets/database-password`: data/ and `.env` taken to another folder or PC keep it.
 
 - **Back to SQLite:** `./opendmtq db move sqlite:` (`./opendmtq db use sqlite` from Docker Compose's own database). A
   `dmtq.db3` already in `data/state`, the data from before an earlier move, is kept as `dmtq.db3.before-move-<time>`.
