@@ -308,8 +308,11 @@ starts again, and the page comes back with the new state.
   4. **Check:** runs by itself, one line along the connection's way: reaches the server, encryption, signs in,
      version, can keep this server's data (empty, or holding this server's tables). **Check again** after a change.
   5. **Move:** what happens, with what was chosen: the data, at its size now, copied to the new database; about how
-     long players cannot start a song; the server started again on it once both hold the same; the old data kept as
-     it was. A database holding another OpenDMTQ server's data is replaced only with its box ticked.
+     long players cannot start a song (on a server with players); the server started again on it once both hold the
+     same; the old data kept as it was. A database holding another OpenDMTQ server's data is replaced only with its box
+     ticked, after a backup of it on the Backups page; on a server with nothing of its own yet (the first setup), that
+     data is used as it is or replaced. A database another OpenDMTQ server runs on is refused; an earlier copy of this
+     server's own is replaced without a question.
 
   While it moves, the sheet follows the move's stages ([the database](database.md#moving-the-data)), then the
   restart, and the page comes back saying where the data is now; a move that stops changes nothing. The change of how
