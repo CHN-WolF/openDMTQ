@@ -851,6 +851,8 @@ class UpTest(unittest.TestCase):
                 written = json.load(f)
             self.assertEqual((written["backup"], written["empty"]),
                              ("opendmtq-server-backup-20261126-191900-stop.tar.gz", True))
+            # A server that ran on without its file is started again: its own start makes the new database.
+            self.assertIn(("up", "-d", "--no-deps", "--force-recreate", "server"), sb.compose_calls)
             # The restore puts a database back: the note goes.
             with mock.patch.object(app.backup, "locate", lambda name: name), \
                     mock.patch.object(app.backup, "create", lambda *a, **k: None), \

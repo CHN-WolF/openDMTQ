@@ -409,6 +409,10 @@ def cmd_up(args):
     # The builder's status file and log keep earlier runs: this run's are the ones from now on.
     since = time.time()
     system.compose("up", "-d", "--quiet-pull", "server", "builder", "admin", "edge")
+    if gone is not None:
+        # The file gone under a server that ran on (by hand, a disk): compose leaves a running server as it is, and only
+        # its own start makes the new database it was said to start with.
+        system.compose("up", "-d", "--no-deps", "--force-recreate", "server")
     if renewed:
         # A running edge keeps the certificate it started with; the server offers the new authority.
         system.compose("up", "-d", "--force-recreate", "server", "edge")
