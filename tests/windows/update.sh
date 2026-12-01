@@ -30,9 +30,17 @@ if [ -z "${IN_WINE:-}" ]; then
   mkdir -p "$CACHE"
   old=$CACHE/OpenDMTQ-windows-${FROM#v}.zip
   if [ ! -s "$old" ]; then
-    curl -fsSL -o "$old.part" "$RELEASES/$FROM/OpenDMTQ-windows.zip"
-    want=$(curl -fsSL "$RELEASES/$FROM/OpenDMTQ-windows.zip.sha256" | cut -d' ' -f1)
-    [ "$(sha256sum "$old.part" | cut -d' ' -f1)" = "$want" ] || { echo "FAIL the release's bundle is not the one it names"; exit 1; }
+    # By the name the release gave it: opendmtq-server-<version>-windows-x64.zip with one list of checksums from 0.11.0
+    # on, OpenDMTQ-windows.zip with a checksum file beside it before.
+    version=${FROM#v}
+    zip=opendmtq-server-$version-windows-x64.zip
+    if curl -fsSL -o "$old.part" "$RELEASES/$FROM/$zip" 2>/dev/null; then
+      want=$(curl -fsSL "$RELEASES/$FROM/opendmtq-$version-sha256sums.txt" | awk -v f="$zip" '$2 == f { print $1 }')
+    else
+      curl -fsSL -o "$old.part" "$RELEASES/$FROM/OpenDMTQ-windows.zip"
+      want=$(curl -fsSL "$RELEASES/$FROM/OpenDMTQ-windows.zip.sha256" | cut -d' ' -f1)
+    fi
+    [ -n "$want" ] && [ "$(sha256sum "$old.part" | cut -d' ' -f1)" = "$want" ] || { echo "FAIL the release's bundle is not the one it names"; exit 1; }
     mv "$old.part" "$old"
   fi
   new=${NEW:-$OUT/OpenDMTQ}
@@ -204,12 +212,16 @@ curl -s -m 30 -c "$jar" -b "$jar" -o /dev/null "http://127.0.0.1:$moved/opendmtq
 signed=$(curl -s -m 30 -c "$jar" -b "$jar" -o /dev/null -w '%{http_code}' --data-urlencode name=admin \
   --data-urlencode "password=$password" "http://127.0.0.1:$moved/opendmtq/admin/login" || true)
 expect "the owner signs in to the admin pages there ($signed)" test "$signed" = 302
-# The Server page says the move once.
+# The Server page says the move, and keeps saying it until the owner's Done (or a month on): then no more.
 page=$(curl -s -m 30 -b "$jar" "http://127.0.0.1:$moved/opendmtq/admin/server" || true)
 again=$(curl -s -m 30 -b "$jar" "http://127.0.0.1:$moved/opendmtq/admin/server" || true)
 first=$(printf '%s' "$page" | grep -c 'id="moved-80"' || true)
 second=$(printf '%s' "$again" | grep -c 'id="moved-80"' || true)
-expect "the Server page says the move once ($first, then $second)" test "$first$second" = 10
+csrf=$(printf '%s' "$again" | grep -o 'name="csrf" value="[^"]*"' | head -n 1 | cut -d'"' -f4)
+curl -s -m 30 -b "$jar" -c "$jar" -o /dev/null --data-urlencode "csrf=$csrf" "http://127.0.0.1:$moved/opendmtq/admin/server/moved-80" || true
+done_page=$(curl -s -m 30 -b "$jar" "http://127.0.0.1:$moved/opendmtq/admin/server" || true)
+after=$(printf '%s' "$done_page" | grep -c 'id="moved-80"' || true)
+expect "the Server page says the move until the owner's Done ($first, $second, then $after)" test "$first$second$after" = 110
 jar=$(mktemp)
 curl -s -m 30 -c "$jar" -b "$jar" -o /dev/null "http://127.0.0.1:$moved/opendmtq/login.php"
 signed=$(curl -s -m 30 -c "$jar" -b "$jar" -o /dev/null -w '%{http_code}' --data-urlencode user=admin \
