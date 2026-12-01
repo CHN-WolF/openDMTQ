@@ -1752,7 +1752,9 @@ def bundled_up(service):
     first = db.read_first_line(password)
     for _ in range(120):
         answer = db.Container(system.db_step).run(step, {f"{key}_URL": BUNDLED[service], f"{key}_PASSWORD": first})
-        if answer.get("ok"):
+        # It answers; or it answers and this server runs on it already (its worker's lease there), which the move
+        # after says in words, rather than two minutes of waiting for an answer it had.
+        if answer.get("ok") or answer.get("why") == "in_use":
             return password
         time.sleep(1)
     die(f"the {service} service did not answer within two minutes: "

@@ -675,7 +675,13 @@ def test(target=None, move=False):
         return {"ok": ok, "why": own.get("why"), "detail": own.get("detail", ""), "ms": own.get("ms"),
                 "dialect": own.get("dialect"), "version": own.get("version", ""), "size": own.get("size"),
                 "has_data": None, "words": words}
-    out = data_move.check_target(target.for_tool(), own_id=own_id())
+    # The database the server runs on now (a change of its settings): its worker's lease there is this server's own.
+    try:
+        current = settings.database_settings()
+    except data_settings.SettingsError:
+        current = None
+    out = data_move.check_target(target.for_tool(), own_id=own_id(),
+                                 here=current is not None and same_database(current, target))
     look_ = dict(described(target), **out)
     size = None
     if out.get("ok") and target.dialect == "sqlite":

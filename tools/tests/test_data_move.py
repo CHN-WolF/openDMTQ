@@ -313,8 +313,8 @@ class Checks(FreshDatabases):
 
     def test_this_servers_own_database_with_its_lease_is_no_other_servers(self):
         # DB-166: the database this server runs on (the Change form reaches it another way: its own worker holds the
-        # lease there) and one it left a moment ago (its stopped worker's lease not run out yet) hold its own data, by
-        # its database id: never "another server is using it". Before: both were refused as in use.
+        # lease there) holds its own data, by its database id: never "another server is using it" (before: refused as in
+        # use). Its own lease is there only where it runs (here): one it left was given back at its stop (DB-174).
         s = backend_settings()
         if s is None:
             self.skipTest("no network database: OPENDMTQ_TEST_DATABASE_URL is not set")
@@ -322,12 +322,33 @@ class Checks(FreshDatabases):
         seed(self.net, plays=6)
         now = int(time.time())
         self.net.execute("INSERT INTO Lease (name, holder, until, note) VALUES ('worker', 'host-1', ?, 'worker')", (now + 25,))
-        report = move.check_target(s, own_id="made-up-id")
+        report = move.check_target(s, own_id="made-up-id", here=True)
         self.assertEqual((report["ok"], report["why"], report["own"], report["has_data"]), (True, None, True, False), report)
         # The same lease for another server (another id): in use, refused.
         self.assertEqual(move.check_target(s, own_id="mine")["why"], "in_use")
         # A server that cannot tell its own id (none given): in use as well, never taken for its own.
         self.assertEqual(move.check_target(s)["why"], "in_use")
+
+    def test_a_server_that_took_this_servers_data_is_another_server(self):
+        # DB-176: a server that took this server's data as it is ("Use the data there") shares its database id, and runs
+        # elsewhere: while its worker holds the lease there, a move there is refused as in use, whatever the id. Before:
+        # the id alone made it this server's own, and a move replaced the other server's data under it, with no
+        # question and no backup. Once that server stopped (its lease given back), the data there is this server's
+        # own by its id, as before.
+        s = backend_settings()
+        if s is None:
+            self.skipTest("no network database: OPENDMTQ_TEST_DATABASE_URL is not set")
+        # This server's id there (seed: made-up-id), and another server's worker on it (its own holder).
+        seed(self.net, plays=6)
+        now = int(time.time())
+        self.net.execute("INSERT INTO Lease (name, holder, until, note) VALUES ('worker', 'other-pc:41:ab12cd34', ?, "
+                         "'worker')", (now + 25,))
+        report = move.check_target(s, own_id="made-up-id")
+        self.assertEqual((report["ok"], report["why"], report["holds"]), (False, "in_use", {}), report)
+        # That server stopped and gave its lease back: nothing runs there.
+        self.net.execute("DELETE FROM Lease WHERE name = 'worker'")
+        report = move.check_target(s, own_id="made-up-id")
+        self.assertEqual((report["ok"], report["why"], report["own"]), (True, None, True), report)
 
 
 def keep_fixture(live, backup):

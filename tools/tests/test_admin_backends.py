@@ -410,12 +410,21 @@ class DataThere(unittest.TestCase):
                 self.assertEqual([r[0] for r in con.execute("SELECT nickname FROM Member ORDER BY id")], ["Sena", "Yuna"])
             finally:
                 con.close()
-            # ADM-488: now this server's own copy is there (its database id): replaced without a question, no backup.
-            # ADM-496: so too while this server's own worker's lease there has not run out (it ran on it a moment ago),
-            # which is no other server's (before: "another OpenDMTQ server is using it now", and the move refused).
+            # ADM-496: while a worker's lease there has not run out a server runs on it, whatever the database id (one
+            # that took this server's data as it is shares it): refused as in use, nothing replaced (DB-176). A server
+            # gives its lease back at its stop (DB-174).
             self.handle.execute("DELETE FROM Lease WHERE name = 'worker'")
-            self.handle.execute("INSERT INTO Lease (name, holder, until, note) VALUES ('worker', 'host-1', ?, 'worker')",
-                                (int(time.time()) + 25,))
+            self.handle.execute("INSERT INTO Lease (name, holder, until, note) VALUES ('worker', 'other-pc:41:ab12cd34', ?, "
+                                "'worker')", (int(time.time()) + 25,))
+            region = self.check(place, csrf)
+            self.assertIn("another OpenDMTQ server is using it now", region)
+            job, page = self.move(place, csrf)
+            self.assertIsNone(job)
+            self.assertIn("another OpenDMTQ server is using it now", page)
+            self.assertEqual(self.players_there(), ["Mina"])
+            # ADM-488: once no server runs there, this server's own copy (its database id): replaced without a question,
+            # no backup.
+            self.handle.execute("UPDATE Lease SET until = ? WHERE name = 'worker'", (int(time.time()) - 5,))
             region = self.check(place, csrf)
             self.assertIn("Holds an earlier copy of this server&#39;s data", region)
             self.assertNotIn('data-has-data="1"', region)

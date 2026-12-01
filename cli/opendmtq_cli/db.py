@@ -375,19 +375,24 @@ def step_look(env):
     return out
 
 
-def step_test(env, own_id=None):
+def step_test(env, own_id=None, here=False):
     """Whether the database env names answers and could take this server's data (DESIGN.md 5.3 step 1, the Database
     group's Test): data.move.check_target's answer, with its settings (described()) and its size when it answers. own_id:
-    this server's database id (step_look's db_id), which tells a copy of its own data there from another server's."""
+    this server's database id (step_look's db_id), which tells a copy of its own data there from another server's. here:
+    whether env names the database the server runs on now, whose worker's lease is its own: True (its own settings, or new
+    ones for it), or the server's own database's look (step_look's answer) to tell it by its address."""
     data_db, data_move, _, _ = _layer()
     s, refused = parsed(env)
     # An address that names nothing: the parser's refusal is the test's answer.
     if refused:
         return refused
     out = dict(described(s))
+    # The server's own database named by its address: the one it runs on, as a move and a test by address may name it.
+    if isinstance(here, dict):
+        here = same_database(out, here)
     # The data layer's test (it answers, its version, the account's rights, what it holds and whose, a server on it),
     # over the settings' own words.
-    out.update(data_move.check_target(s.for_tool(), own_id=own_id))
+    out.update(data_move.check_target(s.for_tool(), own_id=own_id, here=bool(here)))
     out["size"] = None
     if out.get("ok") and s.dialect == "sqlite":
         # The file's size with its log and the log's shared memory, where there is one already (as the server's is told).
@@ -1062,7 +1067,9 @@ class Commands:
         # This server's own database id and what it keeps, for another database: its own data there (the database it
         # runs on, an earlier copy from a move) is told from another server's, as a move tells it.
         own = self.runner.run("look", self.place.environ()) if url else {}
-        t = self.runner.run("test", env, own.get("db_id"))
+        # The server's own (no address, or an address that names it) is the one it runs on: its worker's lease there is
+        # its own. Another database with a lease is another server's, whatever data it holds.
+        t = self.runner.run("test", env, own.get("db_id"), own if url else True)
         if not t.get("ok"):
             # Why it cannot be used, which a database that answered says too (in use, encrypted connections only).
             self.place.die(f"The database cannot be used: {why_words(t.get('why'), t.get('detail', ''), where_of(t))}")
@@ -1135,7 +1142,9 @@ class Commands:
             self.place.die(f"The move stopped: {why}. Nothing changed: the server keeps its data in {was}.")
 
         self.place.say("Testing the new database")
-        t = self.runner.run("test", env, source.get("db_id"))
+        # The server's own database named again is said as such just after; another one with a lease is another
+        # server's, even one that took this server's data and shares its id.
+        t = self.runner.run("test", env, source.get("db_id"), source)
         if not t.get("ok"):
             stopped(why_words(t.get("why"), t.get("detail", ""), where_of(t)))
         if not fresh and same_database(t, source):
@@ -1339,7 +1348,9 @@ class Commands:
         # new settings' test, which must answer.
         source = self.runner.run("look", self.place.environ())
         env, updates, typed = self.target(url, password_file)
-        t = self.runner.run("test", env)
+        # New settings for the database the server runs on: its worker's lease there is its own (another database is
+        # refused right after, by name).
+        t = self.runner.run("test", env, None, True)
         if not t.get("ok"):
             self.place.die("Nothing changed: with these settings the database cannot be used: "
                            f"{why_words(t.get('why'), t.get('detail', ''), where_of(t))}")

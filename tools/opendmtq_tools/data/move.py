@@ -919,12 +919,13 @@ def in_use(db, now=None):
         return False
 
 
-def check_target(target_settings, own_id=None):
+def check_target(target_settings, own_id=None, here=False):
     """Whether a database can take this server's data (a move's first step, and the Database card's Test): it answers within
     the connect time limit, its version is supported, the account may make, change and drop a table there (and, on
     PostgreSQL, a function and citext), it takes writes, and it is empty or holds only OpenDMTQ's tables at this schema's
     version or an older one, and no other running OpenDMTQ server works on it. own_id: this server's database id
     (database_id()), which tells this server's own data (the database it runs on, a copy of it) from another server's.
+    here: the database is the one this server runs on now (a change of its settings), whose worker's lease is its own.
     Returns {"ok", "why", "detail", "dialect", "version", "ms", "schema_version", "has_data", "own", "holds"}: why
     one of the pages' reasons (refused, name, timeout, login, no_database, certificate, tls_needed, no_tls, old,
     privileges, public, read_only, other_data, newer, in_use), has_data whether another OpenDMTQ server's data is there
@@ -982,9 +983,11 @@ def check_target(target_settings, own_id=None):
         # Whose data is there by its database id: this server's own (the database it runs on, which the Change form
         # reaches another way, or an earlier copy of its data from a move) or another server's.
         mine = bool(own_id) and database_id(db) == own_id
-        if "Lease" in names and not mine and in_use(db):
-            # Another server that runs on it now: neither its data replaced nor taken while it writes there. This
-            # server's own worker's lease there (it runs on it, or left it less than 30 s ago) is no other server's.
+        if "Lease" in names and not here and in_use(db):
+            # Another server that runs on it now: neither its data replaced nor taken while it writes there, whatever its
+            # database id. A server that took this one's data as it is shares that id, and runs elsewhere: the lease, not
+            # the id, says a server is on it. This server's own lease is there only where it runs now (here): one it
+            # left was given back at its stop.
             out["why"] = "in_use"
             return out
         # What a server keeps there of its own (the migrations' keys, id and first rows are no one's yet), and whose: a

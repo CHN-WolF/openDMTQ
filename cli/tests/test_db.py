@@ -314,6 +314,33 @@ class TestTest(Case):
         self.assertEqual(self.run_command(commands.move, url), 1)
         self.assertIn("The move stopped: another OpenDMTQ server is using it now. Nothing changed", self.place.said())
 
+    def test_the_servers_own_database_by_its_address_and_another_with_a_lease(self):
+        # CLI-268: a test or a move that names a database by its address hands the step this server's own look, and the
+        # step tells by it whether that is the database the server runs on (whose worker's lease is its own): the same
+        # server and database by another scheme is, another database is not, whatever data it holds (a server that took
+        # this server's data as it is shares its id). Before: a move or a test there by the id alone took a running
+        # server's database for this server's own.
+        prepared(self.place.default_sqlite(), players=2)
+        runner = Stand(self.place, target=dict(NOTHING_THERE, why="in_use", detail=""))
+        commands = db.Commands(self.place, runner)
+        url = "mariadb://opendmtq@192.168.1.20/opendmtq"
+        self.assertEqual(self.run_command(commands.test, url), 1)
+        self.assertEqual(runner.seen["test"][2]["dialect"], "sqlite")
+        self.assertEqual(self.run_command(commands.move, url), 1)
+        self.assertEqual(runner.seen["test"][2]["dialect"], "sqlite")
+        # The step: the look's database by its address (here), another, and the server's own settings (True).
+        _, data_move, _, _ = db._layer()
+        seen = []
+        own = {"dialect": "mariadb", "host": "192.168.1.20", "port": 3306, "name": "opendmtq", "schema_name": None}
+        with mock.patch.object(data_move, "check_target",
+                               lambda s, own_id=None, here=False: seen.append((s.name, own_id, here)) or {"ok": False}):
+            db.step_test({"DATABASE_URL": "mysql://opendmtq@192.168.1.20/opendmtq"}, "id-1", own)
+            db.step_test({"DATABASE_URL": "mariadb://opendmtq@192.168.1.20/odq_other"}, "id-1", own)
+            db.step_test({"DATABASE_URL": "mariadb://opendmtq@192.168.1.20/odq_other"}, None, True)
+            db.step_test({"DATABASE_URL": "mariadb://opendmtq@192.168.1.20/odq_other"}, "id-1")
+        self.assertEqual(seen, [("opendmtq", "id-1", True), ("odq_other", "id-1", False), ("odq_other", None, True),
+                                ("odq_other", "id-1", False)])
+
     def test_an_address_that_names_nothing(self):
         # CLI-201: the parser's own sentence (url_scheme).
         self.assertEqual(self.run_command(self.commands.test, "oracle://x@y/z"), 1)
@@ -1058,6 +1085,24 @@ class ComposeTest(unittest.TestCase):
                     "      CACHE_URL: ${CACHE_URL:-}\n  admin:\n    environment:\n      DATABASE_URL: ${DATABASE_URL:-}\n"
                     "      CACHE_URL: ${CACHE_URL:-}\n  mariadb:\n    profiles: [mariadb]\n  postgres:\n    profiles: [postgres]\n"
                     "  valkey:\n    profiles: [valkey]\n")
+
+    def test_db_use_again_on_the_database_the_server_runs_on_does_not_wait(self):
+        # CLI-269: `db use mariadb` with the server on the bundled MariaDB already: the service answers, with this
+        # server's worker's lease there, which ends the wait at once; the move after says the data is there already.
+        # Before: two minutes of tests, then "the mariadb service did not answer within two minutes: in_use".
+        self.bundled_compose()
+        env.save(self.env_file, {"PUBLIC_HOST": "192.168.1.10:8791", "COMPOSE_PROFILES": "mariadb",
+                                 "DATABASE_URL": "mariadb://opendmtq@mariadb:3306/opendmtq"})
+        tests = []
+        moves = []
+        answer = {"ok": False, "why": "in_use", "detail": ""}
+        with mock.patch.object(app, "run_db", lambda name, args: moves.append((name, args.url)) or 0), \
+                mock.patch.object(db.Container, "run", lambda c, step, *a: tests.append(step) or answer), \
+                mock.patch.object(app, "time") as clock:
+            clock.sleep = lambda s: None
+            self.assertEqual(app.cmd_db_use(argparse.Namespace(what="mariadb", replace=False)), 0)
+        self.assertEqual(tests, ["test"])
+        self.assertEqual(moves, [("db-move", "mariadb://opendmtq@mariadb:3306/opendmtq")])
 
     def test_db_use_starts_the_bundled_database_and_moves_the_data_there(self):
         # CLI-222: a random password made once into data/secrets (its owner only), the profile in COMPOSE_PROFILES, the
