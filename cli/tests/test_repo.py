@@ -1391,16 +1391,34 @@ fd = next((int(a.split("=", 1)[1]) for a in sys.argv if a.startswith("APT::Statu
 def status(line):
     if fd is not None:
         os.write(fd, (line + "\n").encode())
+UNREACHED = [
+    "W: Failed to fetch http://archive.ubuntu.com/ubuntu/dists/jammy/InRelease  Connection failed [IP: 185.125.190.82 80]",
+    "W: Failed to fetch http://archive.ubuntu.com/ubuntu/dists/jammy-updates/InRelease  Could not connect to "
+    "archive.ubuntu.com:80 (91.189.92.24), connection timed out Could not connect to archive.ubuntu.com:80 (91.189.91.81), "
+    "connection timed out",
+    "W: Failed to fetch http://security.ubuntu.com/ubuntu/dists/jammy-security/InRelease  Could not connect to "
+    "security.ubuntu.com:80 (91.189.92.24), connection timed out",
+    "W: Some index files failed to download. They have been ignored, or old ones used instead."]
 if "update" in sys.argv:
     if os.environ.get("OPENDMTQ_TEST_APT_FAILS") == "update":
         print("E: Failed to fetch http://archive.ubuntu.com/ubuntu/dists/noble/InRelease  Temporary failure resolving "
               "'archive.ubuntu.com'", file=sys.stderr)
         sys.exit(100)
+    if os.environ.get("OPENDMTQ_TEST_APT_FAILS") == "unreached":
+        # None of the sources reached: apt warns and goes on with the lists it had (none), as Ubuntu 22.04's did.
+        for line in UNREACHED:
+            print(line, file=sys.stderr)
+        sys.exit(0)
     for n in range(1, 5):
         status("dlstatus:%d:%.4f:Retrieving file %d of 4" % (n, (n - 1) * 25.0, n))
     sys.exit(0)
 if os.environ.get("OPENDMTQ_TEST_APT_FAILS") == "install":
     print("E: Unable to locate package php-pgsql", file=sys.stderr)
+    sys.exit(100)
+if os.environ.get("OPENDMTQ_TEST_APT_FAILS") == "unreached":
+    for name in ("apache2", "libapache2-mod-php", "php-cli"):
+        print("E: Unable to locate package %s" % name, file=sys.stderr)
+    print("E: Package 'xz-utils' has no installation candidate", file=sys.stderr)
     sys.exit(100)
 for n, pct in ((1, 0.0), (2, 33.3333), (3, 66.6667), (3, 100.0)):
     status("dlstatus:%d:%.4f:Retrieving file %d of 3" % (n, pct, n))
@@ -1513,6 +1531,22 @@ for i, pkg in enumerate(("apache2", "php8.3-cli", "default-jre-headless")):
         self.assertIn("Temporary failure resolving 'archive.ubuntu.com'", said)
         self.assertIn("apt could not update the list of packages (the lines above; all it said is in ", said)
         self.assertNotIn("Downloading", said)
+
+    def test_packages_not_found_where_no_source_was_reached_say_why(self):
+        # DEP-369: apt's update only warns when it reaches none of the system's sources (it goes on with the lists it had:
+        # none on a new system), and the install then finds no package. The sources it could not reach are said, each
+        # once with what kept it away, rather than the packages it could not find, which read as packages the system
+        # lacks (before: "E: Unable to locate package ..." alone). The lines as Ubuntu 22.04's apt wrote them.
+        code, said, kept = self.install_apt(fails="unreached")
+        self.assertEqual(code, 1, said)
+        self.assertIn("        archive.ubuntu.com: Connection failed [IP: 185.125.190.82 80]\n", said)
+        self.assertIn("        security.ubuntu.com: Could not connect to security.ubuntu.com:80 (91.189.92.24), connection "
+                      "timed out\n", said)
+        self.assertNotIn("jammy-updates", said)
+        self.assertIn("apt could not reach this system's package sources (the lines above), so it found none of the "
+                      "packages; all it said is in ", said)
+        self.assertNotIn("Unable to locate package", said)
+        self.assertIn("E: Unable to locate package apache2", kept)
 
     def test_a_system_too_old_stops_before_apt_installs_anything(self):
         # DEP-360: PHP and Python as apt would install them, held to the oldest the server runs on (PHP 8.1, Python 3.9),

@@ -163,6 +163,18 @@ apt_get() {
   # shellcheck disable=SC2094  # apt and apt_progress only add to the log, neither reads it.
   if ! $SUDO env DEBIAN_FRONTEND=noninteractive LC_NUMERIC=C apt-get -qq -o APT::Status-Fd=1 "$@" 2>>"$log" \
       | apt_progress "$log" "$what"; then
+    # Packages not found after an update that reached none of the system's sources, which apt only warns of (it goes on
+    # with the lists it had: none on a new system): that is the reason, said by the sources and what kept each away,
+    # rather than the packages it then could not find.
+    local unreached=""
+    if [[ $what == packages ]] && grep -qE "^E: (Unable to locate package|Package '.*' has no installation candidate)" "$log"; then
+      unreached=$(grep -E '^W: Failed to fetch ' "$log" | sed -E 's#^W: Failed to fetch [a-z]+://([^/ ]+)[^ ]* +#\1: #' \
+        | awk -F': ' '!seen[$1]++' | head -n 3 | cut -c1-150 || true)
+    fi
+    if [[ -n $unreached ]]; then
+      printf '%s\n' "$unreached" | sed 's/^/        /' >&2
+      fail "apt could not reach this system's package sources (the lines above), so it found none of the packages; all it said is in $log"
+    fi
     # apt's own words for what went wrong, as it wrote them.
     tail -n 6 "$log" | sed 's/^/        /' >&2
     if [[ $what == lists ]]; then
