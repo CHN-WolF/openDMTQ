@@ -351,6 +351,8 @@ STRINGS = {
         "server.restarting_title": "The server is restarting",
         "server.restarting_lead": "Every part stops and starts again. This page goes back to the Server page once these pages answer.",
         "server.restart_slow": "Still starting. The server's window on the server PC says what it is doing.",
+        # Said once on the Server page after a restart's wait, once the new start answers.
+        "server.restarted": "The server has started again.",
         "server.removing_title": "OpenDMTQ is uninstalling",
         "server.removing_lead": "The server stops, then its program removes itself from the server PC.",
         "server.removing_done": "The server has stopped and is removing itself. This page was its last.",
@@ -1705,6 +1707,7 @@ STRINGS = {
         "server.restarting_title": "서버를 다시 시작하는 중입니다",
         "server.restarting_lead": "서버 전체를 껐다가 다시 켭니다. 관리자 페이지가 응답하면 서버 페이지로 돌아갑니다.",
         "server.restart_slow": "아직 시작하는 중입니다. 서버 PC의 서버 창에 진행 상황이 나옵니다.",
+        "server.restarted": "서버를 다시 시작했습니다.",
         "server.removing_title": "OpenDMTQ를 제거하는 중입니다",
         "server.removing_lead": "서버를 끈 다음, 서버 프로그램이 서버 PC에서 자동으로 제거됩니다.",
         "server.removing_done": "서버가 꺼졌고 자동으로 제거되는 중입니다. 이 페이지가 마지막 페이지입니다.",

@@ -889,6 +889,13 @@ def settings_monitoring():
 @app.route(BASE + "/server", methods=["GET"])
 def server_page():
     """The Server page: its state and what can be done with it here."""
+    # Back from a restart's wait (?restarted=<the process that asked for it>): said once, when another process answers
+    # now (the restart happened), then the page at its own address, so that a reload or a bookmark says nothing again.
+    before = request.args.get("restarted")
+    if before is not None:
+        if before != setup.STARTED:
+            flash(t("server.restarted"), "ok")
+        return redirect(url_for("server_page"))
     wanted = request.args.get("job", "")
     if wanted and jobs.nothing_to_follow(wanted):
         return redirect(url_for("server_page"))
@@ -945,8 +952,9 @@ def server_restart():
             abort(404)
         flash(e.words, e.tone)
         return redirect(url_for("server_page"))
+    # The way back names this process: the Server page says the restart happened once another one answers.
     return render_template("server_restart.html", instance=setup.STARTED, ping=url_for("setup_ping"),
-                           back=url_for("server_page"))
+                           back=url_for("server_page", restarted=setup.STARTED))
 
 
 @app.route(BASE + "/server/port", methods=["POST"])

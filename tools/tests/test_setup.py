@@ -586,6 +586,27 @@ class FirstRunPagesTest(unittest.TestCase):
             self.assertNotIn("invite-qr", page)
             self.assertIn(">다운로드 페이지 열기</a>", page)
 
+    def test_a_restart_is_said_once_the_server_page_is_back(self):
+        # After the Server page's Restart and its wait, nothing said it had happened: only the time the server runs since
+        # changed (ADM-560). Back from the wait, once another start answers, the page says it once, at its own address.
+        with HostInstall() as inst:
+            inst.sign_in()
+            with mock.patch.object(admin.lifecycle, "restart_server", lambda: None):
+                wait = inst.client.post(BASE + "/server/restart", data={"csrf": inst.csrf()}).get_data(as_text=True)
+            back = re.search(r'data-back="([^"]+)"', wait).group(1).replace("&amp;", "&")
+            self.assertEqual(back, f"{BASE}/server?restarted={setup.STARTED}")
+            # The process that asked is still the one answering (no restart came): nothing said.
+            r = inst.client.get(back)
+            self.assertEqual((r.status_code, r.headers["Location"]), (302, f"{BASE}/server"))
+            self.assertNotIn("has started again", inst.page(f"{BASE}/server"))
+            # Another start answers: said once, in the page's words, and not again on a reload.
+            with mock.patch.object(setup, "STARTED", "999-1"):
+                for lang, words in (("en", "The server has started again."), ("ko", "서버를 다시 시작했습니다.")):
+                    inst.client.set_cookie("opendmtq_lang", lang, path="/")
+                    page = inst.client.get(back, follow_redirects=True).get_data(as_text=True)
+                    self.assertIn(words, page, lang)
+                    self.assertNotIn(words, inst.page(f"{BASE}/server"), lang)
+
     def test_an_imports_two_disclosures_have_two_names(self):
         # While the import ran, the tiles' Details and the job's own lines both read "자세히", one above the other, and
         # meant two things (ADM-557): the job's lines are its log, named so.
