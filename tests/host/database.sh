@@ -204,7 +204,8 @@ dump postgres2
 expect "PostgreSQL's dump is SQLite's, byte for byte" same sqlite0 postgres2
 # The settings the pages keep, in the database whichever it is; the migrations run again find nothing to do.
 expect "settings set keeps a setting in the database" inside "opendmtq settings set METRICS_FROM local > /dev/null && opendmtq settings | grep -q 'METRICS_FROM.*local  (these pages)'"
-expect "settings unset takes it out" inside "opendmtq settings unset METRICS_FROM > /dev/null && opendmtq settings | grep -q 'METRICS_FROM.*lan  (not set: the default)'"
+# Back to its default, which the list names by the Settings card's short word.
+expect "settings unset takes it out" inside "opendmtq settings unset METRICS_FROM > /dev/null && opendmtq settings | grep -q 'METRICS_FROM.*lan  (Default)'"
 expect "db migrate: the database is at this release's schema" inside "opendmtq db migrate | grep -q \"the database is at this release's schema (version 1)\""
 
 # 8. Back to SQLite: the file that was there kept aside, DATABASE_URL and the password's file out of .env, the keeper
