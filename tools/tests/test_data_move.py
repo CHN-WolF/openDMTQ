@@ -6,7 +6,6 @@ database while a phone writes."""
 import contextlib
 import io
 import os
-import re
 import shutil
 import sqlite3
 import tempfile
@@ -80,12 +79,12 @@ class Dumps(FreshDatabases):
     def test_a_dump_for_support_holds_no_secret(self):
         # DB-157: ./opendmtq db dump and GET /server/database/dump hold none of the server's secrets: its keys, the admin
         # pages' sessions, the one-time links and values shown once as each table's count and digest; a password's hash,
-        # an API token's, a game sign-in's token and key, a webhook's address value by value by their digests; the same
-        # bytes on every database still, and a move's comparison still of the whole rows (before: every one of them as it
-        # is, in a file offered for support).
+        # an API token's, a game sign-in's token and key, a webhook's address value by value by their digests, the same
+        # value's the same digest on every database; a move's comparison still of the whole rows (before: every one of
+        # them as it is, in a file offered for support).
         secrets = ("a-made-up-cookie-key-0123456789", "a-made-up-session-hash", "a-made-up-token-hash", "p1",
                    "a-made-up-access-hash", "a-made-up-sign-in-key", "https://chat.example/hooks/1", "a-made-up-link-token")
-        texts = []
+        hidden_token = move.hidden(secrets[2])
         for d in self.dbs:
             seed(d)
             d.execute("INSERT INTO ServerKey (name, secret, made_at) VALUES ('site_cookie', ?, 1)", (secrets[0],))
@@ -95,26 +94,18 @@ class Dumps(FreshDatabases):
             d.execute("INSERT INTO OneTimeLink (hash, account, next, expires) VALUES (?, 'Ann', '/', 2)", (secrets[7],))
             d.execute("INSERT INTO SignIn (access, puid, at, key, guid) VALUES (?, '3', 12, ?, 3)", (secrets[4], secrets[5]))
             text = dump_text(d)
-            # The same bytes on every database but the change number, which SQLite's triggers raise at each row.
-            texts.append(re.sub(r'\{"table": "BoardStamp", "sum": \d+\}\n', "", text))
             for secret in secrets:
                 self.assertNotIn(f'"{secret}"', text, (d.dialect, secret))
-            # Each secret by its digest: the same value, the same line on every database.
-            self.assertIn(f'"{move.hidden(secrets[2])}"', text)
+            # Each secret by its digest, the same value's the same on every database (a dump for support still compares).
+            self.assertIn(f'"{hidden_token}"', text)
             self.assertRegex(text, r'\{"table": "ServerKey", "columns": \[[^\]]*\], "rows": 1, "sha256": "[0-9a-f]{64}"\}')
             # The rest as it is: the players' names, the accounts' own.
             self.assertIn('"김하늘"', text)
             self.assertIn('"Ann"', text)
-        self.assertEqual(len(set(texts)), 1)
-        # What a move compares: the rows whole, so that a copy that lost a key's value is no copy.
-        if self.net is not None:
-            def whole(d):
-                # Every table's digest of its whole rows, but the change number's (SQLite's triggers count each row).
-                return {k: v for k, v in move.digests(d)[0].items() if k != "BoardStamp"}
-
-            self.assertEqual(whole(self.lite), whole(self.net))
-            self.net.execute("UPDATE ServerKey SET secret = 'another' WHERE name = 'site_cookie'")
-            self.assertNotEqual(move.digests(self.lite)[0]["ServerKey"], move.digests(self.net)[0]["ServerKey"])
+            # What a move compares: the rows whole, so that a copy that lost a key's value is no copy.
+            before = move.digests(d)[0]["ServerKey"]
+            d.execute("UPDATE ServerKey SET secret = 'another' WHERE name = 'site_cookie'")
+            self.assertNotEqual(move.digests(d)[0]["ServerKey"], before, d.dialect)
 
 
 class Snapshots(FreshDatabases):

@@ -1397,8 +1397,9 @@ class RestoreSchemaTest(unittest.TestCase):
                                 data={"csrf": token, "action": "restore"})
 
     def test_the_broadcast_settings_stay_as_they_are_today(self):
-        # A backup made while broadcasts were on, at another quality: restored on the admin pages, the settings stay
-        # today's, as the switches do. A restore never turns broadcasts on.
+        # A backup made while broadcasts were on, at another quality: restored on the admin pages of a server in use (a
+        # play of its own), the settings stay today's, as the switches do: such a restore never turns broadcasts on. A
+        # server with nothing of its own yet takes the backup's (DB-164: tests/test_data_move.py).
         with Install() as inst:
             snap = inst.path("old.db3")
             old_game_database(snap, [])
@@ -1408,7 +1409,7 @@ class RestoreSchemaTest(unittest.TestCase):
                 admin.recordings.write_settings(con, {"on": True, "quality": "light"})
             with tarfile.open(inst.path("backups/opendmtq-20200101-000000-manual.tar.gz"), "w:gz") as tar:
                 tar.add(snap, arcname="dmtq.db3")
-            old_game_database(admin.core.DB, [])
+            old_game_database(admin.core.DB, [(7, 1, 900000, "S", "N", "N", 950)])
             with sqlite3.connect(admin.core.DB) as con:
                 admin.recordings.write_settings(con, {"on": False, "quality": "sharp"})
             inst.sign_in()
