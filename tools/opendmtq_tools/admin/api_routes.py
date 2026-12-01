@@ -206,7 +206,8 @@ SHAPES = {
     "Attention": Shape("A thing to look at.", [
         Field("level", "string", "How much it matters.", enum=["warn", "bad"]),
         Field("text", "string", "What it is, in words."),
-        Field("link", "string", "The admin page that deals with it, or backup-now: POST /backups makes one.")]),
+        Field("link", "string", "The admin page that deals with it, or backup-now: POST /backups makes one, or lost-ok: "
+                                "DELETE /status/database-lost takes a lost database as it is.")]),
     "Activity": Shape("What the status page's charts draw.", [
         Field("days", "[DayCount]", "Plays on each of the last 30 days, oldest first, on this server's clock."),
         Field("hours", "[[integer]]", "Plays by weekday (Monday first) and hour (0 to 23), over the last 4 weeks."),
@@ -1055,6 +1056,12 @@ ROUTES = [
           answer="Machine"),
     Route("GET", "/status/activity", "read", "status_activity", "Status", "What the status page's charts draw: plays by day and by hour, who plays most, the most played songs, records by grade.",
           answer="Activity"),
+    Route("DELETE", "/status/database-lost", "write", "status_lost_taken", "Status",
+          "Takes a database found gone at the server's last start as it is: the status page's line of it goes, and the server "
+          "goes on with the new database it made then.",
+          "The status page offers it where no backup of this server's brings the data back; a restore that does takes the "
+          "line away by itself.", answer="Deleted",
+          errors=[(404, "not_lost", "No database was found gone at the server's last start.")]),
     # The jobs the pages run in the background (jobs.py): what a 202 answer points at.
     Route("GET", "/jobs", "read", "jobs_list", "Jobs", "The jobs this service keeps: its last twenty, and every one running.",
           "Jobs live in the admin service's memory: a restart of it forgets them.", answer="JobList"),

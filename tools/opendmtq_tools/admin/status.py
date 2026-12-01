@@ -7,7 +7,7 @@ import shutil
 import threading
 import time
 
-from flask import render_template, request, url_for
+from flask import flash, redirect, render_template, request, url_for
 from markupsafe import Markup
 
 from .. import server_data, songs, windows_client
@@ -74,12 +74,19 @@ def forget_lost_database():
         app.logger.warning("the note of a lost database stays: %s", e)
 
 
+def lost_backup(note):
+    """The backup a lost database's note names as holding the data from before (note: lost_database()), while it is still
+    among the backups; "" where there is none (none was here at that start, or it was deleted since)."""
+    # Its name alone, as the backups are named: never a path that leads out of the backups' folder.
+    name = os.path.basename(str(note.get("backup") or ""))
+    return name if name and os.path.isfile(os.path.join(core.BACKUPS, name)) else ""
+
+
 def lost_words(note):
     """What the Status page says of a lost database (note: lost_database()), in the page's words: what came of the start,
     then the backup that holds the data from before by how long ago it was made, or that there is none here."""
     first = t("alert.db_lost_stopped") if note.get("empty") is False else t("alert.db_lost")
-    # Its name alone, as the backups are named: never a path that leads out of the backups' folder.
-    name = os.path.basename(str(note.get("backup") or ""))
+    name = lost_backup(note)
     try:
         made = os.path.getmtime(os.path.join(core.BACKUPS, name)) if name else None
     except OSError:
@@ -94,18 +101,21 @@ def attention(health, counts, saved, backup_age, on, build, failed, usage, steps
     """What the owner may want to look at, in plain words, each with the way to it: (severity, text, link, link's words).
     steps: the setup's steps as setup.steps_done() gives them, when the caller has them already."""
     out = []
-    # The database found gone at the server's last start: before anything else, with the way to the backup that holds its
-    # data (the Backups page restores it).
+    # The database found gone at the server's last start: before anything else. With a backup of this server's that holds
+    # its data, the way to it (the Backups page restores it), and the setup's line waits behind it: the restore brings the
+    # server back as it was. With none here, the loss said, and taken as it is with one press: the server goes on with the
+    # new database it made, as a new server, whose setup's line follows.
     lost = lost_database()
+    restore = lost is not None and bool(lost_backup(lost))
     if lost is not None:
-        out.append(("bad", lost_words(lost), url_for("backups_page"), t("alert.db_lost_go")))
+        out.append(("bad", lost_words(lost), url_for("backups_page"), t("alert.db_lost_go")) if restore else
+                   ("bad", lost_words(lost), "lost-ok", t("alert.db_lost_ok")))
     # A server not set up yet: the setup first (admin/setup.py). Its steps cover the files, the accounts and the app, so
-    # the lines below about those wait until it is done. A server whose database was lost is no new server: its line
-    # above says what to do, and the setup's waits behind it.
+    # the lines below about those wait until it is done.
     from .setup import STEPS, step_words, steps_done
     steps = steps if steps is not None else steps_done()
     setting_up = not all(steps.values())
-    if setting_up and lost is None:
+    if setting_up and not restore:
         # The step the setup opens at: the first not done.
         step = next(s for s in STEPS if not steps[s])
         out.append(("warn", t("alert.setup", step=step_words()[step]), url_for("setup_page"), t("setup.continue")))
@@ -503,6 +513,16 @@ def facts():
             "recordings": disk_counts()["recording_count"]}
 
 
+@app.route(BASE + "/status/database-lost", methods=["POST"])
+def lost_database_taken():
+    """The Status page's line of a database found gone that no backup here brings back: taken as it is, the line gone (the
+    server goes on with the database it made at that start). API: DELETE /status/database-lost."""
+    if lost_database() is not None:
+        forget_lost_database()
+        flash(t("alert.db_lost_taken"), "ok")
+    return redirect(url_for("dashboard"))
+
+
 @app.route(BASE + "/look")
 def look():
     """The frame of a page as every page has it now, with nothing in it: the bar's word for a game server that is not
@@ -552,19 +572,21 @@ def dashboard():
     from .setup import steps_done
     steps = steps_done()
     setting_up = not all(steps.values())
-    # The first line above the tiles is the page's next step, its button the page's one main button: the restore of a
-    # database found gone (its line comes first), else the setup's way on while it is not done; otherwise adding players.
-    # By its place, not its link: another line may lead to the same page (an old backup's to the Backups page).
-    main_first = lost_database() is not None or setting_up
+    lines = attention(health, counts, saved, backup_age, on, build, failed, usage, steps)
+    # The page's next step has the page's one main button: the restore of a database found gone, else the setup's way on
+    # while it is not done (after the line of a loss no backup brings back); otherwise adding players. By its words, not
+    # its link: another line may lead to the same page (an old backup's to the Backups page).
+    nexts = (t("alert.db_lost_go"), t("setup.continue"))
+    main_index = next((n for n, line in enumerate(lines) if line[3] in nexts), -1)
     return render_template("dashboard.html", health=health, counts=counts, usage=usage, client=f["client"], no_plays=no_plays,
-                           setting_up=setting_up, main_first=main_first,
+                           setting_up=setting_up, main_index=main_index,
                            last_backup=saved[0][0] if saved else None, build=build, build_failed=failed,
                            app_other_host=(health or {}).get("apk_matches_host") is False,
                            maintenance=on, recent=recent, recordings=f["recordings"],
                            backup_ago=ago(time.time() - backup_age) if saved else None,
                            backup_old=saved and backup_age > 7 * 86400, chart=charts_view, disk_chart=disk_chart, disk_own=disk_own,
                            disk_own_total=human(own_total) if own_total else "", machine=machine_view(usage),
-                           attention=attention(health, counts, saved, backup_age, on, build, failed, usage, steps),
+                           attention=lines,
                            invite_url=invite_url,
                            site_url=windows_client.site_url(core.site_scheme(health) == "https", core.PUBLIC_HOST),
                            qr=os.path.isfile(os.path.join(core.APK, "out", "download-qr.svg")) and bool(build) and (health or {}).get("apk_matches_host") is not False,

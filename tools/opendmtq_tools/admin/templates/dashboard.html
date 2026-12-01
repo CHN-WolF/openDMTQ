@@ -7,10 +7,10 @@
 {% if attention %}
 <section class="attention" aria-label="{{ t('alert.title') }}">
   {% for level, text, link, words in attention %}
-  {# With no backup at all the line's button makes one, as it says: one press, not a walk to another page first. The line
-     that is the page's next step (main_first: the first, a lost database's restore or the setup's way on) has the page's
-     one main button. #}
-  <div class="alert {{ level }}"><i></i><span>{{ text }}</span>{% if link == 'backup-now' %}<form method="post" action="{{ url_for('backups_page') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="create"><button class="btn btn-sm" data-busy="{{ t('bak.working') }}">{{ words }}</button></form>{% else %}<a class="btn btn-sm{{ ' btn-primary' if loop.first and main_first else '' }}" href="{{ link }}">{{ words }}</a>{% endif %}</div>
+  {# With no backup at all the line's button makes one, as it says: one press, not a walk to another page first. A database
+     found gone that no backup here brings back is taken as it is with one press too. The line that is the page's next
+     step (main_index: a lost database's restore, or the setup's way on) has the page's one main button. #}
+  <div class="alert {{ level }}"><i></i><span>{{ text }}</span>{% if link == 'backup-now' %}<form method="post" action="{{ url_for('backups_page') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="create"><button class="btn btn-sm" data-busy="{{ t('bak.working') }}">{{ words }}</button></form>{% elif link == 'lost-ok' %}<form method="post" action="{{ url_for('lost_database_taken') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-sm">{{ words }}</button></form>{% else %}<a class="btn btn-sm{{ ' btn-primary' if loop.index0 == main_index else '' }}" href="{{ link }}">{{ words }}</a>{% endif %}</div>
   {% endfor %}
 </section>
 {% endif %}
@@ -65,7 +65,7 @@
       <div>
         <p class="meta">{{ t('invite.lead') }}</p>
         {# The page's one main button once nothing above is its next step: adding players. #}
-        <div class="btn-line"><a class="btn{{ '' if main_first else ' btn-primary' }}" href="{{ url_for('accounts_page') }}">{{ t('acc.create') }}</a>{% if server_ok and build and not app_other_host %}<a class="btn" href="{{ invite_url }}">{{ t('invite.open') }}</a>{% endif %}</div>
+        <div class="btn-line"><a class="btn{{ '' if main_index >= 0 else ' btn-primary' }}" href="{{ url_for('accounts_page') }}">{{ t('acc.create') }}</a>{% if server_ok and build and not app_other_host %}<a class="btn" href="{{ invite_url }}">{{ t('invite.open') }}</a>{% endif %}</div>
       </div>
       {% if qr %}<figure class="invite-qr"><img src="{{ url_for('invite_qr') }}" alt="{{ t('invite.qr') }}" width="124" height="124"><figcaption>{{ t('invite.qr_caption') }}</figcaption></figure>{% endif %}
     </div>

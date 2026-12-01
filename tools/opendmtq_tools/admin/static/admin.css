@@ -570,6 +570,14 @@ table.players tbody tr:nth-last-child(-n+2):not(:first-child):not(:nth-child(2))
 .alert.bad i { background: var(--bad); }
 .alert span { flex: 1; min-width: 0; }
 .alert form { display: flex; margin: 0; }
+/* A phone: the line's words across the card, its button under them, where the words start (beside them, the words were a
+   narrow column of ten lines); the lamp beside the first line. */
+@media (max-width: 520px) {
+  .alert { flex-wrap: wrap; align-items: flex-start; row-gap: 8px; }
+  .alert i { margin-top: 7px; }
+  .alert span { flex-basis: calc(100% - 19px); }
+  .alert > .btn, .alert > form { margin-left: 19px; }
+}
 
 /* Inviting a friend: the message to copy, and the code to scan. */
 .invite-in { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: start; }

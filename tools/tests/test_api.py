@@ -679,6 +679,18 @@ def CASES():
         Server.names["job"] = admin.jobs.start_task("restore", lambda say: say("done"), backup="x.tar.gz")
         return []
 
+    def a_lost_database(inst):
+        # A start's note of a database found gone, no backup of this server's named (status.lost_database).
+        from opendmtq_tools.admin import status as status_module
+        with open(status_module.lost_note_path(), "w", encoding="utf-8") as f:
+            json.dump({"at": int(time.time()), "backup": ""}, f)
+        return []
+
+    def lost_note_gone(t, inst, r):
+        from opendmtq_tools.admin import status as status_module
+        t.assertEqual(r.get_json(), {"deleted": "database-lost"})
+        t.assertFalse(os.path.exists(status_module.lost_note_path()))
+
     def password_works(t, inst, r):
         t.assertTrue(admin.auth.account_pass_ok(admin.auth.account_find("friend")["pass"], r.get_json()["password"]))
 
@@ -692,6 +704,10 @@ def CASES():
           setup=lambda inst: [mock.patch.object(admin.core, "server_health", lambda fresh=False: healthy(ok=False, writable=False))]),
         C("status_machine", "GET", "/status/machine", 200),
         C("status_activity", "GET", "/status/activity", 200),
+        # The status page's Go on with the new database: none to take, refused; one, taken as it is (its note gone).
+        C("status_lost_taken", "DELETE", "/status/database-lost", 404, "not_lost"),
+        C("status_lost_taken", "DELETE", "/status/database-lost", 200, setup=a_lost_database, check=lost_note_gone),
+        C("status_lost_taken", "DELETE", "/status/database-lost", 403, "read_only", token="reader"),
         C("jobs_list", "GET", "/jobs", 200),
         C("job_get", "GET", "/jobs/{job}", 200, setup=a_job),
         C("job_get", "GET", "/jobs/nope", 404, "job_not_found"),
@@ -2586,6 +2602,7 @@ class DocumentTest(unittest.TestCase):
 # own variants (a tab, a file). What has no route says why.
 PAGE_ACTIONS = {
     "dashboard": ["status", "status_machine", "status_activity", "invite_get"],
+    "lost_database_taken": ["status_lost_taken"],
     # The frame every page's script asks for, with the bar's word and the sentence about the game server: the status.
     "look": ["status"],
     "look?for": ["status"],

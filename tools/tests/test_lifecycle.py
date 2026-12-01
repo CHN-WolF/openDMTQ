@@ -1593,6 +1593,51 @@ class DeleteAndRepairTest(unittest.TestCase):
         page = self.inst.client.get("/opendmtq/admin/").get_data(as_text=True)
         self.assertIn("No backup of this server is here to bring the data back.", page)
 
+    def test_a_lost_database_no_backup_brings_back_is_taken_as_it_is(self):
+        # ADM-563: with no backup of this server's here (none at that start, or deleted since), the line says so and
+        # offers no restore: the server is a new one now, whose setup's line leads on with the page's one main button,
+        # and the loss is taken as it is with one press, on the page and by the API. Before: "Restore from a backup" was
+        # the page's main button, to a Backups page with none of this server's, the setup's line hidden, and the line
+        # stayed until a restore or the database deleted on purpose.
+        from tests.test_setup import main_buttons
+        # The database is a new one: its players' step not done.
+        steps = {"files": True, "address": True, "players": False, "app": True}
+        with admin.app.test_request_context():
+            _, token = admin.tokens.make("test", "write", ("admin", True, None))
+        bearer = {"Authorization": f"Bearer {token}"}
+        for named in ("", "opendmtq-server-backup-20261201-000000-auto.tar.gz"):
+            self.lost(named)
+            for lang, said, go, ok_words, restore in (
+                    ("en", "No backup of this server is here to bring the data back.", "Continue the setup",
+                     "Go on with the new database", "Restore from a backup"),
+                    ("ko", "데이터를 되돌릴 이 서버의 백업이 없습니다.", "설정 계속하기", "새 데이터베이스로 계속하기",
+                     "백업에서 복원")):
+                self.inst.client.set_cookie("opendmtq_lang", lang, path="/")
+                with mock.patch.object(admin.setup, "steps_done", lambda: dict(steps)):
+                    page = self.inst.client.get("/opendmtq/admin/").get_data(as_text=True)
+                self.assertIn(said, page)
+                self.assertNotIn(restore, page)
+                self.assertEqual(main_buttons(page), [("a", go)], (named, lang))
+                self.assertIn(f'<form method="post" action="/opendmtq/admin/status/database-lost"><input type="hidden" '
+                              f'name="csrf" value="{self.csrf}"><button class="btn btn-sm">{ok_words}</button></form>', page)
+            facts = self.inst.client.get("/opendmtq/api/v1/status", headers=bearer).get_json()
+            self.assertEqual((facts["attention"][0]["level"], facts["attention"][0]["link"]), ("bad", "lost-ok"))
+        # Taken as it is on the page: the line gone, said once.
+        self.inst.client.set_cookie("opendmtq_lang", "en", path="/")
+        r = self.inst.client.post("/opendmtq/admin/status/database-lost", data={"csrf": self.csrf})
+        self.assertEqual(r.status_code, 302)
+        self.assertFalse(os.path.exists(self.inst.path("state/database-lost.json")))
+        page = self.inst.client.get("/opendmtq/admin/").get_data(as_text=True)
+        self.assertIn("The server goes on with the database it made at that start.", page)
+        self.assertNotIn("was gone when it last started", page)
+        # And by the API: 404 with none, the note gone with one.
+        r = self.inst.client.delete("/opendmtq/api/v1/status/database-lost", headers=bearer)
+        self.assertEqual((r.status_code, r.get_json()["error"]["code"]), (404, "not_lost"))
+        self.lost("")
+        r = self.inst.client.delete("/opendmtq/api/v1/status/database-lost", headers=bearer)
+        self.assertEqual((r.status_code, r.get_json()), (200, {"deleted": "database-lost"}))
+        self.assertFalse(os.path.exists(self.inst.path("state/database-lost.json")))
+
     def test_a_restore_or_the_database_emptied_on_purpose_ends_the_lost_line(self):
         # The line stays until the data is back or the owner starts afresh: a backup's Restore, or Delete the database on
         # the Server page, removes the start's note (ADM-553).

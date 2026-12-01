@@ -347,6 +347,7 @@ The status page: the game server, the numbers, the machine.
 | [`GET /status/health`](#get-statushealth) | read | The game server's health, asked now. |
 | [`GET /status/machine`](#get-statusmachine) | read | The machine's processors, memory, disk and load, now and over the last day. |
 | [`GET /status/activity`](#get-statusactivity) | read | What the status page's charts draw: plays by day and by hour, who plays most, the most played songs, records by grade. |
+| [`DELETE /status/database-lost`](#delete-statusdatabase-lost) | write | Takes a database found gone at the server's last start as it is: the status page's line of it goes, and the server goes on with the new database it made then. |
 
 #### `GET /openapi.json`
 
@@ -382,6 +383,16 @@ Answer: `200` with [Machine](#machine).
 What the status page's charts draw: plays by day and by hour, who plays most, the most played songs, records by grade.
 
 Answer: `200` with [Activity](#activity).
+
+#### `DELETE /status/database-lost`
+
+Takes a database found gone at the server's last start as it is: the status page's line of it goes, and the server goes on with the new database it made then. The status page offers it where no backup of this server's brings the data back; a restore that does takes the line away by itself.
+
+Answer: `200` with [Deleted](#deleted).
+
+Refusals:
+
+- `404 not_lost`: No database was found gone at the server's last start.
 
 ### Jobs
 
@@ -2698,7 +2709,7 @@ A thing to look at.
 
 - `level` (string): How much it matters. One of `warn`, `bad`.
 - `text` (string): What it is, in words.
-- `link` (string): The admin page that deals with it, or backup-now: POST /backups makes one.
+- `link` (string): The admin page that deals with it, or backup-now: POST /backups makes one, or lost-ok: DELETE /status/database-lost takes a lost database as it is.
 
 #### Activity
 

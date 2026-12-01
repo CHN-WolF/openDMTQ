@@ -333,6 +333,15 @@ def status(args):
 
 
 @handler
+def status_lost_taken(args):
+    """DELETE /status/database-lost: the status page's Go on with the new database."""
+    if status_page.lost_database() is None:
+        raise Refused(404, "not_lost", message="No database was found gone at the server's last start.")
+    status_page.forget_lost_database()
+    return {"deleted": "database-lost"}
+
+
+@handler
 def status_health(args):
     """GET /status/health: the game server asked now, past the pages' short cache. 503 while it is not well, so a
     monitor needs only the status."""
