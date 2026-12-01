@@ -122,15 +122,20 @@ class KeeperTest(HostCase):
 
 
 class StartTest(HostCase):
-    def prepare(self, values, problem=None):
-        """Server.prepare() with everything it starts stood in for: (the runner's command, what die() said or None)."""
+    def prepare(self, values, problem=None, runner=(0, b"")):
+        """Server.prepare() with everything it starts stood in for: (the runner's command, what die() said or None).
+        runner: the migrations' runner's status and what it writes on its errors' stream."""
+        import io
         s = self.server.Server.__new__(self.server.Server)
         s.values, s.found = dict(values, PUBLIC_HOST="192.168.1.10:8791"), {"php": "php", "httpd": "httpd"}
-        s.log = subprocess.DEVNULL
+        s.log = io.BytesIO()
+        self.log = s.log
         ran = []
 
         def run(cmd, **kwargs):
             ran.append(cmd)
+            if any(str(part).endswith("setup-db.php") for part in cmd):
+                return subprocess.CompletedProcess(cmd, runner[0], b"migrations: none to run\n", runner[1])
             return subprocess.CompletedProcess(cmd, 0, "", "")
 
         said = []
@@ -168,6 +173,20 @@ class StartTest(HostCase):
                                "at 192.168.1.20:3306. The server keeps its data there (DATABASE_URL in .env); ./opendmtq "
                                "db says more")
         self.assertFalse(any(any(str(part).endswith("setup-db.php") for part in cmd) for cmd in ran))
+
+    def test_the_runners_own_reason_is_said_when_it_stops_the_start(self):
+        # CLI-267: the migrations' runner stopping with a reason of its own on its errors' stream ("opendmtq: ...", as for
+        # a database another running server uses, status 5): the start says that reason (in the Windows window too),
+        # everything it said still in the programs' log (main: "could not be prepared (see programs.log)" for any).
+        why = ("another OpenDMTQ server, at 192.168.1.20:8791, is using this database now: this server starts on it once "
+               "that one has stopped")
+        ran, said = self.prepare({}, runner=(5, f"opendmtq: {why}\n".encode()))
+        self.assertEqual(said, f"the database could not be prepared: {why}")
+        self.assertIn(b"migrations: none to run", self.log.getvalue())
+        self.assertIn(why.encode(), self.log.getvalue())
+        # Without a reason of its own: where the rest is.
+        ran, said = self.prepare({}, runner=(1, b"PHP Fatal error: x\n"))
+        self.assertTrue(said.startswith("the database could not be prepared (see "), said)
 
     def test_the_problem_is_said_in_the_database_groups_words(self):
         # DEP-302: database_problem() from the layer's look, None on SQLite without asking anything.

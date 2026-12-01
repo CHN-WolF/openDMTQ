@@ -456,9 +456,16 @@ class Server:
         # SQLite file OPENDMTQ_DB names: created on a first start, its journal mode picked for this disk, repairs and
         # additions), brought to this release's schema under the lock every part shares.
         r = subprocess.run(php_command(self.found) + [os.path.join(APP, "server", "game", "bin", "setup-db.php")],
-                           env=senv, stdout=self.log, stderr=subprocess.STDOUT)
+                           env=senv, capture_output=True)
+        # What it said, into the programs' log as before.
+        self.log.write(r.stdout + r.stderr)
         if r.returncode != 0:
-            die(f"the database could not be prepared (see {os.path.join(LOGS, 'programs.log')})")
+            # Its own words where it ends with a reason of its own ("opendmtq: ..." on its errors' stream: another server
+            # on this database, say), else where the rest of what it said is.
+            said = [line[len("opendmtq: "):] for line in r.stderr.decode("utf-8", "replace").splitlines()
+                    if line.startswith("opendmtq: ")]
+            die(f"the database could not be prepared: {said[-1]}" if said else
+                f"the database could not be prepared (see {os.path.join(LOGS, 'programs.log')})")
         # The song list and the client's tables, from what was imported and added.
         tool("songs", values=self.values, found=self.found, to_log=True)
         # The live view's window starts empty; the recordings stay.

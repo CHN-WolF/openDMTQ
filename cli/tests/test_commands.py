@@ -575,7 +575,7 @@ class HostRepairCommandTest(unittest.TestCase):
         from opendmtq_host import commands
         cls.commands = commands
 
-    def run_repair(self, status, running):
+    def run_repair(self, status, running, backup="opendmtq-server-backup-20261201-120000-stop.tar.gz"):
         """The command with the repair's status and the server running or not: (exit status, what it said, restarted)."""
         said, restarted = [], []
         patches = [mock.patch.object(self.commands, "require_settings", lambda: {"PUBLIC_HOST": "192.168.0.10:8791"}),
@@ -584,6 +584,7 @@ class HostRepairCommandTest(unittest.TestCase):
                    mock.patch.object(self.commands, "tool", lambda *a, **k: status),
                    mock.patch.object(self.commands, "running_pid", lambda: running),
                    mock.patch.object(self.commands, "restart_running", lambda values: restarted.append(True)),
+                   mock.patch.object(self.commands, "lost_now", lambda values: backup),
                    mock.patch.object(self.commands, "tell", said.append)]
         for p in patches:
             p.start()
@@ -601,11 +602,16 @@ class HostRepairCommandTest(unittest.TestCase):
         self.assertEqual(self.commands.REPAIR_DATABASE_MISSING, repair.DATABASE_MISSING)
         code, said, restarted = self.run_repair(repair.DATABASE_MISSING, 4242)
         self.assertEqual((code, restarted), (repair.DATABASE_MISSING, False))
-        self.assertIn("The database is missing. The admin pages' Backups page restores the newest backup into its place.",
-                      said)
+        self.assertIn("The server was not started again: its start would make a new, empty database there. Until a backup "
+                      "is restored, it runs without its database. The admin pages' Backups page restores "
+                      "opendmtq-server-backup-20261201-120000-stop.tar.gz into its place.", said)
         code, said, restarted = self.run_repair(repair.DATABASE_MISSING, None)
         self.assertEqual((code, restarted), (repair.DATABASE_MISSING, False))
-        self.assertIn("Once the server runs again", said)
+        self.assertIn("Its next start makes a new, empty database there, and says so on the admin pages' Status page.", said)
+        # CLI-266: a backup only where the repair named one of this server's own (another server's data, an upload: none).
+        code, said, restarted = self.run_repair(repair.DATABASE_MISSING, None, backup="")
+        self.assertNotIn("Backups page", said)
+        self.assertNotIn("newest backup", said)
 
 
 class HostNameCommandTest(unittest.TestCase):

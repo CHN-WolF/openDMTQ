@@ -2087,18 +2087,19 @@ class HostApacheCheckTest(unittest.TestCase):
         number of checks run, and what the start said when it stopped (or None)."""
         s = self.server.Server.__new__(self.server.Server)
         s.values, s.found = {"PUBLIC_HOST": self.address + ":8791"}, {"php": "php", "httpd": self.httpd}
-        s.log = subprocess.DEVNULL
+        # The programs' log as the start writes it (the database's runner's words go into it).
+        s.log = io.BytesIO()
         before, said = len(self.checks), []
 
         def run(cmd, **kwargs):
             # Apache's check (its -t) counted and answered as the test says; every other program (the database's
-            # runner) as having done its work.
+            # runner, whose output is bytes) as having done its work.
             if "-t" in cmd:
                 self.checks.append(cmd)
                 if self.refuses:
                     return subprocess.CompletedProcess(cmd, 1, "", self.refuses)
                 return subprocess.CompletedProcess(cmd, 0, "", "Syntax OK\n")
-            return subprocess.CompletedProcess(cmd, 0, "", "")
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
 
         with tempfile.TemporaryDirectory() as data, \
                 mock.patch.multiple(self.server, RUN=self.run_folder, DATA=data, APP=data, write_configs=self.write_configs,

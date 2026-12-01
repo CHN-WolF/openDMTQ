@@ -514,15 +514,16 @@ def cmd_repair(args):
     make_folders()
     status = tool("repair", "--build", values=values, found=found)
     if status == REPAIR_DATABASE_MISSING:
-        # The database is gone while the server had one (the repair named its newest backup): a start makes a new, empty
-        # one in its place, which nothing would then tell apart from the server's own. A running server is left as it
-        # is, its admin pages' Backups page restoring into the missing one's place; a stopped one restores once it runs.
+        # The database is gone while the server had one: the repair's own line named the backup of this server's that
+        # holds its data, or that there is none (another server's data or an upload is never named). What follows is
+        # what this program adds: the server's state, and a backup only where the repair named one.
+        backup = lost_now(values) or ""
+        back = f" The admin pages' Backups page restores {backup} into its place." if backup else ""
         if running_pid():
-            tell("The database is missing. The admin pages' Backups page restores the newest backup into its place. The "
-                 "server was not started again: its start makes a new, empty database there.")
+            tell("The server was not started again: its start would make a new, empty database there. Until a backup is "
+                 "restored, it runs without its database." + back)
         else:
-            tell("The database is missing. Once the server runs again (its start makes a new, empty database), the admin "
-                 "pages' Backups page restores the newest backup in its place.")
+            tell("Its next start makes a new, empty database there, and says so on the admin pages' Status page." + back)
         return status
     if running_pid():
         # Its programs read what was put back at their start.
