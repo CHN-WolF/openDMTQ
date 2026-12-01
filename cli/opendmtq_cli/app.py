@@ -389,6 +389,9 @@ def cmd_up(args):
     # The SQLite file gone while the server had one (its backups, its key or its app beside it): the start goes on, the
     # server's own start making a new, empty one, and says so, here and on the admin pages' Status page.
     gone = backup.database_gone()
+    # A server that ran on without its file (gone by hand, or with a disk) is one compose's up leaves as it is: it is
+    # started again below. A stopped one makes the new database at the one start up gives it.
+    ran_on = gone is not None and system.container_state() == "running"
     if gone is not None:
         backup.note_lost(gone)
         warn("the database data/state/dmtq.db3 was gone: the server starts with a new, empty one. " +
@@ -409,9 +412,9 @@ def cmd_up(args):
     # The builder's status file and log keep earlier runs: this run's are the ones from now on.
     since = time.time()
     system.compose("up", "-d", "--quiet-pull", "server", "builder", "admin", "edge")
-    if gone is not None:
-        # The file gone under a server that ran on (by hand, a disk): compose leaves a running server as it is, and only
-        # its own start makes the new database it was said to start with.
+    if ran_on and not renewed:
+        # Only the server's own start makes the new database it was said to start with (a renewed certificate starts it
+        # again below anyway).
         system.compose("up", "-d", "--no-deps", "--force-recreate", "server")
     if renewed:
         # A running edge keeps the certificate it started with; the server offers the new authority.
