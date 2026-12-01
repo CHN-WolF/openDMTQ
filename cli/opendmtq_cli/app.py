@@ -1304,8 +1304,6 @@ def cmd_setup(args):
 
     step("Self-check")
     failures = checks.end_to_end()
-    if failures:
-        die(f"{failures} check(s) failed above")
 
     lan = env.is_lan_only(host)
     where = "same Wi-Fi" if lan else "anywhere"
@@ -1313,18 +1311,26 @@ def cmd_setup(args):
     # server's own certificate: what it shows then, said where it applies.
     https = "" if lan else (f" The page opens on HTTPS with the server's own certificate, which browsers warn about once (a phone "
                             f"that installs http://{host}/ca.crt does not).")
-    for line in setup_end_lines(host, where, https, env.load(ENV_FILE)):
+    # The end comes whatever the self-check found: the server runs and its app is built by now, and the owner needs the
+    # sign-in (its password shown only here) and the code to look at what failed and to go on.
+    for line in setup_end_lines(host, where, https, env.load(ENV_FILE), checked=not failures):
         print(line)
     system.tool("qr", f"http://{host}/")
+    if failures:
+        # What failed, last: the command's last line and its status, after everything the owner needs to go on.
+        die(f"{count(failures, 'check')} of the self-check failed above")
     return 0
 
 
-def setup_end_lines(host, where, https, values):
+def setup_end_lines(host, where, https, values, checked=True):
     """What the setup ends with, before the QR code: the addresses block, what is done and the phone's steps, each block
-    one blank line from the next, every line on the common left edge (look.py)."""
+    one blank line from the next, every line on the common left edge (look.py). checked: False when the self-check found
+    something wrong, which the lines then name instead of saying the setup is done."""
     # The owner's sign-in with its password, as a host install's setup gives it: the first time anyone signs in.
     lines = [""] + address_lines(host, values, password=True) + [""]
-    lines += look.para("Done. The site and the app download open to accounts you make: on the admin pages, under "
+    # Done, or (the self-check found something) that the server runs with what it found: not done, not stopped either.
+    first = "Done." if checked else "The server runs, with what the self-check found above."
+    lines += look.para(f"{first} The site and the app download open to accounts you make: on the admin pages, under "
                        "Accounts, make one for each player.")
     lines += [""] + look.para(f"On the phone ({where}):")
     steps = [f"Open http://{host}/ in the browser, or scan the code below, and sign in.{https}",

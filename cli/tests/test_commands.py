@@ -222,6 +222,27 @@ class SetupTest(unittest.TestCase):
                 self.assertNotIn("go on past", sb.output())
                 self.assertEqual("own certificate, which browsers warn about once" in sb.output(), internet, sb.output())
 
+    def test_a_failed_self_check_still_gives_the_sign_in_and_the_code(self):
+        # The server runs and its app is built when the self-check finds something wrong (a song's file missing, say): the
+        # owner still gets the addresses with the ID and the password, the phone's steps and the QR code, then what
+        # failed as the command's last line and its status (CLI-240; before, the setup stopped at the count, and the
+        # password and the code were never printed).
+        with Sandbox("PUBLIC_HOST=192.168.0.10:8791\nLISTEN_PORT=8791\nADMIN_PASSWORD=x\n") as sb:
+            game_data(sb)
+            with mock.patch.object(app, "cmd_up"), mock.patch.object(checks, "end_to_end", return_value=3):
+                code = sb.call(app.cmd_setup, host=None, source=None, rebuild_apk=False, no_firewall=True, songs=None)
+            self.assertEqual(code, 1, sb.output())
+            # The owner's sign-in, with the password itself.
+            self.assertRegex(sb.out.getvalue(), r"Password +x  \(kept as ADMIN_PASSWORD in \.env\)")
+            # The phone's steps, and the code to scan, made by the tools.
+            self.assertIn("Start the game.", sb.out.getvalue())
+            self.assertIn("qr", [module for module, _, _ in sb.tool_calls])
+            # Not "Done.": the self-check found something; the server runs with it.
+            self.assertNotIn("Done.", sb.output())
+            self.assertIn("The server runs, with what the self-check found above.", sb.out.getvalue())
+            # What failed, last, after everything else.
+            self.assertEqual(sb.err.getvalue().strip().splitlines()[-1], "error: 3 checks of the self-check failed above")
+
     def test_no_firewall_asks_windows_nothing(self):
         # Not even whether the rule is there: PowerShell is not started at all.
         with Sandbox(wsl=True) as sb:
