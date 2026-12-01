@@ -1438,6 +1438,25 @@ class DeleteAndRepairTest(unittest.TestCase):
         page = self.inst.client.get("/opendmtq/admin/").get_data(as_text=True)
         self.assertIn("No backup of this server is here to bring the data back.", page)
 
+    def test_a_restore_or_the_database_emptied_on_purpose_ends_the_lost_line(self):
+        # The line stays until the data is back or the owner starts afresh: a backup's Restore, or Delete the database on
+        # the Server page, removes the start's note (ADM-553).
+        name = admin.backups.make_backup("auto")
+        self.lost(name)
+        # That backup's Restore puts the data back: the line goes, the setup's way back where it is not done.
+        with mock.patch.object(admin.songs, "rebuild"):
+            self.inst.client.post(f"/opendmtq/admin/backups/{name}", data={"csrf": self.csrf, "action": "restore"})
+        self.wait(max(admin.jobs.listing(), key=lambda j: j["started"])["id"])
+        self.assertFalse(os.path.exists(self.inst.path("state/database-lost.json")))
+        self.inst.client.set_cookie("opendmtq_lang", "en", path="/")
+        page = self.inst.client.get("/opendmtq/admin/").get_data(as_text=True)
+        self.assertNotIn("was gone when it last started", page)
+        # The database emptied on purpose ends it too.
+        self.lost(name)
+        self.inst.client.post("/opendmtq/admin/server/data", data={"csrf": self.csrf, "part": ["database"], "confirm": "delete"})
+        self.wait(max(admin.jobs.listing(), key=lambda j: j["started"])["id"])
+        self.assertFalse(os.path.exists(self.inst.path("state/database-lost.json")))
+
 
 if __name__ == "__main__":
     unittest.main()

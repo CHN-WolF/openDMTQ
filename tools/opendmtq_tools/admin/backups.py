@@ -931,6 +931,9 @@ def restore_backup(name, path):
                 app.logger.warning("restore: songs not rebuilt: %s", not_rebuilt)
     said = [("ok", t("bak.restored_missing", name=name) if missing else
                    t("bak.restored_damaged", name=name, kept=kept) if kept else t("bak.restored", name=name, saved=saved))]
+    # The data is back: the start's note of a database found gone has nothing more to say (the Status page's line).
+    from . import status
+    status.forget_lost_database()
     # The signing key stays this server's. A backup from another server (a move to a new PC)
     # needs its key, or its players' phones cannot update; only the CLI puts a key back.
     theirs = key_digest_in(path)

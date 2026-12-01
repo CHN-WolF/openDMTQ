@@ -596,6 +596,9 @@ def start_delete(parts, make_backup, confirm):
         # The status page's disk and the site copies count again.
         status._disk_cache.clear()
         gone = [p for p in parts if done.get(p)]
+        # The database emptied on purpose: a start's note that it had been found gone has nothing more to say.
+        if "database" in gone:
+            status.forget_lost_database()
         left = [p for p in parts if not done.get(p)]
         if gone:
             said.append(("ok", t("data.deleted", what=", ".join(tp(PART_WORDS[p][0]) for p in gone))))
