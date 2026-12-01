@@ -223,6 +223,13 @@ def remove_folder(keep_data):
 def uninstall(keep_data):
     """Everything this install set up, then its folder (keep_data: data/ and .env stay)."""
     say("Uninstalling OpenDMTQ" + (", keeping the data" if keep_data else ""))
+    # The way back over the data kept (the install's own lines into the same folder), made while the program is still
+    # here: the removal takes the modules that make it and the VERSION file that names its release.
+    again = None
+    if keep_data and not WINDOWS:
+        from opendmtq_tools import manifest
+        from .folders import version
+        again = manifest.one_command(version(), os.path.abspath(ROOT))
     remove_service()
     remove_link()
     if WINDOWS:
@@ -231,13 +238,10 @@ def uninstall(keep_data):
     if not keep_data:
         say("OpenDMTQ is uninstalled.")
         return
-    # The way back over the data kept: the install's own lines into the same folder (the program that ran this is gone).
     data = os.path.join(os.path.abspath(ROOT), "data")
     if WINDOWS:
         say(f"OpenDMTQ is uninstalled. Its data stays in {data}: the Windows zip of OpenDMTQ unpacked into the same folder "
             "again takes it back.")
         return
-    from opendmtq_tools import manifest
-    from .folders import version
     say(f"OpenDMTQ is uninstalled. Its data stays in {data}; the one command into the same folder takes it back:")
-    say(f"  {manifest.one_command(version(), os.path.abspath(ROOT))}")
+    say(f"  {again}")

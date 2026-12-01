@@ -221,6 +221,40 @@ class HostRemoveTest(unittest.TestCase):
             self.remove.remove_folder(False)
         self.assertFalse(os.path.exists(self.root))
 
+    def test_keeping_the_data_it_ends_with_the_one_command_back(self):
+        # DEP-368: `uninstall --keep-data` ends with the one command that installs again over the data kept, made while
+        # the program was still there: the removal takes the modules that make it (before: ModuleNotFoundError after
+        # the removal, exit 1, the way back never said).
+        with open(os.path.join(self.root, "VERSION"), "w", encoding="utf-8") as f:
+            f.write("0.12.0")
+        said = []
+
+        def removed(keep_data):
+            # As the removal leaves it: the program's modules and the VERSION file gone.
+            os.remove(os.path.join(self.root, "VERSION"))
+            for name in [n for n in sys.modules if n == "opendmtq_tools" or n.startswith("opendmtq_tools.")]:
+                gone[name] = sys.modules.pop(name)
+            sys.modules["opendmtq_tools"] = None
+
+        gone = {}
+        # The version as this folder's VERSION file names it, not one an earlier test kept (it is read once).
+        folders = importlib.import_module("opendmtq_host.folders")
+        folders.version.cache_clear()
+        try:
+            with mock.patch.object(self.remove, "remove_folder", removed), \
+                    mock.patch.object(self.remove, "remove_service", lambda: None), \
+                    mock.patch.object(self.remove, "remove_link", lambda: None), \
+                    mock.patch.object(self.remove, "say", said.append), \
+                    mock.patch("opendmtq_host.folders.APP", self.root):
+                self.remove.uninstall(True)
+        finally:
+            sys.modules.pop("opendmtq_tools", None)
+            sys.modules.update(gone)
+            folders.version.cache_clear()
+        self.assertIn("the one command into the same folder takes it back:", said[-2])
+        self.assertIn("/v0.12.0/", said[-1])
+        self.assertIn(f"OPENDMTQ_DIR={self.root}", said[-1])
+
     def test_the_command_on_the_path_when_it_is_this_folders(self):
         home = os.path.join(self._tmp.name, "home")
         os.makedirs(os.path.join(home, ".local", "bin"))
