@@ -762,7 +762,8 @@ def dump(db, out, secrets=False):
 
 def digests(db, tables=None):
     """The dump's SHA-256 by table ("" for the dump's first line), and its rows by table: what a move compares. tables:
-    those tables alone, by name."""
+    those tables alone, by name, without the dump's first line (it is the whole database's: its schema's version, which
+    a snapshot of some tables alone does not hold)."""
     hashes, rows = {}, {}
     current, h = None, None
     with consistent_read(db):
@@ -778,6 +779,9 @@ def digests(db, tables=None):
                 rows[current] += 1
             h.update(line.encode("utf-8") + b"\n")
     hashes[current] = h.hexdigest()
+    if tables is not None:
+        hashes.pop("", None)
+        rows.pop("", None)
     return hashes, rows
 
 

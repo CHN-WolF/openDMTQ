@@ -206,6 +206,16 @@ class Moves(FreshDatabases):
             move.load(self.net, partial, whole=True, tables=["Member", "PlayLog"], guarded=False)
         self.assertEqual(other.value("SELECT nickname FROM Member WHERE id = 501"), "changed after")
         self.assertEqual(other.value("SELECT COUNT(*) FROM PlayLog"), 12)
+        # The same from a network database, whose snapshot of some tables alone holds those tables and no schema of its
+        # own: their dumps compare (the dump's first line, the whole database's, left out).
+        self.net.execute("UPDATE Member SET nickname = 'late again' WHERE id = 501")
+        snap_path = os.path.join(self.folder, "from-net.db3")
+        move.snapshot(self.net, snap_path, whole=True, tables=late)
+        snap = dbm.Database.connect(sqlite_settings(self.folder, "from-net.db3"), "test", schema=self.schema)
+        self.addCleanup(snap.close)
+        move.compare(snap, self.net, tables=late)
+        self.assertEqual(move.digests(snap, late)[0], move.digests(self.net, late)[0])
+        self.assertNotIn("", move.digests(snap, late)[0])
 
     def test_a_difference_is_named(self):
         seed(self.lite)
