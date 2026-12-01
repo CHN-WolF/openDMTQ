@@ -360,7 +360,7 @@ STRINGS = {
         "server.removing_lead": "The server stops, then its program removes itself from the server PC.",
         "server.removing_kept": "The data folder and .env stay in {folder}.",
         # Once nothing answers: removed (the program removes itself within seconds of the stop).
-        "server.removed": "OpenDMTQ is removed from this PC",
+        "server.removed": "OpenDMTQ is removed from the server PC",
         "server.removed_lead": "Its program, its data and its settings are gone. Players cannot connect to this server any more.",
         "server.removed_kept_lead": "Its program is gone. Players cannot connect to this server until it is installed again.",
         "server.link_stays": "The command {link} stays. To remove it with sudo's password, in a terminal on the server PC:",
@@ -1727,7 +1727,7 @@ STRINGS = {
         "server.removing_title": "OpenDMTQ를 제거하는 중입니다",
         "server.removing_lead": "서버를 끈 다음, 서버 프로그램이 서버 PC에서 자동으로 제거됩니다.",
         "server.removing_kept": "data 폴더와 .env는 {folder}에 남습니다.",
-        "server.removed": "이 PC에서 OpenDMTQ를 제거했습니다",
+        "server.removed": "서버 PC에서 OpenDMTQ를 제거했습니다",
         "server.removed_lead": "서버 프로그램과 데이터, 설정을 모두 지웠습니다. 이제 이 서버에는 플레이어가 접속할 수 없습니다.",
         "server.removed_kept_lead": "서버 프로그램을 지웠습니다. 다시 설치할 때까지 이 서버에는 플레이어가 접속할 수 없습니다.",
         "server.link_stays": "{link} 명령은 남습니다. sudo 비밀번호로 지우려면 서버 PC의 터미널에서:",

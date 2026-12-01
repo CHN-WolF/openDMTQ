@@ -584,7 +584,7 @@ class ServerPageTest(unittest.TestCase):
                                                                       link_stays=lambda: "/usr/local/bin/opendmtq"), \
                 mock.patch.dict(os.environ, {"OPENDMTQ_ROOT": "/srv/odq", "OPENDMTQ_VERSION": "0.12.0-abc1234"}):
             page = self.last_page(inst, "uninstall", confirm="uninstall", keep="yes")
-            self.assertIn('data-stopped="OpenDMTQ is removed from this PC"', page)
+            self.assertIn('data-stopped="OpenDMTQ is removed from the server PC"', page)
             self.assertIn('data-stopped-lead="Its program is gone. Players cannot connect to this server until it is installed '
                           'again."', page)
             self.assertIn("The data folder and .env stay in /srv/odq.", page)
@@ -595,7 +595,7 @@ class ServerPageTest(unittest.TestCase):
             self.assertIn("The command /usr/local/bin/opendmtq stays. To remove it with sudo's password", page)
             self.assertNotIn('class="auth-form"', page)
             page = self.last_page(inst, "uninstall", "ko", confirm="제거", keep="yes")
-            self.assertIn('data-stopped="이 PC에서 OpenDMTQ를 제거했습니다"', page)
+            self.assertIn('data-stopped="서버 PC에서 OpenDMTQ를 제거했습니다"', page)
             self.assertIn("데이터와 설정 위에 다시 설치하려면 서버 PC의 터미널에서:", page)
         # Everything removed: no way back to give, and nothing stays where sudo asks nothing.
         with Install() as inst, self.host(inst), mock.patch.multiple(admin.lifecycle, install_kind=lambda: "host",
