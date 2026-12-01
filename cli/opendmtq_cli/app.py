@@ -558,8 +558,10 @@ def database_line(values):
 
 def cmd_logs(args):
     extra = ["-f"] if args.follow else []
+    # A database's or the cache's service is under a profile of its name: named, so that compose knows it.
+    profile = ["--profile", args.service] if args.service in system.BACKING else []
     try:
-        system.compose("logs", "--tail", str(args.tail), *extra, args.service, check=False)
+        system.compose(*profile, "logs", "--tail", str(args.tail), *extra, args.service, check=False)
     except KeyboardInterrupt:
         # Ctrl-C is how following ends.
         print()
@@ -1822,7 +1824,9 @@ def main(argv=None):
     sub.add_parser("status", help="one-screen summary").set_defaults(fn=cmd_status)
 
     p = sub.add_parser("logs", help="server request log (or the app builder's: logs builder)")
-    p.add_argument("service", nargs="?", default="server", choices=["server", "builder", "admin", "edge"])
+    # The database's and the cache's services of this PC's own too, which the words of a service that did not start name.
+    p.add_argument("service", nargs="?", default="server",
+                   choices=["server", "builder", "admin", "edge", "mariadb", "postgres", "valkey"])
     p.add_argument("-f", "--follow", action="store_true")
     p.add_argument("-n", "--tail", type=int, default=100)
     p.set_defaults(fn=cmd_logs)
@@ -1910,3 +1914,7 @@ def main(argv=None):
         # Files in data/ of another user (an earlier run with sudo): the way out, not a traceback.
         die(f"no permission: {e}. If an earlier run used sudo, take data/ back once: sudo chown -R "
             f"{os.getuid()}:{os.getgid()} {DATA}")
+    finally:
+        # A database or cache service of this PC's own that the command started for a step (a backup or a look after
+        # down) stopped again, unless the server runs on it now.
+        system.backing_left()

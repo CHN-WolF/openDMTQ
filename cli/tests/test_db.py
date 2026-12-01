@@ -982,6 +982,58 @@ class ComposeTest(unittest.TestCase):
             self.assertEqual(app.database_problem(), "mariadb://opendmtq@192.168.1.20:3306/opendmtq: nothing answers at "
                                                      "192.168.1.20:3306")
 
+    def test_a_database_of_this_pcs_own_answers_before_a_step_reads_it(self):
+        # CLI-260: after ./opendmtq down there is no mariadb (or postgres) container, and a step runs in a container of its
+        # own that starts none (--no-deps): up stopped with "the name mariadb is not found", restart with "database backup
+        # failed". The service .env asks for is started first and waited for until healthy; the command's end stops it
+        # again where the server does not run, and leaves it where the server runs on it.
+        self.bundled_compose()
+        env.save(self.env_file, {"PUBLIC_HOST": "192.168.1.10:8791", "COMPOSE_PROFILES": "mariadb",
+                                 "DATABASE_URL": app.BUNDLED["mariadb"]})
+        states = {"server": None, "mariadb": None}
+
+        def compose(*args, extra_env=None, check=True, capture=False):
+            self.calls.append((args, dict(extra_env or {})))
+            if "--wait" in args:
+                states["mariadb"] = "running"
+            elif "stop" in args:
+                states["mariadb"] = "exited"
+            if "python3" in args:
+                # The step reaches the database only where its service runs, as Docker's names do.
+                answer = ({"ok": True, "dialect": "mariadb", "state": "ok"} if states["mariadb"] == "running" else
+                          {"ok": False, "dialect": "mariadb", "state": "down", "why": "name",
+                           "detail": "the name mariadb is not found"})
+                return subprocess.CompletedProcess(args, 0, json.dumps(answer) + "\n", "")
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        with mock.patch.multiple("opendmtq_cli.system", compose=compose,
+                                 health_of=lambda s: "healthy" if states.get(s) == "running" else states.get(s),
+                                 container_state=lambda s="server": states.get(s)):
+            self.assertIsNone(app.database_problem())
+            said = [c[0] for c in self.calls]
+            self.assertEqual(said[0], ("--profile", "mariadb", "up", "-d", "--wait", "mariadb"))
+            self.assertIn("python3", said[1])
+            # The command ends with the server stopped (a look, a backup after down): the service goes again.
+            app.system.backing_left()
+            self.assertEqual(self.calls[-1][0], ("--profile", "mariadb", "stop", "mariadb"))
+            # Running and healthy: nothing started, nothing stopped.
+            del self.calls[:]
+            states["mariadb"] = "running"
+            self.assertIsNone(app.database_problem())
+            app.system.backing_left()
+            self.assertEqual([c[0] for c in self.calls if "python3" not in c[0]], [])
+            # up: started for its check, kept, as the server runs on it at the command's end.
+            states["mariadb"] = None
+            self.assertIsNone(app.database_problem())
+            states["server"] = "running"
+            app.system.backing_left()
+            self.assertNotIn("stop", self.calls[-1][0])
+            # No profile of this PC's own in .env (a database server elsewhere): nothing to start.
+            env.save(self.env_file, {"COMPOSE_PROFILES": "", "DATABASE_URL": "mariadb://opendmtq@192.168.1.20/opendmtq"})
+            del self.calls[:]
+            app.database_problem()
+            self.assertFalse(any("--wait" in c[0] for c in self.calls))
+
     def bundled_compose(self):
         """A compose.yaml with the bundled database and cache services under their profiles, and DATABASE_URL and
         CACHE_URL handed to the server's containers (DESIGN.md 11.2)."""

@@ -90,6 +90,9 @@ class Sandbox:
         self.https = None
         # The edge container's state (the public port).
         self.edge = "running"
+        # What `docker inspect` says of the database's and the cache's services of this PC's own (COMPOSE_PROFILES):
+        # healthy, as while the stack runs; None once down has taken them away. compose up --wait makes them healthy.
+        self.backing = "healthy"
         # What the server-side builder reports: True when it built a new app.
         self.built = False
         self.compose_calls, self.tool_calls, self.urls, self.scripts = [], [], [], []
@@ -201,8 +204,14 @@ class Sandbox:
             # The edge (re)made: its start picks the certificate it answers with. Its state stays the test's (one that
             # stops at once, say).
             self._edge_start()
+        if "--wait" in args:
+            # A database's or the cache's service of this PC's own, started and waited for (system.backing_up).
+            self.backing = "healthy"
+        elif "stop" in args and args[0] == "--profile":
+            self.backing = "exited"
         if args[0] == "down":
             self.state = None
+            self.backing = None
         elif args[0] == "stop":
             self.state = "exited"
         elif args[0] == "start" or (args[0] == "up" and "server" in args):
@@ -451,7 +460,12 @@ class Sandbox:
         s = self._stack
         paths = dict(ROOT=self.root, ENV_FILE=self.env_file, DATA=self.data)
         s.enter_context(mock.patch.multiple(
-            system, **paths, compose=self._compose, tool=self._tool, container_state=lambda service="server": self.state if service in ("server", "admin") else self.edge,
+            system, **paths, compose=self._compose, tool=self._tool,
+            container_state=lambda service="server": (self.state if service in ("server", "admin") else
+                                                      ("running" if self.backing == "healthy" else self.backing)
+                                                      if service in system.BACKING
+                                                      else self.edge),
+            health_of=lambda service: self.backing,
             require_docker=lambda: None, own_data_dirs=lambda *a, **k: None, first_build_notice=lambda: False,
             powershell=self._powershell, port_busy=lambda port: port in self.busy_ports, project_folder=lambda name: None,
             edge_holds=lambda port: port == self.edge_port, admin_holds=lambda port: port == self.admin_port,

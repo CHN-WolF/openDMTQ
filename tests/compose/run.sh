@@ -276,6 +276,21 @@ print(cache.Cache.main(database=lambda: d).get("compose-check"))')" = yes
         # Where they differ, when they do.
         cmp -s "$WORK/dump-first.jsonl" "$WORK/dump-$target.jsonl" \
           || { diff "$WORK/dump-first.jsonl" "$WORK/dump-$target.jsonl" | head -n 12 | cut -c1-200 | sed 's/^/    /' || true; }
+        [ "$target" != sqlite ] || continue
+        # CLI-260: down, then up again; down, then restart, as the Server page names them: the database of this PC's own
+        # is started before up's look at it and the backup down makes (before: "the name $target is not found").
+        cli down > "$WORK/down-$target.log" 2>&1 || true
+        expect "CLI-260 down stops every part, the $target service too" test -z "$(running)"
+        cli up > "$WORK/up-$target.log" 2>&1 || true
+        sed 's/^/    /' "$WORK/up-$target.log" | grep -E 'error|server up' || true
+        expect "CLI-260 up after down starts the server on $target again" answers "http://127.0.0.1:$PORT/opendmtq/health.php"
+        expect "CLI-260 the server's data layer is on $target" test "$(server_db)" = "$dialect 1"
+        cli down > "$WORK/down2-$target.log" 2>&1 || true
+        cli restart > "$WORK/restart-$target.log" 2>&1 || true
+        sed 's/^/    /' "$WORK/restart-$target.log" | grep -E 'error|backup|server up' || true
+        expect "CLI-260 restart after down backs $target up first" grep -q '^  *ok *backup data/backups/' "$WORK/restart-$target.log"
+        expect "CLI-260 and starts the server on it again" answers "http://127.0.0.1:$PORT/opendmtq/health.php"
+        expect "CLI-260 the dump on $target after both is the same" sh -c "cd '$SRV' && OPENDMTQ_NO_FIREWALL=1 ./opendmtq db dump '$WORK/dump-$target-after.jsonl' >/dev/null 2>&1 && cmp -s '$WORK/dump-first.jsonl' '$WORK/dump-$target-after.jsonl'"
       done
       expect "back on SQLite the bundled databases are stopped" test "$(running)" = "admin edge server "
       cli cache use valkey > "$WORK/use-valkey.log" 2>&1 || true

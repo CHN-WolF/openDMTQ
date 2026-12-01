@@ -899,6 +899,31 @@ class DownTest(unittest.TestCase):
             self.assertEqual(sb.compose_calls[-1], ("down",))
             self.assertIn("database backup failed", sb.output())
 
+    def test_down_after_down_starts_the_database_of_this_pcs_own_for_its_backup(self):
+        # CLI-260: after ./opendmtq down the mariadb service is gone; a second down (restart's first half) backs the
+        # database up all the same: its service started and waited for first, then everything down again (main: "database
+        # backup failed: the name mariadb is not found", and restart stopped there).
+        with Sandbox("PUBLIC_HOST=192.168.0.10\nCOMPOSE_PROFILES=mariadb\n"
+                     "DATABASE_URL=mariadb://opendmtq@mariadb:3306/opendmtq\n") as sb:
+            sb.backing = None
+
+            def snapshot(args):
+                # The step reaches the database only while its service answers.
+                if sb.backing != "healthy":
+                    return {"ok": False, "why": "name", "detail": "the name mariadb is not found"}
+                with open(args[1].replace("/data/", sb.data + "/"), "wb") as f:
+                    f.write(b"snapshot")
+                return {"ok": True, "tables": 1}
+
+            sb.steps["snapshot"] = snapshot
+            self.assertEqual(sb.call(app.cmd_down), 0, sb.output())
+            self.assertEqual(len(sb.backups()), 1, sb.output())
+            calls = sb.compose_calls
+            self.assertLess(calls.index(("--profile", "mariadb", "up", "-d", "--wait", "mariadb")),
+                            next(i for i, c in enumerate(calls) if "python3" in c))
+            self.assertEqual(calls[-1], ("down",))
+            self.assertIsNone(sb.backing)
+
 
 if __name__ == "__main__":
     unittest.main()

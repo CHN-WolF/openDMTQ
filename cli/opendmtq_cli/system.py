@@ -517,16 +517,78 @@ def tools_mounts():
             {"OPENDMTQ_SCHEMA": f"{SCHEMA_IN_TOOLS}/schema.json"})
 
 
+# The database and cache services of this PC's own that compose.yaml has, each under a profile of its name (DESIGN.md
+# 11.2): .env asks for them in COMPOSE_PROFILES (./opendmtq db use and cache use write it).
+BACKING = ("mariadb", "postgres", "valkey")
+# Those this command started (backing_up), for its end (backing_left).
+_backing_started = []
+
+
+def backing_services():
+    """The database and cache services of this PC's own that .env asks for, in compose.yaml's order."""
+    asked = [p.strip() for p in load_env(ENV_FILE).get("COMPOSE_PROFILES", "").split(",")]
+    return [s for s in BACKING if s in asked]
+
+
+def health_of(service):
+    """A service's container's health as its own check says it ('healthy', 'starting', 'unhealthy'), its state where it
+    has no check, or None where there is no container."""
+    r = subprocess.run(["docker", "inspect", "-f", "{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}",
+                        container(service)], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def backing_up():
+    """Each database or cache service of this PC's own that .env asks for, answering before a step reads the database: a
+    step runs in a container of its own that starts none of them (--no-deps), and after ./opendmtq down there is none, so
+    its name was not found. Started where it is not running, and waited for until its own check says healthy (compose up
+    --wait). Those it started are noted: the command's end stops them again where the server does not run
+    (backing_left)."""
+    waiting = [s for s in backing_services() if health_of(s) != "healthy"]
+    if not waiting:
+        return
+    started = [s for s in waiting if container_state(s) != "running"]
+    profiles = [word for s in waiting for word in ("--profile", s)]
+    r = compose(*profiles, "up", "-d", "--wait", *waiting, check=False, capture=True)
+    _backing_started.extend(s for s in started if s not in _backing_started)
+    if r.returncode != 0:
+        # Compose's own words first (an image it could not pull, a check that failed), then which service and where its
+        # log is.
+        sys.stderr.write((r.stdout or "") + (r.stderr or ""))
+        die(f"the {' and '.join(waiting)} service of this PC's own did not start: ./opendmtq logs {waiting[0]} says more")
+
+
+def backing_left():
+    """At a command's end: the database and cache services it started (backing_up) stopped again where the server does
+    not run, so that a backup or a look after ./opendmtq down leaves them as down did; with the server running they are
+    its own, and stay."""
+    started = list(_backing_started)
+    del _backing_started[:]
+    if not started:
+        return
+    try:
+        if container_state("server") == "running":
+            return
+        still = [s for s in started if container_state(s) == "running"]
+        if still:
+            compose(*[word for s in still for word in ("--profile", s)], "stop", *still, check=False, capture=True)
+    except SystemExit:
+        # Docker gone meanwhile: nothing to stop with, and the command's own end comes first.
+        pass
+
+
 def db_step(step):
     """One step of the database's commands (cli/opendmtq_cli/db.py main()) in the tools container, whose Python has the
     data layer and the drivers: step is its JSON, which goes in through compose's environment (a password in it never
-    stands on a command line). Its output captured: the step's answer is its last line."""
+    stands on a command line). Its output captured: the step's answer is its last line. This server's own database or
+    cache service answers first (backing_up)."""
     global _tools_built
     # The image built (or confirmed up to date) once per command, as tool() does.
     if not _tools_built:
         make_data_dirs()
         build("tools", profile="tools")
         _tools_built = True
+    backing_up()
     mounts, variables = tools_mounts()
     env = dict(variables, OPENDMTQ_DB_STEP=step)
     passed = []
