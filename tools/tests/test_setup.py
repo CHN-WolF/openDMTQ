@@ -664,10 +664,14 @@ class FirstRunPagesTest(unittest.TestCase):
             with admin.jobs._jobs_lock:
                 admin.jobs._jobs["imp2"] = {"id": "imp2", "kind": "import", "state": "running", "log": [], "started": 0, "stage": 0}
             try:
-                for lang, details, log in (("en", "Details", "Log"), ("ko", "자세히", "로그")):
+                for lang, details, log, stopped in (("en", "Details", "Log", "The files were not imported"),
+                                                    ("ko", "자세히", "로그", "파일을 가져오지 못했습니다")):
                     inst.client.set_cookie("opendmtq_lang", lang, path="/")
                     page = inst.page(BASE + "/setup?step=files&job=imp2")
                     self.assertEqual(re.findall(r'<summary>([^<]*)<svg', page), [details, log], lang)
+                    # ADM-562: a failed import's head says so, as the app build's does (before: "Importing. The songs
+                    # take some minutes." stayed above the red reason).
+                    self.assertIn(f'<p class="job-head" role="status" data-failed-title="{stopped}">', page)
             finally:
                 with admin.jobs._jobs_lock:
                     admin.jobs._jobs.pop("imp2", None)
