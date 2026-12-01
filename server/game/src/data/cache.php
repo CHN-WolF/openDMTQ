@@ -563,6 +563,17 @@ final class OdqCache
         }
         try {
             $value = $make();
+            // Kept under the number read before it was made: what $make read is at least as new as that. Kept before the
+            // lock goes back: a replica waiting for this board that finds the lock gone finds the board (with the lock
+            // given back first there was a moment with neither, in which every waiting replica made its own).
+            if ($this->usable()) {
+                try {
+                    $this->client()->command('SET', $this->key($board), serialize([$stamp, $value]), 'EX', (string)max(1, $ttl));
+                    $this->count('set', 'ok');
+                } catch (OdqRespError $e) {
+                    $this->failed($e, 'set');
+                }
+            }
         } finally {
             // The lock goes back whatever $make did (only this maker's own: compare and delete).
             if ($mine && $this->usable()) {
@@ -571,15 +582,6 @@ final class OdqCache
                 } catch (OdqRespError $e) {
                     $this->failed($e, 'delete');
                 }
-            }
-        }
-        // Kept under the number read before it was made: what $make read is at least as new as that.
-        if ($this->usable()) {
-            try {
-                $this->client()->command('SET', $this->key($board), serialize([$stamp, $value]), 'EX', (string)max(1, $ttl));
-                $this->count('set', 'ok');
-            } catch (OdqRespError $e) {
-                $this->failed($e, 'set');
             }
         }
         return $value;

@@ -106,6 +106,40 @@ function test_run(): string
     return $run;
 }
 
+/* The store's MONITOR, as its administrator on the plain port: from now on every command the store runs, one line each, in
+   the order it runs them ("+<time> [<db> <client>] "SET" "<key>" ..."). */
+function monitor(array $store)
+{
+    $s = fsockopen($store['ip'], (int)$store['port'], $errno, $errstr, 2);
+    if ($s === false) {
+        return null;
+    }
+    $resp = function (array $args): string {
+        $out = '*' . count($args) . "\r\n";
+        foreach ($args as $a) {
+            $out .= '$' . strlen($a) . "\r\n$a\r\n";
+        }
+        return $out;
+    };
+    fwrite($s, $resp(['AUTH', 'admin', 'odq-cache-admin']) . $resp(['MONITOR']));
+    stream_set_timeout($s, 2);
+    // The two answers: AUTH's and MONITOR's +OK.
+    fgets($s);
+    fgets($s);
+    return $s;
+}
+
+/* The lines a MONITOR has to give now: read until it has said nothing for half a second. */
+function monitor_lines($s): array
+{
+    $lines = [];
+    stream_set_timeout($s, 0, 500000);
+    while (($line = fgets($s)) !== false) {
+        $lines[] = rtrim($line, "\r\n");
+    }
+    return $lines;
+}
+
 /* The store's administrator (every key, every database) on the plain port, for looking at what the cache wrote. */
 function admin(array $store, int $db = 2): OdqResp
 {

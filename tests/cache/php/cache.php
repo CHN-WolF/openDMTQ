@@ -1,6 +1,6 @@
 <?php
 /*
- * CACHE-006 to CACHE-016, CACHE-037, CACHE-038: the cache on every store as the limited ACL user: its keys
+ * CACHE-006 to CACHE-016, CACHE-037, CACHE-038, CACHE-042: the cache on every store as the limited ACL user: its keys
  * (<prefix><db_id>:<key> in the URL's database, with their expiry), the counter with its expiry, leases, the boards
  * kept under the change number (one maker across processes, the others waiting for it), info, emptying, the ACL's
  * limits, a user without a password, a wrong password, readiness's word, and the metrics' counts.
@@ -93,6 +93,29 @@ foreach (test_main_stores() as $store) {
     check_same('CACHE-010 made by one of them only', 'x', (string)@file_get_contents($log));
     @unlink($script);
     @unlink($log);
+
+    // CACHE-042: the maker keeps the board before its lock goes back, so that a process waiting for it that finds the lock
+    // gone finds the board. With the lock given back first there was a moment with neither, in which every waiting
+    // process made its own (CACHE-010 on a busy machine: made three times). The store's MONITOR lists the commands in the
+    // order it runs them.
+    $mon = monitor($store);
+    $c->kept('order', 60, function () { return ['total' => 1]; });
+    $lines = $mon !== null ? monitor_lines($mon) : [];
+    $at = function (string $command, string $key) use ($lines): ?int {
+        foreach ($lines as $i => $line) {
+            if (strpos($line, "\"$command\"") !== false && strpos($line, $key) !== false) {
+                return $i;
+            }
+        }
+        return null;
+    };
+    $set = $at('SET', 'odqt:feedc0de:board:' . md5('order'));
+    $release = $at('EVAL', 'odqt:feedc0de:lock:' . md5('order'));
+    check('CACHE-042 the maker keeps the board before its lock goes back', $set !== null && $release !== null && $set < $release,
+        'the board at ' . var_export($set, true) . ', the lock given back at ' . var_export($release, true) . ' of ' . count($lines));
+    if ($mon !== null) {
+        fclose($mon);
+    }
 
     // CACHE-011: kept() with $without when the store cannot be asked (another address that refuses): the caller's way.
     $refused = OdqCache::open(settings_for('redis://127.0.0.1:1/0?prefix=odqt:'), test_run() . '/refused');
