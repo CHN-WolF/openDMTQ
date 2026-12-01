@@ -367,6 +367,21 @@ class KeepRules(FreshDatabases):
         restored.write("restore", lambda tx: move.put_kept(tx, move.KEPT_NOTHING))
         backup_kept(self, restored)
 
+    def test_a_new_server_keeps_the_backups_broadcasts_over_its_first_looks_own(self):
+        # DB-162: a new server whose pages wrote the broadcasts' first rows at their first look (on: 0), nothing of its
+        # own otherwise: the backup's broadcasts (on: 1) and switches come back (before: broadcasts off for the whole
+        # server after the restore of a 0.10.0, 0.11.3 or 0.12.0 backup).
+        restored = dbm.Database.connect(sqlite_settings(self.folder, "fresh-live.db3"), "test", schema=self.schema,
+                                        create=True)
+        self.addCleanup(restored.close)
+        make_schema(restored, self.schema)
+        keep_fixture(self._scratch(), restored)
+        self.lite.execute("INSERT INTO LiveSetting (name, value) VALUES ('on', '0')")
+        kept = move.read_kept(self.lite)
+        self.assertTrue(kept["empty"])
+        restored.write("restore", lambda tx: move.put_kept(tx, kept))
+        backup_kept(self, restored)
+
     def test_a_new_server_keeps_a_token_made_on_it_beside_the_backups(self):
         # DB-141: a token made on the new server before the restore (the one the restore is asked with through the API)
         # stays beside the backup's; one of the same id is the server's own.

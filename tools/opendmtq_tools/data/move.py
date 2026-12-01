@@ -534,11 +534,11 @@ def put_numbers(db, kept):
 
 def put_live(db, kept):
     """Who is shown live, and the broadcasts' settings, today's: an old backup starts nobody broadcasting and never turns
-    broadcasts on. A server with nothing of its own yet keeps the backup's switches where it has none, and its settings
-    where it has none: they are its own then (a move)."""
-    if not (kept["empty"] and not kept["switches"]):
+    broadcasts on. A server with nothing of its own yet keeps the backup's switches and settings: they are its own then (a
+    move by a backup and its restore). What such a server holds of them is no choice of anyone's: the settings' first
+    rows its pages write at their first look (broadcasts off), no switch without a player."""
+    if not kept["empty"]:
         put_rows(db, "LiveSwitch", kept["switches"])
-    if not (kept["empty"] and not kept["settings"]):
         put_rows(db, "LiveSetting", kept["settings"])
 
 
