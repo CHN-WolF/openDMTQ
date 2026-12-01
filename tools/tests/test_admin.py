@@ -3625,6 +3625,31 @@ class FormChecksTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_FLASK, "needs Flask (in the tools image)")
+class LogWordsTest(unittest.TestCase):
+    """WIN-491: where an error's details are, as the install has them: Docker's ./opendmtq logs admin in a container; on a
+    host install and the Windows zip, which have no logs command (OpenDMTQ.exe logs answered "invalid choice"), the file
+    the admin pages' own output goes to, by its path, in both languages."""
+
+    def words(self, lang):
+        """err.see_log, err.text and job.failed in a request of the language lang."""
+        headers = {"Cookie": "opendmtq_lang=ko"} if lang == "ko" else {}
+        with admin.core.app.test_request_context("/opendmtq/admin/", headers=headers):
+            return [str(admin.core.t(key)) for key in ("err.see_log", "err.text", "job.failed")] + [admin.core.tp("err.see_log")]
+
+    def test_the_log_is_named_as_the_install_has_it(self):
+        with Install():
+            for words in self.words("en") + self.words("ko"):
+                self.assertIn("./opendmtq logs admin", words)
+            logs = "C:\\Users\\x\\Open DMTQ\\data\\state\\logs"
+            with mock.patch.dict(os.environ, {"OPENDMTQ_HOST_INSTALL": "yes"}), mock.patch.object(admin.core, "LOGS", logs):
+                english, korean = self.words("en"), self.words("ko")
+            for words in english + korean:
+                self.assertIn(logs + "\\programs.log" if os.sep == "\\" else os.path.join(logs, "programs.log"), words)
+                self.assertNotIn("./opendmtq", words)
+            self.assertTrue(english[0].startswith("the server's log has the details: "), english[0])
+            self.assertTrue(korean[2].startswith("처리하지 못했습니다. 자세한 내용은 서버 로그에 있습니다: "), korean[2])
+
+
 class PageJobsTest(unittest.TestCase):
     """A backup, a restore and a change to the songs run as jobs from their pages, as a restore through the API does: what
     is quick answers as it always did, and a longer one is followed on its page and says the same when it ends."""

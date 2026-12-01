@@ -375,9 +375,25 @@ def lang():
     return "en" if in_api() else "ko" if request.cookies.get(LANG_COOKIE) == "ko" else "en"
 
 
+# The words that say where an error's details are: Docker's command (./opendmtq logs admin) in a container; on a host
+# install and the Windows zip, which have no logs command, the file these pages' own output goes to (the host program's
+# programs.log, data/state/logs), by its path: the second words of each.
+LOG_WORDS = {"err.see_log": "err.see_log_file", "err.text": "err.text_file", "job.failed": "job.failed_file"}
+
+
+def log_words(key, values):
+    """The key for these words on this install (LOG_WORDS: the log file's words on a host install and the Windows zip,
+    its path among the values), else the key as it is."""
+    if key in LOG_WORDS and os.environ.get("OPENDMTQ_HOST_INSTALL") == "yes":
+        values.setdefault("log", os.path.join(LOGS, "programs.log"))
+        return LOG_WORDS[key]
+    return key
+
+
 def t(key, **values):
     """The text for key in the page language, as HTML: the table's own markup stays and every value is
     escaped. Fit for flash() and {{ }} in the pages. A count of one takes the words for one (strings.raw_text)."""
+    key = log_words(key, values)
     raw = strings.raw_text(lang(), key, values)
     return key if raw is None else Markup(raw).format(**values)
 
@@ -385,6 +401,7 @@ def t(key, **values):
 def tp(key, **values):
     """The same as plain text, unescaped, for what is not HTML: confirm() dialogs and scripts, through
     |tojson. Only for those: escaping happens nowhere else on this path."""
+    key = log_words(key, values)
     return strings.text(lang(), key, **values)
 
 
