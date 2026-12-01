@@ -110,8 +110,11 @@ def as_sentence(words):
     text = str(words).strip()
     if not text:
         return text
-    # Its first letter as a sentence starts (Hangul has no case), and its end.
-    text = text[0].upper() + text[1:]
+    # Its first letter as a sentence starts, where it starts with a plain word ("the signing key ..."); a path or a
+    # program's name the builder's own reason starts with keeps its letters (data/apk/base, smali:), and Hangul has no
+    # case.
+    if re.fullmatch(r"[a-z]+", text.split(None, 1)[0]):
+        text = text[0].upper() + text[1:]
     return text if text[-1] in ".!?" else text + "."
 
 

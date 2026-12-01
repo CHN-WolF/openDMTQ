@@ -638,6 +638,12 @@ class FirstRunPagesTest(unittest.TestCase):
                 else:
                     # Another address's reason the pages do not know: the page's own line stays, no English.
                     self.assertIsNone(why)
+            # A reason the builder words itself keeps its own first letters (a path, a program's name), a sentence's end
+            # added; a plain word starts as a sentence does.
+            self.assertEqual(admin.apps.as_sentence("data/apk/base holds no game client to build from"),
+                             "data/apk/base holds no game client to build from.")
+            self.assertEqual(admin.apps.as_sentence("smali: expected 1 match(es), found 0"), "smali: expected 1 match(es), found 0.")
+            self.assertEqual(admin.apps.as_sentence("no reason given"), "No reason given.")
             # The page's head takes its words for a failure from the page.
             with admin.jobs._jobs_lock:
                 admin.jobs._jobs["bld2"] = {"id": "bld2", "kind": "build", "state": "running", "log": [], "started": 0, "stage": 0,
