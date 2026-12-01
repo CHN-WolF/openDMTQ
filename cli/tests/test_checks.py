@@ -68,6 +68,68 @@ class DoctorTest(unittest.TestCase):
             self.assertIn("./opendmtq restore <backup> --key-only puts a backup's key back", sb.output())
             self.assertNotIn("--with-key", sb.output())
 
+    @staticmethod
+    def backup_with_players(sb, name, players):
+        """A backup archive in data/backups whose database holds players (and the check account, which counts for none)."""
+        import io
+        import sqlite3
+        import tarfile
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "dmtq.db3")
+            con = sqlite3.connect(path)
+            con.execute("CREATE TABLE Member (id INTEGER PRIMARY KEY, nickname TEXT, guid TEXT, udid TEXT)")
+            con.executemany("INSERT INTO Member (id, nickname, guid, udid) VALUES (?, ?, ?, ?)",
+                            [(n, f"p{n}", str(n), f"phone-{n}") for n in range(1, players + 1)]
+                            + [(99, "check", "99", checks.CHECK_UDID)])
+            con.commit()
+            con.close()
+            with open(path, "rb") as f:
+                data = f.read()
+        folder = sb.path("data/backups")
+        os.makedirs(folder, exist_ok=True)
+        with tarfile.open(os.path.join(folder, name), "w:gz") as tar:
+            for member, content in (("dmtq.db3", data), ("custom/ids.json", b"{}")):
+                info = tarfile.TarInfo(member)
+                info.size = len(content)
+                tar.addfile(info, io.BytesIO(content))
+
+    def test_a_missing_database_beside_the_servers_backups_fails(self):
+        # The server down, its database gone, its backups beside it: said with the restore of the newest one of its own
+        # (CLI-242; before, nothing said it, and the server's next start made a new, empty one in its place).
+        with Sandbox() as sb:
+            install(sb)
+            sb.state = "exited"
+            self.backup_with_players(sb, "opendmtq-server-backup-20261126-191900-stop.tar.gz", 5)
+            self.backup_with_players(sb, "opendmtq-server-backup-20261127-080000-uploaded.tar.gz", 1)
+            self.assertGreaterEqual(checks.doctor(), 2, sb.output())
+            self.assertIn("the database data/state/dmtq.db3 is missing; the newest backup, "
+                          "opendmtq-server-backup-20261126-191900-stop.tar.gz, holds the server's data: ./opendmtq restore "
+                          "opendmtq-server-backup-20261126-191900-stop.tar.gz puts it back", sb.output())
+
+    def test_no_players_beside_a_backup_that_holds_them_fails(self):
+        # The server's start made a new, empty database in the lost one's place: it answers with no players, while the
+        # newest backup of its own holds five (CLI-242; before, doctor said "All good").
+        with Sandbox() as sb:
+            install(sb)
+            sb.write("data/state/dmtq.db3", b"made anew")
+            self.backup_with_players(sb, "opendmtq-server-backup-20261126-191900-stop.tar.gz", 5)
+            self.assertEqual(checks.doctor(), 1, sb.output())
+            self.assertIn("the server's database holds no players, while the newest backup, "
+                          "opendmtq-server-backup-20261126-191900-stop.tar.gz, holds 5: ./opendmtq restore "
+                          "opendmtq-server-backup-20261126-191900-stop.tar.gz puts that backup's data back", sb.output())
+
+    def test_a_backup_before_a_change_made_on_purpose_or_with_no_players_says_nothing(self):
+        # The newest backup taken before a deletion (the players deleted on purpose), and one with no players: nothing.
+        for name, players in (("opendmtq-server-backup-20261126-191900-before-delete.tar.gz", 5),
+                              ("opendmtq-server-backup-20261126-191900-daily.tar.gz", 0)):
+            with self.subTest(name=name), Sandbox() as sb:
+                install(sb)
+                sb.write("data/state/dmtq.db3", b"in use")
+                self.backup_with_players(sb, name, players)
+                self.assertEqual(checks.doctor(), 0, sb.output())
+                self.assertNotIn("holds no players", sb.output())
+
     def test_a_stopped_edge_fails(self):
         with Sandbox() as sb:
             install(sb)

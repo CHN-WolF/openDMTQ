@@ -230,6 +230,75 @@ def key_problem(manifest):
     return None
 
 
+def newest_backup(leave_out=("-uploaded",)):
+    """The newest backup in data/backups by the time in its name (as the lists sort them), or None; leave_out: the kinds
+    left out by their name's part (an uploaded one came from elsewhere, and says nothing of this server's data)."""
+    import re
+    folder = os.path.join(DATA, "backups")
+    try:
+        names = [n for n in os.listdir(folder) if n.endswith(".tar.gz") and not any(part in n for part in leave_out)]
+    except OSError:
+        return None
+    stamped = sorted(names, key=lambda n: (m.group(0) if (m := re.search(r"\d{8}-\d{6}", n)) else "", n))
+    return stamped[-1] if stamped else None
+
+
+def players_in_backup(path):
+    """How many players the database in a backup archive holds, as the pages and the site count them (a player per number,
+    the check account left out), or None when it cannot be read. Only the archive's dmtq.db3 is read (the first member a
+    backup writes), streamed into a file of its own: the added songs after it are never unpacked."""
+    import shutil
+    import sqlite3
+    import tarfile
+    import tempfile
+    import zlib
+    try:
+        with tempfile.TemporaryDirectory() as tmp, tarfile.open(path) as tar:
+            copy = os.path.join(tmp, "dmtq.db3")
+            # Member by member, as the archive is read: it stops at the database.
+            member = next((m for m in tar if m.name == "dmtq.db3" and m.isfile()), None)
+            if member is None:
+                return None
+            with tar.extractfile(member) as src, open(copy, "wb") as out:
+                shutil.copyfileobj(src, out)
+            con = sqlite3.connect(f"file:{copy}?mode=ro", uri=True)
+            try:
+                try:
+                    # odq:sqlite: an archive's database is a SQLite file from every database (DESIGN.md 5.1).
+                    return con.execute("SELECT COUNT(DISTINCT CAST(guid AS INTEGER)) FROM Member "
+                                       "WHERE udid IS NOT ? AND guid IS NOT NULL", (CHECK_UDID,)).fetchone()[0]
+                except sqlite3.Error:
+                    # odq:sqlite: a release's database before the players' numbers: its rows, the check account left out.
+                    return con.execute("SELECT COUNT(*) FROM Member WHERE udid IS NOT ?", (CHECK_UDID,)).fetchone()[0]
+            finally:
+                con.close()
+    except (OSError, tarfile.TarError, EOFError, zlib.error, sqlite3.Error):
+        return None
+
+
+def lost_database(h):
+    """Why the server's database looks lost, with the restore that puts it back, or None. Its SQLite file missing while a
+    backup of this server's is there (the server's next start makes a new, empty one in its place); or, while the server
+    answers (h: its health), no players in it while the newest backup of this server's holds some: a start did just that.
+    Not when the newest backup was taken before a change made on purpose (a deletion, a reset, a restore: "-before-"),
+    which may well have left no players."""
+    from . import backup
+    newest = newest_backup()
+    if newest is None:
+        # A new server, or one whose backups are elsewhere: nothing here says what it had.
+        return None
+    if not backup.network_database() and not os.path.isfile(os.path.join(DATA, "state", "dmtq.db3")):
+        return (f"the database data/state/dmtq.db3 is missing; the newest backup, {newest}, holds the server's data: "
+                f"./opendmtq restore {newest} puts it back")
+    if not (h and h.get("ok") and h.get("players") == 0) or "-before-" in newest:
+        return None
+    held = players_in_backup(os.path.join(DATA, "backups", newest))
+    if not held:
+        return None
+    return (f"the server's database holds no players, while the newest backup, {newest}, holds {held}: "
+            f"./opendmtq restore {newest} puts that backup's data back")
+
+
 def doctor():
     """Check every precondition; returns the number of failures."""
     failures = 0
@@ -327,6 +396,8 @@ def doctor():
 
     # Server.
     state = system.container_state()
+    # Its health, while it runs (the database's look below reads its players).
+    h = None
     if state != "running":
         fail(f"server is {state or 'not created'}; run ./opendmtq up")
         failures += 1
@@ -359,6 +430,12 @@ def doctor():
                    f"that installs http://{host}/ca.crt skips the browser warning)")
                 ok(f"  its authority's SHA-256 fingerprint, to compare on the phone before trusting it: "
                    f"{ca_fingerprint()}")
+
+    # The database: gone while the server had one, or made anew in its place with the players in the newest backup.
+    lost = lost_database(h)
+    if lost:
+        fail(lost)
+        failures += 1
 
     # APK, and the builder's last run (build.json): when it failed, ./opendmtq up stops on it and the
     # portal may tell players to ask the owner; its reason is the fix to look for.
