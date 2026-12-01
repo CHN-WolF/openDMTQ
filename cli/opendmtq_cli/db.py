@@ -183,6 +183,11 @@ def number(n):
     return f"{n:,}" if isinstance(n, int) else "?"
 
 
+def counted(n, one, many):
+    """A count with its noun, one and more: 1 play, 2 plays (its thousands marked)."""
+    return f"{number(n)} {one if n == 1 else many}"
+
+
 def where_shown(look):
     """A database as the move's words name it: its file, or its address without the password."""
     return look.get("path") if look.get("dialect") == "sqlite" else look.get("shown")
@@ -1000,7 +1005,7 @@ class Commands:
         if look.get("size") is not None:
             size = size_words(look["size"])
             if look.get("plays") is not None and look.get("players") is not None:
-                size = f"{size}, {number(look['plays'])} plays, {number(look['players'])} players"
+                size = f"{size}, {counted(look['plays'], 'play', 'plays')}, {counted(look['players'], 'player', 'players')}"
             rows.append(("Size", size))
         if look.get("schema") is not None:
             rows.append(("Schema", f"version {look['schema']}"))
@@ -1092,8 +1097,8 @@ class Commands:
         nothing_own = fresh or not any((source.get("holds") or {}).values())
         if other:
             holds = t.get("holds") or {}
-            there = (f"That database holds another OpenDMTQ server's data ({number(holds.get('players', 0))} players, "
-                     f"{number(holds.get('plays', 0))} plays).")
+            there = (f"That database holds another OpenDMTQ server's data ({counted(holds.get('players', 0), 'player', 'players')}, "
+                     f"{counted(holds.get('plays', 0), 'play', 'plays')}).")
             replacing = (f"to replace it with this server's, a backup of it made first: {self.place.cli} db move {url} "
                          "--replace")
             if use_data and not nothing_own:
@@ -1240,8 +1245,8 @@ class Commands:
         self.place.save({k: v for k, v in updates.items() if v is not None},
                         drop=PASSWORD_KEYS + tuple(k for k, v in updates.items() if v is None))
         holds = t.get("holds") or {}
-        self.place.ok(f"The server now uses the data in {to}: {number(holds.get('players', 0))} players, "
-                      f"{number(holds.get('plays', 0))} plays. The data in {was} stays as it was.")
+        self.place.ok(f"The server now uses the data in {to}: {counted(holds.get('players', 0), 'player', 'players')}, "
+                      f"{counted(holds.get('plays', 0), 'play', 'plays')}. The data in {was} stays as it was.")
         self.place.restart()
         return 0
 

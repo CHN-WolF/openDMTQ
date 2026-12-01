@@ -786,6 +786,19 @@ class TestWords(unittest.TestCase):
                 self.assertEqual(said, words, form)
                 self.assertNotIn("DATABASE_URL", said)
 
+    def test_one_play_and_one_player(self):
+        # ADM-492: plays and players counted, one and more, wherever the card says them (the tile, the details' size, the
+        # check of another server's data, the words after taking it): "1 play, 1 player" (before: "1 plays, 1 players").
+        for lang, one, many in (("en", "1 play, 1 player", "1,200 plays, 2 players"),
+                                ("ko", "플레이 1회, 플레이어 1명", "플레이 1,200회, 플레이어 2명")):
+            with admin.app.test_request_context(headers={"Cookie": f"opendmtq_lang={lang}"}):
+                self.assertEqual(database_card.tile({"dialect": "sqlite", "size": 4096, "plays": 1, "players": 1})["facts"],
+                                 [one])
+                self.assertEqual(database_card.tile({"dialect": "sqlite", "size": 4096, "plays": 1200, "players": 2})["facts"],
+                                 [many])
+                self.assertTrue(str(database_card.holds_words({"players": 1, "plays": 1})).endswith(
+                    "1 player, 1 play" if lang == "en" else "플레이어 1명, 플레이 1회"))
+
     def test_what_mysql_does_not_say_apart(self):
         where = {"name": "opendmtq_none"}
         for lang, no_access, login_cert in (

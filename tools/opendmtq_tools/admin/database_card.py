@@ -141,6 +141,18 @@ def version_words(version):
     return m.group(0) if m else text
 
 
+def plays_words(n):
+    """Plays counted as the page says them: 1 play, 2 plays (플레이 1회), their thousands marked."""
+    n = int(n or 0)
+    return t("db.n_plays_one") if n == 1 else t("db.n_plays", n=f"{n:,}")
+
+
+def players_words(n):
+    """Players counted as the page says them: 1 player, 2 players (플레이어 1명), their thousands marked."""
+    n = int(n or 0)
+    return t("db.n_players_one") if n == 1 else t("db.n_players", n=f"{n:,}")
+
+
 def kind_words(look):
     """The database's kind as the Kind row says it."""
     if look.get("dialect") == "sqlite":
@@ -282,7 +294,7 @@ def tile(look_):
         sentence = look_.get("shown", "")
     facts = []
     if look_.get("plays") is not None and look_.get("players") is not None:
-        facts.append(t("db.fact_plays", plays=f"{look_['plays']:,}", players=f"{look_['players']:,}"))
+        facts.append(t("db.fact_plays", plays=plays_words(look_["plays"]), players=players_words(look_["players"])))
     if dialect not in (None, "", "sqlite"):
         facts.append(t("db.fact_tls", mode=t(TLS_WORDS.get(look_.get("tls"), "db.tls_prefer"))))
     return {"sentence": sentence, "facts": facts[:2]}
@@ -339,8 +351,7 @@ def checklist(out, target_look, own=False):
 def holds_words(holds):
     """Another server's data where a move goes, as the check's item says it: its players and plays where it has them."""
     if holds.get("players") or holds.get("plays"):
-        return t("db.check_has_data_n", players=f"{int(holds.get('players') or 0):,}",
-                 plays=f"{int(holds.get('plays') or 0):,}")
+        return t("db.check_has_data_n", players=players_words(holds.get("players")), plays=plays_words(holds.get("plays")))
     return t("db.check_has_data")
 
 
@@ -416,7 +427,7 @@ def view():
     if look_.get("size") is not None:
         size = core.human(look_["size"])
         if look_.get("plays") is not None and look_.get("players") is not None:
-            size = t("db.size_value", size=size, plays=f"{look_['plays']:,}", players=f"{look_['players']:,}")
+            size = t("db.size_value", size=size, plays=plays_words(look_["plays"]), players=players_words(look_["players"]))
         rows.append({"label": t("db.size"), "value": size, "source": "", "note": "", "bad": False})
     # What these pages may change here: everything of the database's when .env is theirs and the environment sets none of
     # it (it would count over .env).
@@ -1222,7 +1233,7 @@ def landing():
         changed("server_settings:database-moved", str(record.get("to", "")))
     if record.get("kind") == "use":
         return [t("db.used", target=record.get("to", ""), source=record.get("from", ""),
-                  players=f"{int(record.get('players') or 0):,}", plays=f"{int(record.get('plays') or 0):,}")]
+                  players=players_words(record.get("players")), plays=plays_words(record.get("plays")))]
     said = [t("db.moved", target=record.get("to", ""), source=record.get("from", ""))]
     if record.get("backup"):
         said.append(t("db.replaced_kept", name=record["backup"]))

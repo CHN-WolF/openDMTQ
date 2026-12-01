@@ -229,6 +229,14 @@ class ShowTest(Case):
         self.assertIn("Set in: .env", said)
 
 
+class CountedTest(Case):
+    def test_one_play_and_one_player(self):
+        # DB-163: ./opendmtq db counts one and more: "1 play, 1 player" (before: "1 plays, 1 players").
+        prepared(self.place.default_sqlite(), players=1, plays=1)
+        self.assertEqual(self.run_command(self.commands.show), 0)
+        self.assertRegex(self.place.said(), r"Size: \d+ KB, 1 play, 1 player\b")
+
+
 class PasswordSourceTest(Case):
     def test_the_password_named_by_where_the_parts_read_it(self):
         # DB-160: .env names DATABASE_PASSWORD_FILE; Docker Compose's command line hands the file's line to its steps as
