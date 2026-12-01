@@ -93,7 +93,9 @@ expect "SRV-300 marked again" ok "$(mark 127.0.0.1)"
 # ---------------------------------------------------------------------------------------------- SRV-301 the edge
 cp "$DATA/certs/own.pem" "$DATA/serve/server.crt"
 cp "$DATA/certs/own.key" "$DATA/serve/server.key"
-chmod -R a+rwX "$DATA/serve" "$DATA/public"
+# Open to the edge's user what this runner wrote; the marks the check wrote as that user are its own already, and a
+# runner that is not root (CI's) may not change them.
+find "$DATA/serve" "$DATA/public" -user "$(id -u)" -exec chmod a+rwX {} +
 # Starts the edge as Docker Compose does (its own start script, the server's folders), and waits for its port.
 edge() {
   docker rm -f "$EDGE" >/dev/null 2>&1 || true
@@ -124,6 +126,8 @@ expect "SRV-301 and nothing says the owner's is in use" gone "$([ -e "$DATA/publ
 # Marked, but a pair nginx refuses (a mark written by hand for a key of another certificate): the server's own.
 cp "$DATA/certs/good.pem" "$DATA/serve/owner/server.crt"
 cp "$DATA/certs/stranger.key" "$DATA/serve/owner/server.key"
+# Written anew: the mark there is the check's (the edge's user), which a runner that is not root may not write over.
+rm -f "$DATA/serve/owner/owner.ok"
 printf 'cert %s\nkey %s\nca %s\n' "$(sha256sum < "$DATA/serve/owner/server.crt" | cut -d' ' -f1)" \
   "$(sha256sum < "$DATA/serve/owner/server.key" | cut -d' ' -f1)" "$(sha256sum < "$DATA/serve/owner/ca.crt" | cut -d' ' -f1)" > "$DATA/serve/owner/owner.ok"
 edge
