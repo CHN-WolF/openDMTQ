@@ -83,15 +83,16 @@ is at `/opendmtq/admin/setup`, and the status page leads there until every step 
    own. Its output shows as it goes.
 2. **Address.** The address phones use, which goes into the app: this PC's address on its network, with the server's
    port. A PC with several (wired and Wi-Fi) offers each. A new one is written to `.env`, and the server starts again
-   for it. Under it, where the server keeps its data, a file on this PC unless set otherwise, with **Use another
+   for it. Under it, where the server keeps its data, a file on the server PC unless set otherwise, with **Use another
    database**, which opens the Settings card's sheet at the window's right edge, a step a page: the kind, where the
    database is (field by field or its whole address), its certificates when asked for, the check, which runs by
    itself, and **Use this database**, which prepares that database and starts the server on it
    ([the database](database.md#the-first-setup)).
 3. **Players.** An account for each player, its password shown once with the message to send.
-4. **App.** The app, built for that address, and [**Play on this PC**](#play-on-this-pc) when the setup is open on the
-   Windows bundle's server PC itself. Players install the app as [playing on a server](play.md) says; the status page's
-   **Add a player** card has the code that downloads it.
+4. **App.** The app, built for that address, with the code a phone scans for the download page and **Open the download
+   page** beside it (the status page's **Add a player** card has them too), and [**Play on this PC**](#play-on-this-pc)
+   when the setup is open on the Windows bundle's server PC itself. Players install the app as
+   [playing on a server](play.md) says.
 
 ![The setup's last step on the server PC: the app ready for 192.168.1.10:8791, newer phones included, Build again, Play on this PC, and the server set up with the way to the status page](images/setup-app.jpg)
 
@@ -282,7 +283,7 @@ and **Empty the cache**.
 
 | Tile | Says | Its button |
 | :--- | :--- | :--- |
-| Database | A file on this PC (SQLite) with its size, or the kind, version and address of a database server; the plays and players it holds, its encryption | **Change the database** |
+| Database | A file on the server PC (SQLite) with its size, or the kind, version and address of a database server; the plays and players it holds, its encryption | **Change the database** |
 | Cache | The server works without a cache, or the store and its address; its hit rate in the last hour, its memory | **Turn on a cache**, or **Change the cache** |
 | Monitoring | The figures' address, or that the server publishes none; the logs' format and level | **Set the figures** |
 | HTTPS | The certificate the server answers HTTPS with: its own, or the owner's names; when it ends and the days left, its issuer or what `/ca.crt` hands out. A host install and the Windows bundle answer on plain HTTP alone | **Change the certificate** |
@@ -298,7 +299,7 @@ starts again, and the page comes back with the new state.
 - **Change the database.** On a database server it asks first what changes: **Move to another database**, which copies
   all the data there and starts the server again on it, or **How this database is reached**, its password, encryption,
   certificates and time limits. The move's steps:
-  1. **Kind:** MySQL or MariaDB, PostgreSQL, or a file on this PC.
+  1. **Kind:** MySQL or MariaDB, PostgreSQL, or a file on the server PC.
   2. **Where:** field by field (the address with the kind's own port beside it, the database's name, the user, the
      password) or the whole address; **Give certificates** adds the next step. For a file, its path, empty for this
      server's own.
@@ -324,7 +325,7 @@ starts again, and the page comes back with the new state.
   the authority, a client certificate and its key), **Check** (reaches the server, encryption, signs in, version), then
   **Use this cache**: the server starts again with it ([the cache](cache.md)). **Change the cache** asks first whether
   to keep a store or to use none: the same steps end with **Apply**, or one step with **Stop using the cache**.
-- **Set the figures:** one step: **Publish figures** (on or off), who may read them (**This PC only**, **Local
+- **Set the figures:** one step: **Publish figures** (on or off), who may read them (**The server PC only**, **Local
   network**, **API token**), the figures' address and a scrape for Prometheus, each with **Copy**, and the logs' format
   (**Text**, **JSON**) and level (**Info**, **Debug**, **Warning**); **Save** ([monitoring](monitoring.md)). A value
   the environment or the Helm chart fixes is shown with where it is set, and cannot be picked.

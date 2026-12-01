@@ -474,7 +474,9 @@ class OneWordingTest(unittest.TestCase):
         self.assertIn(browser.split(", one folder")[0], self.flat("host", "windows", "README.txt"))
         # The places the code has, so that a new one is said in the guides too.
         with open(os.path.join(ROOT, "tools", "opendmtq_tools", "admin", "setup.py"), encoding="utf-8") as f:
-            self.assertIn('names = ["", "Downloads", "Desktop", "Documents", os.path.join("OneDrive", "Desktop"),', f.read())
+            self.assertIn('HOME_PLACES = (("", "setup.place_home"), ("Downloads", "setup.place_downloads"), ("Desktop", '
+                          '"setup.place_desktop"),\n               ("Documents", "setup.place_documents"),\n'
+                          '               (os.path.join("OneDrive", "Desktop"), "setup.place_onedrive_desktop"),', f.read())
         with open(os.path.join(ROOT, "cli", "opendmtq_cli", "discover.py"), encoding="utf-8") as f:
             code = f.read()
         self.assertIn("dirs = [os.getcwd()]", code)
