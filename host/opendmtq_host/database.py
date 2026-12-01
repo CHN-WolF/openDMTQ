@@ -228,6 +228,33 @@ def lost_now(values):
     return repair.missing(server_data.Layout(tools_env(values, find_programs())))
 
 
+def lost_note(values=None):
+    """The note a start left beside the SQLite file when it found the file gone and went on with a new, empty one
+    (opendmtq_tools.repair.LOST_FILE: when, and the newest backup then), or None. It stays until a restore or the data
+    deleted on purpose takes it away, or the Status page takes the new database as it is."""
+    from opendmtq_tools import repair
+    try:
+        s = database_settings(values)
+    except ValueError:
+        return None
+    if s.dialect != "sqlite":
+        return None
+    return repair.lost_note(os.path.dirname(os.path.abspath(s.path)))
+
+
+def lost_words(note):
+    """A lost database's note (lost_note) in the terminal's words: when a start found it gone, and the backup that holds the
+    data from before (by its name, while it is among the backups), or that none is here."""
+    import time
+    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(int(note.get("at") or 0)))
+    backup = os.path.basename(str(note.get("backup") or ""))
+    if backup and os.path.isfile(os.path.join(DATA, "backups", backup)):
+        back = f"the newest backup then, {backup}, holds the data from before: the admin pages' Backups page restores it"
+    else:
+        back = "no backup of this server's is here to bring the data back: the Status page takes the new one as it is"
+    return f"the database was gone at the start of {when}, so the server runs on a new, empty one; {back}"
+
+
 def keeper_file(values=None):
     """The SQLite file the database keeper holds open while the server runs, or None on a network database (the
     keeper is SQLite's alone: a save waits for the disk once instead of twice there)."""

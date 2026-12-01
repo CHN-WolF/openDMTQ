@@ -2,6 +2,7 @@
 settings .env hands the server's programs, the database keeper on SQLite alone, the start's migrations by the runner on
 whichever database .env names, the setup's look at the accounts, status, and what the install brings for the drivers."""
 
+import argparse
 import json
 import os
 import re
@@ -293,6 +294,56 @@ class SetupTest(HostCase):
                         source.index('[os.path.join(APP, "server", "game", "bin", "setup-db.php")],\n                           env=senv'))
         self.assertIn("the database %s was gone: the server starts with a new, empty one.", source)
 
+
+    def test_a_lost_database_is_said_at_the_terminals_start_and_status(self):
+        # CLI-271: after a start found data/state/dmtq.db3 gone and went on with a new, empty one (its note beside it),
+        # `opendmtq start` and `opendmtq status` say so in the terminal, with the backup that holds the data from before
+        # or that none is here, until the note goes (before: "ok running" alone, the loss in host.log; status said
+        # nothing once the new file was there).
+        backups = os.path.join(self.data, "backups")
+        os.makedirs(backups)
+        backup = "opendmtq-server-backup-20261126-191900-stop.tar.gz"
+        with open(os.path.join(backups, backup), "wb") as f:
+            f.write(b"x")
+        with open(self.sqlite, "wb") as f:
+            f.write(b"")
+        values = {"PUBLIC_HOST": "192.168.1.10:8791", "ADMIN_USER": "owner"}
+
+        def start(said):
+            class Started:
+                def poll(self):
+                    return None
+            with mock.patch.multiple(self.commands, require_settings=lambda: values, leave_port_80=lambda: None,
+                                     programs=lambda: {}, running_pid=lambda: None, make_folders=lambda: None,
+                                     wait_healthy=lambda v, gone=None: {"ok": True}, ok=said.append, say=said.append,
+                                     warn=said.append, WINDOWS=False, version=lambda: "0.12.0"), \
+                    mock.patch.object(self.commands.subprocess, "Popen", lambda *a, **k: Started()), \
+                    mock.patch.object(self.commands.look, "banner", lambda version: None):
+                return self.commands.cmd_start(argparse.Namespace(cmd="start"))
+
+        def status(said):
+            answer = {"ok": True, "game_data": True, "songs": 3, "database": True, "players": 0}
+            with mock.patch.multiple(self.commands, settings=lambda: values, health=lambda v: answer, say=said.append,
+                                     tell=said.append, warn=said.append, app_manifest=lambda: None, build_status=lambda: {}), \
+                    mock.patch.object(self.commands.look, "banner", lambda version: None):
+                return self.commands.cmd_status(None)
+
+        # No note: nothing said of it.
+        said = []
+        self.assertEqual(start(said), 0)
+        self.assertNotIn("gone", " ".join(said))
+        for named, back in ((backup, f"the newest backup then, {backup}, holds the data from before: the admin pages' "
+                                     "Backups page restores it"),
+                            ("", "no backup of this server's is here to bring the data back: the Status page takes the "
+                                 "new one as it is")):
+            with open(os.path.join(self.data, "state", "database-lost.json"), "w", encoding="utf-8") as f:
+                json.dump({"at": 1764152340, "backup": named, "empty": True}, f)
+            for run in (start, status):
+                said = []
+                self.assertEqual(run(said), 0)
+                joined = " ".join(str(s) for s in said)
+                self.assertRegex(joined, r"the database was gone at the start of \d{4}-\d\d-\d\d \d\d:\d\d, so the server runs "
+                                         r"on a new, empty one; " + re.escape(back), run.__name__)
 
 class InstallTest(unittest.TestCase):
     def test_the_install_brings_the_drivers(self):

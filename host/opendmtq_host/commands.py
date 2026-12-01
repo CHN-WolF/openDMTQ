@@ -17,7 +17,7 @@ from .programs import programs
 from .settings import admin_url, leave_port_80, listen_port, require_settings, settings, site_url
 from .folders import make_folders, tool, version
 from .server import health, running_pid, wait_healthy
-from .database import described as database_described, lost_now
+from .database import described as database_described, lost_note, lost_now, lost_words
 
 
 def cmd_start(args):
@@ -48,6 +48,11 @@ def cmd_start(args):
         die(f"no answer from the server after {START_WAIT} s; it may still be starting. Run {CLI} setup again in a "
             f"minute, or see {os.path.join(LOGS, 'host.log')} and {os.path.join(LOGS, 'server.log')}")
     ok(f"running: http://{values['PUBLIC_HOST']}/")
+    # A database this start (or one before it) found gone: said here as the window and the Status page say it, until the
+    # data is back or taken as it is (host.log alone had it).
+    note = lost_note(values)
+    if note is not None:
+        warn(lost_words(note))
     # Started on its own (start, restart): the addresses and the owner's sign-in, as the setup's end shows them. (The
     # setup that comes here shows them itself, once.)
     if getattr(args, "cmd", None) in ("start", "restart"):
@@ -153,6 +158,10 @@ def cmd_status(args):
         lines.append(("Phone app", f"{m['file'] if m else 'not built yet'}" + (f" ({b.get('state')})" if b.get("state") else "")))
     for line in look.rows(lines):
         say(line)
+    # The database a start found gone, while the server runs on the new one it made (the file is there again).
+    note = lost_note(values) if gone is None else None
+    if note is not None:
+        warn(lost_words(note))
     # A move off port 80 at the first start of this version, said here once too.
     moved = env.move_off_80_unsaid(os.path.join(DATA, "state"), "status")
     if moved:
