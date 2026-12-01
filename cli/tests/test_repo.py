@@ -1353,6 +1353,130 @@ class GetScriptTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.root, "openDMTQ")))
 
 
+@unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("curl") and shutil.which("bash"), "the Linux install")
+class HostDownloadsTest(unittest.TestCase):
+    """host/install.sh's pinned programs (apktool, uber-apk-signer, 7-Zip), each fetched by the script's own line with its
+    addresses pointed at a web server of the test's: from the next address when its maker's refuses it or gives another
+    file, each checked by its SHA-256; the install stops, in words, only when no address gives it (DEP-350)."""
+
+    # The script's lines that fetch the three, as main() has them: found by the file each puts in place.
+    PLACES = {"apktool": '"$LOCAL/jars/apktool.jar"', "signer": '"$LOCAL/jars/uber-apk-signer.jar"',
+              "7zip": '"$LOCAL/downloads/7zip.tar.xz"'}
+
+    @classmethod
+    def setUpClass(cls):
+        import http.server
+        import threading
+        # What the server hands out: the tested file under /copies/ and /maker-ok/, another file of the same name under
+        # /other/; under /maker/ every request is refused as a maker's server refused the signer once (HTTP 618).
+        cls.tested = b"the tested file\n" * 64
+        tested, other = cls.tested, b"another file\n" * 64
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path.startswith("/maker/"):
+                    self.send_response(618)
+                    self.end_headers()
+                    return
+                body = other if self.path.startswith("/other/") else tested
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                # The test's output stays the test's.
+                pass
+
+        # On loopback, on a port the system picks: nothing outside this machine is asked.
+        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        cls.base = "http://127.0.0.1:%d" % cls.server.server_address[1]
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        import hashlib
+        cls.sha = hashlib.sha256(cls.tested).hexdigest()
+        with open(os.path.join(ROOT, "host", "install.sh"), encoding="utf-8") as f:
+            cls.script = f.read()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def line(self, what):
+        """The script's own line that fetches `what` (PLACES)."""
+        found = [line.strip() for line in self.script.splitlines()
+                 if line.strip().startswith("fetch ") and self.PLACES[what] in line]
+        self.assertEqual(len(found), 1, f"one fetch line for {what}: {found}")
+        return found[0]
+
+    def fetched(self, what, maker, mirror):
+        """That line run in the script's own functions, its maker's address `maker` and the copies under `mirror` (paths on
+        the test's server): (exit code, what it said, the file put in place or None)."""
+        with tempfile.TemporaryDirectory() as local:
+            name = {"apktool": "apktool.jar", "signer": "uber-apk-signer.jar", "7zip": "7z2501-linux-x64.tar.xz"}[what]
+            # Every address the line may take, pointed at the test's server; the hashes the tested file's.
+            setting = (f'APKTOOL_URL={self.base}/{maker}/apktool_2.12.1.jar; SIGNER_URL={self.base}/{maker}/{name}; '
+                       f'MIRROR={self.base}/{mirror}; SEVENZIP_GITHUB={self.base}/{mirror}; '
+                       f'url={self.base}/{maker}/{name}; APKTOOL_SHA={self.sha}; SIGNER_SHA={self.sha}; sha={self.sha}; '
+                       f'LOCAL="{local}"; KIT=""')
+            script = f'set -euo pipefail; source "{ROOT}/host/install.sh"; {setting}; {self.line(what)}'
+            done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=120)
+            place = os.path.join(local, *self.PLACES[what].strip('"').split("/")[1:])
+            kept = None
+            if os.path.isfile(place):
+                with open(place, "rb") as f:
+                    kept = f.read()
+            # Nothing half-way is left beside it.
+            self.assertEqual(glob.glob(os.path.join(local, "**", "*.part"), recursive=True), [])
+            return done.returncode, done.stdout + done.stderr, kept
+
+    def test_a_maker_that_refuses_it_leaves_it_to_the_next_address(self):
+        # main tried the maker's address alone: "could not download", and the install ended there.
+        for what in ("apktool", "signer", "7zip"):
+            with self.subTest(what):
+                code, said, kept = self.fetched(what, "maker", "copies")
+                self.assertEqual(code, 0, said)
+                self.assertEqual(kept, self.tested)
+                # Said in the install's own words, curl's reason with it.
+                self.assertRegex(said, r"note  http://127\.0\.0\.1:\d+/maker/\S+: \(22\) The requested URL returned error: 618")
+
+    def test_another_file_at_the_makers_address_is_never_taken(self):
+        for what in ("apktool", "signer", "7zip"):
+            with self.subTest(what):
+                code, said, kept = self.fetched(what, "other", "copies")
+                self.assertEqual(code, 0, said)
+                self.assertEqual(kept, self.tested)
+                self.assertIn("/other/", said)
+                self.assertIn("not the tested file (its SHA-256 differs)", said)
+
+    def test_the_makers_address_comes_first(self):
+        code, said, kept = self.fetched("signer", "maker-ok", "maker")
+        self.assertEqual((code, kept), (0, self.tested), said)
+        # The copy was not needed, and nothing was said.
+        self.assertNotIn("note", said)
+
+    def test_with_no_address_that_gives_it_the_install_stops_in_words(self):
+        code, said, kept = self.fetched("signer", "maker", "other")
+        self.assertEqual(code, 1, said)
+        self.assertIsNone(kept)
+        self.assertIn("could not download uber-apk-signer.jar as tested, from any of its addresses", said)
+
+    def test_the_copies_are_the_releases_the_windows_build_falls_back_to(self):
+        # The jars' second address: this repository's release named build-inputs, under the names the Windows bundle's
+        # build gives them there, by the same SHA-256; 7-Zip's: its own releases on GitHub, under its file's own name.
+        with open(os.path.join(ROOT, "host", "windows", "build.sh"), encoding="utf-8") as f:
+            build = f.read()
+        mirror = re.search(r"^MIRROR=(\S+)$", self.script, re.M).group(1)
+        self.assertEqual(mirror, re.search(r"^MIRROR=(\S+)$", build, re.M).group(1))
+        for sha, name in (("APKTOOL_SHA", "apktool.jar"), ("SIGNER_SHA", "uber-apk-signer.jar")):
+            self.assertEqual(re.search(rf"^{sha}=(\S+)$", self.script, re.M).group(1),
+                             re.search(rf"^{sha}=(\S+)$", build, re.M).group(1))
+            self.assertIn(f'"$MIRROR/{name}"', build)
+            self.assertIn(f'"$MIRROR/{name}"', self.script)
+        self.assertRegex(self.script, r"(?m)^SEVENZIP_GITHUB=https://github\.com/ip7z/7zip/releases/download/25\.01$")
+        self.assertIn('"$SEVENZIP_GITHUB/${url##*/}"', self.line("7zip"))
+
+
 @unittest.skipIf(sys.platform in ("win32", "darwin"), "the Linux start with the computer")
 class HostServiceTest(unittest.TestCase):
     """A host install's start with the computer on a Linux without systemd (a container, a system with another init):

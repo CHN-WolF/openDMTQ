@@ -24,19 +24,17 @@ fi
 
 ok()   { printf '  \033[32mok\033[0m    %s\n' "$*"; }
 step() { printf '\n\033[1m%s\033[0m\n' "$*"; }
+note() { printf '  note  %s\n' "$*"; }
 fail() { printf '  \033[31merror\033[0m %s\n' "$*" >&2; exit 1; }
-
-# The server runs as the user who installs it: as root, Apache would have to be told whom to become, and every file would
-# end up root's. sudo is asked for where it is needed.
-if [[ $(id -u) -eq 0 && ${1:-} != --uninstall ]]; then
-  fail "please run this as the user who will run the server, not as root"
-fi
 
 # The pinned downloads: name, address, SHA-256. The same apktool and signer as the tools image (tools/Dockerfile).
 APKTOOL_URL=https://github.com/iBotPeaches/Apktool/releases/download/v2.12.1/apktool_2.12.1.jar
 APKTOOL_SHA=66cf4524a4a45a7f56567d08b2c9b6ec237bcdd78cee69fd4a59c8a0243aeafa
 SIGNER_URL=https://github.com/patrickfav/uber-apk-signer/releases/download/v1.3.0/uber-apk-signer-1.3.0.jar
 SIGNER_SHA=e1299fd6fcf4da527dd53735b56127e8ea922a321128123b9c32d619bba1d835
+# This repository's own copies of the two, by the same SHA-256 (the release named build-inputs, which the Windows bundle's
+# build falls back to as well, host/windows/build.sh): the next address when a maker's does not give the file.
+MIRROR=https://github.com/kanggu12/openDMTQ/releases/download/build-inputs
 # Official 7-Zip 25.01: the distributions' 7-Zip and p7zip leave out RAR, which the game's archives use.
 SEVENZIP_LINUX_X64_URL=https://www.7-zip.org/a/7z2501-linux-x64.tar.xz
 SEVENZIP_LINUX_X64_SHA=4ca3b7c6f2f67866b92622818b58233dc70367be2f36b498eb0bdeaaa44b53f4
@@ -44,6 +42,9 @@ SEVENZIP_LINUX_ARM64_URL=https://www.7-zip.org/a/7z2501-linux-arm64.tar.xz
 SEVENZIP_LINUX_ARM64_SHA=39c5140f02ce4436599303c59a149f654cb1bbc47cdc105a942120d747ae040d
 SEVENZIP_MAC_URL=https://www.7-zip.org/a/7z2501-mac.tar.xz
 SEVENZIP_MAC_SHA=26aa75bc262bb10bf0805617b95569c3035c2c590a99f7db55c7e9607b2685e0
+# 7-Zip's own releases on GitHub hold the same three files under the same names, by the same SHA-256: each one's next
+# address.
+SEVENZIP_GITHUB=https://github.com/ip7z/7zip/releases/download/25.01
 
 # Debian's and Ubuntu's packages: what the system asks for, from its own sources or from the folder carried in.
 # The database's drivers beside SQLite's: PHP's PDO for MySQL and MariaDB (php-mysql) and for PostgreSQL (php-pgsql), and
@@ -63,24 +64,42 @@ PG8000_OLDEST=1.30
 # The folder carried in (--from), on a network with no way out: empty when things are downloaded.
 KIT=""
 
-# A file put in its place only when whole and when its hash is the expected one: downloaded, or from the folder carried in, where
-# it has the name it has here.
+# A file put in its place only when whole and when its hash is the expected one: from the folder carried in, where it has
+# the name it has here, or downloaded from the first of its addresses that gives that file.
+#   fetch <SHA-256> <where it goes> <address>...
 fetch() {
-  local url=$1 sha=$2 dest=$3
-  if [[ -f $dest ]] && echo "$sha  $dest" | sha_check; then
+  local sha=$1 dest=$2 url said
+  shift 2
+  # There already, as tested (a file that is not is fetched again, without a word about the one it replaces).
+  if [[ -f $dest ]] && echo "$sha  $dest" | sha_check >/dev/null 2>&1; then
     return 0
   fi
   mkdir -p "$(dirname "$dest")"
   if [[ -n $KIT ]]; then
     cp "$KIT/$(basename "$dest")" "$dest.part" || fail "$(basename "$dest") is not in $KIT (docs/closed-network.md)"
-  else
-    # A stalled download (under 100 KB/s for a minute) is cut and tried again rather than waited on for ever.
-    curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 30 --speed-limit 100000 --speed-time 60 \
-      -o "$dest.part" "$url" \
-      || fail "could not download $url"
+    echo "$sha  $dest.part" | sha_check >/dev/null 2>&1 \
+      || { rm -f "$dest.part"; fail "$KIT/$(basename "$dest") is not the tested file (its SHA-256 differs)"; }
+    mv "$dest.part" "$dest"
+    return 0
   fi
-  echo "$sha  $dest.part" | sha_check || { rm -f "$dest.part"; fail "$url is not the tested file (its SHA-256 differs)"; }
-  mv "$dest.part" "$dest"
+  for url in "$@"; do
+    # A stalled download (under 100 KB/s for a minute) is cut and tried again rather than waited on for ever. What curl
+    # says of an address that does not give the file is kept for the note below.
+    if said=$(curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 30 --speed-limit 100000 --speed-time 60 \
+        -o "$dest.part" "$url" 2>&1); then
+      if echo "$sha  $dest.part" | sha_check >/dev/null 2>&1; then
+        mv "$dest.part" "$dest"
+        return 0
+      fi
+      # A page of the maker's own, or a newer file under the old name: never taken.
+      said="not the tested file (its SHA-256 differs)"
+    fi
+    rm -f "$dest.part"
+    # Said, and the next address tried: one that is down, or that no longer has the file, stops nothing while another
+    # has the same file.
+    note "$url: ${said#curl: }"
+  done
+  fail "could not download $(basename "$dest") as tested, from any of its addresses (above)"
 }
 
 # sha256sum on Linux, shasum on macOS; reads "hash  file" lines.
@@ -202,6 +221,11 @@ install_brew() {
 }
 
 main() {
+  # The server runs as the user who installs it: as root, Apache would have to be told whom to become, and every file
+  # would end up root's. sudo is asked for where it is needed.
+  if [[ $(id -u) -eq 0 && ${1:-} != --uninstall ]]; then
+    fail "please run this as the user who will run the server, not as root"
+  fi
   if [[ ${1:-} == --uninstall ]]; then
     uninstall
     return
@@ -230,8 +254,9 @@ main() {
   site=$("$LOCAL/venv/bin/python" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
   printf '%s\n' "$REPO/tools" > "$site/opendmtq.pth"
   ok "Python environment in .host/venv"
-  fetch "$APKTOOL_URL" "$APKTOOL_SHA" "$LOCAL/jars/apktool.jar"
-  fetch "$SIGNER_URL" "$SIGNER_SHA" "$LOCAL/jars/uber-apk-signer.jar"
+  # Each from its maker, else from this repository's copy of the tested file.
+  fetch "$APKTOOL_SHA" "$LOCAL/jars/apktool.jar" "$APKTOOL_URL" "$MIRROR/apktool.jar"
+  fetch "$SIGNER_SHA" "$LOCAL/jars/uber-apk-signer.jar" "$SIGNER_URL" "$MIRROR/uber-apk-signer.jar"
   ok "apktool 2.12.1 and uber-apk-signer 1.3.0"
   # The 7-Zip for this system and processor.
   local url sha
@@ -241,7 +266,8 @@ main() {
     Darwin-*) url=$SEVENZIP_MAC_URL; sha=$SEVENZIP_MAC_SHA ;;
     *) fail "no official 7-Zip build for $(uname -s) $(uname -m)" ;;
   esac
-  fetch "$url" "$sha" "$LOCAL/downloads/7zip.tar.xz"
+  # From 7-Zip's site, else from its releases on GitHub (the same file, by its name).
+  fetch "$sha" "$LOCAL/downloads/7zip.tar.xz" "$url" "$SEVENZIP_GITHUB/${url##*/}"
   mkdir -p "$LOCAL/bin" "$LOCAL/share/7-zip"
   tar -xJf "$LOCAL/downloads/7zip.tar.xz" -C "$LOCAL/bin" 7zz
   # Its license stays beside it.
@@ -256,7 +282,7 @@ main() {
     cp "$runtime_zip" "$REPO/data/apk/"
     ok "the runtime for newer phones, for the next app"
   elif [[ -n $KIT ]]; then
-    printf '  note  opendmtq-phone-runtime-*-android-arm64-armv7.zip is not in %s: without it the app runs only on phones that run 32-bit apps\n' "$KIT"
+    note "opendmtq-phone-runtime-*-android-arm64-armv7.zip is not in $KIT: without it the app runs only on phones that run 32-bit apps"
   fi
   # The installer for Windows (the PC client), which the site hands to players set up for this server
   # (tools/opendmtq_tools/windows_client.py, which takes a release's name with the version in it, or the program's own
@@ -302,7 +328,7 @@ main() {
   ok "$dir/opendmtq"
   case ":$PATH:" in
     *":$dir:"*) ;;
-    *) printf '  note  %s is not on your PATH; add it, or run %s\n' "$dir" "$REPO/opendmtq" ;;
+    *) note "$dir is not on your PATH; add it, or run $REPO/opendmtq" ;;
   esac
   # What comes next, unless the one command that ran this goes on to it by itself (host/get.sh).
   if [[ -z ${OPENDMTQ_SETUP_FOLLOWS:-} ]]; then
@@ -310,4 +336,7 @@ main() {
   fi
 }
 
-main "$@"
+# Run when executed; a test sources the file for its functions alone (cli/tests/test_repo.py).
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi
