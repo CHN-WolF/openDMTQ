@@ -647,9 +647,13 @@ def main():
             # A card under the change squeezed off the screen for a moment while the page waited to grow (WIN-241).
             problems.append("%s: a card taken off the screen for a moment (%s)" % (r["change"], path))
     filmed_again = sum(1 for r in results if r.get("again"))
-    report = "flicker %s %s: %d changes, %d problems%s\n" % (
+    # The machine's load as the film ended (the last minute's, the host's own in a container): a machine busy through
+    # both films of a change shows its extra frames in both, and a timing problem is read against it.
+    load = os.getloadavg()[0] if hasattr(os, "getloadavg") else None
+    report = "flicker %s %s: %d changes, %d problems (%s)\n" % (
         args.lang, args.size, len(results), len(problems),
-        " (%d filmed again)" % filmed_again if filmed_again else "")
+        ", ".join(([("%d filmed again" % filmed_again)] if filmed_again else [])
+                  + ["the machine's load %.1f" % load if load is not None else "the machine's load unknown"]))
     report += "".join("  %s\n" % line for line in lines)
     report += "".join("  PROBLEM %s\n" % p for p in problems)
     print(report, end="")
