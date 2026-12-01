@@ -77,7 +77,8 @@ docker rm -f "$NAME" >/dev/null 2>&1 || true
 docker run -d --name "$NAME" --network host "$IMAGE" sleep infinity >/dev/null
 # This working tree as GitHub hands out a release (a folder with everything in it, without data/, the scratch folders or
 # an earlier install's .host/), in place of the download.
-tar -C "$ROOT" --exclude=./data --exclude=./_work --exclude=./.host --exclude=./.git --exclude=./.env \
+# (Python's caches a test run left in the tree are no part of a release: a release has none.)
+tar -C "$ROOT" --exclude=./data --exclude=./_work --exclude=./.host --exclude=./.git --exclude=./.env --exclude=__pycache__ \
   --transform 's,^\.,openDMTQ-main,' -czf - . | docker exec -i -u player -w /home/player "$NAME" sh -c 'cat > /tmp/release.tar.gz'
 # The script the README's one command runs, as a pipe gives it to the shell.
 tar -C "$ROOT" -cf - host/get.sh | docker exec -i -u player "$NAME" sh -c 'tar -C /tmp -xf -'
@@ -279,7 +280,8 @@ web "$admin" -o /dev/null -d "name=admin&password=hosttest" "$A/login" || true
 stopped=$(web "$admin" -o /tmp/$NAME-stopped.html -w '%{http_code}' \
   --data-urlencode "csrf=$(web "$admin" "$A/maintenance" | token)" "$A/server/stop" || true)
 expect "the admin pages' Stop the server answers ($stopped)" test "$stopped" = 200
-expect "and says the command that starts it again" grep -q "./opendmtq start" /tmp/$NAME-stopped.html
+# DEP-365: in a box to copy, the command on the PATH the install made, which works in any folder.
+expect "and says the command that starts it again" grep -q '<code class="line">opendmtq start</code>' /tmp/$NAME-stopped.html
 for _ in $(seq 30); do
   inside "test ! -e OpenDMTQ/.host/run/host.pid" && break
   sleep 1
