@@ -191,10 +191,15 @@
      the server on the new database). #}
   <div id="setup-db">
     <p class="meta">{{ db.words }}{% if db.here %} <a href="#setup-db-sheet" role="button" data-sheet="setup-db-sheet" aria-haspopup="dialog">{{ t('db.see_moving') if job else t('setup.db_other') }}</a>{% endif %}</p>
+    {# Where the commands change it (Docker Compose, Kubernetes): the line of where the data is, and the ways to another
+       database behind a disclosure of the same words as the host install's quiet link, so that whoever keeps the file
+       meets one sentence, as there, and no wall of commands. #}
     {% if db.ways and not db.here %}
+    <details class="file-forms setup-db-other"><summary>{{ t('setup.db_other') }}<svg class="job-more" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6"/></svg></summary>
     <p class="meta">{{ db.by_words }}</p>
     {# Each way named by what it is for, its command to copy. #}
     <ul class="setup-db-ways">{% for words, command in db.ways %}<li><span>{{ words }}</span>{{ copy_box(command) }}</li>{% endfor %}</ul>
+    </details>
     {% endif %}
   </div>
   <div class="btn-line"><a class="btn btn-primary" href="{{ url_for('setup_page', step='players') }}">{{ t('setup.next') }}</a></div>

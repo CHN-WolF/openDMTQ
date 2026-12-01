@@ -1698,7 +1698,8 @@ class DatabaseChoiceTest(unittest.TestCase):
             inst.sign_in()
             page = inst.page(BASE + "/setup?step=address")
             self.assertIn("The server keeps its data in a file on the server PC.</p>", page)
-            self.assertNotIn("Use another database", page)
+            # No sheet to open here: the commands do it (behind their disclosure, ADM-558).
+            self.assertNotIn('data-sheet="setup-db-sheet"', page)
             self.assertNotIn('id="setup-db-sheet"', page)
             self.assertIn("This server&#39;s database is set in .env.", page)
             ways = page[page.index('<ul class="setup-db-ways">'):]
@@ -1709,6 +1710,23 @@ class DatabaseChoiceTest(unittest.TestCase):
                               ("PostgreSQL beside the server, on the server PC", "./opendmtq db use postgres")])
             self.assertEqual(ways.count("data-copy"), 3)
             self.assertNotIn("db set", page)
+
+    def test_on_docker_compose_the_database_commands_wait_behind_one_line(self):
+        # The address step stacked four command boxes on Docker Compose, the address's and three of the database's, while
+        # the host install has one quiet link (ADM-558): one sentence of where the data is, and the three commands behind
+        # a disclosure of that link's words, closed.
+        with HostInstall(host_install=False) as inst, self.group(self.THERE), \
+                mock.patch.object(admin.settings, "install_kind", lambda: "docker"):
+            inst.sign_in()
+            for lang, words in (("en", "Use another database"), ("ko", "다른 데이터베이스 쓰기")):
+                inst.client.set_cookie("opendmtq_lang", lang, path="/")
+                page = inst.page(BASE + "/setup?step=address")
+                other = re.search(r'<details class="file-forms setup-db-other"><summary>([^<]*)<svg[\s\S]*?</details>', page)
+                self.assertIsNotNone(other, lang)
+                self.assertEqual(other.group(1), words)
+                # The database's three commands inside it; outside it, the address's one box alone.
+                self.assertEqual(other.group(0).count('<div class="copy-box">'), 3)
+                self.assertEqual(page.replace(other.group(0), "").count('<div class="copy-box">'), 1)
 
     def test_after_a_move_the_step_says_where_the_data_is_now(self):
         # The move's words once (the Database group's landing), and the database named as the group names it.
