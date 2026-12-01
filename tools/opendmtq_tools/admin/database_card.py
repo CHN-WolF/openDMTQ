@@ -304,12 +304,13 @@ def move_minutes(look_):
 FORM_KINDS = {"sqlite": "sqlite", "mysql": "mysql", "mariadb": "mysql", "pgsql": "pgsql"}
 # The connection check's items in the order a connection goes through them, each with the reasons that stop it there
 # (data.move.check_target's and the connection's own): the flow shows each passed, stopped there with why, or not reached.
-CHECK_STEPS = (("reach", ("refused", "name", "timeout", "driver", "other", "same", "another")),
+CHECK_STEPS = (("reach", ("refused", "name", "timeout", "driver", "other", "another")),
                ("tls", ("certificate", "tls_needed", "no_tls", "ca")),
                ("login", ("login", "login_cert", "no_database", "no_access", "client_cert", "client_cert_refused",
                           "client_cert_needed", "password_file", "key_password_file")),
                ("version", ("old",)),
-               ("data", ("privileges", "public", "read_only", "other_data", "newer", "no_schema", "in_use")))
+               # The database the server keeps its data in already (same): said where what it holds is.
+               ("data", ("privileges", "public", "read_only", "other_data", "newer", "no_schema", "in_use", "same")))
 
 
 def tile(look_):

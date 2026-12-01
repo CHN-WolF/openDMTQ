@@ -1773,7 +1773,11 @@ class DatabaseChoiceTest(unittest.TestCase):
             page = inst.page(r.headers["Location"])
             region = re.search(r'<div class="check-wrap" id="db-move-check"[\s\S]*?</div>', page).group(0)
             self.assertIn('data-ok="0"', region)
-            self.assertIn(html.escape(admin.strings.STRINGS["en"]["db.why_same"]), region)
+            # Said on the item of what the database holds, the one before it passed.
+            self.assertRegex(region, r'<li class="c-ok"><span class="mark" aria-hidden="true"></span><span class="what">Version</span>')
+            self.assertRegex(region, r'<li class="c-bad"><span class="mark" aria-hidden="true"></span><span class="what">Can keep '
+                                     r"this server(?:'|&#39;)s data</span><span class=\"note\">" + re.escape(html.escape(
+                                         admin.strings.STRINGS["en"]["db.why_same"])))
 
     def test_the_moves_restart_wait_says_what_restarts(self):
         # ADM-489: after a move the wait names the new database, in both languages (before: "Starting again with the new
