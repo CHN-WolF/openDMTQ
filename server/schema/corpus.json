@@ -15,7 +15,7 @@
   "9. pgsql: the ORDER BY terms (after ORDER BY, split by commas at the clause's depth, to a ) closing that depth, a ;, the statement's end, or LIMIT OFFSET FETCH FOR UNION EXCEPT INTERSECT WINDOW ROWS RANGE GROUPS at that depth), from the one that ends last: unless it says NULLS, ' NULLS LAST' right after its last significant token when that is DESC, else ' NULLS FIRST'.",
   "10. Names. mysql, mariadb: a word that is exactly before, by, key or keys (as written, small letters) in backticks; a double-quoted name in backticks (\"\" inside is \", ` inside doubled). pgsql: a word with both a small and a capital ASCII letter in double quotes; a backticked name in double quotes (`` inside is `, \" inside doubled)."
  ],
- "commit": "e9a8ae9e",
+ "commit": "e4350a8e",
  "dialects": [
   "mysql",
   "mariadb",
@@ -496,7 +496,7 @@
    "mariadb": "SELECT COUNT(*) FROM LiveSwitch WHERE playing = 1 AND play_at > :since",
    "pgsql": "SELECT COUNT(*) FROM \"LiveSwitch\" WHERE playing = 1 AND play_at > :since",
    "where": [
-    "cli/opendmtq_cli/app.py:1215"
+    "cli/opendmtq_cli/app.py:1247"
    ]
   },
   {
@@ -511,7 +511,7 @@
     "refused": "sqlite_master"
    },
    "where": [
-    "cli/opendmtq_cli/backup.py:117"
+    "cli/opendmtq_cli/backup.py:166"
    ],
    "port": [
     "SQLITE_MASTER"
@@ -530,7 +530,7 @@
     "refused": "pragma"
    },
    "where": [
-    "cli/opendmtq_cli/backup.py:119"
+    "cli/opendmtq_cli/backup.py:168"
    ],
    "port": [
     "PRAGMA"
@@ -549,8 +549,8 @@
     "refused": "pragma"
    },
    "where": [
-    "cli/opendmtq_cli/backup.py:272",
-    "tools/opendmtq_tools/admin/backups.py:332"
+    "cli/opendmtq_cli/backup.py:322",
+    "tools/opendmtq_tools/admin/backups.py:338"
    ],
    "port": [
     "PRAGMA"
@@ -569,8 +569,8 @@
     "refused": "sqlite_master"
    },
    "where": [
-    "cli/opendmtq_cli/backup.py:275",
-    "tools/opendmtq_tools/admin/backups.py:335"
+    "cli/opendmtq_cli/backup.py:325",
+    "tools/opendmtq_tools/admin/backups.py:341"
    ],
    "port": [
     "SQLITE_MASTER"
@@ -583,7 +583,7 @@
    "mariadb": "SELECT COUNT(DISTINCT (CASE WHEN (guid) IS NULL THEN NULL ELSE CAST(COALESCE(NULLIF(REGEXP_SUBSTR(guid, '^[[:space:]]*[-+]?[0-9]+'), ''), '0') AS SIGNED) END)) FROM Member WHERE NOT (udid <=> ?) AND guid IS NOT NULL",
    "pgsql": "SELECT COUNT(DISTINCT odq_int(guid)) FROM \"Member\" WHERE udid IS DISTINCT FROM ? AND guid IS NOT NULL",
    "where": [
-    "cli/opendmtq_cli/checks.py:268"
+    "cli/opendmtq_cli/checks.py:271"
    ],
    "sqlite_only": true
   },
@@ -593,9 +593,9 @@
    "mariadb": "SELECT COUNT(*) FROM Member WHERE NOT (udid <=> ?)",
    "pgsql": "SELECT COUNT(*) FROM \"Member\" WHERE udid IS DISTINCT FROM ?",
    "where": [
-    "cli/opendmtq_cli/checks.py:272",
+    "cli/opendmtq_cli/checks.py:275",
     "cli/opendmtq_cli/db.py:361",
-    "tools/opendmtq_tools/admin/database_card.py:236"
+    "tools/opendmtq_tools/admin/database_card.py:268"
    ]
   },
   {
@@ -605,7 +605,7 @@
    "pgsql": "SELECT COUNT(*) FROM \"PlayLog\"",
    "where": [
     "cli/opendmtq_cli/db.py:360",
-    "tools/opendmtq_tools/admin/database_card.py:235"
+    "tools/opendmtq_tools/admin/database_card.py:267"
    ]
   },
   {
@@ -614,10 +614,10 @@
    "mariadb": "SELECT value FROM ServerState WHERE name = ?",
    "pgsql": "SELECT value FROM \"ServerState\" WHERE name = ?",
    "where": [
-    "cli/opendmtq_cli/db.py:552",
-    "tools/opendmtq_tools/admin/database_card.py:1172",
+    "cli/opendmtq_cli/db.py:570",
+    "tools/opendmtq_tools/admin/database_card.py:1274",
     "tools/opendmtq_tools/admin/settings.py:223",
-    "tools/opendmtq_tools/metrics.py:545",
+    "tools/opendmtq_tools/metrics.py:551",
     "tools/opendmtq_tools/shared.py:55"
    ]
   },
@@ -627,7 +627,7 @@
    "mariadb": "DELETE FROM ServerState WHERE name = ?",
    "pgsql": "DELETE FROM \"ServerState\" WHERE name = ?",
    "where": [
-    "cli/opendmtq_cli/db.py:579",
+    "cli/opendmtq_cli/db.py:597",
     "tools/opendmtq_tools/admin/settings.py:244",
     "tools/opendmtq_tools/shared.py:88"
    ]
@@ -638,8 +638,8 @@
    "mariadb": "INSERT INTO ServerState (name, value, changed_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value), changed_at = VALUES(changed_at)",
    "pgsql": "INSERT INTO \"ServerState\" (name, value, changed_at) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value, changed_at = excluded.changed_at",
    "where": [
-    "cli/opendmtq_cli/db.py:582",
-    "tools/opendmtq_tools/admin/database_card.py:1062",
+    "cli/opendmtq_cli/db.py:600",
+    "tools/opendmtq_tools/admin/database_card.py:1153",
     "tools/opendmtq_tools/admin/settings.py:247",
     "tools/opendmtq_tools/shared.py:81"
    ]
@@ -650,7 +650,7 @@
    "mariadb": "SELECT COUNT(*) FROM SiteUser",
    "pgsql": "SELECT COUNT(*) FROM \"SiteUser\"",
    "where": [
-    "host/opendmtq_host/database.py:224",
+    "host/opendmtq_host/database.py:249",
     "server/portal/auth.php:444"
    ]
   },
@@ -726,7 +726,7 @@
    "pgsql": "SELECT MAX(id) FROM \"Member\"",
    "where": [
     "server/game/src/account.php:37",
-    "tools/opendmtq_tools/admin/backups.py:216"
+    "tools/opendmtq_tools/admin/backups.py:218"
    ]
   },
   {
@@ -928,12 +928,21 @@
    ]
   },
   {
+   "sqlite": "SELECT until FROM Lease WHERE name = 'worker'",
+   "mysql": "SELECT until FROM Lease WHERE name = 'worker'",
+   "mariadb": "SELECT until FROM Lease WHERE name = 'worker'",
+   "pgsql": "SELECT until FROM \"Lease\" WHERE name = 'worker'",
+   "where": [
+    "server/game/src/config.php:231"
+   ]
+  },
+  {
    "sqlite": "SELECT value FROM ServerState WHERE name = :n",
    "mysql": "SELECT value FROM ServerState WHERE name = :n",
    "mariadb": "SELECT value FROM ServerState WHERE name = :n",
    "pgsql": "SELECT value FROM \"ServerState\" WHERE name = :n",
    "where": [
-    "server/game/src/config.php:206",
+    "server/game/src/config.php:255",
     "server/portal/site_db.php:63"
    ]
   },
@@ -943,7 +952,7 @@
    "mariadb": "INSERT INTO ServerState (name, value, changed_at) VALUES (:n, :v, :t)\n              ON DUPLICATE KEY UPDATE value = VALUES(value), changed_at = VALUES(changed_at)",
    "pgsql": "INSERT INTO \"ServerState\" (name, value, changed_at) VALUES (:n, :v, :t)\n              ON CONFLICT (name) DO UPDATE SET value = excluded.value, changed_at = excluded.changed_at",
    "where": [
-    "server/game/src/config.php:218"
+    "server/game/src/config.php:267"
    ]
   },
   {
@@ -1222,7 +1231,7 @@
    "pgsql": "SELECT SUM(n) FROM \"BoardStamp\"",
    "where": [
     "server/game/src/ranking.php:129",
-    "tools/opendmtq_tools/admin/backups.py:215"
+    "tools/opendmtq_tools/admin/backups.py:217"
    ]
   },
   {
@@ -1631,7 +1640,7 @@
    "mariadb": "SELECT 1 FROM Member LIMIT 1",
    "pgsql": "SELECT 1 FROM \"Member\" LIMIT 1",
    "where": [
-    "server/portal/lib.php:470"
+    "server/portal/lib.php:476"
    ]
   },
   {
@@ -1640,7 +1649,7 @@
    "mariadb": "SELECT guid, nickname FROM ({PLAYER_ROWS}) AS r",
    "pgsql": "SELECT guid, nickname FROM ({PLAYER_ROWS}) AS r",
    "where": [
-    "server/portal/lib.php:928"
+    "server/portal/lib.php:934"
    ]
   },
   {
@@ -2069,7 +2078,7 @@
    "pgsql": "SELECT name, note, admin, created_at, signed_in_at, off, guid FROM \"SiteUser\" ORDER BY lower(name) COLLATE \"C\" NULLS FIRST",
    "where": [
     "tools/opendmtq_tools/admin/accounts.py:140",
-    "tools/opendmtq_tools/admin/api.py:980"
+    "tools/opendmtq_tools/admin/api.py:992"
    ]
   },
   {
@@ -2123,7 +2132,7 @@
    "mariadb": "SELECT live FROM LiveSwitch WHERE guid = ?",
    "pgsql": "SELECT live FROM \"LiveSwitch\" WHERE guid = ?",
    "where": [
-    "tools/opendmtq_tools/admin/api.py:1647"
+    "tools/opendmtq_tools/admin/api.py:1660"
    ]
   },
   {
@@ -2133,7 +2142,7 @@
    "pgsql": "DELETE FROM \"AdminSession\" WHERE until < ?",
    "where": [
     "tools/opendmtq_tools/admin/auth.py:126",
-    "tools/opendmtq_tools/worker.py:88"
+    "tools/opendmtq_tools/worker.py:98"
    ]
   },
   {
@@ -2214,7 +2223,7 @@
    "mariadb": "SELECT MAX(version) FROM OdqSchema",
    "pgsql": "SELECT MAX(version) FROM \"OdqSchema\"",
    "where": [
-    "tools/opendmtq_tools/admin/backups.py:215"
+    "tools/opendmtq_tools/admin/backups.py:217"
    ]
   },
   {
@@ -2223,7 +2232,7 @@
    "mariadb": "SELECT MAX(id) FROM AuditLog",
    "pgsql": "SELECT MAX(id) FROM \"AuditLog\"",
    "where": [
-    "tools/opendmtq_tools/admin/backups.py:215"
+    "tools/opendmtq_tools/admin/backups.py:217"
    ]
   },
   {
@@ -2232,7 +2241,7 @@
    "mariadb": "SELECT MAX(id) FROM PlayerPurchase",
    "pgsql": "SELECT MAX(id) FROM \"PlayerPurchase\"",
    "where": [
-    "tools/opendmtq_tools/admin/backups.py:216"
+    "tools/opendmtq_tools/admin/backups.py:218"
    ]
   },
   {
@@ -2241,7 +2250,7 @@
    "mariadb": "SELECT MAX(at) FROM SignIn",
    "pgsql": "SELECT MAX(at) FROM \"SignIn\"",
    "where": [
-    "tools/opendmtq_tools/admin/backups.py:216"
+    "tools/opendmtq_tools/admin/backups.py:218"
    ]
   },
   {
@@ -2250,7 +2259,7 @@
    "mariadb": "SELECT MAX(changed_at) FROM PlayerState",
    "pgsql": "SELECT MAX(changed_at) FROM \"PlayerState\"",
    "where": [
-    "tools/opendmtq_tools/admin/backups.py:217"
+    "tools/opendmtq_tools/admin/backups.py:219"
    ]
   },
   {
@@ -2259,7 +2268,7 @@
    "mariadb": "SELECT MAX(changed_at) FROM LiveSwitch",
    "pgsql": "SELECT MAX(changed_at) FROM \"LiveSwitch\"",
    "where": [
-    "tools/opendmtq_tools/admin/backups.py:217"
+    "tools/opendmtq_tools/admin/backups.py:219"
    ]
   },
   {
@@ -2274,7 +2283,7 @@
     "refused": "pragma"
    },
    "where": [
-    "tools/opendmtq_tools/admin/backups.py:297"
+    "tools/opendmtq_tools/admin/backups.py:303"
    ],
    "port": [
     "PRAGMA"
@@ -2293,7 +2302,7 @@
     "refused": "pragma"
    },
    "where": [
-    "tools/opendmtq_tools/admin/backups.py:337"
+    "tools/opendmtq_tools/admin/backups.py:343"
    ],
    "port": [
     "PRAGMA"
@@ -2306,8 +2315,8 @@
    "mariadb": "SELECT COUNT(*) FROM ({core.PLAYER_ROWS}) AS p",
    "pgsql": "SELECT COUNT(*) FROM ({core.PLAYER_ROWS}) AS p",
    "where": [
-    "tools/opendmtq_tools/admin/backups.py:355",
-    "tools/opendmtq_tools/admin/status.py:384"
+    "tools/opendmtq_tools/admin/backups.py:361",
+    "tools/opendmtq_tools/admin/status.py:449"
    ]
   },
   {
@@ -2316,7 +2325,7 @@
    "mariadb": "SELECT pattern_id, user_id, score, grade, isAllCombo, isPerfectPlay, judgement FROM Play LIMIT 1",
    "pgsql": "SELECT pattern_id, user_id, score, grade, \"isAllCombo\", \"isPerfectPlay\", judgement FROM \"Play\" LIMIT 1",
    "where": [
-    "tools/opendmtq_tools/admin/backups.py:356"
+    "tools/opendmtq_tools/admin/backups.py:362"
    ]
   },
   {
@@ -2331,7 +2340,7 @@
     "refused": "pragma"
    },
    "where": [
-    "tools/opendmtq_tools/admin/backups.py:765"
+    "tools/opendmtq_tools/admin/backups.py:823"
    ],
    "port": [
     "PRAGMA"
@@ -2350,7 +2359,7 @@
     "refused": "pragma"
    },
    "where": [
-    "tools/opendmtq_tools/admin/backups.py:770"
+    "tools/opendmtq_tools/admin/backups.py:828"
    ],
    "port": [
     "PRAGMA"
@@ -2369,7 +2378,7 @@
     "refused": "pragma"
    },
    "where": [
-    "tools/opendmtq_tools/admin/backups.py:786"
+    "tools/opendmtq_tools/admin/backups.py:844"
    ],
    "port": [
     "PRAGMA"
@@ -2382,7 +2391,7 @@
    "mariadb": "SELECT id, at, what, target, named, who, extra FROM AuditLog ORDER BY id",
    "pgsql": "SELECT id, at, what, target, named, who, extra FROM \"AuditLog\" ORDER BY id NULLS FIRST",
    "where": [
-    "tools/opendmtq_tools/admin/backups.py:832"
+    "tools/opendmtq_tools/admin/backups.py:890"
    ]
   },
   {
@@ -2391,8 +2400,8 @@
    "mariadb": "DELETE FROM AuditLog",
    "pgsql": "DELETE FROM \"AuditLog\"",
    "where": [
-    "tools/opendmtq_tools/admin/backups.py:839",
-    "tools/opendmtq_tools/server_data.py:365"
+    "tools/opendmtq_tools/admin/backups.py:897",
+    "tools/opendmtq_tools/server_data.py:380"
    ]
   },
   {
@@ -2401,7 +2410,7 @@
    "mariadb": "INSERT INTO AuditLog (id, at, what, target, named, who, extra) VALUES (?, ?, ?, ?, ?, ?, ?)",
    "pgsql": "INSERT INTO \"AuditLog\" (id, at, what, target, named, who, extra) VALUES (?, ?, ?, ?, ?, ?, ?)",
    "where": [
-    "tools/opendmtq_tools/admin/backups.py:840"
+    "tools/opendmtq_tools/admin/backups.py:898"
    ]
   },
   {
@@ -2419,7 +2428,7 @@
    "mariadb": "SELECT COUNT(*) FROM {t_.name}",
    "pgsql": "SELECT COUNT(*) FROM {t_.name}",
    "where": [
-    "tools/opendmtq_tools/admin/database_card.py:794"
+    "tools/opendmtq_tools/admin/database_card.py:882"
    ]
   },
   {
@@ -2428,7 +2437,7 @@
    "mariadb": "UPDATE ServerState SET value = ? WHERE name = ? AND value = ?",
    "pgsql": "UPDATE \"ServerState\" SET value = ? WHERE name = ? AND value = ?",
    "where": [
-    "tools/opendmtq_tools/admin/database_card.py:1188"
+    "tools/opendmtq_tools/admin/database_card.py:1290"
    ]
   },
   {
@@ -3235,7 +3244,7 @@
    "pgsql": "DELETE FROM \"OneTimeLink\" WHERE expires < ?",
    "where": [
     "tools/opendmtq_tools/admin/site_links.py:39",
-    "tools/opendmtq_tools/worker.py:89"
+    "tools/opendmtq_tools/worker.py:99"
    ]
   },
   {
@@ -3262,7 +3271,7 @@
    "mariadb": "SELECT l.*, m.nickname\n                                FROM PlayLog l JOIN ({core.PLAYER_ROWS}) m ON m.guid = l.user_id\n                               ORDER BY l.played_at DESC, l.id DESC LIMIT ?",
    "pgsql": "SELECT l.*, m.nickname\n                                FROM \"PlayLog\" l JOIN ({core.PLAYER_ROWS}) m ON m.guid = l.user_id\n                               ORDER BY l.played_at DESC NULLS LAST, l.id DESC NULLS LAST LIMIT ?",
    "where": [
-    "tools/opendmtq_tools/admin/status.py:23"
+    "tools/opendmtq_tools/admin/status.py:24"
    ]
   },
   {
@@ -3271,7 +3280,7 @@
    "mariadb": "SELECT COUNT(*) FROM Play",
    "pgsql": "SELECT COUNT(*) FROM \"Play\"",
    "where": [
-    "tools/opendmtq_tools/admin/status.py:385"
+    "tools/opendmtq_tools/admin/status.py:450"
    ]
   },
   {
@@ -3280,8 +3289,8 @@
    "mariadb": "SELECT COUNT(*) FROM PlayLog WHERE played_at > ?",
    "pgsql": "SELECT COUNT(*) FROM \"PlayLog\" WHERE played_at > ?",
    "where": [
-    "tools/opendmtq_tools/admin/status.py:389",
-    "tools/opendmtq_tools/admin/status.py:390"
+    "tools/opendmtq_tools/admin/status.py:454",
+    "tools/opendmtq_tools/admin/status.py:455"
    ]
   },
   {
@@ -3290,7 +3299,7 @@
    "mariadb": "SELECT COUNT(DISTINCT user_id) FROM PlayLog WHERE played_at > ?",
    "pgsql": "SELECT COUNT(DISTINCT user_id) FROM \"PlayLog\" WHERE played_at > ?",
    "where": [
-    "tools/opendmtq_tools/admin/status.py:391"
+    "tools/opendmtq_tools/admin/status.py:456"
    ]
   },
   {
@@ -3881,8 +3890,8 @@
    "mariadb": "SELECT secret FROM ServerKey WHERE name = 'internal'",
    "pgsql": "SELECT secret FROM \"ServerKey\" WHERE name = 'internal'",
    "where": [
-    "tools/opendmtq_tools/metrics.py:560",
-    "tools/opendmtq_tools/metrics.py:564"
+    "tools/opendmtq_tools/metrics.py:566",
+    "tools/opendmtq_tools/metrics.py:570"
    ]
   },
   {
@@ -3891,7 +3900,7 @@
    "mariadb": "INSERT INTO ServerKey (name, secret, made_at) VALUES (?, ?, ?) /* odq-ignore */",
    "pgsql": "INSERT INTO \"ServerKey\" (name, secret, made_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
    "where": [
-    "tools/opendmtq_tools/metrics.py:562",
+    "tools/opendmtq_tools/metrics.py:568",
     "tools/opendmtq_tools/shared.py:102"
    ]
   },
@@ -3939,7 +3948,7 @@
     "refused": "pragma"
    },
    "where": [
-    "tools/opendmtq_tools/repair.py:95"
+    "tools/opendmtq_tools/repair.py:166"
    ],
    "port": [
     "PRAGMA"
@@ -3958,7 +3967,7 @@
     "refused": "sqlite_master"
    },
    "where": [
-    "tools/opendmtq_tools/server_data.py:226"
+    "tools/opendmtq_tools/server_data.py:241"
    ],
    "port": [
     "LIKE",
@@ -3972,7 +3981,7 @@
    "mariadb": "DELETE FROM {tx.q(table)} WHERE name NOT IN ({', '.join(('?' for _ in KEPT_SETTINGS))})",
    "pgsql": "DELETE FROM {tx.q(table)} WHERE name NOT IN ({', '.join(('?' for _ in KEPT_SETTINGS))})",
    "where": [
-    "tools/opendmtq_tools/server_data.py:233"
+    "tools/opendmtq_tools/server_data.py:248"
    ]
   },
   {
@@ -3981,7 +3990,7 @@
    "mariadb": "DELETE FROM {tx.q(table)}",
    "pgsql": "DELETE FROM {tx.q(table)}",
    "where": [
-    "tools/opendmtq_tools/server_data.py:236"
+    "tools/opendmtq_tools/server_data.py:251"
    ]
   },
   {
@@ -3996,7 +4005,7 @@
     "refused": "vacuum"
    },
    "where": [
-    "tools/opendmtq_tools/server_data.py:243"
+    "tools/opendmtq_tools/server_data.py:258"
    ],
    "port": [
     "VACUUM_ANALYZE"
@@ -4055,7 +4064,7 @@
    "pgsql": "DELETE FROM \"ShownOnce\" WHERE expires < ?",
    "where": [
     "tools/opendmtq_tools/shared.py:174",
-    "tools/opendmtq_tools/worker.py:90"
+    "tools/opendmtq_tools/worker.py:100"
    ]
   },
   {
@@ -4127,7 +4136,7 @@
    "mariadb": "DELETE FROM SignInTry WHERE at < ?",
    "pgsql": "DELETE FROM \"SignInTry\" WHERE at < ?",
    "where": [
-    "tools/opendmtq_tools/worker.py:91"
+    "tools/opendmtq_tools/worker.py:101"
    ]
   },
   {
@@ -4136,7 +4145,7 @@
    "mariadb": "DELETE FROM Lease WHERE until < ?",
    "pgsql": "DELETE FROM \"Lease\" WHERE until < ?",
    "where": [
-    "tools/opendmtq_tools/worker.py:92"
+    "tools/opendmtq_tools/worker.py:102"
    ]
   },
   {
@@ -4145,7 +4154,7 @@
    "mariadb": "DELETE FROM Job WHERE ended IS NOT NULL AND id NOT IN (SELECT id FROM (SELECT id FROM Job WHERE ended IS NOT NULL ORDER BY ended DESC, id DESC LIMIT 20) AS keep)",
    "pgsql": "DELETE FROM \"Job\" WHERE ended IS NOT NULL AND id NOT IN (SELECT id FROM (SELECT id FROM \"Job\" WHERE ended IS NOT NULL ORDER BY ended DESC NULLS LAST, id DESC NULLS LAST LIMIT 20) AS keep)",
    "where": [
-    "tools/opendmtq_tools/worker.py:95"
+    "tools/opendmtq_tools/worker.py:105"
    ]
   }
  ]
