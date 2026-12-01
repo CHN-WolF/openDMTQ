@@ -705,8 +705,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    # A stalled download fails after 30 minutes, not GitHub's six hours: several times what this job takes.
-    timeout-minutes: 30
+    # A stalled download fails after 50 minutes, not GitHub's six hours: the Wine run also restores a backup and moves the
+    # data to a database server and back from the admin pages, which Wine's slow program starts make long.
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v5
 

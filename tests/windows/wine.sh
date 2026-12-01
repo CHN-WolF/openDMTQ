@@ -254,7 +254,8 @@ expect "a first start slower than the wait: the window says it is still waiting"
 went=$(web -o /dev/null -w '%{http_code} %{redirect_url}' "$A/setup/start?key=$(cat .host/run/signin.token 2>/dev/null)")
 expect "the window's one-time link signs the browser in ($went)" test "$went" = "302 $A/setup"
 files=$(web "$A/setup")
-expect "the setup offers the PC's drives to pick a folder from" grep -q '>Z:\\</a>' <<<"$files"
+# Each drive among the picker's places, named as people know it, its path in the link's title.
+expect "the setup offers the PC's drives to pick a folder from" grep -qE 'title="Z:\\">(Drive Z:|Z: 드라이브)</a>' <<<"$files"
 job=$(web -o /dev/null -w '%{redirect_url}' --data-urlencode "csrf=$(token <<<"$files")" --data-urlencode 'path=Z:\tmp\game' \
   -d "songs=yes" "$A/setup/import" | sed -n 's/.*[?&]job=\([0-9a-f]*\).*/\1/p')
 expect "the setup starts the import" test -n "$job"
