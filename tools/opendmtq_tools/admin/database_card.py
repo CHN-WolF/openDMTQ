@@ -10,6 +10,7 @@ command that makes them (./opendmtq db set and db move; helm upgrade). Each acti
 below) and its command line twin (cli/opendmtq_cli/db.py).
 """
 
+import contextlib
 import errno
 import json
 import math
@@ -23,6 +24,7 @@ import threading
 import time
 import urllib.parse
 
+from .. import shared
 from ..data import db as dbm
 from ..data import move as data_move
 from ..data import schema as data_schema
@@ -954,6 +956,21 @@ def copy_rounds(source, target, say, folder, hold=None, held=None):
     return None, ("changing", late[0])
 
 
+def leave_restore_lease(s):
+    """The restore's lease this process holds during a move given back on the database it leaves, once its writes are held
+    (this process renews it no more): the restart ends this process before it could, and another server started on that
+    database would find a restore running for up to a minute. Not on SQLite's file, whose one write lock the hold keeps
+    (a move back to it clears its leases). One that cannot be given back runs out by itself."""
+    if s.dialect == "sqlite":
+        return
+    try:
+        with contextlib.closing(dbm.Database.connect(s.for_tool(), "move", timed=False)) as con:
+            # Past the guard the hold keeps (execute() would wait for it): no copy carries a lease.
+            con._run("DELETE FROM Lease WHERE name = ? AND holder = ?", ("restore", shared.HOLDER), False)
+    except dbm.DbError as e:
+        core.app.logger.info("the move's lease is left to run out: %s", e)
+
+
 def hold_writes(s, limit=None):
     """Every write to the database s names held back from now until this process ends (the restart a move asks for),
     limit seconds pass (HOLD_LIMIT: a restart that never comes), or the function it returns is called (a move that
@@ -977,6 +994,7 @@ def hold_writes(s, limit=None):
                 holder.close()
                 raise
     dbm.hold_back(s)
+    leave_restore_lease(s)
     gone = threading.Event()
 
     def keep():

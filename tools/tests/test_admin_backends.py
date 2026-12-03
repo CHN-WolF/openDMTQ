@@ -336,6 +336,34 @@ class DataThere(unittest.TestCase):
             time.sleep(0.7)
         return admin.jobs._jobs[job], None
 
+    def test_a_move_leaves_no_restore_lease_behind(self):
+        # ADM-573: the database a move leaves, its writes held until the restart: the move's own restore lease is given
+        # back there, so that another server started on it finds no restore running (before: "busy" for up to a minute);
+        # another process's stays, as does what the hold refuses. This process's lock is kept, and the lease is its again
+        # once a move that stopped lets go.
+        card, lock = self.settings_tests.database_card, admin.backups._restoring
+        with mock.patch.object(admin.backups, "db", lambda: dbm.Pool(self.net, "admin", schema=self.schema).connection()):
+            lock.acquire()
+            self.addCleanup(lambda: lock._here.locked() and lock.release())
+            held = "SELECT holder FROM Lease WHERE name = 'restore'"
+            self.assertEqual(self.handle.value(held), admin.core.shared.HOLDER)
+            let_go = card.hold_writes(self.net, 30)
+            try:
+                self.assertIsNone(self.handle.value(held))
+                self.assertTrue(lock.locked())
+                # Renewed by this process: refused while the writes are held.
+                self.assertIsNone(lock._take())
+                self.assertIsNone(self.handle.value(held))
+            finally:
+                let_go()
+            self.assertTrue(lock._take())
+            lock.release()
+            self.assertIsNone(self.handle.value(held))
+            self.handle.execute("INSERT INTO Lease (name, holder, until, note) VALUES ('restore', 'another', ?, '')",
+                                (int(time.time()) + 60,))
+            card.leave_restore_lease(self.net)
+            self.assertEqual(self.handle.value(held), "another")
+
     def test_a_new_server_uses_the_data_there(self):
         # ADM-485: the first setup's case: the check says whose data is there and what it holds; Use the data there takes
         # it as it is (nothing copied, nothing backed up, no maintenance); its page then says so.
