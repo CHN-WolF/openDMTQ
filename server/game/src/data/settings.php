@@ -1,6 +1,6 @@
 <?php
 /*
- * The database's settings (DESIGN.md 4.1): DATABASE_URL, unset for the SQLite file as now, with the password from
+ * The database's settings: DATABASE_URL, unset for the SQLite file as now, with the password from
  * DATABASE_PASSWORD_FILE (a Docker or Kubernetes secret: its first line), else DATABASE_PASSWORD, else the URL's own.
  * Parsed here by our own parser, as PHP's parse_url() gives false for sqlite:///path and breaks on a password with # or
  * /; the Python layer (tools/opendmtq_tools/data/settings.py) has the same parser, and both run the table of examples in

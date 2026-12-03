@@ -361,7 +361,7 @@ class LogsPageTest(unittest.TestCase):
 class OwnerIdTest(unittest.TestCase):
     """An owner's ID (ADMIN_USER) the players' site does not take (an e-mail address, a space, Hangul, more than 40):
     the admin pages open with it, the site answers "Wrong ID or password"; the Status page says so with the rule and what
-    to change, in both languages (ADM-228; main said nothing)."""
+    to change, in both languages (ADM-228; before, it said nothing)."""
 
     def test_the_status_page_says_an_id_the_site_does_not_take(self):
         # (One longer than 40 signs in nowhere: these pages take 40 characters of an ID typed. The starts say it.)
@@ -481,7 +481,7 @@ class AppPageTest(unittest.TestCase):
 
     def test_an_installer_that_could_not_be_downloaded_is_said_with_its_next_try(self):
         # DEP-364: the installer's fetch that failed within the day, while the site hands out none: when, the next try by
-        # itself, and that a build now tries at once, in both languages (main said nothing: core.refusal leaves a fetch
+        # itself, and that a build now tries at once, in both languages (before, it said nothing: core.refusal leaves a fetch
         # that only failed out, and the site went without the installer for a day).
         with Install() as inst, mock.patch.object(admin.setup, "has_base_apk", lambda: True):
             inst.write("apk/client-windows-error.txt", "could not fetch https://example.com/x-setup.exe: HTTP Error 618\n")
@@ -618,11 +618,11 @@ class AppPageTest(unittest.TestCase):
             self.assertIn('<p class="flash bad" role="status">opendmtq-0.8.2-sha256sums.txt is not signed by the OpenDMTQ project, '
                           'so the server took nothing of that release.</p>', page)
             # Every other refusal the tools note, of either part: said with the tools' own sentence after what it was of
-            # (ADM-175; main said nothing of these), the sentence as the tools word it, in both languages.
+            # (ADM-175; before, it said nothing of these), the sentence as the tools word it, in both languages.
             from markupsafe import escape
             from opendmtq_tools import client_updates, signing
             made = {}
-            # The sentences the tools' own code words them with, as the reviewer's probe made them.
+            # The sentences the tools' own code words them with, each from a file that makes it say one.
             for fn in (lambda: signing.read_sums("garbage"),
                        lambda: signing.read_sums("%s  a\n%s  a\n" % ("0" * 64, "0" * 64)),
                        lambda: signing.check_file({}, "opendmtq.client-0.11.0-delta.nupkg", "/dev/null"),
@@ -866,7 +866,7 @@ class LiveSwitchTest(unittest.TestCase):
     def test_off_says_where_the_replay_is_only_when_there_is_one(self):
         # LIVE-60: switched off with a recording of this broadcast (since the switch went on), closed or still open, the
         # notice says where to watch the replay ("off"); with none, or only a recording from before the switch went on, an
-        # empty one, or one the owner hid, it says there is no replay ("off_unrecorded"; main said "Watch the replay"
+        # empty one, or one the owner hid, it says there is no replay ("off_unrecorded"; before, it said "Watch the replay"
         # whatever was recorded).
         cases = (("nothing recorded", None, "off_unrecorded"),
                  ("a closed recording of it", {}, "off"),
@@ -1860,7 +1860,7 @@ class InviteTest(unittest.TestCase):
     def test_the_setups_players_come_before_the_app_and_their_message_names_the_installer_it_will_have(self):
         # The setup makes the players' accounts before it builds the app: on a Windows bundle (the installer beside its
         # code) and on a host install (the build fetches the release's), the message names the installer the site will
-        # hand out (ADM-227; main named it only once data/apk/out held it, so the setup's messages had no PC line).
+        # hand out (ADM-227; before, named only once data/apk/out held it, so that the setup's messages had no PC line).
         windows_line = "For Android phones and tablets.\nOn a Windows PC: the same page, Download the installer (.exe)."
         for case in ("beside the code", "fetched by the build"):
             with Install() as install, mock.patch.object(admin.apps.windows_client, "HERE", install.path("program")):
@@ -2790,7 +2790,7 @@ class RestoreRefusesAndRescuesTest(unittest.TestCase):
         # This service's /tmp is a tmpfs in memory with Docker Compose (1.5 GB): a server whose database and added songs
         # were larger had backups it could make but not restore ("the disk is full", with the disk far from full). The
         # snapshot and the unpacking are beside the backups now: with a /tmp that takes nothing, a backup and its restore
-        # both work, and nothing of their work stays there (ADM-220; main unpacked in /tmp and could not restore).
+        # both work, and nothing of their work stays there (ADM-220; before, it unpacked in /tmp and could not restore).
         with Install() as inst, mock.patch.object(admin.songs, "rebuild"):
             old_game_database(admin.core.DB, [])
             member_rows(admin.core.DB, [(7, "Sena", "a")])

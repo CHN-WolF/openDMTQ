@@ -71,7 +71,7 @@ def metrics_pipe(found):
     return quoted(f'|"{slashes(found["php"])}" "{script}" --log')
 
 
-# The logs' reader for JSON lines (DESIGN.md 8.3: LOG_FORMAT=json), the image's own: it writes them into files here.
+# The logs' reader for JSON lines (LOG_FORMAT=json), the image's own: it writes them into files here.
 LOGS_SCRIPT = os.path.join(APP, "server", "game", "src", "data", "logs.php")
 # The JSON lines' own format of a request (server/game/src/data/logs.php reads it).
 JSON_FORMAT = ('LogFormat "%{msec}t\\t%a\\t%>s\\t%B\\t%D\\t%{Content-Type}o\\t%r\\t%{Referer}i\\t%{User-Agent}i" '

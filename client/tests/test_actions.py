@@ -216,7 +216,7 @@ class Actions(Folder):
 
     def test_a_game_ended_from_outside_after_its_first_frame_is_no_failed_start(self):
         # Task Manager's End task and taskkill end the player with 1 too: after the game's first frame (the player's own
-        # line in its log), the game ran, and it is no start that failed (main said "The game could not start" after
+        # line in its log), the game ran, and it is no start that failed (before, it said "The game could not start" after
         # minutes of play); nor a crash.
         actions.connect(self.state, self.site.url)
         actions.sign_in(self.state, stub.ACCOUNT, stub.PASSWORD)
@@ -439,7 +439,7 @@ class LinkSaidInTheWindow(Folder):
 
     def test_a_sign_in_that_ended_meanwhile_is_said(self):
         # The server no longer takes the sign-in when the game's end asks it: said as the records' answer says one, the
-        # ready check asked again (main said it through the records' answer, which the game's end asked first).
+        # ready check asked again (before, it was said through the records' answer, which the game's end asked first).
         app = self.window(st.LauncherState())
         with mock.patch.object(actions, "link_player", side_effect=srv.SignedOut("ended", "error.signin.ended")):
             self.ended(app)
@@ -450,7 +450,7 @@ class LinkSaidInTheWindow(Folder):
 class LinkAtPlay(Folder):
     """PLAY links the signed-in site account to this PC's game player on the server (client.php?claim), when the account
     has no player and that player no account: at PLAY when a game played here before gave the id the game signs in by,
-    else at the end of the PC's first game; once the server settled it, PLAY asks no more (main: never linked, both
+    else at the end of the PC's first game; once the server settled it, PLAY asks no more (before: never linked, both
     the launcher's My records and the site's MY PAGE saying the account is linked to no player)."""
 
     # The id this PC's game signs in by, as the player keeps it (sixteen hex digits), and its player on the server.

@@ -282,7 +282,7 @@ def finish(session):
     End task and taskkill end a program with 1), which a game the player closed is too."""
     code = session.process.wait()
     # 1 is the player's own "could not start" (no window, no display, the app's files) only before the game's first
-    # frame: no crash, and its log says why. After it, the game ran (main called a game ended by Task Manager after
+    # frame: no crash, and its log says why. After it, the game ran (before, it called a game ended by Task Manager after
     # minutes of play one that could not start).
     failed = code == 1 and not first_frame(session)
     return {"seconds": int(time.time() - session.started), "exit_code": code, "crashed": code not in (0, 1),

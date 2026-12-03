@@ -38,7 +38,8 @@ class Root:
 class Dark(unittest.TestCase):
     def test_the_bar_is_asked_dark_in_the_launchers_colours(self):
         # Windows 11: the dark form, then the bar in the column's strip, its words in the text's colour, the window's edge
-        # in the seam, each a 4-byte value on Tk's wrapper (main asked nothing: Windows' light bar over the dark launcher).
+        # in the seam, each a 4-byte value on Tk's wrapper (before, it asked nothing: Windows' light bar over the dark
+        # launcher).
         dwmapi = Dwmapi()
         said = titlebar.dark(Root(), dwmapi)
         self.assertEqual(dwmapi.calls, [(HWND, 20, 1, 4), (HWND, 35, titlebar.colorref(theme.STRIP), 4),

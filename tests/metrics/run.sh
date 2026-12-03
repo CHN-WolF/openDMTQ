@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# The figures' tests (DESIGN.md 12.1's monitoring part): the PHP side without Apache (tests/metrics/php/unit.php), then
+# The figures' tests: the PHP side without Apache (tests/metrics/php/unit.php), then
 # under Apache as the server runs it (mod_php under prefork, as www-data, the run folder's files, Apache's log piped to the
 # reader): N requests from many processes counted exactly, read by promtool, through a graceful restart, every figure of
-# DESIGN.md 8.4 there, none of a player's name, id or address in a label, who may read them, METRICS off on the pages,
+# the registry there, none of a player's name, id or address in a label, who may read them, METRICS off on the pages,
 # the admin service's figures merged on one PC, what Apache passes to the admin service left to it, no file left behind.
 # The Python side's own tests are tools/tests/test_metrics.py (the tools' unit tests).
 #

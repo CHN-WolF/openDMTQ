@@ -376,7 +376,7 @@ else
 fi
 expect "as root it says to use a normal user" sh -c "docker exec -u root -w /home/player/OpenDMTQ $NAME sh -c 'id -u; sh < host/get.sh' 2>&1 | grep -q 'not as root'"
 # DEP-363: and on a computer with root alone (a new server, say), how to make that user, as the words for a system
-# without sudo say how to have it (main said only "not as root").
+# without sudo say how to have it (before, it said only "not as root").
 expect "DEP-363 and how to make that user where root is all there is" sh -c "docker exec -u root -w /home/player/OpenDMTQ $NAME \
   sh -c 'sh < host/get.sh' 2>&1 | grep -q 'as root: adduser <name>, then apt-get install sudo where there is none, and usermod -aG sudo <name>; sign in as <name> and run this again'"
 
@@ -387,7 +387,7 @@ else
   pass "PHP said nothing in the server's log"
 fi
 
-# 12b. The logs for a log collector (DESIGN.md 8.3; MON-060 to MON-062): LOG_FORMAT=json set on the command line (into
+# 12b. The logs for a log collector (MON-060 to MON-062): LOG_FORMAT=json set on the command line (into
 #      the database, as the admin pages keep it). Within ten seconds the requests are JSON lines in access.jsonl beside
 #      access.log, which goes on in Apache's combined lines (the admin pages' Logs page reads it); Apache's and PHP's own
 #      lines JSON lines in server.jsonl, each line also in server.log as before; back to text, no JSON line more.
@@ -554,7 +554,7 @@ expect "opendmtq delete-data recordings --yes deletes them, a backup first" insi
 # CLI-266: the database's file gone under the running server, then with the server stopped. The repair says it in the
 # install's marks and words (no "owner: skip", no JSON line, the Backups page as the way back, never Docker Compose's
 # command) and ends with its own status; status says no "Players None" and, stopped, that the database is missing; the
-# start after it notes the lost database for the admin pages and says it (main started on a new, empty one in silence).
+# start after it notes the lost database for the admin pages and says it (before, it started on a new, empty one in silence).
 builder_done
 inside "rm -f OpenDMTQ/data/state/dmtq.db3 OpenDMTQ/data/state/dmtq.db3-wal OpenDMTQ/data/state/dmtq.db3-shm"
 inside "OPENDMTQ_TARBALL=file:///tmp/release.tar.gz opendmtq repair > /tmp/repair-lost.log 2>&1; echo \$? > /tmp/repair-lost.status" || true

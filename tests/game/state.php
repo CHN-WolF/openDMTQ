@@ -325,9 +325,10 @@ batch($base, [['game.getUserAsset', [9202]], ['shop.getOwnItemList', [9202]]]);
 $first = waiting($db, 9202);
 batch($base, [['shop.buyFreeProduct', [9202, 90003]]]);
 $second = waiting($db, 9202);
-check("GAME-120 a refused call other than the sign-in leaves the ban's notice, once for a request, none while one waits (main left none)",
+check("GAME-120 a refused call other than the sign-in leaves the ban's notice, once for a request, none while one waits (before, it left none)",
     $first === ['ban', $number + 1] && $second === $first, json_encode([$number, $first, $second]));
-// The ban's notice comes in a song too: the game's next request is refused whatever it plays (main held it to the song's end).
+// The ban's notice comes in a song too: the game's next request is refused whatever it plays (before, held to the
+// song's end).
 $db->run('UPDATE LiveSwitch SET playing = 1, play_at = ' . time() . ' WHERE guid = 9202');
 [, $in_song] = get("$base/live/state?ids=protocol-state-9202&lang=en");
 $s = json_decode($in_song, true) ?: [];
@@ -351,7 +352,7 @@ check('GAME-122 every answer to a banned player carries the ban\'s two lines, in
 // they are on air, which a banned player never is. It is there for after the ban (the end of the ban below hands it out).
 $db->run("UPDATE LiveSwitch SET toast = 'on', toast_id = toast_id + 1 WHERE guid = 9202");
 [, $held] = get("$base/live/state?ids=protocol-state-9202&lang=en");
-check("GAME-122 a notice of the broadcast waits while the player is banned (main said they were on air)",
+check("GAME-122 a notice of the broadcast waits while the player is banned (before, it said they were on air)",
     (json_decode($held, true)['toast'] ?? 'x') === '' && waiting($db, 9202)[0] === 'on', $held);
 
 // ------------------------------------------------------------------ GAME-123: a broadcast switched off that left no replay

@@ -1,7 +1,7 @@
 <?php
 /*
- * MON-001 to MON-015: the PHP metrics without Apache: the registry (every figure of DESIGN.md 8.4 with its type and its
- * labels' fixed lists), a request's line, the fold (exact under writers at once, a crash's leftovers, a cut line, a key
+ * MON-001 to MON-015: the PHP metrics without Apache: the registry (every figure with its type and its labels' fixed
+ * lists), a request's line, the fold (exact under writers at once, a crash's leftovers, a cut line, a key
  * the registry does not take), the text (the shared fixture both languages write alike, OpenMetrics), Apache's log lines,
  * the routes, who may read the figures (the shared table), API tokens, METRICS off, the settings' sources, the numbers'
  * form, the fold of a log past 1 MB, the internal key and its signature, another part's figures merged, and a whole scrape.
@@ -14,8 +14,8 @@ require __DIR__ . '/lib.php';
 $run = fresh_run('unit');
 $r = OdqMetrics::registry();
 
-// MON-001: every figure of DESIGN.md 8.4, with its type.
-$design = ['opendmtq_build_info' => 'gauge', 'opendmtq_uptime_seconds' => 'gauge', 'opendmtq_http_requests_total' => 'counter',
+// MON-001: every figure the server gives, with its type: a change of the registry is a change here too.
+$listed = ['opendmtq_build_info' => 'gauge', 'opendmtq_uptime_seconds' => 'gauge', 'opendmtq_http_requests_total' => 'counter',
     'opendmtq_http_request_duration_seconds' => 'histogram', 'opendmtq_http_response_bytes_total' => 'counter',
     'opendmtq_game_calls_total' => 'counter', 'opendmtq_game_call_duration_seconds' => 'histogram', 'opendmtq_signins_total' => 'counter',
     'opendmtq_saves_total' => 'counter', 'opendmtq_purchases_total' => 'counter', 'opendmtq_refusals_total' => 'counter',
@@ -32,8 +32,8 @@ $design = ['opendmtq_build_info' => 'gauge', 'opendmtq_uptime_seconds' => 'gauge
     'opendmtq_data_free_bytes' => 'gauge', 'opendmtq_live_uploads_total' => 'counter', 'opendmtq_live_upload_bytes_total' => 'counter',
     'opendmtq_jobs_running' => 'gauge', 'opendmtq_lease_held' => 'gauge'];
 $types = array_column($r['metrics'], 'type', 'name');
-check_same('MON-001 the registry is DESIGN.md 8.4\'s figures with their types', $design, array_intersect_key($types, $design));
-check_same('MON-001 and no more', count($design), count($types));
+check_same('MON-001 the registry is the listed figures with their types', $listed, array_intersect_key($types, $listed));
+check_same('MON-001 and no more', count($listed), count($types));
 $codes = array_filter(array_column($r['metrics'], 'code'));
 check_same('MON-001 each line code names one figure', count($codes), count(array_unique($codes)));
 foreach (['h', 'hd', 'hb', 'g', 'gd', 'si', 'sv', 'pu', 'rf', 'er', 'q', 'qd', 'tx', 'rt', 'de', 'cd', 'c', 'lu', 'lb'] as $code) {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The server's HTTPS with a certificate of the owner's (DB-MSA decision 16) on a Docker Compose server, as its owner goes
+# The server's HTTPS with a certificate of the owner's on a Docker Compose server, as its owner goes
 # through it with the command line: ./opendmtq https check, the refusals of https use (each reason of the server's own
 # check), https use, what https and up say then, up again after the files changed by hand, and https own. The
 # certificates are made up (tests/site/https-make.php: an authority of the owner's, one between, a chain and its key for

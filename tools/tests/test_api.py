@@ -746,12 +746,12 @@ def CASES():
         C("app_windows_updates", "GET", "/app/windows/updates", 200, setup=with_refused_updates,
           check=lambda t, inst, r: t.assertEqual(r.get_json()["refused"], [
               "opendmtq.client-0.8.1-full.nupkg is not the file the OpenDMTQ release signed, so the server did not take it."])),
-        # Every refusal, with the tools' sentence after what it was of (ADM-175; main gave none of these).
+        # Every refusal, with the tools' sentence after what it was of (ADM-175; before, it gave none of these).
         C("app_windows_updates", "GET", "/app/windows/updates", 200, setup=with_other_refusals,
           check=lambda t, inst, r: t.assertEqual(r.get_json()["refused"], [
               "The server did not take the PC client's updates: the checksums file names a twice.",
               "The server did not take the installer for Windows: the checksums file names no file."])),
-        # DEP-364: a fetch that only failed is no refusal, and is said with the next try (main: said nowhere for a day).
+        # DEP-364: a fetch that only failed is no refusal, and is said with the next try (before: said nowhere for a day).
         C("app_windows_updates", "GET", "/app/windows/updates", 200, setup=with_failed_fetch,
           check=lambda t, inst, r: (t.assertEqual(r.get_json()["refused"], []),
                                     t.assertTrue(r.get_json()["installer_not_fetched"]["words"].startswith(
@@ -1022,8 +1022,8 @@ def CASES():
         C("player_ban", "POST", "/players/7/ban", 200, json={"reason": "No end"}, check=lambda t, inst, r: t.assertIsNone(r.get_json()["game"]["ban"]["until"])),
         C("player_ban", "POST", "/players/7/ban", 400, "no_reason", json={"reason": "   "}),
         C("player_ban", "POST", "/players/7/ban", 400, "bad_until", json={"reason": "Past", "until": 1000}),
-        # An end further off than the longest ban the page sets: refused in words, never an error of the server (ADM-170; main
-        # answered 500 for a year past 9999). Past 64 bits the body's own check refuses it first (bad_field).
+        # An end further off than the longest ban the page sets: refused in words, never an error of the server (ADM-170; before,
+        # it answered 500 for a year past 9999). Past 64 bits the body's own check refuses it first (bad_field).
         *(C("player_ban", "POST", "/players/7/ban", 400, "bad_until", json={"reason": "Far", "until": until},
             check=lambda t, inst, r: t.assertEqual(r.get_json()["error"]["message"], "The end must be within 3650 days from now."))
           for until in (10 ** 12, int(time.time()) + 3651 * 86400)),
@@ -1338,7 +1338,7 @@ class RoutesTest(unittest.TestCase):
                 self.assertEqual((r.status_code, r.get_json()["error"]["code"]), (404, "not_found"), route.name)
                 checked += 1
             self.assertGreater(checked, 15)
-            # The largest itself is a number like any other: no such player. And the number the review tried.
+            # The largest itself is a number like any other: no such player. And one of twenty digits, which no column holds.
             r = inst.ask("GET", f"/site/players/{api.INT_MAX}")
             self.assertEqual((r.status_code, r.get_json()["error"]["code"]), (404, "player_not_found"))
             for path in ("/site/players/99999999999999999999", "/site/players/99999999999999999999/records"):
@@ -1664,7 +1664,7 @@ class JobTest(unittest.TestCase):
     def test_a_restore_keeps_only_the_sign_ins_of_players_the_backup_has(self):
         # Kept: a player of the backup's, and an account of its whose game has not logged in yet. Not kept: a player made
         # after the backup, whose number the server gives the next new phone, and an account that moved onto another
-        # player since (the backup has it as its own). With main's restore every sign-in of now stayed, and the next
+        # player since (the backup has it as its own). Before, every sign-in of now stayed, and the next
         # newcomer's game counted the kept key's starts, purchases and saves as its own (ADM-222).
         with Server() as inst:
             with sqlite3.connect(admin.core.DB) as con:
@@ -1855,7 +1855,7 @@ class FilesTest(unittest.TestCase):
 
     def test_a_backup_whose_bytes_changed_on_the_way_is_not_kept(self):
         # An upload is read to its end before it joins the list: its gzip check says whether its bytes are the ones it was
-        # made with (main kept a changed one, and its restore put the change live). The Backups page says the same
+        # made with (before, it kept a changed one, and its restore put the change live). The Backups page says the same
         # (ADM-221, API-100).
         from tests.test_admin import RestoreRefusesAndRescuesTest
         with Server() as inst:
@@ -2752,8 +2752,7 @@ PAGE_ACTIONS = {
     "setup_build": ["setup_build"],
     # Which process answers, during a restart the setup asked for: /status says it too (instance).
     "setup_ping": ["status"],
-    # The address step's other database (DESIGN 10.2's first setup's choice): the Database group's Test and Move, then the
-    # restart's wait.
+    # The address step's other database: the Database group's Test and Move, then the restart's wait.
     "setup_database_test": ["server_database_test"],
     "setup_database_move": ["server_database_move", "job_get"],
     "setup_database_restarting": "the wait for the server's restart after the setup's move to another database, as the Server page's has it",
@@ -2794,7 +2793,7 @@ SITE_PAGES = {
     "notfound.php": "the site's page for an address that leads nowhere",
     "me.php": "a signed-in player's own page and account, and its JSON twin (me.php?json), by the site's cookie: the API's GET "
               "/site/players/{player} and its records give the same of any player, and an account's changes are the Accounts page's",
-    # A program's, not a player's: the figures at /opendmtq/metrics in Prometheus' format (DESIGN 10.5: not under the API),
+    # A program's, not a player's: the figures at /opendmtq/metrics in Prometheus' format (not under the API),
     # the command line's ./opendmtq metrics; who may read them and whether they are on are GET and PUT /settings's.
     "metrics.php": "the server's figures for an outside monitor, at /opendmtq/metrics in Prometheus' format: a program's, "
                    "not a page; their settings are GET /settings's METRICS and METRICS_FROM",

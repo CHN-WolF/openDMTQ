@@ -148,7 +148,7 @@ class Report(Played):
     def test_a_sound_device_named_after_a_person(self):
         # Windows names a Bluetooth headset's outputs as its owner's phone named it, in English with the curly apostrophe
         # a phone writes, or the straight one, and in Korean; a second device of a name gets "2- " before it. The owner's
-        # name is left out of the list of devices and of the player's log naming the device it opened (main kept both
+        # name is left out of the list of devices and of the player's log naming the device it opened (before, it kept both
         # whole); a device named after nobody stays as it was, and so does the same name as a word of a log's own.
         devices = [{"id": "{0.0.0.00000000}.{bbbb}", "name": "Headphones (Sena Kim’s AirPods Pro)", "default": True},
                    {"id": "{0.0.0.00000000}.{cccc}", "name": "Headset (Sena Kim's AirPods Pro Hands-Free AG Audio)",
@@ -352,7 +352,7 @@ class EveryForm(Played):
     def test_an_ipv4_address_in_ipv6s_form_is_left_out_whole(self):
         # A name looked up to an IPv4 address in IPv6's form for one (::ffff: and the address), as Windows' lookup can
         # give it: in the test the launcher saved and in its log's line of it, the whole address goes, none of its parts
-        # left behind (main left "<server>.168.7.20"); a version of five parts stays as it is.
+        # left behind (before, it left "<server>.168.7.20"); a version of five parts stays as it is.
         from opendmtq_client import connection
         mapped = "::ffff:192.168.7.20"
         result = connection.Result("http://lanbox.example.test:8791")
@@ -373,9 +373,9 @@ class EveryForm(Played):
 
     def test_a_server_named_as_a_word_of_opendmtqs_own(self):
         # The owner named the server OpenDMTQ (its SERVER_NAME): the report's own first line, the log's "OpenDMTQ ...
-        # started" and the program's folder and file stay as they are (main put "<server name>" in each, ten times), and the
-        # name goes where a server's name stands: --server's line, the connection test's, the settings' name and the app's
-        # name. A server named like a word of the player's log ("Live"): left out as it was written, in its own letter
+        # started" and the program's folder and file stay as they are (before, it put "<server name>" in each, ten times),
+        # and the name goes where a server's name stands: --server's line, the connection test's, the settings' name and the
+        # app's name. A server named like a word of the player's log ("Live"): left out as it was written, in its own letter
         # case, and the log's own word stays.
         self.state.server().update(name="OpenDMTQ", app={"file": "a.apk", "sha256": "0" * 64, "size": 4, "package": PACKAGE,
                                                          "label": "TECHNIKA Q (OpenDMTQ)", "address": "192.168.1.10:8791"})

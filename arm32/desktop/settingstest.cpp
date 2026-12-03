@@ -514,7 +514,7 @@ float tabular_width(const std::string& text, float cell, float point) {
 // glass no larger than before, its two numbers right-aligned in one column and their units in the next, its rows on the
 // glass's middle at every scale, the figure the larger, the figure lit (lime) only while the frames keep the display's
 // rate, its colour changing only once a second's looks agree, and the frame time never wider than four digits (WIN-350,
-// WIN-351, WIN-352, WIN-356; main showed it at 62 %, its words then 1.1 to 3.1 to 1 over light frames, its FPS in lime
+// WIN-351, WIN-352, WIN-356; before, shown at 62 %, its words then 1.1 to 3.1 to 1 over light frames, its FPS in lime
 // whatever the rate, and 333.3 ms).
 void counter_look_checks() {
     using namespace player::overlay;
@@ -714,8 +714,8 @@ void counter_checks() {
 // counter a place, every corner's counter stands on none of their screens (they give it none: ALBUM's FAVORITE tab ends
 // under the one the others leave, WIN-470); in a song each corner keeps clear of the pause button, the column under it
 // and the pause screen's Q and MAX; the notice stands under the menus' header there and 16 under the top in a song,
-// clear of the pause screen's Q and MAX (WIN-303, WIN-304; main put the top left counter on the player's name and level
-// in every menu and the notice on the header's items and RANK).
+// clear of the pause screen's Q and MAX (WIN-303, WIN-304; before, it put the top left counter on the player's name and
+// level in every menu and the notice on the header's items and RANK).
 void menus_place_checks() {
     using namespace player::overlay;
     // The counter's inset and its room from the right under the header (its glass: counter_glass, at its scale).
@@ -885,7 +885,7 @@ void menus_place_checks() {
     check(1280 - 2 * (kPauseBoxFromRight + 8) > 400, "a song's notice keeps 400 at least of room clear of the pause screen's Q and MAX at 16:9");
     // Where the menus leave the counter a place: in no shape and at no scale (WIN-470). ALBUM's FAVORITE tab ends under
     // the place at the right under the header that every other menu screen leaves free, at 16:9 and 4:3 alike, so the
-    // counter waits in the menus and shows in a song (main stood it on that tab at 16:9, 16:10 and 4:3).
+    // counter waits in the menus and shows in a song (before, it stood on that tab at 16:9, 16:10 and 4:3).
     check(!counter_has_menus_place(1280, 720, 1) && !counter_has_menus_place(1920, 1080, 1) && !counter_has_menus_place(1366, 768, 1) &&
               !counter_has_menus_place(1920, 1200, 1) && !counter_has_menus_place(1024, 768, 1) && !counter_has_menus_place(960, 720, 1.5f) &&
               !counter_has_menus_place(640, 360, 1) && !counter_has_menus_place(3840, 2160, 2) && !counter_has_menus_place(1680, 720, 1) &&
@@ -1649,11 +1649,11 @@ void sound_panel_checks() {
     check(notice_bad == 0,
           "a song's notice beside the open sound panel has 400 at least of room at 720 lines, clear of the pause button's column, the Q and MAX and the panel, over 16 shapes and scales");
     // The panel's quiet grey words (WIN-472): the bands' frequencies and the values never under 10 pixels at the panel's
-    // scale in any shape (main set the frequencies at 11 times it: 8.25 in a 960x540 window, 4.2 to 1 over a light frame),
-    // a band's name and its frequency together within its row (a pixel's slack: Pretendard's line is 1.193 of its size),
-    // and the glass under them held dark enough that SemiBold strokes of that size keep 4.5 to 1 over any frame: their
-    // least, 0.46 in relative luminance (measured over the game's frames, the FPS counter's), against the most the glass
-    // may light them (main held the panel to the overlay's 0.074: its values came to 4.3 over a light song).
+    // scale in any shape (before, it set the frequencies at 11 times it: 8.25 in a 960x540 window, 4.2 to 1 over a light
+    // frame), a band's name and its frequency together within its row (a pixel's slack: Pretendard's line is 1.193 of its
+    // size), and the glass under them held dark enough that SemiBold strokes of that size keep 4.5 to 1 over any frame:
+    // their least, 0.46 in relative luminance (measured over the game's frames, the FPS counter's), against the most the
+    // glass may light them (before, it held the panel to the overlay's 0.074: its values came to 4.3 over a light song).
     int grey_bad = 0;
     for (const Shape& sh : shapes) {
         const float k0 = scale_for(sh.h, sh.dpi);
@@ -1671,9 +1671,9 @@ void sound_panel_checks() {
     if (contrast < 4.5f) std::printf("  the panel's grey words keep %.2f to 1 at the glass's most light, %.3f\n", static_cast<double>(contrast), static_cast<double>(kPanelGreyUnder));
     check(grey_bad == 0 && contrast >= 4.5f,
           "the sound panel's grey words: never under 10 pixels, a band's two lines within its row, and 4.5 to 1 at the most the glass may light them, over 16 shapes and scales");
-    // The equaliser's chips by their words (WIN-302; main made the five one width, "Custom" 3 and 4 pixels from its border
-    // and "Flat" 18 and 19): in each shape and either language, each word in the middle of its chip with the same room on
-    // both sides as every other chip's, at least the scale's 8, the chips 8 apart and the row as wide as the inside.
+    // The equaliser's chips by their words (WIN-302; before, it made the five one width, "Custom" 3 and 4 pixels from its
+    // border and "Flat" 18 and 19): in each shape and either language, each word in the middle of its chip with the same
+    // room on both sides as every other chip's, at least the scale's 8, the chips 8 apart and the row as wide as the inside.
     int chips_bad = 0;
     for (const Shape& sh : shapes) {
         for (const bool korean : {false, true}) {
@@ -1759,7 +1759,7 @@ void live_notice_checks() {
 
 // The question before quitting (overlay_scale.h's ask_rows, ask_mid_song): its line about the song's record only when
 // asked mid-song, the card without that line's row in the menus and its buttons 34 under the game's line there, as they
-// are 34 under the line mid-song (WIN-300; main said the song's line on every screen, the menus' too).
+// are 34 under the line mid-song (WIN-300; before, it said the song's line on every screen, the menus' too).
 void question_checks() {
     using player::overlay::ask_mid_song;
     using player::overlay::ask_rows;
@@ -1780,8 +1780,8 @@ void question_checks() {
 
 // A ban's notice as the PC player keeps it up (live_notice.h ban_of, hold_of): the server's "ban" read as a key with its
 // JSON escapes, the notice held while every answer carries it and taken again when its words change, let go at the first
-// answer with "" and the player's own words then, an older server or no answer changing nothing (WIN-301; main showed the
-// ban's notice for six seconds, then the game's own network error alone).
+// answer with "" and the player's own words then, an older server or no answer changing nothing (WIN-301; before, it showed
+// the ban's notice for six seconds, then the game's own network error alone).
 void ban_hold_checks() {
     using namespace player::live_notice;
     // The key with its colon: the kind's value "ban", before it, is no key; escapes as json_encode writes them, and

@@ -193,7 +193,7 @@ class FindTest(unittest.TestCase):
     def test_a_build_asked_for_by_hand_tries_again_within_the_day(self):
         # DEP-364: a fetch that failed holds the builder's next one off for a day (a server without a way out would wait at
         # every start), but a build asked for by hand (the App page's Build, ./opendmtq apk: the builder's --force) and a
-        # setup try again at once (main: one failed download during the first setup left the site without the installer
+        # setup try again at once (before: one failed download during the first setup left the site without the installer
         # for 24 hours, and no page said so).
         with Place() as p:
             windows_client.find(p.apk)

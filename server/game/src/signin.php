@@ -27,7 +27,7 @@ const OPENDMTQ_SIGN_INS = 8;
 
 // The table of the sign-ins, as SQLite's start step made it before the schema (bin/setup-db.php, which runs it on every
 // SQLite database at its start: odq_sign_in_table()). Every other database has it from the schema (server/schema), and no
-// request makes a table (DESIGN 2.4.9). access: the SHA-256 of the access token, in hex; key: the key the game login handed
+// request makes a table. access: the SHA-256 of the access token, in hex; key: the key the game login handed
 // out for it (null before); guid: the player that login gave; play_*: the play the game started last.
 const OPENDMTQ_SIGN_IN_TABLE = [
     // odq:sqlite: SQLite's start step alone.
@@ -61,7 +61,7 @@ function odq_sign_in_note(OdqDb $db, string $puid, string $access): void
     $db->run('INSERT INTO SignIn (access, puid, at) VALUES (:a, :p, :now)', [':a' => hash('sha256', $access), ':p' => $puid, ':now' => time()]);
     // The account's older sign-ins, past its newest ones (this one among them). The newest are read through a table of
     // their own (keep): MySQL and MariaDB take no LIMIT inside IN, nor a DELETE whose subquery reads the table it deletes
-    // from (DESIGN 2.4.3); SQLite reads it the same.
+    // from; SQLite reads it the same.
     $db->run('DELETE FROM SignIn WHERE puid = :p AND access NOT IN (SELECT access FROM
               (SELECT access FROM SignIn WHERE puid = :p ORDER BY at DESC, rowid DESC LIMIT ' . OPENDMTQ_SIGN_INS . ') AS keep)', [':p' => $puid]);
 }

@@ -1,4 +1,4 @@
-"""The figures of the Python parts (the admin service and its API, the worker) for monitoring, DESIGN.md 8: counters,
+"""The figures of the Python parts (the admin service and its API, the worker) for monitoring: counters,
 histograms and gauges kept in the process's memory under a lock (one process each), given in Prometheus' text format
 (OpenMetrics when asked) at the admin service's /opendmtq/admin/metrics and the worker's :8001/metrics, with the same
 names, types, help lines and labels as the PHP parts' (server/schema/metrics.json, read by both). On one PC the server's
@@ -541,7 +541,7 @@ def signed(header, key, now=None):
 
 
 def setting(name, default, database=None):
-    """A behaviour setting (DESIGN.md 4.2): the environment, then the database (ServerState: name = the setting's key,
+    """A behaviour setting: the environment, then the database (ServerState: name = the setting's key,
     value = its JSON text), then default."""
     value = os.environ.get(name, "").strip()
     if value:

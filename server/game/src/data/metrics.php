@@ -1,6 +1,6 @@
 <?php
 /*
- * The server's figures for monitoring (DESIGN.md 8): what each PHP request observed, counted right across Apache's many
+ * The server's figures for monitoring: what each PHP request observed, counted right across Apache's many
  * processes with nothing new to install, and given at /opendmtq/metrics in Prometheus' text format (OpenMetrics when the
  * scraper asks for it).
  *
@@ -96,7 +96,7 @@ final class OdqMetrics
     public static function start(string $part): void
     {
         self::$part = $part;
-        // Every statement, transaction, retry, connection and error of the data layer (W1's observer).
+        // Every statement, transaction, retry, connection and error of the data layer.
         OdqDb::$observer = [self::class, 'db'];
         // Once a process's request: the handler and the end's step are set once (a second start only names the part, so
         // that the handler never calls itself as the one before it).
@@ -726,7 +726,7 @@ final class OdqMetrics
     // ------------------------------------------------------------------------------------------------ the settings
 
     /*
-     * A behaviour setting (DESIGN.md 4.2): the environment (the Helm chart's, Compose's, .env's on a host install), then the
+     * A behaviour setting: the environment (the Helm chart's, Compose's, .env's on a host install), then the
      * database (ServerState, where the admin pages keep it: name = the setting's key, value = its JSON text), then $default.
      * A database that does not answer gives the default (and the figures go on).
      */
@@ -739,7 +739,7 @@ final class OdqMetrics
         if ($v !== false && trim($v) !== '') {
             return strtolower(trim($v));
         }
-        // An asset replica has no database (DESIGN.md 6.1): its environment or the default, nothing asked of one.
+        // An asset replica has no database: its environment or the default, nothing asked of one.
         if (self::parts() === ['assets']) {
             return $default;
         }
@@ -847,7 +847,7 @@ final class OdqMetrics
     /*
      * The admin service's figures (and its worker's, inside it on one PC) as sample lines by family: fetched from
      * ADMIN_URL's /opendmtq/admin/metrics within a second, signed with the server's internal key. None in Kubernetes,
-     * where each pod is scraped on its own (DESIGN.md 8.1), and none when it does not answer in time.
+     * where each pod is scraped on its own, and none when it does not answer in time.
      */
     public static function adminFigures(): array
     {
@@ -909,7 +909,7 @@ final class OdqMetrics
     // ------------------------------------------------------------------------------------------------ who may read
 
     /*
-     * Whether a scrape may read the figures (DESIGN.md 8.1): an API token that reads figures always may (from anywhere);
+     * Whether a scrape may read the figures: an API token that reads figures always may (from anywhere);
      * without one, METRICS_FROM says who: local (the server PC: loopback, or the stack's gateway under ADMIN_LOCAL=gateway,
      * as the admin pages), lan (and the private addresses: a cluster's Prometheus scrapes pods' addresses), token (nobody
      * without a token). A visit a proxy passed on (one of its headers) is never local nor the network's.

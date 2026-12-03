@@ -54,7 +54,7 @@ def server_env(values, found):
         "ADMIN_ON_PUBLIC_PORT": values.get("ADMIN_ON_PUBLIC_PORT", "yes"),
     })
     # The database (DATABASE_URL: unset, the SQLite file above), the cache and the behaviour settings, from .env as the
-    # rest; what the process's own environment sets counts over .env (DESIGN.md 4.2).
+    # rest; what the process's own environment sets counts over .env.
     e.update(part_settings(values))
     if WINDOWS and BUNDLE:
         # Apache loads PHP, and PHP its extensions, whose own DLLs (SQLite's, PostgreSQL's libpq, OpenSSL's, Apache's)

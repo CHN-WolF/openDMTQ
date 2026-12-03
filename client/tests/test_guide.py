@@ -52,7 +52,7 @@ class Leads(unittest.TestCase):
 class Names(unittest.TestCase):
     def test_the_sound_step_is_named_as_its_page(self):
         # One name for one step: the column's SOUND & SCREEN is its page's "Sound and screen", and the guides say "the
-        # sound and the screen" (main: SOUND CHECK in the column, "Sound and screen" over the page, "the picture and
+        # sound and the screen" (before: SOUND CHECK in the column, "Sound and screen" over the page, "the picture and
         # the sound" in the docs).
         import os
         name, title = i18n.TEXT["guide.sound.name"][0], i18n.TEXT["guide.sound.title"][0]

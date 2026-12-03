@@ -1,4 +1,4 @@
-"""The server's HTTPS certificate on a host install and the Windows bundle (DB-MSA decision 16): the same commands as
+"""The server's HTTPS certificate on a host install and the Windows bundle: the same commands as
 Docker Compose's (cli/opendmtq_cli/https.py), in the same words. These installs answer on plain HTTP alone (no edge, and
 no HTTPS door of Apache's), so `https` says that, as the admin pages' HTTPS group does, and `https check`, `https use`
 and `https own` say there is no HTTPS here to take a certificate.

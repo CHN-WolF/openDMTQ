@@ -6,7 +6,7 @@
 // The data layer: every statement of the site runs through it, on whichever database the server uses (DATABASE_URL:
 // SQLite as now, MySQL, MariaDB or PostgreSQL).
 require_once __DIR__ . '/../game/src/data/db.php';
-// The server's figures (DESIGN.md 8): a database failure written to the log is counted among the errors they show.
+// The server's figures: a database failure written to the log is counted among the errors they show.
 require_once __DIR__ . '/../game/src/data/metrics.php';
 
 /* A failure of the database, written to the part's log as it always was ("opendmtq: <what>: <the layer's words>") and
@@ -47,7 +47,7 @@ function site_db(): ?OdqDb
 }
 
 /*
- * What the server keeps in the database that two of its parts share (DESIGN.md 6.4), where files beside the database
+ * What the server keeps in the database that two of its parts share, where files beside the database
  * held it before 0.12.0 (the migrations copied each file in once, server/game/src/data/migrate.php import_files): every
  * part reads the one row, whichever replica or PC wrote it.
  *

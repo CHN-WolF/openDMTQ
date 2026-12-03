@@ -1,4 +1,4 @@
-"""The database's, the cache's and the settings' commands (DESIGN.md 10.5): what the admin pages' Settings card shows and
+"""The database's, the cache's and the settings' commands: what the admin pages' Settings card shows and
 does, from a terminal, on every install kind.
 
     db                                   which database the server keeps its data in, and its state
@@ -47,7 +47,7 @@ CHECK_UDID = "opendmtq-check"
 DATABASE_KEYS = ("DATABASE_URL", "DATABASE_PASSWORD", "DATABASE_PASSWORD_FILE", "DATABASE_PERSISTENT",
                  "DATABASE_KEY_PASSWORD", "DATABASE_KEY_PASSWORD_FILE")
 CACHE_KEYS = ("CACHE_URL", "CACHE_PASSWORD", "CACHE_PASSWORD_FILE", "CACHE_KEY_PASSWORD", "CACHE_KEY_PASSWORD_FILE")
-# What the server's parts read beside them (DESIGN.md 4.2's behaviour settings), from .env on a host install and the
+# What the server's parts read beside them (the figures' and the logs' settings), from .env on a host install and the
 # Windows bundle: handed to the parts with the two lists above.
 BEHAVIOUR_KEYS = ("METRICS", "METRICS_FROM", "LOG_FORMAT", "LOG_LEVEL")
 PART_KEYS = DATABASE_KEYS + CACHE_KEYS + BEHAVIOUR_KEYS
@@ -63,12 +63,12 @@ PASSWORD_FILES = {"DATABASE_PASSWORD_FILE": "DATABASE_PASSWORD", "DATABASE_KEY_P
                   "CACHE_PASSWORD_FILE": "CACHE_PASSWORD", "CACHE_KEY_PASSWORD_FILE": "CACHE_KEY_PASSWORD"}
 
 # A password typed at the terminal is kept in data/secrets/<this>, readable by its owner only, and named in .env by
-# DATABASE_PASSWORD_FILE: .env never holds it (as Docker Compose's bundled database's password, DESIGN.md 11.2).
+# DATABASE_PASSWORD_FILE: .env never holds it (as Docker Compose's bundled database's password).
 TYPED_PASSWORD = "database-password"
 # The cache's password given in a file, kept the same way (the admin pages keep theirs under the same name).
 TYPED_CACHE_PASSWORD = "cache-password"
 
-# How the kinds are named on the terminal and in the pages (DESIGN.md 10.2 db.kind_*).
+# How the kinds are named on the terminal and in the pages.
 KINDS = {"sqlite": "SQLite", "mysql": "MySQL", "mariadb": "MariaDB", "pgsql": "PostgreSQL"}
 # The oldest version of each that this server works with (the data layer's OLDEST), for the words of a refusal.
 OLDEST = {"mysql": "MySQL 8.4", "mariadb": "MariaDB 10.11", "pgsql": "PostgreSQL 14"}
@@ -80,7 +80,7 @@ TLS_WORDS = {"verify": "On, its certificate checked", "on": "On, its certificate
 # The cache client's time limit to connect (the data layer's cache.py CONNECT_TIMEOUT), for the words of a timeout.
 CACHE_CONNECT_SECONDS = 0.05
 
-# The connection settings' own commands, for `settings set` of one of them (DESIGN.md 10.5): by the key or its family.
+# The connection settings' own commands, for `settings set` of one of them: by the key or its family.
 OWN_COMMANDS = {"DATABASE": "db move (another database) or db set (the same one)", "CACHE": "cache use",
                 "PUBLIC_HOST": "host", "LISTEN_PORT": "port", "SERVER_NAME": "name", "ADMIN_PASSWORD": "password"}
 
@@ -88,9 +88,7 @@ OWN_COMMANDS = {"DATABASE": "db move (another database) or db set (the same one)
 # ------------------------------------------------------------------------------------------------ words
 
 def why_words(why, detail="", where=None):
-    """A connection's or a target's reason in the pages' words (DESIGN.md 10.2 db.why_*, and the reasons the two data
-    layers added: login_cert, no_access, no_tls, no_schema, driver, ca, client_cert, client_cert_refused,
-    client_cert_needed), for the terminal.
+    """A connection's or a target's reason in the pages' words (their db.why_* lines), for the terminal.
     where: what the reason names ({"address", "host", "name", "seconds", "dialect", "kind", "version", "v"})."""
     w = dict(where or {})
     words = {
@@ -205,7 +203,7 @@ def last_words(text):
 
 def certificate(path):
     """The first certificate in a PEM file (a certificate, or a chain or a bundle whose first is the one in use), as the
-    pages say it (decision 16): {"subject", "issuer", "names", "ends" (its day), "ends_at" (Unix time), "ended",
+    pages say it: {"subject", "issuer", "names", "ends" (its day), "ends_at" (Unix time), "ended",
     "fingerprint"}, or {"problem"} for a file that cannot be read or holds none. Read with Python's own ssl, so that
     nothing new is needed for it."""
     try:
@@ -263,7 +261,7 @@ def certificate(path):
 
 
 def certificate_words(path):
-    """A certificate's line: its file, subject, end and fingerprint (decision 16: what the pages show of one in use)."""
+    """A certificate's line: its file, subject, end and fingerprint, as the pages show one in use."""
     c = certificate(path)
     if "problem" in c:
         return f"{path}: {c['problem']}"
@@ -376,8 +374,8 @@ def step_look(env):
 
 
 def step_test(env, own_id=None, here=False, own_address=None, own_env=None, change=False):
-    """Whether the database env names answers and could take this server's data (DESIGN.md 5.3 step 1, the Database
-    group's Test): data.move.check_target's answer, with its settings (described()) and its size when it answers. own_id:
+    """Whether the database env names answers and could take this server's data (the Database group's Test, and a move's
+    first step): data.move.check_target's answer, with its settings (described()) and its size when it answers. own_id:
     this server's database id (step_look's db_id), which tells a copy of its own data there from another server's. here:
     whether env names the database the server runs on now, whose worker's lease is its own: True (its own settings, or new
     ones for it), or the server's own database's look (step_look's answer) to tell it by its address. own_address: the
@@ -414,7 +412,7 @@ def step_test(env, own_id=None, here=False, own_address=None, own_env=None, chan
 
 
 def step_check(env, dialect):
-    """The values of the server's database that a database of dialect would refuse (DESIGN.md 5.3 step 2):
+    """The values of the server's database that a database of dialect would refuse:
     data.move.check_source's report ({"too_long", "bad_value", "not_utf8"})."""
     _, data_move, _, _ = _layer()
     s, refused = parsed(env)
@@ -434,7 +432,7 @@ def step_check(env, dialect):
 
 
 def step_copy(env, target_env, work):
-    """A move's copy (DESIGN.md 5.3 steps 5 and 6): the source's snapshot of every table but the process' own, loaded into
+    """A move's copy: the source's snapshot of every table but the process' own, loaded into
     the target (prepared by the migrations already), and the two canonical dumps compared. {"ok", "rows" by table} or
     {"ok": False, "why": differ and the others, "table", "detail"}. work: the folder of the snapshot."""
     data_db, data_move, _, _ = _layer()
@@ -470,7 +468,7 @@ def step_copy(env, target_env, work):
 
 
 def step_dump(env, path):
-    """The canonical dump of the server's database into path (DESIGN.md 5.4): {"ok", "lines"}."""
+    """The canonical dump of the server's database into path: {"ok", "lines"}."""
     _, data_move, _, _ = _layer()
     s, refused = parsed(env)
     if refused:
@@ -487,7 +485,7 @@ def step_dump(env, path):
 
 
 def step_snapshot(env, path):
-    """A backup's database from the server's (DESIGN.md 5.1): a SQLite file at path holding a backup's tables, made
+    """A backup's database from the server's: a SQLite file at path holding a backup's tables, made
     from any database by one consistent read (the online backup on SQLite). {"ok", "rows" by table}."""
     data_db, data_move, _, _ = _layer()
     s, refused = parsed(env)
@@ -511,7 +509,7 @@ def step_snapshot(env, path):
 def step_restore_into(env, path):
     """A backup's database (path: its snapshot, brought to this release's schema by setup-db.php --snapshot) restored
     into the server's network database in one transaction under the restore guard, today's tokens, accounts, webhooks,
-    sign-ins, numbers, broadcast switches and settings kept (DESIGN.md 5.2). {"ok", "rows" by table}."""
+    sign-ins, numbers, broadcast switches and settings kept. {"ok", "rows" by table}."""
     data_db, data_move, _, _ = _layer()
     s, refused = parsed(env)
     if refused:
@@ -1019,7 +1017,7 @@ class Commands:
         else:
             rows.append(("Where", look.get("shown", "")))
             rows.append(("Encryption", TLS_WORDS.get(look.get("tls"), look.get("tls", ""))))
-            # The certificates in use (decision 16): what each is and when it ends, never a key.
+            # The certificates in use: what each is and when it ends, never a key.
             if look.get("ca"):
                 rows.append(("Authority", certificate_words(look["ca"])))
             if look.get("cert"):
@@ -1119,7 +1117,7 @@ class Commands:
 
     def move(self, url, password_file=None, replace=False, use_data=False):
         """./opendmtq db move URL: the server's data copied to another database, both checked to hold the same, and the
-        server started on it (DESIGN.md 5.3). The data in the old one stays as it was. Another OpenDMTQ server's data
+        server started on it. The data in the old one stays as it was. Another OpenDMTQ server's data
         there: replaced with --replace, after a backup of it beside this server's; or, on a server with nothing of its
         own yet (no player, play, account or webhook), used as it is with --use-data. A copy of this server's own data
         there (an earlier move) is replaced without asking; a database another running server works on is refused."""
@@ -1144,7 +1142,7 @@ class Commands:
                                + (f" ({last_words(said)})" if last_words(said) else "") + ". Nothing changed.")
             source = self.runner.run("look", self.place.environ())
         # A server with no data yet (no SQLite file before its first start): nothing to copy, the new database is chosen
-        # (the first setup's choice, DESIGN.md 10.2).
+        # (the first setup's choice).
         fresh = source.get("state") == "none"
         # Else a source the copy can read whole: at this release's schema (its snapshot's tables are the target's).
         if not fresh and source.get("state") not in ("ok", "read_only"):
@@ -1214,7 +1212,8 @@ class Commands:
                 stopped(f"{len(report[kind])} {what} ({', '.join(tables)}: {rows})")
         running = self.place.running()
         if running:
-            # Nothing may be written between the copy and the comparison (STATUS.md 13:23: a stop, not the notice).
+            # Nothing may be written between the copy and the comparison: the server stops for it, since the maintenance
+            # notice alone leaves the games already in writing.
             self.place.say("Stopping the server for the move")
             self.place.stop()
         moved = False
@@ -1421,7 +1420,7 @@ class Commands:
         return 0
 
     def dump(self, path):
-        """./opendmtq db dump FILE: the canonical dump (DESIGN.md 5.4), into FILE on this PC."""
+        """./opendmtq db dump FILE: the canonical dump, into FILE on this PC."""
         # Written by the step beside the backups (where a container can write too), then moved where it was asked for.
         there, here = self.place.scratch(f".dump-{os.getpid()}.jsonl")
         try:
@@ -1556,7 +1555,7 @@ class Commands:
         return 0
 
     def cache_empty(self):
-        """./opendmtq cache empty: every key under the server's prefix gone; nothing is lost (DESIGN.md 7.1)."""
+        """./opendmtq cache empty: every key under the server's prefix gone; nothing is lost."""
         out = self.runner.run("cache-empty", self.cache_environ()[0])
         self.no_cache_layer(out)
         if not out.get("ok"):

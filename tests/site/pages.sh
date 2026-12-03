@@ -36,7 +36,7 @@ cleanup() {
 trap cleanup EXIT
 
 [ -n "${NO_BUILD:-}" ] || docker build -q -t "$IMAGE" "$ROOT/server" >/dev/null
-# The two PDO drivers the network databases need, added in a layer while the image has none (DESIGN.md 11.1).
+# The two PDO drivers the network databases need, added in a layer while the image has none.
 if ! docker run --rm --entrypoint php "$IMAGE" -m | grep -q '^pdo_pgsql$'; then
   docker build -q -t "$IMAGE-drivers" - >/dev/null <<DOCKERFILE
 FROM $IMAGE

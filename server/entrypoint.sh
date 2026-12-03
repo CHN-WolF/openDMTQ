@@ -2,7 +2,7 @@
 # Prepares the database and the server's settings, then hands over to Apache.
 set -eu
 
-# The server's part (DESIGN.md 6.1): all, the default, every part in one Apache as one PC runs it (api, its name in the Helm
+# The server's part: all, the default, every part in one Apache as one PC runs it (api, its name in the Helm
 # chart before the parts, is the same); or one alone, as the Helm chart runs them with a network database: game (the
 # phones' and the PC client's requests), site (the players' pages and downloads), live (the broadcasts' uploads and video)
 # or assets (a replica that only serves the game's files). ROLE itself stays as it was given: PHP reads it too.
@@ -190,7 +190,7 @@ fi
 # Whether HTTPS works is decided per request, not now: the server follows the certificate and the
 # edge without a restart. It counts as working while the authority's certificate is there
 # (/srv/https/ca.crt, made by ./opendmtq up), or the edge says it answers with the owner's own certificate
-# (/srv/https/edge-owner, DB-MSA decision 16), and the edge has not said it runs without HTTPS
+# (/srv/https/edge-owner), and the edge has not said it runs without HTTPS
 # (/srv/https/edge-plain, which an edge that fell back to plain HTTP leaves there).
 # The portal's pages on the plain door: a browser that asks for them goes to HTTPS while it works (the same
 # test per request as the admin pages below). Only pages a person reads, only GET and HEAD. The game's paths, /apk,

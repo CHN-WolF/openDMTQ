@@ -237,7 +237,7 @@ def restart_server():
     if not song_list():
         die("could not prepare data/custom (see above)")
     ensure_https(env.load(ENV_FILE).get("PUBLIC_HOST", ""))
-    # The owner's certificate held to its check again, for the address as it is now (DB-MSA decision 16).
+    # The owner's certificate held to its check again, for the address as it is now.
     https_commands().recheck()
     # The edge too: it reads the certificate when it starts.
     system.compose("up", "-d", "--force-recreate", "server", "admin", "edge")
@@ -406,7 +406,7 @@ def cmd_up(args):
         die(owner)
     system.build("server", "builder", "admin")
     # A network database (DATABASE_URL) that does not answer is said in the Database group's words before anything
-    # starts on it (DESIGN.md 11.2); SQLite's file the server's start makes or upgrades itself.
+    # starts on it; SQLite's file the server's start makes or upgrades itself.
     problem = database_problem()
     if problem:
         die(f"the database cannot be used: {problem}. The server keeps its data there (DATABASE_URL in .env); "
@@ -427,7 +427,7 @@ def cmd_up(args):
     if not song_list():
         die("could not prepare data/custom (see above)")
     renewed = ensure_https(host)
-    # The owner's certificate held to its check again before the edge starts with it (DB-MSA decision 16): one that
+    # The owner's certificate held to its check again before the edge starts with it: one that
     # ended or changed since its check is never answered with.
     owners = https_commands().recheck()
     # An admin password, created once.
@@ -977,7 +977,7 @@ def cmd_repair(args):
     system.build("server", "builder", "admin")
     ok("images built from this folder")
     ensure_https(host)
-    # The owner's certificate held to its check again before the edge starts with it (DB-MSA decision 16).
+    # The owner's certificate held to its check again before the edge starts with it.
     https_commands().recheck()
     # The steps that look at the data, in the tools container as the admin pages run them.
     values = env.load(ENV_FILE)
@@ -1266,7 +1266,7 @@ def commit_gates(sha):
 
 # How many players are in a song or on air right now, asked of the server's own database by its own data layer (its
 # settings from its environment: DATABASE_URL, else the SQLite file the image names), the time a bound number of this
-# moment's (the program's clock, as every database takes it: DESIGN.md 2.4 rule 8).
+# moment's (the program's clock, as every database takes it).
 PLAYING_NOW = "SELECT COUNT(*) FROM LiveSwitch WHERE playing = 1 AND play_at > :since"
 # The statement in the server's PHP, as a string of its own (JSON's quoting is PHP's for this text).
 PLAYERS_NOW = ('require "/opt/opendmtq/game/src/data/db.php"; '
@@ -1638,7 +1638,7 @@ CHECKED_IN_SERVER = "/opt/opendmtq-check"
 
 
 class ComposeHttps(https.Place):
-    """This copy's HTTPS (DB-MSA decision 16): the edge's files in data/https, the check in the server's image, the
+    """This copy's HTTPS: the edge's files in data/https, the check in the server's image, the
     edge started again by compose."""
 
     cli = "./opendmtq"
@@ -1728,7 +1728,7 @@ def run_db(name, args):
 
 
 # The database and cache servers compose.yaml offers on this PC, each under a profile of its own, for an owner who wants
-# one beside the server (DESIGN.md 11.2): the service, and where the server's containers reach it on the stack's network.
+# one beside the server: the service, and where the server's containers reach it on the stack's network.
 # Their password is one made here, in data/secrets (each service reads it from there).
 BUNDLED = {"mariadb": "mariadb://opendmtq@mariadb:3306/opendmtq", "postgres": "postgres://opendmtq@postgres:5432/opendmtq",
            "valkey": "redis://opendmtq@valkey:6379/0"}
@@ -1824,7 +1824,7 @@ def cmd_cache_use_bundled(args):
 
 def database_problem():
     """Why the network database .env names cannot be used, in the Database group's words, or None (on SQLite always:
-    the server's start makes or upgrades its file). up asks it before it starts the rest (DESIGN.md 11.2)."""
+    the server's start makes or upgrades its file). up asks it before it starts the rest."""
     place = ComposePlace()
     if not place.values().get("DATABASE_URL") and not os.environ.get("DATABASE_URL"):
         return None
@@ -1958,13 +1958,13 @@ def main(argv=None):
     # The database, the cache and the settings, as the admin pages' Settings card has them (a host install's program has
     # the same ones, in the same words).
     groups = db.add_commands(sub, run_db)
-    # Docker Compose's own: a database or a cache that runs on this PC in a container beside the server (DESIGN.md 11.2).
+    # Docker Compose's own: a database or a cache that runs on this PC in a container beside the server.
     p = groups["db"].add_parser("use", help="keep the data in a database on this PC in its own container (mariadb or "
                                             "postgres), or back in SQLite's file (sqlite)")
     p.add_argument("what", choices=["mariadb", "postgres", "sqlite"])
     p.add_argument("--replace", action="store_true", help="replace another OpenDMTQ server's data there")
     p.set_defaults(fn=cmd_db_use)
-    # The server's HTTPS certificate (DB-MSA decision 16), as the admin pages' HTTPS group has it.
+    # The server's HTTPS certificate, as the admin pages' HTTPS group has it.
     https.add_commands(sub, run_https)
 
     args = ap.parse_args(argv)

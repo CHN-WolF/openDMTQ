@@ -1,7 +1,7 @@
 <?php
 /*
- * /opendmtq/metrics: the server's figures for an outside monitor (Prometheus, or anything that reads its text format),
- * DESIGN.md 8. Who may read them is METRICS_FROM's (this PC, this PC and the local network, or an API token that reads
+ * /opendmtq/metrics: the server's figures for an outside monitor (Prometheus, or anything that reads its text format;
+ * docs/monitoring.md). Who may read them is METRICS_FROM's (this PC, this PC and the local network, or an API token that reads
  * figures); while METRICS is off the address answers 404. The work is OdqMetrics::scrape()'s
  * (server/game/src/data/metrics.php): the counters of every Apache process folded, the parts' versions and uptime, and on
  * one PC the admin service's figures with them.

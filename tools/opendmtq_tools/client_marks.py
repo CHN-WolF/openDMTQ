@@ -2,10 +2,9 @@
 has them, its package name, the parts of its platform SDK and of its screens the patcher edits, the runtime's tweaks of
 its code, the bundle of its data that added songs' tiles are made from, the original server's pictures the game server
 offers (written into server/game/src/client_names.php), and the names the runtime and the player look up in its code
-(written into arm32/src/client_names.h). The
-repository's text names none of the game's servers, its app or its code (the owner's rule for every page, comment, test
-and name of the project), so they are kept here as one table, compressed (zlib) and base64-encoded, and read by their
-role: the rest of the code says what each is for, never what it is called.
+(written into arm32/src/client_names.h). The repository's text names none of the game's servers, its app or its code, in
+no page, comment, test or name (cli/tests/test_repo.py reads every file), so they are kept here as one table, compressed
+(zlib) and base64-encoded, and read by their role: the rest of the code says what each is for, never what it is called.
 
     python3 -m opendmtq_tools.client_marks          prints the table, decoded, as JSON (for whoever changes it)
     python3 -m opendmtq_tools.client_marks FILE     prints this table's lines made again from a JSON file

@@ -57,7 +57,7 @@ def player_rows(only=None):
         # The player number is the guid (the Profile links and the actions use it). Scores are
         # summed capped, so rows saved before the server capped them cannot overflow the sum. Grouped by the name too,
         # which the players' rows give one of per player: MySQL and PostgreSQL take no column that is neither grouped nor
-        # counted (DESIGN 2.4 rule 4).
+        # counted.
         rows = con.execute(
             f"""SELECT m.guid AS id, COALESCE(m.nickname, '') AS nickname, COUNT(p.pattern_id) AS charts,
                        COALESCE(SUM(MIN(MAX(p.score, 0), 2147483647)), 0) AS total
@@ -75,7 +75,7 @@ def player_rows(only=None):
         # How each has been playing, for the list's last played column and its small line.
         activity = insights.player_activity(con, only=only)
         # Each player's phones, counted by the player's number: grouped by a column of a derived table, since MariaDB takes
-        # no grouping by an expression the list repeats (DESIGN 2.4 rule 4).
+        # no grouping by an expression the list repeats.
         phones = {r[0]: r[1] for r in con.execute(
             "SELECT phone.guid, COUNT(*) FROM (SELECT CAST(guid AS INTEGER) AS guid FROM Member WHERE udid IS NOT ? AND guid IS NOT NULL"
             + (" AND CAST(guid AS INTEGER) = ?" if one else "") + ") phone GROUP BY phone.guid",
@@ -229,7 +229,7 @@ def act(pid, action, seen, name=""):
 
 def forget_player(tx, pid, action):
     """A player's records gone (reset), or the player with them (delete), in the caller's transaction: every table is the
-    schema's, so each statement is there to run (DESIGN 2.4 rule 9)."""
+    schema's, so each statement is there to run."""
     tx.execute("DELETE FROM Play WHERE user_id = ?", (pid,))
     tx.execute("DELETE FROM PlayLog WHERE user_id = ?", (pid,))
     # Their achievements go with the records that earned them.

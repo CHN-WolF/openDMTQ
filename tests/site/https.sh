@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The owner's own certificate for the server's HTTPS (DB-MSA decision 16), with made-up certificates
+# The owner's own certificate for the server's HTTPS, with made-up certificates
 # (tests/site/https-make.php):
 #
 #   SRV-300  server/edge/check.php passes a whole chain of the owner's whose key matches and whose names cover the address,

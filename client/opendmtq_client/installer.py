@@ -943,7 +943,7 @@ class Installer:
     def _close(self):
         if self.busy:
             # Velopack is writing or removing files, or the data is being deleted: the window stays until it is done
-            # (or the time limit stops it), and says so where the work's line is (main answered the close button and
+            # (or the time limit stops it), and says so where the work's line is (before, it answered the close button and
             # Alt+F4 with nothing at all).
             self.window.say(self.words("setup.busy.close"))
             return

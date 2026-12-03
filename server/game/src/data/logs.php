@@ -1,6 +1,6 @@
 <?php
 /*
- * The server's logs for a log collector (DESIGN.md 8.3): LOG_FORMAT (text, json) and LOG_LEVEL (info, debug, warning) as
+ * The server's logs for a log collector: LOG_FORMAT (text, json) and LOG_LEVEL (info, debug, warning) as
  * the environment sets them or, where it sets none, as the admin pages keep them (ServerState: name = the setting's key,
  * value = its JSON text). Apache's logging is written from them into logs.conf in the run folder, which opendmtq.conf
  * includes:

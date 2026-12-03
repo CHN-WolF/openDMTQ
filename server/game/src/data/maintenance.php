@@ -1,6 +1,6 @@
 <?php
 /*
- * The clean-ups (DESIGN.md 3.4): a year of plays and of purchases kept, and what has run out deleted (the admin pages'
+ * The clean-ups: a year of plays and of purchases kept, and what has run out deleted (the admin pages'
  * sign-ins, the one-time links, the values shown once, the sign-in tries past their ten minutes, the leases), the jobs and
  * the record of changes kept to their newest, every account's game sign-ins kept to its newest eight. One statement each,
  * through the data layer: SQLite's start runs them as it ran the year's clean-up (setup-db.php), and on a network database

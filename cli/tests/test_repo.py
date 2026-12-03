@@ -135,9 +135,9 @@ class DashesTest(unittest.TestCase):
 
 
 class DownloadWordTest(unittest.TestCase):
-    def test_the_owners_word_for_getting_the_app(self):
+    def test_one_korean_word_for_getting_the_app(self):
         # Getting the app or a file is "다운로드" in every Korean string, the site's, the admin pages', the launcher's and
-        # the player's (the owner's word, "앱 다운로드"; 내려받기 had taken its place in 48 of them).
+        # the player's ("앱 다운로드"; before, 내려받기 stood in 48 of them).
         paths = [os.path.join(ROOT, *p.split("/")) for p in (
             "server/portal/strings.php", "tools/opendmtq_tools/strings.py", "client/opendmtq_client/i18n.py")]
         paths += glob.glob(os.path.join(ROOT, "arm32", "desktop", "*.cpp")) + glob.glob(os.path.join(ROOT, "arm32", "desktop", "*.h"))
@@ -150,7 +150,7 @@ class DownloadWordTest(unittest.TestCase):
 class AdviceTest(unittest.TestCase):
     def test_no_usage_advice_in_the_pages_and_the_programs(self):
         # The pages, the command line, the host program and the bundle's guide say what a person must do to go on, never
-        # how to use the tool or whom to ask (the owner's rule): the phrases that did are gone. The README and the docs
+        # how to use the tool or whom to ask: the phrases that did are gone. The README and the docs
         # keep "use only files you have the right to use".
         paths = [os.path.join(ROOT, *p.split("/")) for p in (
             "server/portal/strings.php", "tools/opendmtq_tools/strings.py", "host/windows/README.txt")]
@@ -172,10 +172,10 @@ class AdviceTest(unittest.TestCase):
 class GuidesFactsTest(unittest.TestCase):
     def test_the_guides_state_facts_not_advice(self):
         # DEP-134: the README and the guides say what is so, and what a reader must do to go on as the step; no
-        # recommendation, warning or advice beside it (the owner's rule, as AdviceTest holds the pages and programs to it).
-        # main recommended two cores and 4 GB in three places and Android 8 in a table, warned that passwords would then
-        # cross the internet in clear, said to copy the database never by hand and to edit .env by hand only for what no
-        # command sets, and passed on what another project's guide recommends. The test cases say what a test saw.
+        # recommendation, warning or advice beside it, as AdviceTest holds the pages and programs to it. Before, they
+        # recommended two cores and 4 GB in three places and Android 8 in a table, warned that passwords would then cross
+        # the internet in clear, said to copy the database never by hand and to edit .env by hand only for what no command
+        # sets, and passed on what another project's guide recommends. The test cases say what a test saw.
         phrases = (r"(?<!install-)\brecommend", r"\bnever by hand\b", r"\bby hand only\b", r"\bwould then\b",
                    r"\bKnown kind issue\b", r"\bat your own risk\b", r"\bmake sure\b")
         guides = [p for p in glob.glob(os.path.join(ROOT, "docs", "*.md")) if not p.endswith("test-cases.md")]
@@ -196,7 +196,7 @@ class HeadlessSetupTest(unittest.TestCase):
     def test_the_install_guide_says_where_the_files_go_on_a_computer_without_a_screen(self):
         # DEP-135: on a computer without a screen the setup's address opens in another computer's browser, and the setup
         # there looks in the server's own folders only: the Linux steps say so, and how the files get there or are named
-        # (main said only that the address is printed, and a first owner found no way to the files).
+        # (before, it said only that the address is printed, and a first owner found no way to the files).
         with open(os.path.join(ROOT, "docs", "install.md"), encoding="utf-8") as f:
             text = f.read()
         linux = " ".join(text.split("\n## Linux or macOS\n", 1)[1].split("\n## ", 1)[0].split())
@@ -226,7 +226,7 @@ class SecurityModelTest(unittest.TestCase):
         # any network that opens the PC's address or its network's gateway, and a TCP tunnel on the PC all reach the
         # server from the stack network's gateway, which the server takes for the server PC's own (server/entrypoint.sh
         # LOCAL_FROM, and Play on this PC: this_pc.py). The security model says so, and what keeps the admin pages to the
-        # PC then (ADM-179; main's said only that a proxy's headers make a visit one from elsewhere).
+        # PC then (ADM-179; before, it said only that a proxy's headers make a visit one from elsewhere).
         with open(os.path.join(ROOT, "docs", "architecture.md"), encoding="utf-8") as f:
             model = " ".join(re.search(r"## Security model\n(.*?)\n## ", f.read(), re.S).group(1).split())
         for words in ("a container of the same machine on any Docker network", "a TCP tunnel or stream proxy running on the PC",
@@ -303,7 +303,7 @@ class DocVersionsTest(unittest.TestCase):
 
     def test_the_docker_way_follows_the_release(self):
         # DEP-131: a clone of the source is of one release, as the downloads are: the install guide clones the chart's
-        # release by its tag and updates to a release's tag, and no page tells an owner to pull a branch (main's clone
+        # release by its tag and updates to a release's tag, and no page tells an owner to pull a branch (before, the clone
         # followed the main branch, so a new server ran the commits past the release, and git pull took it further).
         from pathlib import Path
         version = self.versions.chart_version(Path(ROOT))
@@ -313,7 +313,7 @@ class DocVersionsTest(unittest.TestCase):
                       docker)
         self.assertIn(f"git fetch origin tag v{version} && git checkout -q v{version}\n./opendmtq up\n", docker)
         pages = [os.path.join(ROOT, "README.md"), os.path.join(ROOT, ".github", "SECURITY.md")]
-        # The guides an owner follows: the test cases say what main did, in its words.
+        # The guides an owner follows: the test cases say what was there before, in its words.
         pages += [p for p in glob.glob(os.path.join(ROOT, "docs", "*.md")) if not p.endswith("test-cases.md")]
         for path in pages:
             with open(path, encoding="utf-8") as f:
@@ -380,7 +380,7 @@ class FiguresTest(unittest.TestCase):
 
 class PlayersGuideTest(unittest.TestCase):
     """DEP-132: each guide is for its reader. The PC client's guide is the players': how the player draws, sounds, lays
-    its pieces out and was measured is the architecture's (main's guide had all of it, 11,372 words); and the move of a
+    its pieces out and was measured is the architecture's (before, the guide had all of it, 11,372 words); and the move of a
     server off port 80 with 0.11.0 is told once, in the install guide, which the other guides link to."""
 
     @staticmethod
@@ -493,7 +493,7 @@ class OneWordingTest(unittest.TestCase):
     def test_the_account_transfer_is_told_in_the_games_own_words(self):
         # DEP-139: the game's OPTION shows the player's TRANSFER CODE, and the arrow beside it opens the transfer code's
         # input on the other device, which takes it with Select and starts the game again as that player (under Wine,
-        # GAME-148's run). The phone's and the PC's guides say so (main named two buttons the game has not).
+        # GAME-148's run). The phone's and the PC's guides say so (before, it named two buttons the game has not).
         for page in ("play.md", "windows-player.md"):
             with open(os.path.join(ROOT, "docs", page), encoding="utf-8") as f:
                 text = " ".join(f.read().split())
@@ -503,10 +503,49 @@ class OneWordingTest(unittest.TestCase):
                 self.assertNotIn(gone, text, page)
 
 
+class NamedDocumentsTest(unittest.TestCase):
+    """DEP-380: a document the repository's text names is in the repository: a reader who follows a name finds the file."""
+    # What the tree's own scripts write, never kept: a release's notes (.github/release.sh, release.yml) and the SQL
+    # inventory (.github/sqlscan.py --inventory).
+    WRITTEN = re.compile(r"release-notes\.md|SQL-(?:RULES|<area>|[A-Z-]+)\.md")
+    # A document's name, without the folders before it (those are a link's or a pointer's own checks).
+    NAME = re.compile(r"(?<![\w.>-])[\w.<>-]*\w\.md\b")
+
+    @classmethod
+    def missing(cls, text, there):
+        """The documents text names that are not among there, and that no script of the tree writes."""
+        return sorted({n for n in cls.NAME.findall(text) if n not in there and not cls.WRITTEN.fullmatch(n)})
+
+    def test_every_document_a_file_names_is_in_the_repository(self):
+        files = OriginalNamesTest.pages() + OriginalNamesTest.tree()
+        there = {os.path.basename(path) for path in files}
+        # The third-party code as its makers wrote it.
+        theirs = (os.path.join("arm32", "desktop", "third_party") + os.sep, os.path.join("server", "portal", "hls") + os.sep)
+        wrong = []
+        for path in files:
+            rel = os.path.relpath(path, ROOT)
+            if rel.startswith(theirs):
+                continue
+            try:
+                with open(path, encoding="utf-8") as f:
+                    text = f.read()
+            except (UnicodeDecodeError, OSError):
+                continue
+            wrong += [f"{rel}: {name}" for name in self.missing(text, there)]
+        self.assertEqual(wrong, [])
+
+    def test_a_document_that_is_not_there_is_found(self):
+        there = {"README.md", "database.md"}
+        # Put together here, so that this file names no document that is not there.
+        gone = "PLAN" + ".md"
+        self.assertEqual(self.missing(f"as {gone} 2.4 says, and (docs/{gone})", there), [gone])
+        self.assertEqual(self.missing("docs/database.md, [the README](../README.md#start), $OUT/release-notes.md", there), [])
+
+
 class OriginalNamesTest(unittest.TestCase):
     """DEP-130: the README and the guides, their figures among them, name none of the game's own: its original hosts,
-    its platform and SDK, its app's package and another edition, its data files, its code, its songs (the owner's rule).
-    They say what each is for instead. DEP-137: every other text file of the repository (code, comments, tests, fixtures,
+    its platform and SDK, its app's package and another edition, its data files, its code, its songs. They say what each
+    is for instead. DEP-137: every other text file of the repository (code, comments, tests, fixtures,
     scripts, other guides) names none of them either, but for the client data's own files and the protocol's own keys,
     which the code must name to serve and read them; a name the code must use is in client_marks.py's table, encoded.
     The words are kept here as digests only, so that this file names none of them."""
@@ -1152,7 +1191,7 @@ class HostPortsTest(unittest.TestCase):
     def test_a_move_behind_a_router_says_its_forward_and_keeps_a_routers_own_port(self):
         # The host program's port command on an internet address (DEP-113): on the server's own port the address moves with
         # it and the router's new forward is said; a router's own port (8443) stays, with the app phones have, LISTEN_PORT
-        # moving alone and the forward of 8443 going on to it (main said nothing of the router and rewrote 8443).
+        # moving alone and the forward of 8443 going on to it (before, it said nothing of the router and rewrote 8443).
         from opendmtq_host import commands
         for text, address, line, phones in (
                 ("PUBLIC_HOST=game.example.com:8791\nLISTEN_PORT=8791\nADMIN_PASSWORD=x\n", "game.example.com:9000",
@@ -1223,7 +1262,7 @@ class HostPortsTest(unittest.TestCase):
     def test_an_exposed_host_install_on_port_80_moves_and_the_router_is_told(self):
         # The Windows bundle or a host install exposed before 0.11.0 on port 80: its public port moves with its own and the
         # router is told to forward the new one; one forwarded from another public port keeps that port and the address,
-        # the forward going to the new port (DEP-91; main rewrote the public port too and said nothing of the router).
+        # the forward going to the new port (DEP-91; before, it rewrote the public port too and said nothing of the router).
         from opendmtq_host import commands
         for text, address, lines in (
                 ("PUBLIC_HOST=game.example.com\nLISTEN_PORT=80\nADMIN_PASSWORD=x\n", "game.example.com:8791",
@@ -1339,7 +1378,7 @@ class GetScriptTest(unittest.TestCase):
         self.assertIn(f"Downloading OpenDMTQ 1.1.0 into {self.root}/openDMTQ again", said)
 
     def test_a_system_without_sudo_is_told_how_to_have_it_before_anything_is_downloaded(self):
-        # Debian's minimal install has no sudo: main went on to the packages and ended with "sudo: command not found"
+        # Debian's minimal install has no sudo: before, it went on to the packages and ended with "sudo: command not found"
         # (exit 127). Every program of this system but sudo, and the stand-in id.
         bare = os.path.join(self.root, "bare")
         os.makedirs(bare)
@@ -1502,8 +1541,8 @@ for i, pkg in enumerate(("apache2", "php8.3-cli", "default-jre-headless")):
             return code, said, kept
 
     def test_how_far_apt_is_is_said_as_it_goes(self):
-        # main said "System packages (apt)", then debconf's note, then nothing until apt had ended (about ten minutes on
-        # Ubuntu 24.04).
+        # Before, it said "System packages (apt)", then debconf's note, then nothing until apt had ended (about ten minutes
+        # on Ubuntu 24.04).
         code, said, kept = self.install_apt()
         self.assertEqual(code, 0, said)
         lines = [line.strip() for line in said.splitlines()]
@@ -1530,7 +1569,7 @@ for i, pkg in enumerate(("apache2", "php8.3-cli", "default-jre-headless")):
         self.assertIn("\r\x1b[K  33 %  Downloading 3 packages", said)
         self.assertIn("\r\x1b[K  63 %  Installing 3 packages", said)
         # The step's end in the command line's own green (look.py's ok, #8cf23d, the nearest of the 256 colours), as the
-        # program's lines after it on the same screen (main drew the terminal's own green, another one).
+        # program's lines after it on the same screen (before, it drew the terminal's own green, another one).
         self.assertIn("\r\x1b[K  \x1b[38;5;119mok\x1b[0m    Apache, PHP", said)
         # One line on the screen for all of it: no line ends between the step's heading and its end.
         between = said.split("System packages (apt)", 1)[1].split("Apache, PHP", 1)[0]
@@ -1620,7 +1659,7 @@ for i, pkg in enumerate(("apache2", "php8.3-cli", "default-jre-headless")):
 
     def test_homebrews_minutes_are_said_before_they_start(self):
         # macOS: Homebrew reports nothing of how far it is, so the step says what it does and that it takes minutes
-        # before it starts (main said the step's name, then nothing until Homebrew had ended).
+        # before it starts (before, it said the step's name, then nothing until Homebrew had ended).
         with tempfile.TemporaryDirectory() as d:
             stubs = os.path.join(d, "bin")
             os.makedirs(stubs)
@@ -1803,14 +1842,14 @@ class HostDownloadsTest(unittest.TestCase):
             return done.returncode, done.stdout + done.stderr, kept
 
     def test_a_maker_that_refuses_it_leaves_it_to_the_next_address(self):
-        # main tried the maker's address alone: "could not download", and the install ended there.
+        # Before, it tried the maker's address alone: "could not download", and the install ended there.
         for what in ("apktool", "signer", "7zip"):
             with self.subTest(what):
                 code, said, kept = self.fetched(what, "maker", "copies")
                 self.assertEqual(code, 0, said)
                 self.assertEqual(kept, self.tested)
                 # Said in the install's own words: the file, the address's host and what it answered, and that the next
-                # address is tried (main printed curl's own "(22) The requested URL returned error").
+                # address is tried (before, it printed curl's own "(22) The requested URL returned error").
                 self.assertRegex(said, r"note  \S+: 127\.0\.0\.1:\d+ answered 618; trying the next address\n")
                 self.assertNotIn("(22)", said)
                 self.assertNotIn("http://", said)
@@ -1896,7 +1935,7 @@ class HostRemoveTest(unittest.TestCase):
     """DEP-367: the uninstall's command on the PATH in a folder of the system's (sudo): on a terminal sudo may ask for the
     user's password there, as the install's did; without one (the admin pages' uninstall, which the running program does)
     only where it asks nothing, else it is said. The last line with the data kept: the one command into the same folder,
-    not ./opendmtq setup, which the removal deleted (main: sudo -n always, the link left pointing at nothing, and the
+    not ./opendmtq setup, which the removal deleted (before: sudo -n always, the link left pointing at nothing, and the
     words named a command that was gone)."""
 
     @classmethod
@@ -1965,7 +2004,7 @@ class HostServiceTest(unittest.TestCase):
         cls.commands, cls.remove = commands, remove
 
     def test_service_says_there_is_no_systemd_and_writes_nothing(self):
-        # main wrote the unit, then died with FileNotFoundError: 'systemctl'.
+        # Before, it wrote the unit, then died with FileNotFoundError: 'systemctl'.
         with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"HOME": home}), \
                 mock.patch.object(shutil, "which", lambda name: None), \
                 mock.patch.object(self.commands.subprocess, "run", side_effect=FileNotFoundError(2, "No such file", "systemctl")):
@@ -1989,7 +2028,7 @@ class HostServiceTest(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(home, ".config", "systemd", "user", "opendmtq.service")))
 
     def test_uninstall_takes_the_unit_away_without_systemd(self):
-        # main died at systemctl halfway through the uninstall: the server stopped, its folder and command left.
+        # Before, it died at systemctl halfway through the uninstall: the server stopped, its folder and command left.
         with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"HOME": home}), \
                 mock.patch.object(shutil, "which", lambda name: None), \
                 mock.patch.object(self.remove.subprocess, "run", side_effect=FileNotFoundError(2, "No such file", "systemctl")), \
@@ -2032,8 +2071,8 @@ class HelmPortTest(unittest.TestCase):
 
     def test_port_80_of_values_from_before_0_11_is_no_port_of_its_own(self):
         # A values file from before 0.11.0 names router.service.port 80 (its default) beside a publicHost without a port:
-        # the Service moves to 8791 with the app and every URL, not left on 80 while they call 8791 (DEP-90; main put the
-        # Service on 80 and the app on 8791). Port 80 named in publicHost stays, and so does another public port.
+        # the Service moves to 8791 with the app and every URL, not left on 80 while they call 8791 (DEP-90; before, it put
+        # the Service on 80 and the app on 8791). Port 80 named in publicHost stays, and so does another public port.
         self.assertEqual(self.service_port("publicHost=192.168.1.10", "router.service.port=80"), 8791)
         out = self.rendered("publicHost=192.168.1.10", "router.service.port=80", "builder.enabled=true")
         self.assertEqual(set(re.findall(r"name: PUBLIC_HOST, value: \"?([^\"}\s]+)", out)), {"192.168.1.10:8791"})
@@ -2077,7 +2116,7 @@ class HelmPortTest(unittest.TestCase):
         # A release installed with a values file of before 0.11.0 (router.service.port: 80, its default then, and a
         # publicHost without a port): the chart has it on 8791 (DEP-90); the Server page's command, which --reuse-values
         # runs with that file's values kept (-f here), moves the Service with the address to the new port, and every
-        # container is told both (DEP-110; main's command set publicHost alone and put the Service back on 80).
+        # container is told both (DEP-110; before, the command set publicHost alone and put the Service back on 80).
         with tempfile.TemporaryDirectory() as d:
             old = os.path.join(d, "values.yaml")
             with open(old, "w", encoding="utf-8") as f:
@@ -2106,7 +2145,7 @@ class HelmPortTest(unittest.TestCase):
 
     def test_the_server_and_its_admin_pages_are_told_the_services_own_port(self):
         # The Server page's port card names the server's own port, the Service's, also where publicHost names another
-        # that a router forwards to it (DEP-111; main gave the pods no LISTEN_PORT, so the card named publicHost's).
+        # that a router forwards to it (DEP-111; before, it gave the pods no LISTEN_PORT, so the card named publicHost's).
         out = self.rendered("publicHost=game.example.com:8443", "router.service.port=8791")
         self.assertEqual(re.findall(r"name: LISTEN_PORT, value: \"?(\d+)", out), ["8791", "8791"])
         self.assertEqual(set(re.findall(r"name: PUBLIC_HOST, value: \"?([^\"}\s]+)", out)), {"game.example.com:8443"})
@@ -2186,8 +2225,8 @@ class HostApacheCheckTest(unittest.TestCase):
         return len(self.checks) - before, (said[0] if said else None)
 
     def test_a_start_checks_only_what_its_last_check_did_not_pass(self):
-        # main ran Apache's check at every start and restart, the same configuration again and again (under Wine a third
-        # of a restart: 32 to 42 s of 98 to 113).
+        # Before, it ran Apache's check at every start and restart, the same configuration again and again (under Wine a
+        # third of a restart: 32 to 42 s of 98 to 113).
         self.assertEqual(self.start(), (1, None))
         # A restart with the same settings: the configuration as it passed.
         self.assertEqual(self.start(), (0, None))
@@ -2431,7 +2470,7 @@ class LicenseTest(unittest.TestCase):
         for path in ("README.md", "docs/notice.md", "docs/THIRD_PARTY_NOTICES.md", "arm32/NOTICES.txt"):
             self.assertIn("MIT License", self.read(path), path)
 
-    def test_the_readme_license_section_keeps_the_owners_sentence(self):
+    def test_the_readme_license_section_says_what_the_footers_say(self):
         # The README's License section carries the sentence the site's footers carry, word for word.
         text = self.read("README.md")
         section = text.split("\n## License\n", 1)[1].split("\n## ", 1)[0]
@@ -2709,7 +2748,7 @@ class OwnPortTest(unittest.TestCase):
     def test_the_admin_pages_are_told_the_servers_own_port(self):
         # The Server page names the server's own port, which the address may not carry (a router's own port in it,
         # forwarded to the server's): Docker Compose gives the admin service the port the edge publishes, and a host
-        # install's program the one the server serves (ADM-180; main gave neither, and the page named the address's).
+        # install's program the one the server serves (ADM-180; before, it gave neither, and the page named the address's).
         with open(os.path.join(ROOT, "compose.yaml"), encoding="utf-8") as f:
             compose = f.read()
         published = re.search(r'"\$\{BIND_ADDRESS:-0\.0\.0\.0\}:(\$\{LISTEN_PORT:-\d+\}):8790"', service(compose, "edge")).group(1)
@@ -2874,8 +2913,8 @@ class ImporterTest(unittest.TestCase):
 
     def test_the_hidden_folders_exist_before_it_runs(self):
         # Docker would make a missing mount point as root, inside data/: ./opendmtq makes them first. Every folder the
-        # import's tmpfs covers, as compose.yaml has them (data/secrets and the bundled databases' among them: main's
-        # list left those three out, and Docker made them as root).
+        # import's tmpfs covers, as compose.yaml has them (data/secrets and the bundled databases' among them: before,
+        # the list left those three out, and Docker made them as root).
         with open(os.path.join(ROOT, "compose.yaml"), encoding="utf-8") as f:
             block = service(f.read(), "importer")
         covered = re.findall(r"^      - /data/([a-z/]+):", block, re.M)

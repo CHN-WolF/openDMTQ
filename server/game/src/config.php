@@ -147,7 +147,7 @@ function odq_served_file(string $path): ?string
 /*
  * A move of the server to another address (another port, another PC): the phones' app calls the old one, so players need
  * the app built for the new one. Noted at each start (bin/setup-db.php), in the database, which every part and every copy
- * of the server reads alike (ServerState, DESIGN 6.4): the address the last start served ('address': {"host"}); when this
+ * of the server reads alike (ServerState): the address the last start served ('address': {"host"}); when this
  * start's differs, the move ('address_moved': {"from", "to", "at"}), which the site's download page says for a month.
  * Before 0.12.0 they were address.json and address-moved.json in the state folder, which the first start of 0.12.0 copies
  * in as they are (the migrations' import_files); 0.12.0 reads them no more.

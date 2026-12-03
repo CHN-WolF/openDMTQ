@@ -15,7 +15,7 @@
   "9. pgsql: the ORDER BY terms (after ORDER BY, split by commas at the clause's depth, to a ) closing that depth, a ;, the statement's end, or LIMIT OFFSET FETCH FOR UNION EXCEPT INTERSECT WINDOW ROWS RANGE GROUPS at that depth), from the one that ends last: unless it says NULLS, ' NULLS LAST' right after its last significant token when that is DESC, else ' NULLS FIRST'.",
   "10. Names. mysql, mariadb: a word that is exactly before, by, key or keys (as written, small letters) in backticks; a double-quoted name in backticks (\"\" inside is \", ` inside doubled). pgsql: a word with both a small and a capital ASCII letter in double quotes; a backticked name in double quotes (`` inside is `, \" inside doubled)."
  ],
- "commit": "7993f86d",
+ "commit": "4090a07c",
  "dialects": [
   "mysql",
   "mariadb",
@@ -513,7 +513,7 @@
    "where": [
     "cli/opendmtq_cli/backup.py:166"
    ],
-   "port": [
+   "hand": [
     "SQLITE_MASTER"
    ],
    "sqlite_only": true
@@ -532,7 +532,7 @@
    "where": [
     "cli/opendmtq_cli/backup.py:168"
    ],
-   "port": [
+   "hand": [
     "PRAGMA"
    ],
    "sqlite_only": true
@@ -552,7 +552,7 @@
     "cli/opendmtq_cli/backup.py:322",
     "tools/opendmtq_tools/admin/backups.py:338"
    ],
-   "port": [
+   "hand": [
     "PRAGMA"
    ],
    "sqlite_only": true
@@ -572,7 +572,7 @@
     "cli/opendmtq_cli/backup.py:325",
     "tools/opendmtq_tools/admin/backups.py:341"
    ],
-   "port": [
+   "hand": [
     "SQLITE_MASTER"
    ],
    "sqlite_only": true
@@ -594,7 +594,7 @@
    "pgsql": "SELECT COUNT(*) FROM \"Member\" WHERE udid IS DISTINCT FROM ?",
    "where": [
     "cli/opendmtq_cli/checks.py:275",
-    "cli/opendmtq_cli/db.py:361",
+    "cli/opendmtq_cli/db.py:359",
     "tools/opendmtq_tools/admin/database_card.py:272"
    ]
   },
@@ -604,7 +604,7 @@
    "mariadb": "SELECT COUNT(*) FROM PlayLog",
    "pgsql": "SELECT COUNT(*) FROM \"PlayLog\"",
    "where": [
-    "cli/opendmtq_cli/db.py:360",
+    "cli/opendmtq_cli/db.py:358",
     "tools/opendmtq_tools/admin/database_card.py:271"
    ]
   },
@@ -614,7 +614,7 @@
    "mariadb": "SELECT value FROM ServerState WHERE name = ?",
    "pgsql": "SELECT value FROM \"ServerState\" WHERE name = ?",
    "where": [
-    "cli/opendmtq_cli/db.py:580",
+    "cli/opendmtq_cli/db.py:578",
     "tools/opendmtq_tools/admin/database_card.py:1330",
     "tools/opendmtq_tools/admin/settings.py:226",
     "tools/opendmtq_tools/metrics.py:551",
@@ -627,7 +627,7 @@
    "mariadb": "DELETE FROM ServerState WHERE name = ?",
    "pgsql": "DELETE FROM \"ServerState\" WHERE name = ?",
    "where": [
-    "cli/opendmtq_cli/db.py:607",
+    "cli/opendmtq_cli/db.py:605",
     "tools/opendmtq_tools/admin/settings.py:247",
     "tools/opendmtq_tools/shared.py:88"
    ]
@@ -638,7 +638,7 @@
    "mariadb": "INSERT INTO ServerState (name, value, changed_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value), changed_at = VALUES(changed_at)",
    "pgsql": "INSERT INTO \"ServerState\" (name, value, changed_at) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value, changed_at = excluded.changed_at",
    "where": [
-    "cli/opendmtq_cli/db.py:610",
+    "cli/opendmtq_cli/db.py:608",
     "tools/opendmtq_tools/admin/database_card.py:1209",
     "tools/opendmtq_tools/admin/settings.py:250",
     "tools/opendmtq_tools/shared.py:81"
@@ -662,7 +662,7 @@
    "where": [
     "host/opendmtq_host/server.py:37"
    ],
-   "port": [
+   "hand": [
     "MIXED_NOT_SCHEMA",
     "SQLITE_MASTER"
    ],
@@ -676,7 +676,7 @@
    "where": [
     "server/entrypoint.sh:365"
    ],
-   "port": [
+   "hand": [
     "MIXED_NOT_SCHEMA",
     "SQLITE_MASTER"
    ],
@@ -714,7 +714,7 @@
    "where": [
     "server/game/src/account.php:24"
    ],
-   "port": [
+   "hand": [
     "DDL"
    ],
    "sqlite_only": true
@@ -828,7 +828,7 @@
    "where": [
     "server/game/src/account.php:171"
    ],
-   "port": [
+   "hand": [
     "BEGIN_IMMEDIATE"
    ],
    "sqlite_only": true
@@ -857,7 +857,7 @@
    "where": [
     "server/game/src/account.php:182"
    ],
-   "port": [
+   "hand": [
     "TRANSACTION"
    ],
    "sqlite_only": true
@@ -877,7 +877,7 @@
     "server/game/src/account.php:188",
     "tools/opendmtq_tools/admin/webhooks.py:210"
    ],
-   "port": [
+   "hand": [
     "TRANSACTION"
    ],
    "sqlite_only": true
@@ -978,7 +978,7 @@
    "where": [
     "server/game/src/device.php:15"
    ],
-   "port": [
+   "hand": [
     "DDL"
    ],
    "sqlite_only": true
@@ -1235,10 +1235,10 @@
    ]
   },
   {
-   "sqlite": "SELECT guid, SUM(best) AS score, COUNT(*) AS charts FROM (SELECT l.user_id AS guid, MAX({odq_sql_score('l.score')}) AS best FROM PlayLog l WHERE l.played_at >= :since AND l.played_at < :until AND l.user_id IN (SELECT CAST(guid AS INTEGER) FROM Member WHERE udid IS NOT :check){$filter // The bests by name (MySQL, MariaDB and PostgreSQL 14 take no table in FROM without one: DESIGN 2.4.1).} GROUP BY l.user_id, l.pattern_id) AS b GROUP BY guid ORDER BY score DESC, guid ASC",
-   "mysql": "SELECT guid, SUM(best) AS score, COUNT(*) AS charts FROM (SELECT l.user_id AS guid, MAX({odq_sql_score('l.score')}) AS best FROM PlayLog l WHERE l.played_at >= :since AND l.played_at < :until AND l.user_id IN (SELECT (CASE WHEN (guid) IS NULL THEN NULL ELSE CAST(COALESCE(NULLIF(REGEXP_SUBSTR(guid, '^[[:space:]]*[-+]?[0-9]+'), ''), '0') AS SIGNED) END) FROM Member WHERE NOT (udid <=> :check)){$filter // The bests by name (MySQL, MariaDB and PostgreSQL 14 take no table in FROM without one: DESIGN 2.4.1).} GROUP BY l.user_id, l.pattern_id) AS b GROUP BY guid ORDER BY score DESC, guid ASC",
-   "mariadb": "SELECT guid, SUM(best) AS score, COUNT(*) AS charts FROM (SELECT l.user_id AS guid, MAX({odq_sql_score('l.score')}) AS best FROM PlayLog l WHERE l.played_at >= :since AND l.played_at < :until AND l.user_id IN (SELECT (CASE WHEN (guid) IS NULL THEN NULL ELSE CAST(COALESCE(NULLIF(REGEXP_SUBSTR(guid, '^[[:space:]]*[-+]?[0-9]+'), ''), '0') AS SIGNED) END) FROM Member WHERE NOT (udid <=> :check)){$filter // The bests by name (MySQL, MariaDB and PostgreSQL 14 take no table in FROM without one: DESIGN 2.4.1).} GROUP BY l.user_id, l.pattern_id) AS b GROUP BY guid ORDER BY score DESC, guid ASC",
-   "pgsql": "SELECT guid, SUM(best) AS score, COUNT(*) AS charts FROM (SELECT l.user_id AS guid, MAX({odq_sql_score('l.score')}) AS best FROM \"PlayLog\" l WHERE l.played_at >= :since AND l.played_at < :until AND l.user_id IN (SELECT odq_int(guid) FROM \"Member\" WHERE udid IS DISTINCT FROM :check){$filter // The bests by name (MySQL, MariaDB and PostgreSQL 14 take no table in FROM without one: DESIGN 2.4.1).} GROUP BY l.user_id, l.pattern_id) AS b GROUP BY guid ORDER BY score DESC NULLS LAST, guid ASC NULLS FIRST",
+   "sqlite": "SELECT guid, SUM(best) AS score, COUNT(*) AS charts FROM (SELECT l.user_id AS guid, MAX({odq_sql_score('l.score')}) AS best FROM PlayLog l WHERE l.played_at >= :since AND l.played_at < :until AND l.user_id IN (SELECT CAST(guid AS INTEGER) FROM Member WHERE udid IS NOT :check){$filter // The bests by name (MySQL, MariaDB and PostgreSQL 14 take no table in FROM without one).} GROUP BY l.user_id, l.pattern_id) AS b GROUP BY guid ORDER BY score DESC, guid ASC",
+   "mysql": "SELECT guid, SUM(best) AS score, COUNT(*) AS charts FROM (SELECT l.user_id AS guid, MAX({odq_sql_score('l.score')}) AS best FROM PlayLog l WHERE l.played_at >= :since AND l.played_at < :until AND l.user_id IN (SELECT (CASE WHEN (guid) IS NULL THEN NULL ELSE CAST(COALESCE(NULLIF(REGEXP_SUBSTR(guid, '^[[:space:]]*[-+]?[0-9]+'), ''), '0') AS SIGNED) END) FROM Member WHERE NOT (udid <=> :check)){$filter // The bests by name (MySQL, MariaDB and PostgreSQL 14 take no table in FROM without one).} GROUP BY l.user_id, l.pattern_id) AS b GROUP BY guid ORDER BY score DESC, guid ASC",
+   "mariadb": "SELECT guid, SUM(best) AS score, COUNT(*) AS charts FROM (SELECT l.user_id AS guid, MAX({odq_sql_score('l.score')}) AS best FROM PlayLog l WHERE l.played_at >= :since AND l.played_at < :until AND l.user_id IN (SELECT (CASE WHEN (guid) IS NULL THEN NULL ELSE CAST(COALESCE(NULLIF(REGEXP_SUBSTR(guid, '^[[:space:]]*[-+]?[0-9]+'), ''), '0') AS SIGNED) END) FROM Member WHERE NOT (udid <=> :check)){$filter // The bests by name (MySQL, MariaDB and PostgreSQL 14 take no table in FROM without one).} GROUP BY l.user_id, l.pattern_id) AS b GROUP BY guid ORDER BY score DESC, guid ASC",
+   "pgsql": "SELECT guid, SUM(best) AS score, COUNT(*) AS charts FROM (SELECT l.user_id AS guid, MAX({odq_sql_score('l.score')}) AS best FROM \"PlayLog\" l WHERE l.played_at >= :since AND l.played_at < :until AND l.user_id IN (SELECT odq_int(guid) FROM \"Member\" WHERE udid IS DISTINCT FROM :check){$filter // The bests by name (MySQL, MariaDB and PostgreSQL 14 take no table in FROM without one).} GROUP BY l.user_id, l.pattern_id) AS b GROUP BY guid ORDER BY score DESC NULLS LAST, guid ASC NULLS FIRST",
    "where": [
     "server/game/src/ranking.php:164"
    ]
@@ -1302,7 +1302,7 @@
    "where": [
     "server/game/src/signin.php:34"
    ],
-   "port": [
+   "hand": [
     "DDL"
    ],
    "sqlite_only": true
@@ -1321,7 +1321,7 @@
    "where": [
     "server/game/src/signin.php:37"
    ],
-   "port": [
+   "hand": [
     "DDL"
    ],
    "sqlite_only": true
@@ -1340,7 +1340,7 @@
    "where": [
     "server/game/src/signin.php:39"
    ],
-   "port": [
+   "hand": [
     "DDL"
    ],
    "sqlite_only": true
@@ -1971,7 +1971,7 @@
    "where": [
     "server/portal/ranking_lib.php:114"
    ],
-   "port": [
+   "hand": [
     "JSON_TABLE"
    ],
    "sqlite_only": true
@@ -1984,7 +1984,7 @@
    "where": [
     "server/portal/ranking_lib.php:131"
    ],
-   "port": [
+   "hand": [
     "JSON_TABLE"
    ],
    "sqlite_only": true
@@ -2285,7 +2285,7 @@
    "where": [
     "tools/opendmtq_tools/admin/backups.py:303"
    ],
-   "port": [
+   "hand": [
     "PRAGMA"
    ],
    "sqlite_only": true
@@ -2304,7 +2304,7 @@
    "where": [
     "tools/opendmtq_tools/admin/backups.py:343"
    ],
-   "port": [
+   "hand": [
     "PRAGMA"
    ],
    "sqlite_only": true
@@ -2342,7 +2342,7 @@
    "where": [
     "tools/opendmtq_tools/admin/backups.py:837"
    ],
-   "port": [
+   "hand": [
     "PRAGMA"
    ],
    "sqlite_only": true
@@ -2361,7 +2361,7 @@
    "where": [
     "tools/opendmtq_tools/admin/backups.py:842"
    ],
-   "port": [
+   "hand": [
     "PRAGMA"
    ],
    "sqlite_only": true
@@ -2380,7 +2380,7 @@
    "where": [
     "tools/opendmtq_tools/admin/backups.py:858"
    ],
-   "port": [
+   "hand": [
     "PRAGMA"
    ],
    "sqlite_only": true
@@ -3102,7 +3102,7 @@
    "where": [
     "tools/opendmtq_tools/admin/site.py:61"
    ],
-   "port": [
+   "hand": [
     "JSON_TABLE"
    ],
    "sqlite_only": true
@@ -3124,7 +3124,7 @@
    "where": [
     "tools/opendmtq_tools/admin/site.py:215"
    ],
-   "port": [
+   "hand": [
     "JSON_TABLE"
    ],
    "sqlite_only": true
@@ -3407,7 +3407,7 @@
    "where": [
     "tools/opendmtq_tools/admin/webhooks.py:205"
    ],
-   "port": [
+   "hand": [
     "TRANSACTION"
    ],
    "sqlite_only": true
@@ -3960,7 +3960,7 @@
    "where": [
     "tools/opendmtq_tools/repair.py:166"
    ],
-   "port": [
+   "hand": [
     "PRAGMA"
    ],
    "sqlite_only": true
@@ -3979,7 +3979,7 @@
    "where": [
     "tools/opendmtq_tools/server_data.py:241"
    ],
-   "port": [
+   "hand": [
     "LIKE",
     "SQLITE_MASTER"
    ],
@@ -4017,7 +4017,7 @@
    "where": [
     "tools/opendmtq_tools/server_data.py:258"
    ],
-   "port": [
+   "hand": [
     "VACUUM_ANALYZE"
    ],
    "sqlite_only": true

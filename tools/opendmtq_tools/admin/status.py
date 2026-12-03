@@ -458,7 +458,7 @@ def counts_of(con):
     counts = {}
     counts["players"] = con.execute(f"SELECT COUNT(*) FROM ({core.PLAYER_ROWS}) AS p", (core.CHECK_UDID,)).fetchone()[0]
     counts["records"] = con.execute("SELECT COUNT(*) FROM Play").fetchone()[0]
-    # The clock is this program's (DESIGN 2.4 rule 8): the same second SQLite's strftime('%s', 'now') gave, on every backend.
+    # The clock is this program's: the same second SQLite's strftime('%s', 'now') gave, on every backend.
     now = int(time.time())
     try:
         counts["plays_today"] = con.execute("SELECT COUNT(*) FROM PlayLog WHERE played_at > ?", (now - 86400,)).fetchone()[0]

@@ -147,7 +147,7 @@ KEEP_DONE = 86400
 # log, this month's #1, who was on air, the maintenance notice. Each chart's #1 as the loop last knew it (WebhookTop, as
 # the site's leaderboard orders them).
 
-# The guard of every write of the webhooks' tables (DESIGN 2.5): the loop's looks and sends, and the owner's changes.
+# The guard of every write of the webhooks' tables: the loop's looks and sends, and the owner's changes.
 GUARD = "webhooks"
 
 # The webhooks' columns, named (a row of one is read by them).

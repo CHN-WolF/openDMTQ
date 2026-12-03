@@ -1,11 +1,11 @@
 """The launcher's window keeps Windows' own title bar (its minimise, maximise and close, a double click and a drag to
 snap), drawn dark in the launcher's colours instead of Windows' light one over the dark launcher.
 
-The owner asked for the installer's title bar to go (frameless.py); the launcher's stays, and DWM, which draws it, is
-asked for its dark form (DWMWA_USE_IMMERSIVE_DARK_MODE, Windows 10 2004 and later; 19 on the Windows 10 builds before
-it) and, where Windows 11 has them, for its colours: the bar in the column's strip under it, its words in the launcher's
-text colour, the window's edge in the seam along the column (theme.STRIP, theme.TEXT, theme.SEAM). Where DWM says no to
-one (Windows 10 has no colours, Wine has no DWM), the bar keeps what it had and the window shows all the same.
+The installer's window has no title bar (frameless.py); the launcher's stays, and DWM, which draws it, is asked for its
+dark form (DWMWA_USE_IMMERSIVE_DARK_MODE, Windows 10 2004 and later; 19 on the Windows 10 builds before it) and, where
+Windows 11 has them, for its colours: the bar in the column's strip under it, its words in the launcher's text colour,
+the window's edge in the seam along the column (theme.STRIP, theme.TEXT, theme.SEAM). Where DWM says no to one (Windows
+10 has no colours, Wine has no DWM), the bar keeps what it had and the window shows all the same.
 
 Asked before the window first shows (app.py): set once the window is on screen, Windows draws the bar as it was until
 the window is next activated. Nothing here runs at import; every call goes through a library a test can stand in for.

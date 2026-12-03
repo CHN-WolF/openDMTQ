@@ -1,4 +1,4 @@
-"""The Settings card's Database group (DESIGN 10.2, DB-MSA decisions 5, 14 and 16): which database the server keeps its
+"""The Settings card's Database group: which database the server keeps its
 data in, as rows (its kind and version, where it is, its password's source, its encryption, the authority and client
 certificate in use with their subject, end and fingerprint, its time limits, its size with the plays and players it
 holds), its state, a test of it or of another, a change of how the same database is reached (its password, encryption,
@@ -62,7 +62,7 @@ HOLD_LIMIT = 300.0
 # How many times the hold tries to take the source's write guard, each try waiting the source's own time limit for the
 # writers that hold it then.
 HOLD_TRIES = 6
-# The API's error for a target that cannot take this server's data, by the test's reason (DESIGN 10.5's codes); any
+# The API's error for a target that cannot take this server's data, by the test's reason (docs/api.md has the codes); any
 # other reason (it did not answer, its certificate, its client certificate) is db_unreachable.
 API_CODES = {"login": "db_login", "login_cert": "db_login", "privileges": "db_privileges", "no_access": "db_privileges",
              "public": "db_privileges", "old": "db_version", "newer": "db_newer", "read_only": "db_read_only",
@@ -433,7 +433,7 @@ CHECK_LABELS = {"reach": "db.check_reach", "tls": "db.check_tls", "login": "db.c
 # ------------------------------------------------------------------------------------------------ the group
 
 def commands():
-    """The commands that change the database where these pages do not (DESIGN 4.2): the install's command line, or the
+    """The commands that change the database where these pages do not: the install's command line, or the
     Helm chart's values on Kubernetes."""
     kind = settings.install_kind()
     if kind == "kubernetes":
@@ -872,7 +872,7 @@ def setup_db_command():
 
 def prepare(target, password, key_password):
     """The target brought to this release's schema by the migrations' runner (setup-db.php --migrate-only), with its
-    settings and nothing of the server's own (DESIGN 5.3 step 4). Returns None, or why it could not be."""
+    settings and nothing of the server's own. Returns None, or why it could not be."""
     command = setup_db_command()
     if command is None:
         return "no_php", ""
@@ -899,7 +899,7 @@ def prepare(target, password, key_password):
 
 
 def copy_rounds(source, target, say, folder, hold=None, held=None):
-    """A move's copy (DESIGN 5.3 steps 5 and 6) on a server that runs: the source's snapshot (one consistent read) loaded
+    """A move's copy on a server that runs: the source's snapshot (one consistent read) loaded
     into the target, the target held to the snapshot (their dumps the same bytes); then the source's writes held (hold),
     and the tables whose rows changed since the snapshot (a game left open signing in, going on air, a write through the
     API) copied again, those alone, with the writes still held: nothing changes the source meanwhile, so such a round
@@ -1130,7 +1130,7 @@ def move_stages(job_id):
 
 def start_move(form, files):
     """The Move form's Move (POST /server/database/move): the target tested at once (an answer the page can say before
-    any job), then the move as a job (DESIGN 5.3): this server's data checked, the maintenance notice on where it has
+    any job), then the move as a job: this server's data checked, the maintenance notice on where it has
     players, the target prepared, every table copied and compared, the move's record left in the new database, .env, and
     the restart. Another server's data there (the form's replace, or its "there" choice): kept in a backup of the Backups
     page, then replaced; or, on a server with nothing of its own yet (use_data, "there" = use), taken as it is: the target
@@ -1268,7 +1268,7 @@ def start_move(form, files):
                 quieted = True
             say(tp("db.step_prepare"))
             if target.dialect == "sqlite" and os.path.exists(target.path):
-                # A file there already is kept aside, never written over (DESIGN 5.3 step 8).
+                # A file there already is kept aside, never written over.
                 os.replace(target.path, f"{target.path}.before-move-{time.strftime('%Y%m%d-%H%M%S')}")
             failed = prepare(target, password, key_password)
             if failed:

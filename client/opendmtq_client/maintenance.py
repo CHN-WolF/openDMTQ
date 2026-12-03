@@ -116,7 +116,7 @@ def repair_program(app):
                          w("help.repair.partly.detail", n=result.restored, failed=len(result.failed)))
         elif result.restored:
             # The running launcher goes on with the files it loaded; its next start reads the ones put back. One file put
-            # back is said as one (main: "Files put back: 1. Some are the launcher's own").
+            # back is said as one (before: "Files put back: 1. Some are the launcher's own").
             detail = ("help.repair.done.restart.one" if result.restored == 1 else "help.repair.done.restart") \
                 if result.needs_restart else "help.repair.done.detail"
             dialogs.tell(app, "info", w("help.repair"), w("help.repair.done"), w(detail, n=result.restored))
@@ -210,7 +210,7 @@ def uninstall_program(app):
         choice = dialogs.choose(app, "danger", w("help.uninstall"), w("help.uninstall.ask"),
                                 w("help.uninstall.detail", size=removal.megabytes(total)),
                                 # Keep data the plain metal beside the red of deleting everything for good: the one
-                                # coloured button is the one that removes (main filled Keep data yellow).
+                                # coloured button is the one that removes (before, Keep data was filled yellow).
                                 [(w("help.uninstall.keep"), "keep", "neutral"),
                                  (w("help.uninstall.all"), "all", "danger")])
         if choice == "keep":

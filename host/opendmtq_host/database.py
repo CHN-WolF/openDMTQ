@@ -26,8 +26,8 @@ SQLITE_FILE = os.path.join(DATA, "state", "dmtq.db3")
 
 def part_settings(values):
     """The database's, the cache's and the behaviour settings .env has, for the server's programs (Apache with PHP, the
-    admin pages, the tools): those the process's own environment does not set already, which count over .env (DESIGN.md
-    4.2). Empty lines are no setting."""
+    admin pages, the tools): those the process's own environment does not set already, which count over .env. Empty
+    lines are no setting."""
     return {k: values[k] for k in db.PART_KEYS if values.get(k, "") != "" and os.environ.get(k, "") == ""}
 
 

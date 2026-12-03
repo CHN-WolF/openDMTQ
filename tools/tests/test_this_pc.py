@@ -258,7 +258,7 @@ class PlayHereTest(unittest.TestCase):
     def test_with_docker_engine_a_visit_from_the_stack_gateway_is_this_pcs(self):
         # Docker Compose on Linux: a browser on the server PC reaches the server from the stack network's gateway, which
         # the server takes for the server PC's (ADMIN_LOCAL=gateway): Play on this PC shows, with how to play from a
-        # Windows PC (ADM-177; main waited for a header the server no longer sets, and never showed it there).
+        # Windows PC (ADM-177; before, it waited for a header the server no longer sets, and never showed it there).
         self.server(kind="docker")
         with mock.patch.object(admin.auth, "server_addresses", lambda: {"172.18.0.2"}), \
                 mock.patch.object(admin.auth, "stack_gateway", lambda: "172.18.0.1"):
@@ -275,8 +275,8 @@ class PlayHereTest(unittest.TestCase):
     def test_a_visit_a_proxy_on_the_server_pc_passes_on_is_from_elsewhere(self):
         # A reverse proxy or tunnel on the server PC passes on visits from elsewhere from loopback or the gateway: with
         # the hop it adds to X-Forwarded-For before the server's own, or with Forwarded or Via, the visit is not this PC's
-        # (ADM-178; main showed Play on this PC through it on a local network address). Headers as the real Apache passes
-        # them, the proxy's in front.
+        # (ADM-178; before, it showed Play on this PC through it on a local network address). Headers as the real Apache
+        # passes them, the proxy's in front.
         self.server()
         with mock.patch.object(admin.auth, "server_addresses", lambda: {"127.0.0.1"}):
             def host_visit(**headers):

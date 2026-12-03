@@ -1,6 +1,6 @@
 <?php
 /*
- * The migrations (DESIGN.md 3.2): whichever part starts first brings the database to the schema's version, under a lock
+ * The migrations: whichever part starts first brings the database to the schema's version, under a lock
  * the whole database shares, so that two starts at once never migrate twice (the second waits, then finds nothing to do)
  * and a start killed while it holds the lock frees it at once (the lock is the connection's, or the process's file).
  *
@@ -31,7 +31,7 @@ final class OdqMigrateNewer extends RuntimeException
 
     public function __construct(int $version, int $code, string $release)
     {
-        // The start's words (DESIGN.md 3.2.5; the Database card's db.newer_start says the same in both languages).
+        // The start's words (the Database card's db.newer_start says the same in both languages).
         parent::__construct("This database was prepared by a newer OpenDMTQ (version $version). Start OpenDMTQ "
             . ($release !== '' ? "$release or newer." : 'of that version or newer.'));
         $this->version = $version;

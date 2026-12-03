@@ -302,7 +302,7 @@ class CommandLine(Folder):
         self.assertEqual(asked[2], "런처 설정을 읽을 수 없습니다.")
         self.assertIn("C:\\settings.json", asked[3])
         self.assertEqual([b[1] for b in asked[4]], ["close", "reset"])
-        # Start over the window's lime main button, Close the plain metal (main filled Start over yellow, a look with no
+        # Start over the window's lime main button, Close the plain metal (before, Start over was yellow, a look with no
         # role in the design).
         self.assertEqual([b[2] for b in asked[4]], ["neutral", "home"])
         self.assertEqual([b[1] for b in main.cannot_start_dialog(newer, "ko")[4]], ["close"])
@@ -562,7 +562,7 @@ class CommandLine(Folder):
 
 class Twins(Folder):
     """The window's buttons that had no OpenDMTQ-cmd.exe twin: PLAY's My records and My page on the site, the Controls
-    page's Reset keys, and the connection test's Use this address (main: no option for any of them)."""
+    page's Reset keys, and the connection test's Use this address (before: no option for any of them)."""
 
     # main() as CommandLine runs it, without CommandLine's own tests run again here.
     run_main = CommandLine.run_main
@@ -1117,7 +1117,7 @@ class Stopped(unittest.TestCase):
                     self.assertLogs("opendmtq_client", "ERROR"):
                 self.assertEqual(stopped.run(fails, lambda: "setup.log", **given), 1)
             self.assertEqual(standalone.call_args.kwargs["frameless"], frameless)
-        # The uninstall Windows' Apps opens is the installer's own window too (main sets it for that run).
+        # The uninstall Windows' Apps opens is the installer's own window too (main.py sets it for that run).
         with mock.patch.object(stopped, "FRAMELESS", True), mock.patch.object(stopped, "windowed", return_value=True), \
                 mock.patch.object(dialogs, "standalone", return_value="close") as standalone, \
                 self.assertLogs("opendmtq_client", "ERROR"):

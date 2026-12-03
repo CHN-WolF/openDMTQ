@@ -516,7 +516,7 @@ class Words(Updates):
 
 class Trickled(Folder):
     """A package from a server's /updates/ or GitHub's releases sent a byte at a time, each byte within a read's wait:
-    given up at FILE_SECONDS, never given the whole day (main: for as long as the server trickled, here 5 s)."""
+    given up at FILE_SECONDS, never given the whole day (before: for as long as the server trickled, here 5 s)."""
 
     def test_a_package_that_trickles_in_is_given_up_in_time(self):
         from tests.test_server import Trickling, timed

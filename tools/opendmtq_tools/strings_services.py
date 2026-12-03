@@ -1,7 +1,7 @@
-"""The admin pages' lines of the services' split (DESIGN 6, 8), in their own file as each area's are (DESIGN 14.1), merged
+"""The admin pages' lines about the server's parts as services of their own, in their own file as each area's are, merged
 into strings.py's table: a job whose admin service stopped while it ran (another replica answers for it), the API's
 tokens that read the server's figures only, and the first setup's line of where the server keeps its data with its way
-to another database (DESIGN 10.2). Every line in both languages, with the same values to fill in."""
+to another database. Every line in both languages, with the same values to fill in."""
 
 STRINGS = {
     "en": {

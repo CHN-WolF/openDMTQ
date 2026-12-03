@@ -81,7 +81,7 @@ if [ -z "${KEEP:-}" ]; then
   trap cleanup EXIT
 fi
 
-# 1. The network and the two database servers, each with the rights an owner's account has (DESIGN.md A.12): MariaDB's
+# 1. The network and the two database servers, each with the rights an owner's account has: MariaDB's
 #    binary log on (an account without SUPER may then make no trigger), PostgreSQL's account the owner of its database.
 docker network inspect "$NET" >/dev/null 2>&1 || docker network create ${SUBNET:+--subnet "$SUBNET"} "$NET" >/dev/null
 docker rm -f -v "$MARIADB" "$POSTGRES" >/dev/null 2>&1 || true

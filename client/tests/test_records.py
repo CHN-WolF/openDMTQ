@@ -102,7 +102,7 @@ class Records(Folder):
 
     def test_a_chart_names_its_mode_as_the_launcher_does(self):
         # The site writes a chart "3LINE Hard 9"; PLAY's records say "3 LINE Hard 9", as How to play and Controls name a
-        # mode (main showed both spellings on one page).
+        # mode (before, it showed both spellings on one page).
         from opendmtq_client import values
         self.assertEqual(values.chart_words("3LINE Hard 9"), "3 LINE Hard 9")
         self.assertEqual(values.chart_words("2LINE Normal 5"), values.mode("keys_2line") + " Normal 5")

@@ -1,6 +1,6 @@
 <?php
 /*
- * The PHP data layer (DESIGN.md 2): one handle on whichever database the settings name (SQLite as now, MySQL, MariaDB
+ * The PHP data layer: one handle on whichever database the settings name (SQLite as now, MySQL, MariaDB
  * or PostgreSQL), through which every statement of the game, the site and the start runs.
  *
  *   - Statements are SQLite's text as the code writes it. On SQLite they run byte for byte as written; elsewhere OdqSql
@@ -34,7 +34,7 @@ final class OdqDbError extends RuntimeException
     // only), no_tls (TLS asked for, the server has none), no_schema, client_cert (the client certificate or its key
     // cannot be used: said before the server is asked), client_cert_refused (the server refused it), client_cert_needed
     // (the server asks for one and none was given; MySQL and MariaDB say only 1045: login), other (the Database card's
-    // words, DESIGN.md 10.2: db.why_*).
+    // words, its db.why_* lines).
     public string $reason = '';
     // True when the failure came before the busy timeout ran out (SQLite only: such a BUSY is worth another try).
     public bool $quick = false;
@@ -751,7 +751,7 @@ final class OdqDb
      * Runs one statement of SQLite's text with its parameters (:name => value, or values for ?): an int binds as an
      * integer, a float as a real, null as NULL, a bool as 0 or 1, anything else as text. A write outside write() on a
      * network database is a transaction of its own behind the global guard (a restore waits for it, and it for a
-     * restore: probe P16); any statement that lost a deadlock or a lock wait had no effect and runs again.
+     * restore); any statement that lost a deadlock or a lock wait had no effect and runs again.
      */
     public function run(string $sql, array $params = []): OdqResult
     {
@@ -1377,7 +1377,7 @@ final class OdqDb
     }
 
     /*
-     * True when the database takes no writes (readiness says read_only then, DESIGN.md 6.3: a replica would take every read
+     * True when the database takes no writes (readiness says read_only then: a replica would take every read
      * and lose every save): MySQL's and MariaDB's read_only (super_read_only with it) or a read-only session, PostgreSQL in
      * recovery (a standby) or a read-only session, a SQLite file the process may not write (or its folder, for its
      * journal).

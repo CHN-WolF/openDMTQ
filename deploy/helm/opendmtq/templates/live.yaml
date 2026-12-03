@@ -1,5 +1,5 @@
 {{- /* The live view's part with a database server (ROLE=live): the broadcasts' uploads, the live window and the
-       recordings. One pod, and never two during a rollout: its window is its own files (DESIGN 6.1). Who is on air it
+       recordings. One pod, and never two during a rollout: its window is its own files. Who is on air it
        writes into the database, which the site and the admin pages read. */}}
 {{- if include "opendmtq.networkDatabase" . }}
 {{- $full := include "opendmtq.fullname" . }}

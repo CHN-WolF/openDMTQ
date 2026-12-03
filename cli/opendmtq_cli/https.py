@@ -1,4 +1,4 @@
-"""The server's HTTPS certificate (DB-MSA decision 16), from a terminal, as the admin pages' HTTPS group shows it
+"""The server's HTTPS certificate, from a terminal, as the admin pages' HTTPS group shows it
 (tools/opendmtq_tools/admin/https_card.py):
 
     https                                   the certificate the server answers HTTPS with: its own authority's, which up
@@ -38,8 +38,7 @@ from . import db
 
 # The largest file a certificate, a chain or a key comes in, as the pages take one (admin/settings.py PEM_MAX).
 PEM_MAX = 256 * 1024
-# The owner's certificate's end is said this many days ahead (the Status page's, decision 16), as doctor says the
-# server's own.
+# The owner's certificate's end is said this many days ahead, as the Status page does and as doctor says the server's own.
 ENDING_DAYS = 30
 # The files of an owner's certificate in its folder, as the edge reads them, by the check's names for them.
 FILES = (("cert", "server.crt"), ("key", "server.key"), ("ca", "ca.crt"))
@@ -224,7 +223,7 @@ def ending(certificate):
 def owner_door_lines(data, address, cli="./opendmtq"):
     """What up and doctor say of the HTTPS door at address once it answers with the owner's certificate: [(kind, line)],
     kind ok or warn: what the certificate is, what /ca.crt hands out, and its end within 30 days (its renewal is the
-    owner's, decision 16). None while the edge answers with the server's own (the callers' own lines say that one)."""
+    owner's). None while the edge answers with the server's own (the callers' own lines say that one)."""
     s = state_of(data)
     if s["state"] != "owner":
         return None

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The cache's tests (DESIGN.md 12.1's cache job): the PHP layer (server/game/src/data/resp.php, cache.php) and the Python
+# The cache's tests: the PHP layer (server/game/src/data/resp.php, cache.php) and the Python
 # one (tools/opendmtq_tools/data/cache.py) against real stores in containers: the oldest and the newest of each the server
 # works with (Valkey 7.2 and 8.1, Redis 7.2 and 8), each with TLS from a test authority of this run's own, an ACL user
 # limited to the cache's prefixes, a store that asks for a client certificate, one whose certificate has ended, and each
@@ -23,7 +23,7 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 NAME_PREFIX=${NAME_PREFIX:-odq}
 NET=$NAME_PREFIX-cache-net
 TAG=${TAG:-local}
-# The stores' images: the oldest and the newest of each the server works with (DESIGN.md 7.3).
+# The stores' images: the oldest and the newest of each the server works with.
 declare -A IMAGES=([valkey72]=valkey/valkey:7.2 [valkey81]=valkey/valkey:8.1 [redis72]=redis:7.2 [redis8]=redis:8)
 declare -A SERVERS=([valkey72]=valkey-server [valkey81]=valkey-server [redis72]=redis-server [redis8]=redis-server)
 ALL=(valkey72 valkey81 redis72 redis8)

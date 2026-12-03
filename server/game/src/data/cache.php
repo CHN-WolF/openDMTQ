@@ -1,6 +1,6 @@
 <?php
 /*
- * The cache (DESIGN.md 7): none by default, and then every call is a miss that costs nothing; with CACHE_URL set, a
+ * The cache: none by default, and then every call is a miss that costs nothing; with CACHE_URL set, a
  * Redis-protocol store (Valkey 7.2 and later, Redis 7 and later) the replicas share. It holds only what the database can
  * give again (the computed boards, figures, sign-in tries, leases, presence): emptying it loses time, never a score, a
  * currency, an item or a setting. Every failure of the store is a miss for the caller, counted and logged at most once
@@ -289,7 +289,7 @@ final class OdqCacheSettings
 
 final class OdqCache
 {
-    // How long a store that failed is left alone (DESIGN.md 7.4): one connect's wait per this long, not one per request.
+    // How long a store that failed is left alone: one connect's wait per this long, not one per request.
     public const AWAY_SECONDS = 10;
     // A failure is written to the log at most this often (the counter counts every one).
     public const LOG_SECONDS = 60;
@@ -526,7 +526,7 @@ final class OdqCache
     }
 
     /*
-     * A board kept under the rankings' change number (DESIGN.md 7.1): taken from the store while the number it was made at
+     * A board kept under the rankings' change number: taken from the store while the number it was made at
      * is not below $stamp (the number this request read from the database, never one from the cache); else one replica
      * makes it under a short lock while the others wait for it (up to 5 seconds, then they make their own), and it is
      * kept for $ttl seconds. Without a usable store: $without() (the run folder's way, as before a cache) or $make().

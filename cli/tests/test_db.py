@@ -885,8 +885,8 @@ class MetricsTest(Case):
 
 class WordsTest(unittest.TestCase):
     def test_every_reason_the_layers_give_has_its_words(self):
-        # CLI-215: each reason of DbError.why and check_target's why (both layers', DESIGN.md 10.2 and the ones they
-        # added) said in words of its own, never the reason's name.
+        # CLI-215: each reason of DbError.why and check_target's why (both layers') said in words of its own, never the
+        # reason's name.
         where = {"address": "192.168.1.20:3306", "host": "dbhost", "name": "opendmtq", "seconds": 5, "dialect": "mysql",
                  "kind": "MySQL", "version": "8.0.36", "v": 7}
         for why in ("refused", "name", "timeout", "login", "login_cert", "no_database", "no_access", "privileges", "public",
@@ -1111,7 +1111,7 @@ class ComposeTest(unittest.TestCase):
 
     def bundled_compose(self):
         """A compose.yaml with the bundled database and cache services under their profiles, and DATABASE_URL and
-        CACHE_URL handed to the server's containers (DESIGN.md 11.2)."""
+        CACHE_URL handed to the server's containers."""
         with open(os.path.join(self.root, "compose.yaml"), "w", encoding="utf-8") as f:
             f.write("services:\n  server:\n    environment:\n      DATABASE_URL: ${DATABASE_URL:-}\n"
                     "      CACHE_URL: ${CACHE_URL:-}\n  admin:\n    environment:\n      DATABASE_URL: ${DATABASE_URL:-}\n"
@@ -1254,7 +1254,7 @@ class ComposeTest(unittest.TestCase):
     def test_a_move_back_to_sqlite_prepares_the_file_not_the_database_env_names(self):
         # CLI-232: the server's service hands its container the database .env names (compose.yaml: DATABASE_URL and the
         # rest from .env): the migrations' runner for a move gets each database setting the move leaves out written out
-        # empty, so a move back to SQLite prepares the file (main prepared the database .env still named, and the copy
+        # empty, so a move back to SQLite prepares the file (before, it prepared the database .env still named, and the copy
         # stopped at "there is no database named ."); a move to another server gets its own and nothing of the old one's.
         service = {"DATABASE_URL": "postgres://opendmtq@postgres:5432/opendmtq",
                    "DATABASE_PASSWORD_FILE": "/run/secrets/database-password", "DATABASE_PERSISTENT": "yes"}
@@ -1279,7 +1279,7 @@ class ComposeTest(unittest.TestCase):
     def test_files_the_containers_would_not_find_are_refused(self):
         # CLI-233: on Docker Compose the server's containers see data/secrets at its path on this PC and no other folder:
         # a certificate or key an address names elsewhere, or by a path relative to somewhere, is refused in words before
-        # anything is asked (main went on to a test in the tools container, which said the file could not be read); one
+        # anything is asked (before, it went on to a test in the tools container, which said the file could not be read); one
         # in data/secrets by its path here goes on.
         env.save(self.env_file, {"PUBLIC_HOST": "192.168.1.10:8791"})
         with open(os.path.join(self.root, "compose.yaml"), "w", encoding="utf-8") as f:
@@ -1305,7 +1305,7 @@ class ComposeTest(unittest.TestCase):
 
     def test_a_relative_password_file_is_read_from_the_copys_folder_as_compose_reads_it(self):
         # CLI-233: compose hands .env's password's file to the containers as a secret, a relative path from this copy's
-        # folder: the steps get the same file's first line wherever the command line runs from (main read it from the
+        # folder: the steps get the same file's first line wherever the command line runs from (before, the one under the
         # folder the command was typed in).
         os.makedirs(os.path.join(self.data, "secrets"))
         with open(os.path.join(self.data, "secrets", "db-password"), "w", encoding="utf-8") as f:
@@ -1364,7 +1364,7 @@ class DataFoldersTest(unittest.TestCase):
 
     def test_every_folder_a_container_mounts_is_made_first(self):
         # DEP-311: data/secrets (its owner's alone), data/mariadb and data/postgres too (the import's container covers
-        # them and the bundled services mount them: Docker made a missing one as root, main's list left them out); run
+        # them and the bundled services mount them: before, the list left them out and Docker made a missing one as root); run
         # as root, each handed to the containers' user.
         # As a user: made, nothing handed to anyone.
         with mock.patch("os.getuid", return_value=1000):
@@ -1380,7 +1380,7 @@ class DataFoldersTest(unittest.TestCase):
 
     def test_compose_names_data_secrets_for_the_containers(self):
         # DEP-311: compose.yaml mounts OPENDMTQ_SECRETS at its own path in the server's, the admin pages' and the builder's
-        # containers: the command line names data/secrets there once it is there (main never did: an address's
+        # containers: the command line names data/secrets there once it is there (before, it never did: an address's
         # certificate in data/secrets was not in the containers); before, none (Docker would make it as root).
         with mock.patch.object(app.system, "run_ids", return_value=(1000, 1000)), \
                 mock.patch.object(app.system, "code_version", return_value="0.12.0"), \
@@ -1391,7 +1391,7 @@ class DataFoldersTest(unittest.TestCase):
 
     def test_passwords_made_here_are_the_containers_users_when_run_as_root(self):
         # DEP-311: run as root, the bundled service's password and a typed one go into a data/secrets of the containers'
-        # user's (www-data), and their files follow the folder's owner (main left both root's, 0700 and 0600, which the
+        # user's (www-data), and their files follow the folder's owner (before, it left both root's, 0700 and 0600, which the
         # bundled service, running as www-data, cannot read).
         with mock.patch("os.getuid", return_value=0):
             path = app.bundled_password("mariadb")
@@ -1408,8 +1408,8 @@ class DataFoldersTest(unittest.TestCase):
 
     def test_a_bundled_databases_folder_of_another_user_is_said_before_it_starts(self):
         # DEP-311: data/mariadb that Docker made as root before this command line made it: said with the command that
-        # takes it back, before .env changes or the service starts (main started the service, which could not write there,
-        # and waited two minutes for it).
+        # takes it back, before .env changes or the service starts (before, it started the service, which could not write
+        # there, and waited two minutes for it).
         env.save(self.env_file, {"PUBLIC_HOST": "192.168.1.10:8791"})
         with open(os.path.join(self.root, "compose.yaml"), "w", encoding="utf-8") as f:
             f.write("services:\n  mariadb:\n    image: x\n")

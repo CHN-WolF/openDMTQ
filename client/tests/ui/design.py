@@ -204,7 +204,7 @@ def composition(root, ui, name):
                 if again:
                     problems.append("%s: the card %s says its title again in its rows" % (name, _said(card)))
             # A setting's row is one setting, its name and its description its own: a card that holds one such row and
-            # nothing else is a box for one setting (main let the Controls page's card of the switch alone pass, and
+            # nothing else is a box for one setting (before, it let the Controls page's card of the switch alone pass, and
             # the guide's card of the display's mode alone, by counting the row's name as a second line).
             rows = [w for w in _all(card.body) if _is_setting_row(w) and _mapped(w)]
             if len(rows) == 1:
@@ -597,8 +597,8 @@ def buttons(root, ui, name):
     return problems
 
 
-# A button's look by its role (DESIGN.md's controls by role): the main action's lime, the red of removing for good as a
-# main action, the plain metal, and the metal tinted red of a quiet removal. A look of no role (main's yellow) is none.
+# A button's look by its role: the main action's lime, the red of removing for good as a main action, the plain metal,
+# and the metal tinted red of a quiet removal. A look of no role is none.
 ROLE_LOOKS = {"home": "main", "danger": "main", "neutral": "plain", "danger_quiet": "danger"}
 
 
@@ -691,9 +691,8 @@ PANE_SEEN = 2
 
 
 def panes(root, ui, name):
-    """No edge of the lit top's two pale panes under the page's heading: their light (art.pane_mask, or as main drew
-    it) none within SHARD_CLEAR of the content column's top, down the page and across the column and its clear room
-    (main's ran through the heading, ended on the first card's top edge and showed again between the cards)."""
+    """No edge of the lit top's two pale panes under the page's heading: their light (art.pane_mask) none within SHARD_CLEAR of the content column's top, down the page and across the column and its clear room
+    (before, the panes ran through the heading, ended on the first card's top edge and showed again between the cards)."""
     problems = []
     for area in _page_areas(root):
         picture = getattr(area, "_backdrop_picture", None)
@@ -763,7 +762,7 @@ def background(root, ui, name):
         if box:
             problems.append("%s: %d px of the page's shards stand within %d px of the content column or a card "
                             "(page pixels %r)" % (name, hit.histogram()[255], SHARD_CLEAR, box))
-    # The window's own buttons in a header that shows the page's first rows (main: the big shard's edge ran through
+    # The window's own buttons in a header that shows the page's first rows (before: the big shard's edge ran through
     # the close button's cut corner, and a slim one's tip pointed at its foot, on every page of the installer).
     for button in [w for w in _all(root) if getattr(w, "odq_button", False) and _mapped(w)]:
         header = button.master
@@ -824,7 +823,7 @@ def strip(card):
 
 
 def hero(card, ui):
-    """What keeps `card` from being the page's head as the hero (DESIGN.md): words, or "" when it is one."""
+    """What keeps `card` from being the page's head: words, or "" when it is one."""
     surface, light = str(card.cget("bg")).lower(), top_light(card)
     cuts = (corner(card), corner(card, foot=True))
     if surface != theme.PANEL_HI.lower() or light != theme.RIM_HI.lower() or \

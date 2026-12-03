@@ -2,7 +2,7 @@
 /*
  * A server moved to another address (another port, another PC): tests/game/protocol.sh runs this inside the throwaway
  * server. Each start notes the address it serves (bin/setup-db.php, odq_note_address()), in the database (ServerState's
- * address and address_moved, DESIGN 6.4); a start at another address than the last notes the move, and the site's download
+ * address and address_moved); a start at another address than the last notes the move, and the site's download
  * page says, for a month, that phones need the app built for the new address (PAGE-47). On the server's own database,
  * whichever it is, its two rows put back as they were after the noting's own checks.
  *

@@ -1119,7 +1119,7 @@ def kinds_told(udid, polls=3):
 
 
 # LIVE-70: the end of a maintenance is news only to a player it was told to. A player whose game first asks after it
-# ended never met it: it hears nothing of it (main told it "Maintenance is over" for half an hour after the end).
+# ended never met it: it hears nothing of it (before, "Maintenance is over" for half an hour after the end).
 late_udid = f"live-smoke4-{random.randrange(10**9):09d}"
 new_player(late_udid)
 late = kinds_told(late_udid)

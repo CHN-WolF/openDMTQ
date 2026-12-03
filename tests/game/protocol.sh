@@ -84,7 +84,7 @@ docker exec -i "$NAME" php -- /data/dmtq.db3 < "$ROOT/tests/game/lock.php" || fa
 # Players' names that are no UTF-8, as an older server's database can hold them: the start batch that lists one, and the
 # next start's repair of them (tests/game/names.php), inside the running server, on its database and at its own address.
 # SQLite's alone: a network database refuses text that is no UTF-8, and receives data only through SQLite's start step,
-# which repairs it (DESIGN 2.4.14).
+# which repairs it.
 if [ -z "${DATABASE_URL:-}" ]; then
   docker exec -i "$NAME" php -- /data/dmtq.db3 http://127.0.0.1:8080 < "$ROOT/tests/game/names.php" || failed=1
 else
@@ -545,7 +545,7 @@ done <<'CASES'
 1|game.example.net|우리 서버|1
 1|game.example.net:8790|game.example.net:8790|0
 CASES
-# Phones signing in and saving at once (CROWD of them, 50 for DESIGN.md A.4's crowd; PLAYS songs each, 6 by default):
+# Phones signing in and saving at once (CROWD of them, 50 in CI; PLAYS songs each, 6 by default):
 # tests/game/crowd.py plays them against the server as the game does, then tests/game/crowd_check.php checks the database
 # (one account per device id, numbers without a gap, every play logged and paid once, sign-ins kept) and says the times.
 # Last: a new player starts at level 1 with 1,000 MAX POINT from here on (GameSetting, as the admin pages set it), so that

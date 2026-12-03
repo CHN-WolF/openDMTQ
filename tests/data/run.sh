@@ -162,7 +162,7 @@ prepare_server() {
     mariadb*|mysql*)
       local client=mysql
       [ "${b#mariadb}" != "$b" ] && client=mariadb
-      # The image's account has every right on its database: only the ones DESIGN.md names are left (probe A.12).
+      # The image's account has every right on its database: only the ones docs/database.md names are left.
       docker exec -i "$c" "$client" -h127.0.0.1 -uroot -p$ROOT_PASSWORD >/dev/null 2>&1 <<SQL
 CREATE DATABASE IF NOT EXISTS opendmtq_b CHARACTER SET utf8mb4;
 REVOKE ALL PRIVILEGES ON opendmtq.* FROM 'opendmtq'@'%';

@@ -132,7 +132,7 @@ class Glass(unittest.TestCase):
     def test_a_korean_title_takes_the_room_of_an_english_one(self):
         # The guide's questions in Korean are set in Pretendard, a little smaller than the wide face: their picture is as
         # tall as an English one's and stands on its baseline, so that a step's heading takes the same room in either
-        # language (main: 6 px less in Korean, the cards moving up as the language changed, and the line under it 2 px
+        # language (before: 6 px less in Korean, the cards moving up as the language changed, and the line under it 2 px
         # from its letters), at 100 %, 150 % and 200 %; the letters inside the picture, their foot clear of its edge.
         from opendmtq_client import art
         for scale in (1.0, 1.5, 2.0):
@@ -146,7 +146,7 @@ class Glass(unittest.TestCase):
 
     def test_the_lit_tops_panes_end_above_every_pages_content(self):
         # The two pale panes of the page's lit top fade out by PANES_REACH, over every page's heading and above its
-        # content (main: 324 px down, their edges through the heading, on the first card's top edge and between cards),
+        # content (before: 324 px down, their edges through the heading, on the first card's top edge and between cards),
         # at 100 % and 200 %, in every part of the page; the light there still, faint, at the top.
         from opendmtq_client import art
         for scale in (1.0, 2.0):

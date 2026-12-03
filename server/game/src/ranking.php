@@ -10,7 +10,7 @@ require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/content.php';
 require_once __DIR__ . '/util.php';
 require_once __DIR__ . '/player.php';
-// The cache store (DESIGN 7), where the server has one: the kept boards of every copy of the server in one place
+// The cache store, where the server has one: the kept boards of every copy of the server in one place
 // (odq_kept()).
 require_once __DIR__ . '/data/cache.php';
 
@@ -120,7 +120,7 @@ function odq_kept_here(?OdqDb $db, string $name, callable $make, int $stamp)
 /*
  * The rankings' change number, or null without it: BoardStamp's rows added up. SQLite raises its one row by triggers at
  * every change of the play log, the bests and the players (setup-db.php); the network databases have 16 rows, one of which
- * the data layer raises once per transaction that changed them (DESIGN 2.7): the sum goes up either way, which is all a
+ * the data layer raises once per transaction that changed them: the sum goes up either way, which is all a
  * kept board asks of it. Through the request's handle unless another is passed.
  */
 function odq_board_stamp(?OdqDb $db = null): ?int
@@ -167,7 +167,7 @@ function odq_month_board_sql(?array $patterns): string
         // Only players who still have an account, without the server's own check account.
         . ' AND l.user_id IN (SELECT CAST(guid AS INTEGER) FROM Member WHERE udid IS NOT :check)'
         . $filter
-        // The bests by name (MySQL, MariaDB and PostgreSQL 14 take no table in FROM without one: DESIGN 2.4.1).
+        // The bests by name (MySQL, MariaDB and PostgreSQL 14 take no table in FROM without one).
         . ' GROUP BY l.user_id, l.pattern_id) AS b'
         . ' GROUP BY guid ORDER BY score DESC, guid ASC';
 }

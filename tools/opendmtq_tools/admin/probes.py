@@ -1,4 +1,4 @@
-"""The admin service's own addresses for what runs it (DESIGN 6.3, 8.1), no sign-in: /opendmtq/admin/health (it answers),
+"""The admin service's own addresses for what runs it, no sign-in: /opendmtq/admin/health (it answers),
 /opendmtq/admin/ready (the database answers, at the schema's version, takes writes; the cache's state beside, which never
 makes it unready) and /opendmtq/admin/metrics (this process's figures, metrics.answer: never through the server's proxy
 for these pages). Every request's figures (its route, method, status, time and bytes) are counted here too."""

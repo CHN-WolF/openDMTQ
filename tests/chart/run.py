@@ -109,7 +109,7 @@ def volumes(obj):
 # ----------------------------------------------------------------------------------------------------- the cases
 
 def sqlite_case(reader):
-    """DEP-334: nothing set about the database: the api pod as before, nothing of the split."""
+    """DEP-334: nothing set about the database: the one api pod, and none of the parts a database server gives."""
     code, text, err = render()
     check("SQLite: the chart renders", code == 0, err)
     objects = reader.objects(text)
@@ -117,7 +117,7 @@ def sqlite_case(reader):
     check("SQLite: one api pod, replaced, never two", api and api["spec"]["replicas"] == 1
           and api["spec"]["strategy"]["type"] == "Recreate")
     names = {o["metadata"]["name"] for o in objects if o["kind"] == "Deployment"}
-    check("SQLite: none of the split's parts", not names & {"t-opendmtq-game", "t-opendmtq-site", "t-opendmtq-live",
+    check("SQLite: no pods of the parts' own", not names & {"t-opendmtq-game", "t-opendmtq-site", "t-opendmtq-live",
                                                               "t-opendmtq-admin", "t-opendmtq-worker"}, sorted(names))
     check("SQLite: no migration Job", named(objects, "Job", "t-opendmtq-migrate") is None)
     check("SQLite: Litestream replicates the file", named(objects, "ConfigMap", "t-opendmtq-litestream") is not None

@@ -215,7 +215,7 @@ switch ($phase) {
         check('MON-028 the admin\'s sign-in counted where it happened', ($f['opendmtq_signins_total{door="admin",outcome="ok"}'] ?? 0) === 1.0);
         $types = array_filter(explode("\n", $text), fn($l) => str_starts_with($l, '# TYPE '));
         check_same('MON-028 each family\'s TYPE line once in the merged answer', count($types), count(array_unique($types)));
-        check_same('MON-022 every figure of DESIGN.md 8.4 there with its type', 43, count($types));
+        check_same('MON-022 every figure of the registry there with its type', 43, count($types));
         file_put_contents("$out/scrape-merged.txt", $text);
         break;
     case 'proxied':

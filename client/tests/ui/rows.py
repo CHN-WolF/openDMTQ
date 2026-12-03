@@ -71,7 +71,7 @@ def main():
         middles = [top + height / 2.0 for top, height in zip(tops, heights)]
         if max(heights) - min(heights) > 1 or max(middles) - min(middles) > 1:
             problems.append("Online: a row's controls are %r tall with middles at %r" % (heights, middles))
-    # Each field in its row of the server card, its name in the names column beside it (DESIGN.md's form rows): every
+    # Each field in its row of the server card, its name in the names column beside it, as every form's: every
     # field starts on one line, the control column's, and stands on its name's middle.
     fields = [x for x in shots.widgets_of(app.body.inner) if isinstance(x, widgets.Field) and x.winfo_ismapped()]
     if len(fields) != 3:
@@ -95,7 +95,7 @@ def main():
                 name.cget("text"), field.winfo_rooty() + field.winfo_height() / 2.0, middle))
 
     # ---- The same form in the other language: its fields start where they started, the names column kept for both
-    # languages' names (main laid Korean forms out 39 px wider: 서버 주소 took the room of another entry's words).
+    # languages' names (before, it laid Korean forms out 39 px wider: 서버 주소 took the room of another entry's words).
     def field_starts():
         return sorted({x.winfo_rootx() for x in shots.widgets_of(app.body.inner)
                        if isinstance(x, widgets.Field) and x.winfo_ismapped()})
@@ -223,10 +223,10 @@ def main():
     # Help's checks: their values in their column after the names, on the lamp's line too.
     state_rows_on_one_line("help")
 
-    # ---- What a state row says stands by the words it belongs to (DESIGN.md's state rows): the values of a list's rows
+    # ---- What a state row says stands by the words it belongs to: the values of a list's rows
     # start on one line, the column after their names; a row alone has its value right after its words, a value's gap
     # (16) from them, never at the card's far end (the Sound page's last game said "3 gaps" there). A row that leads to
-    # a page or a tool says first what is wrong (main: the sign-in and the app showed a lamp and "ONLINE ›" alone).
+    # a page or a tool says first what is wrong (before: the sign-in and the app showed a lamp and "ONLINE ›" alone).
     def state_rows(page):
         """Each state row on the page (a frame with one lamp and words, made by widgets.check_line), as (row, lamp, its
         labels left to right: the words, the value, the link)."""

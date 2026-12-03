@@ -185,7 +185,7 @@ class HostTest(unittest.TestCase):
 
     def test_a_routers_own_public_port_stays_at_the_move_and_its_forward_is_said(self):
         # The public port moves with the server's when it was the server's own (80, written or not); one that differs is a
-        # router's, forwarding it to port 80, and stays (DEP-91; main wrote the new port into every address).
+        # router's, forwarding it to port 80, and stays (DEP-91; before, it wrote the new port into every address).
         self.assertEqual(env.address_after_80("192.168.0.10", 8791), "192.168.0.10:8791")
         self.assertEqual(env.address_after_80("game.example.com:80", 8791), "game.example.com:8791")
         self.assertEqual(env.address_after_80("game.example.com:8443", 8791), "game.example.com:8443")

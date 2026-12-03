@@ -105,7 +105,7 @@ class CreateTest(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(path)).st_mode), 0o700)
 
 
-# The tables 0.12.0 adds (DESIGN.md 3.1): a backup of 0.11.x and older has none of them, and the restore's migrations
+# The tables 0.12.0 adds: a backup of 0.11.x and older has none of them, and the restore's migrations
 # make them in the restored copy before the keep rules write there.
 NEW_IN_0_12 = ("OdqSchema", "ServerState", "ServerKey", "AdminSession", "SignInTry", "OneTimeLink", "ShownOnce", "AuditLog",
                "Job", "Lease", "OdqLock")
@@ -312,7 +312,7 @@ class RealDatabaseTest(unittest.TestCase):
     def test_a_restore_keeps_only_the_sign_ins_of_players_the_backup_has(self):
         # As the admin pages' restore: a player of the backup's and an account of its not logged in yet stay; a player made
         # since (the server gives their number to the next new phone) and an account moved onto another player since
-        # go (CLI-91; main kept every sign-in of now).
+        # go (CLI-91; before, it kept every sign-in of now).
         with Sandbox() as sb:
             live = self.live(sb)
             live.executemany("INSERT INTO SignIn (access, puid, at, key, guid) VALUES (?, ?, 2, ?, ?)",
@@ -464,7 +464,7 @@ class RealDatabaseTest(unittest.TestCase):
 
     def test_a_server_with_nothing_of_its_own_takes_the_backups_webhooks(self):
         # A move to a new machine (no webhook, account or player yet): the backup's webhooks come with it, as its accounts
-        # do, and nothing it had waiting is sent (ADM-171; main dropped them).
+        # do, and nothing it had waiting is sent (ADM-171; before, it dropped them).
         with Sandbox() as sb:
             name = self.backup_with_a_webhook(sb)
             self.live(sb).close()
@@ -500,8 +500,8 @@ class RealDatabaseTest(unittest.TestCase):
 
     def test_an_archive_whose_bytes_changed_after_it_was_made_is_refused(self):
         # Read to its end before anything changes: its gzip check (a byte of it changed, or its second half gone) says the
-        # archive is not the one that was made, which tar alone, stopping at its own end, never read (CLI-90; main restored
-        # a changed one). The same archive as it was made passes.
+        # archive is not the one that was made, which tar alone, stopping at its own end, never read (CLI-90; before, it
+        # restored a changed one). The same archive as it was made passes.
         with Sandbox() as sb:
             sb.write("data/state/dmtq.db3", b"current")
             name = sb.archive("data/backups/opendmtq-20260101-120000-manual.tar.gz", {"dmtq.db3": b"the backup's database " * 300})
@@ -568,7 +568,7 @@ class NetworkDatabaseTest(unittest.TestCase):
 
     def test_the_database_a_backup_or_a_restore_cannot_reach_is_named(self):
         # CLI-235: the step's refusal carries the database's description (as the real step gives it, run here on the
-        # data layer), and the words name it: the name not found, nothing answering at its address (main said "the name
+        # data layer), and the words name it: the name not found, nothing answering at its address (before, it said "the name
         # is not found", the name left out, for a backup of the bundled database the stack had taken down).
         answer = db.step_snapshot({"DATABASE_URL": "mariadb://opendmtq@no-such-name.invalid:3306/opendmtq",
                                    "DATABASE_PASSWORD": "x"}, "/nonexistent/snap.db3")
@@ -902,7 +902,7 @@ class DownTest(unittest.TestCase):
 
     def test_a_database_of_this_pcs_own_is_backed_up_before_it_goes(self):
         # CLI-234: with the data in the mariadb service of this PC's own (COMPOSE_PROFILES), down stops the parts that
-        # write, backs the database up while its service still answers, then takes everything down (main took the
+        # write, backs the database up while its service still answers, then takes everything down (before, it took the
         # service down first, and the backup's snapshot found no database to read); a backup that fails still ends down.
         with Sandbox("PUBLIC_HOST=192.168.0.10\nCOMPOSE_PROFILES=mariadb\n"
                      "DATABASE_URL=mariadb://opendmtq@mariadb:3306/opendmtq\n") as sb:
@@ -930,7 +930,7 @@ class DownTest(unittest.TestCase):
 
     def test_down_after_down_starts_the_database_of_this_pcs_own_for_its_backup(self):
         # CLI-260: after ./opendmtq down the mariadb service is gone; a second down (restart's first half) backs the
-        # database up all the same: its service started and waited for first, then everything down again (main: "database
+        # database up all the same: its service started and waited for first, then everything down again (before: "database
         # backup failed: the name mariadb is not found", and restart stopped there).
         with Sandbox("PUBLIC_HOST=192.168.0.10\nCOMPOSE_PROFILES=mariadb\n"
                      "DATABASE_URL=mariadb://opendmtq@mariadb:3306/opendmtq\n") as sb:

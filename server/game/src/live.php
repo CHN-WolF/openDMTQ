@@ -79,8 +79,8 @@ function odq_live_seen($method, $params)
             if ($row && $row['playing'] && (int)$row['pattern_id'] === $pattern && $now - (int)$row['play_at'] <= $start_grace) {
                 return;
             }
-            // The player by their guid as the column holds it, text (PostgreSQL compares no text with a number: DESIGN
-            // 2.4.5); LiveSwitch keeps it as a number.
+            // The player by their guid as the column holds it, text (PostgreSQL compares no text with a number);
+            // LiveSwitch keeps it as a number.
             $written = odq_try_run($db, 'INSERT INTO LiveSwitch (guid, playing, pattern_id, play_at)
                         SELECT :g, 1, :p, :now WHERE EXISTS (SELECT 1 FROM Member WHERE guid = :guid)
                         ON CONFLICT (guid) DO UPDATE SET playing = 1, pattern_id = :p, play_at = :now',
@@ -91,7 +91,7 @@ function odq_live_seen($method, $params)
             } elseif ($db->changes() > 0) {
                 // The play open, as the second request of the pair then finds it.
                 $rows[$guid] = ['playing' => 1, 'pattern_id' => $pattern, 'play_at' => $now];
-                // The player present, in the cache store where the server has one (DESIGN 7.1, ending by itself in 15 s);
+                // The player present, in the cache store where the server has one (it ends by itself in 15 s);
                 // LiveSwitch stays what decides.
                 OdqCache::main()->set("live:$guid", (string)$now, 15);
             }

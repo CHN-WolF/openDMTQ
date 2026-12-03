@@ -3,7 +3,7 @@ output kept for the page, or the API, to follow.
 
 A job runs in the process that started it (a thread, or a child process of it, as before 0.12.0), which keeps it in its
 memory and writes its row in the server's database (Job) as it goes, every second at most, and at its end: any replica of
-the admin pages answers for any job from that row (DESIGN 6.5). While it runs, its process holds the job's lease
+the admin pages answers for any job from that row. While it runs, its process holds the job's lease
 (Lease job:<id>, renewed every RENEW_EVERY seconds): a process that stops leaves it to run out, and the next look at the
 job marks it ended with its replica."""
 

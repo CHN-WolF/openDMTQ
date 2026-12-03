@@ -9,7 +9,7 @@ require_once __DIR__ . '/db.php';
 
 // The table: one row per account (its puid), the kind of device it last signed in from and when. Every database has it from
 // the schema (server/schema; on SQLite its first version adds it where an older start did not make it), and no request
-// makes a table (DESIGN 2.4.9): this is the statement SQLite's platform login ran before the schema, which the schema's
+// makes a table: this is the statement SQLite's platform login ran before the schema, which the schema's
 // SQLite form keeps word for word (tests/data/php/schema.php compares the two).
 // odq:sqlite: never run by the server now.
 const OPENDMTQ_DEVICE_TABLE = 'CREATE TABLE IF NOT EXISTS PlayerDevice (puid TEXT PRIMARY KEY, kind TEXT NOT NULL, at INTEGER NOT NULL)';

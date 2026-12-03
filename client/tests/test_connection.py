@@ -127,7 +127,7 @@ class ConnectionTest(Folder):
         # The version: the launcher's own against the server's, said with both.
         self.assertIn("The server runs 0.8.0", self.said(steps["version"]))
         # The verdict: the server answers, and the first thing not as it should be, in words of its own that say the
-        # server once (main: "The server answers. Version: The server runs 0.8.0, ...").
+        # server once (before: "The server answers. Version: The server runs 0.8.0, ...").
         from opendmtq_client import __version__
         self.assertEqual(EN.say(result.verdict()),
                          "The server answers; it runs 0.8.0, older than this launcher's %s." % __version__)
@@ -166,7 +166,7 @@ class ConnectionTest(Folder):
 
     def test_a_failures_verdict_is_what_its_step_found(self):
         # A failure's verdict is the finding alone, which says what it is about: the step's red row under it names the
-        # step (main: "Game server: The game server answers without its client data...", the step said twice).
+        # step (before: "Game server: The game server answers without its client data...", the step said twice).
         for step, key, values in (("game", "no_data", {}), ("server", "too_old", {}),
                                   ("signin", "ended", dict(account="player1")), ("round_trip", "bad", dict(of=5))):
             result = connection.Result("http://192.0.2.20")
@@ -176,7 +176,7 @@ class ConnectionTest(Folder):
                 self.assertFalse(words.say(result.verdict()).startswith(words("test." + step) + ":"), (step, key))
 
     def test_the_round_trip_says_each_figure_once(self):
-        # All five answered, some, none; the fastest and the slowest one figure when they are one (main: "1~1 ms").
+        # All five answered, some, none; the fastest and the slowest one figure when they are one (before: "1~1 ms").
         cases = (([1.2, 2.0, 1.9, 4.6, 2.2], "ok", "All 5 requests answered: median 2 ms (1 to 5 ms).",
                   "5번 모두 응답: 중앙값 2 ms, 1~5 ms."),
                  ([1.0, 1.2, 0.9, 1.1, 1.3], "ok", "All 5 requests answered: 1 ms each.", "5번 모두 응답: 각 1 ms."),
@@ -207,7 +207,7 @@ class ConnectionTest(Folder):
                          "127.0.0.1 refuses the connection on port %d, and no OpenDMTQ server answers on ports %d to %d "
                          "either." % (port, probed[0], probed[-1]))
         # What comes after a port that does not answer is not tried: the copied text says so in two words, and the
-        # verdict is the port's own finding alone, without its step's name before it (main: "Port: 127.0.0.1 refuses
+        # verdict is the port's own finding alone, without its step's name before it (before: "Port: 127.0.0.1 refuses
         # ...", the step said twice); the card shows the steps not tried with their grey ring alone (shots.py).
         self.assertEqual([steps[k].state for k in connection.STEPS[3:]], ["skip"] * 7)
         self.assertEqual(self.said(steps["round_trip"]), "Not tried.")
@@ -479,7 +479,7 @@ class MovedOverHttps(Https):
     def test_the_command_line_uses_the_address_found_with_its_authority(self):
         # OpenDMTQ-cmd.exe's twin of Use this address: after --test-server found the server on its new port, --use-found
         # plays on it there with the sign-in and the old address's authority taken along, as the window's button does
-        # (main: --server of the address found failed at the certificate, exit 2, and no option took the entry along).
+        # (before: --server of the address found failed at the certificate, exit 2, and no option took the entry along).
         state = st.LauncherState()
         state.add_server(self.old, "Over HTTPS")
         state.server(self.old).update(account="sena", cookie="1999999999.%s.%s" % ("sena".encode().hex(), "cd" * 32),
@@ -598,7 +598,7 @@ class UseThisAddress(Folder):
     def test_not_while_a_game_from_the_command_line_plays_from_the_old_app(self):
         # The old address's app goes with the move: while a game the command line started plays from it (playing.py,
         # which this window's own busy state knows nothing of), the move waits, as Forget of the server in use does
-        # (main moved and deleted the app under the game).
+        # (before, the app was moved and deleted under the game).
         from opendmtq_client import apps, playing
         site = stub.Site().start()
         self.addCleanup(site.stop)

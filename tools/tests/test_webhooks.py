@@ -192,7 +192,7 @@ class AddressTest(unittest.TestCase):
     def test_this_machines_own_addresses_and_the_game_servers_are_no_chat(self):
         # Beyond the loopback: an address of this machine on any of its networks (a container's own, which its name leads
         # to too) and the game server's, by its numbers when added and by where its name leads when a message would go;
-        # a chat on the local network stays one (ADM-174; main sent to both).
+        # a chat on the local network stays one (ADM-174; before, it sent to both).
         try:
             # This machine's address towards the rest of the network (connecting a UDP socket sends nothing).
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
@@ -235,7 +235,7 @@ class AddressTest(unittest.TestCase):
                 self.assertEqual((e.exception.status, e.exception.code), (400, "bad_url"), url)
 
     def test_the_host_decides_the_format(self):
-        # A name written with its last dot is the same name (ADM-172; main sent Slack's format to discord.com.).
+        # A name written with its last dot is the same name (ADM-172; before, it sent Slack's format to discord.com.).
         for host in ("discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com", "DISCORD.COM", "discord.com.",
                      "Discord.Com."):
             self.assertEqual(webhooks.kind_of(f"https://{host}/api/webhooks/1/x"), "discord", host)
@@ -265,7 +265,7 @@ class AddressTest(unittest.TestCase):
 
     def test_another_chats_address_shows_none_of_its_path(self):
         # Where the secret is in another chat's address is not known, its first part too: its whole path is masked as one
-        # (ADM-172; main showed the first part).
+        # (ADM-172; before, it showed the first part).
         self.assertEqual(webhooks.masked("https://chat.example/hooks/LONGSECRETVALUE/abc"), "chat.example/••••/abc")
         self.assertEqual(webhooks.masked("https://chat.example/LONGSECRETVALUE"), "chat.example/••••ALUE")
         self.assertEqual(webhooks.masked("https://chat.example.com/SecretFirstPartXYZ1/hook"), "chat.example.com/••••hook")
@@ -848,7 +848,7 @@ class SendingTest(unittest.TestCase):
     def test_a_name_is_looked_up_once_and_the_message_goes_where_it_led(self):
         # DNS rebinding: a name that leads elsewhere when the guard looks at it and to the server itself when the message
         # would go. The message goes where the guard looked, the name looked up once, and nothing reaches the server's own
-        # port (ADM-173; main looked the name up again to connect, and the loopback's listener took the message).
+        # port (ADM-173; before, it looked the name up again to connect, and the loopback's listener took the message).
         with Server() as inst:
             real, lookups = socket.getaddrinfo, []
 
@@ -889,7 +889,7 @@ class SendingTest(unittest.TestCase):
 
     def test_a_discord_address_with_its_hosts_last_dot_kept_before_is_sent_discords_format(self):
         # A webhook added before a host's last dot was read as the host (kept as Slack's): the card names Discord, and its
-        # messages and tests go in Discord's format (ADM-172; main sent Slack's, which Discord refuses).
+        # messages and tests go in Discord's format (ADM-172; before, it sent Slack's, which Discord refuses).
         with Server() as inst:
             url = f"http://discord.com.:{inst.chat.port}/api/webhooks/1234/secret-part-9876"
             con = sqlite3.connect(admin.core.DB)
@@ -977,7 +977,7 @@ class RestoreTest(unittest.TestCase):
 
     def test_a_server_with_nothing_of_its_own_keeps_the_backups_webhooks(self):
         # A move to a new PC (no webhook, account or player yet): the backup's webhooks come with it, as its accounts do,
-        # and nothing it had queued is sent (ADM-171; main dropped them).
+        # and nothing it had queued is sent (ADM-171; before, it dropped them).
         with Server() as inst:
             name = self.backup_then_new_database(inst)
             self.restore(name)

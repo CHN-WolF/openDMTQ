@@ -1,4 +1,4 @@
-"""Tests for the server's HTTPS certificate commands (cli/opendmtq_cli/https.py, DB-MSA decision 16): what `https` says
+"""Tests for the server's HTTPS certificate commands (cli/opendmtq_cli/https.py): what `https` says
 of the certificate in use, how `https check`, `https use` and `https own` take the owner's files, hold them to the
 server's own check and start the edge again, how up checks them again, and what doctor says of them. The check itself
 (server/edge/check.php, PHP's openssl) and the edge's start (server/edge/start.sh) are stood in for by the sandbox, from
@@ -29,7 +29,7 @@ from .test_checks import install
 HOST = "play.example.org:8791"
 ENV = f"PUBLIC_HOST={HOST}\nLISTEN_PORT=8791\n"
 
-# What the real check answered on W4's made-up certificates (tests/site/https-make.php), read once from a run of
+# What the real check answered on the made-up certificates of tests/site/https-make.php, read once from a run of
 # server/edge/check.php in the server's image: each refusal as it gives it, the files named inside its container.
 REFUSED = {
     "not_certificate": {"ok": False, "why": "not_certificate", "detail": "/opt/opendmtq-check/server.crt holds no PEM certificate"},
@@ -114,7 +114,7 @@ def owner_files(sb):
 class ShowTest(unittest.TestCase):
     def test_the_servers_own_certificate_and_its_authority(self):
         # CLI-225: `https` with the server's own certificate, as the HTTPS group says it: the state, the certificate's
-        # subject, issuer, names, fingerprint and end, and /ca.crt's authority with its fingerprint (main had no such
+        # subject, issuer, names, fingerprint and end, and /ca.crt's authority with its fingerprint (before, it had no such
         # command: it stopped at the parser).
         with Sandbox(ENV) as sb:
             own_certificates(sb)
@@ -184,7 +184,7 @@ class CheckTest(unittest.TestCase):
     def test_a_certificate_that_can_be_used_is_said_and_nothing_kept(self):
         # CLI-226: `https check CHAIN KEY --ca AUTHORITY` (POST /server/https/check's twin): the server's own check in its
         # image, this copy's server/edge read-only beside the files, held to PUBLIC_HOST, nothing marked; its answer in
-        # the pages' sentence; the copies gone, nothing of the owner's in data/https/serve (main had no such command).
+        # the pages' sentence; the copies gone, nothing of the owner's in data/https/serve (before, it had no such command).
         with Sandbox(ENV) as sb:
             chain, key, ca = given(sb)
             # The files as the check sees them: the owner's bytes, the key and its folder the data owner's alone.
@@ -270,7 +270,7 @@ class UseTest(unittest.TestCase):
     def test_a_certificate_is_checked_put_in_place_and_answered_with(self):
         # CLI-227: `https use CHAIN KEY --ca AUTHORITY`: checked and marked, in data/https/serve/owner (the key and its
         # folder the data owner's alone), the edge started again, and its start answers with it (edge-owner, and
-        # /ca.crt's owner-ca.crt); the server and the admin pages left running (main had no such command).
+        # /ca.crt's owner-ca.crt); the server and the admin pages left running (before, it had no such command).
         with Sandbox(ENV) as sb:
             own_certificates(sb)
             sb.state = "running"
@@ -354,7 +354,7 @@ class UseTest(unittest.TestCase):
 class OwnTest(unittest.TestCase):
     def test_back_to_the_servers_own(self):
         # CLI-228: `https own`: the owner's folder gone (its key with it), the server's own made where it has to be, the
-        # edge started again with it, /ca.crt's authority and its fingerprint said (main had no such command).
+        # edge started again with it, /ca.crt's authority and its fingerprint said (before, it had no such command).
         with Sandbox(ENV) as sb:
             own_certificates(sb)
             sb.state = "running"
@@ -391,7 +391,7 @@ class UpTest(unittest.TestCase):
 
     def test_up_holds_the_owners_certificate_to_its_check_again(self):
         # CLI-229: up with the owner's certificate in use, which has ended since: its check again (marked), refused, its
-        # mark gone, said, and the edge started again on the server's own (main never looked at it again: the edge
+        # mark gone, said, and the edge started again on the server's own (before, it never looked at it again: the edge
         # would have kept answering with an ended certificate, and with one changed by hand never again).
         with Sandbox(ENV + "ADMIN_PASSWORD=x\n") as sb:
             game_data(sb)
@@ -498,7 +498,7 @@ class DoctorTest(unittest.TestCase):
 
     def test_the_owners_certificate_is_held_to_the_owners_authority(self):
         # CLI-230: doctor's HTTPS check while the edge answers with the owner's certificate: verified by the owner's
-        # authority (the one /ca.crt hands out then), not the server's own (main: "no HTTPS certificate yet", or a
+        # authority (the one /ca.crt hands out then), not the server's own (before: "no HTTPS certificate yet", or a
         # certificate that does not fit, for an owner's that works); one that does not fit said as the owner's.
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -562,7 +562,7 @@ class HostProgramTest(unittest.TestCase):
     def test_a_host_install_answers_on_plain_http_alone(self):
         # CLI-231: the host program and the Windows bundle's take the same commands: `https` says the install answers
         # on plain HTTP alone, as the HTTPS group does there; check, use and own say there is no HTTPS door for a
-        # certificate, exit 1, nothing run (main had no such command).
+        # certificate, exit 1, nothing run (before, it had no such command).
         code, said = self.main(["https"])
         self.assertEqual(code, 0, said)
         self.assertIn("This install answers on plain HTTP alone", said)

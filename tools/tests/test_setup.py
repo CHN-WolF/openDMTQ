@@ -1295,7 +1295,7 @@ class ImportTest(unittest.TestCase):
                      (["game files: none found (looked for ...)"], "No client data or song data there"),
                      (["  skip x.rar: 7-Zip could not unpack it (exit 2); an archive in parts needs ..."], "An archive could not be opened"),
                      (["import error: cannot read /in as uid 1000; make it readable"], "This program cannot read that folder"),
-                     # SRV-332: a full disk, in the words every page has for it (main: no why, "the lines above say why").
+                     # SRV-332: a full disk, in the words every page has for it (before: no why, "the lines above say why").
                      (["base APK: x.apk (original)", "import error: [Errno 28] No space left on device: "
                        "'/srv/data/apk/base/client.apk.part'"], "The disk is full."),
                      # ADM-570: a folder this server's user may not write, by its path (before: no reason but the log).
@@ -1669,7 +1669,7 @@ class DatabaseChoiceTest(unittest.TestCase):
     opens another database's fields there (the Database group's Move form's): no step more for whoever keeps the file.
     Tested and used as the Database group does it (its Test, its Move: a new server's database is prepared and the
     server starts again on it), the move followed on the step, then the restart's wait; elsewhere the commands that do
-    it (DESIGN 10.2's first setup's choice)."""
+    it."""
 
     # The Database group as these pages may change it here (a host install's own .env), and as they may not.
     HERE = {"here": True, "network": False, "by_words": "", "commands": [], "current": {"kind": "sqlite"},

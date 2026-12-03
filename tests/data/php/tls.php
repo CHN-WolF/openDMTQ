@@ -1,6 +1,6 @@
 <?php
 /*
- * DB-018 and DB-019: TLS with the owner's own authority and a client certificate (DB-MSA decision 16), against a server of
+ * DB-018 and DB-019: TLS with the owner's own authority and a client certificate, against a server of
  * the run's own that asks for one: tests/data/run.sh starts each backend a second time with the certificates
  * tests/data/php/tls-make.php made (OPENDMTQ_TEST_TLS), MySQL's and MariaDB's account odq_x509 REQUIRE X509, PostgreSQL's
  * odq_x509 by its certificate over TLS only. DB-018: the client's side (every mode, a certificate missing, of another

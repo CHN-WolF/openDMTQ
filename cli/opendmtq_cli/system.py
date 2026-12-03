@@ -517,8 +517,8 @@ def tools_mounts():
             {"OPENDMTQ_SCHEMA": f"{SCHEMA_IN_TOOLS}/schema.json"})
 
 
-# The database and cache services of this PC's own that compose.yaml has, each under a profile of its name (DESIGN.md
-# 11.2): .env asks for them in COMPOSE_PROFILES (./opendmtq db use and cache use write it).
+# The database and cache services of this PC's own that compose.yaml has, each under a profile of its name: .env asks for
+# them in COMPOSE_PROFILES (./opendmtq db use and cache use write it).
 BACKING = ("mariadb", "postgres", "valkey")
 # Those this command started (backing_up), for its end (backing_left).
 _backing_started = []

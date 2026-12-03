@@ -1,6 +1,6 @@
 <?php
 /*
- * CACHE-017 to CACHE-020: the cache over TLS with the run's own test authority (DB-MSA decision 16): verify against the
+ * CACHE-017 to CACHE-020: the cache over TLS with the run's own test authority: verify against the
  * owner's authority by address and by name on every store, on (encrypted, not checked); refused for a wrong authority, a
  * wrong name and an ended certificate; a client certificate where the store asks for one (given, under a password, and
  * missing, one of another authority, a key that is not the certificate's, a wrong key password); a plain client at the

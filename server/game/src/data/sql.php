@@ -2,7 +2,7 @@
 /*
  * The statement rewriter: the code keeps writing SQLite's SQL, and on MySQL, MariaDB and PostgreSQL the data layer runs
  * each statement through OdqSql::render() first, which turns the handful of SQLite forms that have no portable spelling
- * into the dialect's own (DESIGN.md 2.3). On SQLite nothing is rendered: the layer runs the text as written.
+ * into the dialect's own. On SQLite nothing is rendered: the layer runs the text as written.
  *
  * It works on tokens (string literals, quoted names, parameters, words, numbers, the code's {pieces}), never on a
  * statement's meaning: the forms that need a column's type or a statement's purpose are written portably by hand at the
@@ -55,8 +55,8 @@ final class OdqSql
     public const STR = 'str', QID = 'qid', BQ = 'bq', PIECE = 'piece', CMT = 'cmt', PARAM = 'param', WORD = 'word',
         NUM = 'num', WS = 'ws', OP = 'op', GEN = 'gen';
 
-    // The names MySQL and MariaDB refuse unquoted among the schema's 101 names and aliases (probe P1), as the code writes
-    // them: in lower case (its keywords are in capitals).
+    // The names MySQL and MariaDB refuse unquoted among the schema's 101 names and aliases, as the code writes them: in
+    // lower case (its keywords are in capitals).
     public const MYSQL_RESERVED = ['before', 'by', 'key', 'keys'];
 
     // The words that end an ORDER BY clause at its own depth (and a window's frame), besides a closing parenthesis.

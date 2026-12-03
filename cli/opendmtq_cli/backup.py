@@ -1,7 +1,7 @@
 """Backups of everything that cannot be downloaded again: the database, the signing key, .env.
 
 A backup is one .tar.gz in data/backups. The newest KEEP are kept. Its database is always a SQLite file at the schema's
-version, whichever database the server uses (DESIGN.md 5.1): SQLite's online backup as before, or on MySQL, MariaDB and
+version, whichever database the server uses: SQLite's online backup as before, or on MySQL, MariaDB and
 PostgreSQL the data layer's snapshot, made in the tools container. A restore brings any backup's database to this
 release's schema by the migrations' runner (setup-db.php --snapshot, in the server's image) and then keeps what the live
 server keeps (data/move.py's rules), on SQLite by swapping the file in, elsewhere by loading it into the database.
@@ -318,7 +318,7 @@ def database_problem(archive):
                     shutil.copyfileobj(src, out)
             con = sqlite3.connect(os.path.join(tmp, "dmtq.db3"))
             try:
-                # odq:sqlite: an archive's database is a SQLite file from every database (DESIGN.md 5.1): its own check.
+                # odq:sqlite: an archive's database is a SQLite file from every database: its own check.
                 if con.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                     return "its database is damaged"
                 # odq:sqlite: the archive's own tables, before the migrations bring it to this release's schema.

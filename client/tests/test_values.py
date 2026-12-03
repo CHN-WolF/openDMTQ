@@ -201,7 +201,7 @@ class Values(unittest.TestCase):
         self.assertEqual(pages.fps_hint(w, True, "240", 144), w("screen.fps.hint.vsync.above", hz=144))
         self.assertEqual(pages.fps_hint(w, True, "auto", 144), w("screen.fps.hint.vsync_rate"))
         self.assertEqual(pages.fps_hint(w, False, "240", 144), w("screen.fps.hint.free"))
-        # No limit without VSync says what it does (main: that it uses the processor in full).
+        # No limit without VSync says what it does (before: that it uses the processor in full).
         self.assertEqual(pages.fps_hint(w, False, "unlimited", 144), w("screen.fps.hint.free.unlimited"))
         self.assertNotIn("240", pages.fps_hint(w, True, "120", None))
         # The drop-down's words: the display's rate by its number when there is one rate.
@@ -272,7 +272,7 @@ class Values(unittest.TestCase):
         main = {"width": 2560, "height": 1600, "hz": 60, "top": 180, "drr": False}
         self.assertEqual(pages.displays_line(w, main, [fixed]), "Main display: 2560 × 1600 at 60 Hz (up to 180 Hz)")
         # Windows saying nothing of a dynamic rate (no divider): the player plays at the rate it is set to, so that is
-        # the one named, with its highest beside it (main named the highest as if it were dynamic).
+        # the one named, with its highest beside it (before, it named the highest as if it were dynamic).
         unsaid = displays.summarise("\\\\.\\DISPLAY1", 2560, 1600, 60, [(2560, 1600, 60), (2560, 1600, 180)], None, main=True)
         self.assertEqual((pages.game_rate(unsaid), unsaid["drr"]), (60, None))
         self.assertEqual(pages.displays_line(w, unsaid, [unsaid]), "Main display: 2560 × 1600 at 60 Hz (up to 180 Hz)")

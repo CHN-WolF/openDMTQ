@@ -1,6 +1,6 @@
 <?php
 /*
- * The server's own client for a Redis-protocol store (Valkey 7.2 and later, Redis 7 and later; DESIGN.md 7.3): RESP2 over
+ * The server's own client for a Redis-protocol store (Valkey 7.2 and later, Redis 7 and later): RESP2 over
  * PHP's core streams, so that it needs no extension (the Windows zip has no phpredis; TLS needs only openssl, whose DLL the
  * zip ships) and sends the fewest round trips (2 for a cached request against phpredis's 5 and Predis's 3, measured).
  *

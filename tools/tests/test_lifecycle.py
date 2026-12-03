@@ -381,8 +381,8 @@ class RepairStepsTest(unittest.TestCase):
 
     def test_the_command_says_the_missing_database_and_ends_with_its_own_status(self):
         # Both command lines start no server on it (the status is theirs to read), and the line names the restore: the
-        # admin pages' Backups page on a host install and the Windows zip, which have no restore command (SRV-330: main
-        # named Docker Compose's restore there too).
+        # admin pages' Backups page on a host install and the Windows zip, which have no restore command (SRV-330; before,
+        # it named Docker Compose's restore there too).
         os.remove(self.layout.db)
         status, lines = self.run_main(host_install=True)
         self.assertEqual(status, repair.DATABASE_MISSING)
@@ -397,8 +397,8 @@ class RepairStepsTest(unittest.TestCase):
 
     def test_each_step_is_said_in_words_with_the_command_lines_marks(self):
         # SRV-330: a line a step, its mark in the eighth column as the command lines' own lines have it, then words: no
-        # "owner: skip" and no "result {...}" line of JSON (main printed both, raw, on the owner's terminal), nothing for
-        # the program's files where the install keeps no list of them (a clone, a container).
+        # "owner: skip" and no "result {...}" line of JSON (before, it printed both, raw, on the owner's terminal), nothing
+        # for the program's files where the install keeps no list of them (a clone, a container).
         _, lines = self.run_main(host_install=True)
         self.assertIn("  ok    the database is whole", lines)
         self.assertIn("  note  the owner's sign-in for the players' site comes with the admin pages' start", lines)
@@ -685,7 +685,7 @@ class PortMoveTest(unittest.TestCase):
         # A server whose address names a router's own port (8443, forwarded to its own 8791, as the move off port 80 keeps
         # it): the card names its own port, the one the form moves, and the line under it the port the phones' app calls
         # and where it goes; where these pages open on the server PC is on its own port too; the API gives both (ADM-180;
-        # main named 8443 as the server's port and localhost:8443, where nothing answers).
+        # before, 8443 was named as the server's port and localhost:8443, where nothing answers).
         with Install() as inst, self.host(inst), mock.patch.object(admin.core, "PUBLIC_HOST", "game.example.com:8443"), \
                 mock.patch.dict(os.environ, {"LISTEN_PORT": "8791", "ADMIN_ON_PUBLIC_PORT": "no"}), \
                 mock.patch.object(admin.lifecycle, "port_free", lambda port: port != 8791):
@@ -710,7 +710,7 @@ class PortMoveTest(unittest.TestCase):
                 self.assertNotIn("localhost:8443", page)
             got = inst.client.get("/opendmtq/api/v1/server", headers=headers).get_json()
             self.assertEqual((got["port"], got["public_port"], got["address"]), (8791, 8443, "http://game.example.com:8443/"))
-            # The form takes the server's own port as the one it is on (main took it for another program's).
+            # The form takes the server's own port as the one it is on (before, it was taken for another program's).
             r = inst.client.post("/opendmtq/api/v1/server/port", json={"port": 8791}, headers=headers)
             self.assertEqual((r.status_code, r.get_json()["error"]["code"]), (409, "same_port"))
         # Where the address names the server's own port: the card as it was, no line under it, both the same in the API.
@@ -753,9 +753,9 @@ class PortMoveTest(unittest.TestCase):
     def test_a_move_off_port_80_is_shown_until_it_is_done_and_the_owners_port_80_is_kept(self):
         # At its first start with this version a server set up on port 80 moved to 8791 (cli/opendmtq_cli/env.py): the
         # Server page and the Status page show it, with the wait lamp, on every visit until the owner's Done (the page's
-        # or the API's) or a month after the move; the API names the port it left each time (ADM-225; main said it once,
-        # under the lamp for "all is well", and never on the Status page). The page's own move to port 80 is the owner's
-        # choice, which the next start keeps (PORT_80=chosen).
+        # or the API's) or a month after the move; the API names the port it left each time (ADM-225; before, it was said
+        # once, under the lamp for "all is well", and never on the Status page). The page's own move to port 80 is the
+        # owner's choice, which the next start keeps (PORT_80=chosen).
         with Install() as inst, self.host(inst), mock.patch.object(admin.core, "PUBLIC_HOST", "192.168.0.10:8791"), \
                 mock.patch.object(admin.lifecycle, "port_free", lambda port: True):
             headers = self.token(inst)
@@ -851,7 +851,7 @@ class PortMoveTest(unittest.TestCase):
 
     def test_a_move_of_an_internet_address_names_the_routers_new_forward(self):
         # An address the internet reaches through a router, on the server's own port: the move takes the address with it,
-        # and the router now forwards the new port (DEP-113; main's page and the host's command line said nothing of it).
+        # and the router now forwards the new port (DEP-113; before, the page and the host's command line said nothing of it).
         env_after, said, got, answer = self.moved_behind_a_router("game.example.com:8791", 9000)
         self.assertIn("PUBLIC_HOST=game.example.com:9000\nLISTEN_PORT=9000\n", env_after)
         self.assertIn("Saved. From the server's next start it answers here: http://game.example.com:9000/ (these pages under "
@@ -870,7 +870,7 @@ class PortMoveTest(unittest.TestCase):
     def test_a_routers_own_port_in_the_address_stays_at_a_move(self):
         # game.example.com:8443 forwarded to the server's own 8791 (as the move off port 80 keeps it): a move to 9000 moves
         # LISTEN_PORT alone; the address and the app phones have stay, and the router's forward of 8443 goes to 9000
-        # (DEP-113; main wrote game.example.com:9000, built the app again for it, and said nothing of 8443's forward).
+        # (DEP-113; before, it wrote game.example.com:9000, built the app again for it, and said nothing of 8443's forward).
         env_after, said, got, answer = self.moved_behind_a_router("game.example.com:8443", 9000)
         self.assertIn("PUBLIC_HOST=game.example.com:8443\nLISTEN_PORT=9000\n", env_after)
         self.assertIn("Saved. From the server's next start it listens on port 9000; its address stays "
@@ -887,7 +887,8 @@ class PortMoveTest(unittest.TestCase):
 
     def test_the_port_and_the_name_it_runs_with_take_a_waiting_change_back(self):
         # A move or a new name waiting for the next start, then the port or the name the server runs with: the change is
-        # taken back and said so, nothing new at the next start (ADM-226; main said "Saved ... restart above to apply").
+        # taken back and said so, nothing new at the next start (ADM-226; before, it said "Saved ... restart above to
+        # apply").
         with Install() as inst, self.host(inst), mock.patch.object(admin.core, "PUBLIC_HOST", "192.168.0.10:8791"), \
                 mock.patch.dict(os.environ, {"LISTEN_PORT": "8791", "SERVER_NAME": ""}), \
                 mock.patch.object(admin.lifecycle, "port_free", lambda port: True):
@@ -936,7 +937,7 @@ class PortMoveTest(unittest.TestCase):
     def test_on_kubernetes_the_command_moves_the_service_with_the_address(self):
         # The release's own values stay under --reuse-values, a router.service.port 80 of a values file from before 0.11.0
         # among them: the command names the Service's port with the address's, or the Service's alone where the address
-        # names a port forwarded to it (DEP-110; main's set publicHost alone, and the Service went back to 80). The page,
+        # names a port forwarded to it (DEP-110; before, it set publicHost alone, and the Service went back to 80). The page,
         # GET /server's commands and the setup's change of address say the same.
         own = "helm upgrade opendmtq <chart> -n games --reuse-values --set publicHost=game.example.com:<port> --set router.service.port=<port>"
         alone = "helm upgrade opendmtq <chart> -n games --reuse-values --set router.service.port=<port>"

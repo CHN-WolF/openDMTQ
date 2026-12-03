@@ -19,7 +19,7 @@ require_once __DIR__ . '/db.php';
 
 // The table that keeps the highest player number handed out: one row, as SQLite's start step makes it (bin/setup-db.php,
 // at every start: odq_number_table()). Every other database has the table from the schema (server/schema), and no request
-// makes a table (DESIGN 2.4.9); its one row comes with its first account (odq_next_number()).
+// makes a table; its one row comes with its first account (odq_next_number()).
 // odq:sqlite: SQLite's start step alone.
 const OPENDMTQ_NUMBER_TABLE = 'CREATE TABLE IF NOT EXISTS MemberNumber (last INTEGER NOT NULL)';
 
@@ -148,7 +148,7 @@ function odq_code_from_number($code, array $member): bool
  * Every account whose transfer code was made from one of its numbers gets a random one in its place, in one
  * transaction on $db (SQLite's start step's own handle, bin/setup-db.php): the number of codes replaced, or -1 when the
  * database did not take it (nothing replaced then). A repair of what older servers left: SQLite's alone, as a network
- * database only ever receives data that went through this step (DESIGN 2.4.14).
+ * database only ever receives data that went through this step.
  */
 function odq_replace_number_codes(SQLite3 $db): int
 {

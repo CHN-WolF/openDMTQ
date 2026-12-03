@@ -379,7 +379,7 @@ function odq_save_valid($guid, $pattern, $stat): bool
  */
 function odq_account_known(int $guid): ?bool
 {
-    // As text, as the column holds the id (and as every database compares it: DESIGN 2.4.5).
+    // As text, as the column holds the id (and as every database compares it).
     $rows = odq_try_rows(odq_db(), 'SELECT 1 FROM Member WHERE guid = :guid LIMIT 1', [':guid' => (string)$guid]);
     // A failed read is no answer: the caller must not take it for "no account".
     return $rows === null ? null : $rows !== [];
@@ -495,7 +495,7 @@ function odq_game_save_play(array $p)
                 // accuracy, and the two marks only ever turn on. The keyboard's mark follows the best score: the mark of the
                 // play that beats it (one by touch clears it), the old one's while no play does (a tie keeps the play that
                 // got there first). Each column after the expressions that read it: MySQL and MariaDB work SET out from left
-                // to right, where an expression after score's would see the new best (DESIGN 2.4.2); SQLite and PostgreSQL
+                // to right, where an expression after score's would see the new best; SQLite and PostgreSQL
                 // read the old row in every one, in any order.
                 $db->run("UPDATE Play SET keys = CASE WHEN :score > score THEN :keys ELSE keys END,
                           grade = CASE WHEN :ratio > judgement THEN :grade ELSE grade END,

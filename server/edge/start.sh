@@ -2,7 +2,7 @@
 # Starts the edge proxy. With a certificate (data/https/serve, made by ./opendmtq up) it also ends
 # HTTPS; without one it passes everything to the server's plain door, so the game keeps working.
 #
-# The owner's own certificate (DB-MSA decision 16), in data/https/serve/owner (server.crt: the chain, the certificate
+# The owner's own certificate, in data/https/serve/owner (server.crt: the chain, the certificate
 # first; server.key; ca.crt: the owner's authority, when it is one of their own): used in place of the server's own only as
 # checked (server/edge/check.php, which the admin pages and ./opendmtq run when they take it, writes owner.ok there with
 # the hashes of exactly the files it passed), and only when nginx takes it. Otherwise the server's own, saying why: the

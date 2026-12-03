@@ -1,6 +1,6 @@
 <?php
 /*
- * The schema, defined once in server/schema/schema.json and rendered here for each dialect (DESIGN.md 3.1): SQLite's
+ * The schema, defined once in server/schema/schema.json and rendered here for each dialect: SQLite's
  * tables exactly as the server makes them today (each column's own definition from the file, word for word), MySQL's and
  * MariaDB's with BIGINT, MEDIUMTEXT, VARCHAR keys and utf8mb4 with binary NO PAD collations, PostgreSQL's with its names
  * in double quotes in the code's case, citext for the case-free names and NULLS FIRST indexes. The migrations
@@ -10,7 +10,7 @@
 final class OdqSchema
 {
     // The text collation of every MySQL and MariaDB table: byte for byte, no padding with spaces (as SQLite compares text;
-    // utf8mb4_bin is PAD SPACE: DESIGN.md 1.2).
+    // utf8mb4_bin is PAD SPACE).
     public const BINARY = ['mysql' => 'utf8mb4_0900_bin', 'mariadb' => 'utf8mb4_nopad_bin'];
     // The case-free names' collation there (NO PAD as well).
     public const NOCASE = ['mysql' => 'utf8mb4_0900_as_ci', 'mariadb' => 'utf8mb4_general_nopad_ci'];
@@ -293,7 +293,7 @@ final class OdqSchema
     /*
      * SQLite's triggers of a table whose changes raise the rankings' change number, as setup-db.php makes them; none on
      * the other databases (MySQL and MariaDB refuse a trigger to an account without SUPER while the binary log is on:
-     * the data layer raises the number there, DESIGN.md 2.7).
+     * the data layer raises the number there).
      */
     public function triggerSql(string $table, string $dialect): array
     {

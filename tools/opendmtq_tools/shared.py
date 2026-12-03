@@ -1,4 +1,4 @@
-"""What the server's parts share through its database instead of files beside it (DESIGN 6.4), for the admin pages, the
+"""What the server's parts share through its database instead of files beside it, for the admin pages, the
 worker, the app builder and the songs' changes alike, on every backend: one named value a row (ServerState), the
 server's own secrets (ServerKey), one holder at a time of a named piece of work (Lease), a value a form's next page shows
 once (ShownOnce) and the refused sign-ins the throttles count (SignInTry). Standard library and the data layer only: the

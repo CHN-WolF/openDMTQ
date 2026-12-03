@@ -9,7 +9,7 @@ require_once __DIR__ . '/../src/data/metrics.php';
 // The cache store, where the server has one: who is on air (below).
 require_once __DIR__ . '/../src/data/cache.php';
 
-// Monitoring counts this request from here (DESIGN 8; nothing with METRICS off), and at its end what came of the segment,
+// Monitoring counts this request from here (nothing with METRICS off), and at its end what came of the segment,
 // by the answer's status, however the script ended (live_authorize() ends it itself): stored with its bytes, too large, or
 // refused.
 OdqMetrics::begin();
@@ -68,7 +68,7 @@ if (!live_add_segment($guid, $seq, $dur, $body, $song)) {
     http_response_code(503);
     exit;
 }
-// The player on air, in the cache store where the server has one (DESIGN 7.1: every copy of the site sees it without a
-// database write each segment; it ends by itself 15 s after the last one). Without a store: nothing, as before.
+// The player on air, in the cache store where the server has one (every copy of the site sees it without a database
+// write each segment; it ends by itself 15 s after the last one). Without a store: nothing.
 OdqCache::main()->set("live:$guid", (string)time(), 15);
 http_response_code(204);

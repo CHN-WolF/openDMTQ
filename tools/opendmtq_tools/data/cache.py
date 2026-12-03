@@ -1,4 +1,4 @@
-"""The cache of the Python parts (the admin pages and their API, the worker), DESIGN.md 7: none by default, and then
+"""The cache of the Python parts (the admin pages and their API, the worker): none by default, and then
 every call is a miss that costs nothing; with CACHE_URL set, a Redis-protocol store (Valkey 7.2 and later, Redis 7 and
 later) the replicas share, through redis-py. It holds only what the database can give again (the admin pages' figures,
 sign-in tries, leases, presence): emptying it loses time, never data. Every failure of the store is a miss for the

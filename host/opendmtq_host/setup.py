@@ -89,8 +89,8 @@ def cmd_setup(args):
     # Off port 80 before the settings are filled in and named, for a server set up on it before 0.11.0.
     leave_port_80()
     values = ensure_settings(args.host)
-    # Another database than the file on this PC, chosen in the setup (the Database group's first setup's choice, DESIGN.md
-    # 10.2): a server with data moves it there, a new one has it prepared for its first start (db move's own work).
+    # Another database than the file on this PC, chosen in the setup: a server with data moves it there, a new one has it
+    # prepared for its first start (db move's own work).
     if getattr(args, "database", None):
         from . import database
         database.run("db-move", argparse.Namespace(url=args.database, password_file=getattr(args, "password_file", None),

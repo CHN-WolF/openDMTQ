@@ -231,7 +231,7 @@ check('GAME-105 the play started, saved: a new record, 150 MAX POINT and 10 expe
 check('GAME-105 the same save again is kept as a play and earns nothing', $status === 200 && ($again['result']['is_success'] ?? null) === true
     && ($again['result']['mpoint'] ?? null) === 0 && ($again['result']['exp'] ?? null) === 0 && kept($db, 9405) === '800/1000',
     json_encode($again) . ' ' . kept($db, 9405));
-// A save of no play started (as the finding's made-up saves were): kept, nothing earned; 64 of them in one request too.
+// A save of no play started: kept, nothing earned; 64 of them in one request too.
 $many = [];
 for ($i = 0; $i < 64; $i++) {
     $many[] = ['game.savePlayResult', [9405, 55, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100], 100, 0, [0, 0, 0], [0, 0, 0], 'x']];
@@ -376,7 +376,7 @@ check('GAME-143 before a start, the player\'s own game is shown a random code in
     json_encode([$lee_shown, $mae_taken]));
 // The next start of the server (its start step, as at every start): each code made from a number replaced, the other kept.
 // SQLite's step alone (a repair of what older servers left: a network database only ever receives data that went through
-// it, DESIGN 2.4.14), so on SQLite alone.
+// it), so on SQLite alone.
 if ($db->dialect() === 'sqlite') {
     $db->run("UPDATE Member SET code = '" . code_of_number($lee) . "' WHERE guid = '$lee'");
     exec('php ' . escapeshellarg("$app/game/bin/setup-db.php") . ' ' . escapeshellarg($path) . ' 2>&1', $said, $code);

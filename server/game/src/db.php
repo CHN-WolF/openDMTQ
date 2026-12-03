@@ -9,7 +9,7 @@
 
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/data/db.php';
-// Monitoring's counters (DESIGN 8): what each request did, which the game's code tells it (OdqMetrics::game(), signin(),
+// Monitoring's counters: what each request did, which the game's code tells it (OdqMetrics::game(), signin(),
 // save(), purchase(), refusal(), error(), liveUpload(), with server/schema/metrics.json's labels). Nothing is written
 // while METRICS is off, nor on the command line.
 require_once __DIR__ . '/data/metrics.php';
@@ -134,7 +134,7 @@ function odq_bound($value)
  * code, which hold the numbers as text) or 'int' (a player's rows by their guid). On SQLite as SQLite3 bound it
  * (odq_bound()): SQLite then compares it as it always did, a number with a text column as text, a text with a number
  * column as a number when it reads as one. The network databases compare no text with a number (PostgreSQL refuses it,
- * MySQL turns both into numbers and finds the guid "5abc" for 5: DESIGN 2.4.5): there it is what SQLite would have
+ * MySQL turns both into numbers and finds the guid "5abc" for 5): there it is what SQLite would have
  * compared, the text of the number for a text column, the whole number of the text for a number column, and null (which
  * equals nothing) where SQLite would have found no row.
  */

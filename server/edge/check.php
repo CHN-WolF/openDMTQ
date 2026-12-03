@@ -1,6 +1,6 @@
 <?php
 /*
- * The owner's own certificate for the server's HTTPS, checked before the edge uses it (DB-MSA decision 16): a chain of the
+ * The owner's own certificate for the server's HTTPS, checked before the edge uses it: a chain of the
  * owner's (from their organisation's authority, or a public one got by a DNS challenge) and its key, instead of the
  * certificate the server's own authority makes (tools/opendmtq_tools/tls.py). Run by whatever takes the owner's files (the
  * admin pages' HTTPS group, ./opendmtq), on any PHP with its openssl extension (the server image's, the tools image's):

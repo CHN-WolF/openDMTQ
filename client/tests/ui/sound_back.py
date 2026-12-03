@@ -187,8 +187,8 @@ def main():
     except Exception:  # noqa: BLE001  (gone already)
         pass
     site.stop()
-    # An error Tcl met in the background (a timer of a window that went, firing into the next window's loop: main
-    # printed "bgerror failed to handle background error ... invalid command name ..._pump" and passed).
+    # An error Tcl met in the background (a timer of a window that went, firing into the next window's loop: before,
+    # it printed "bgerror failed to handle background error ... invalid command name ..._pump" and passed).
     written = back()
     for line in written.splitlines():
         if "bgerror" in line or "invalid command name" in line or "Error in bgerror" in line:

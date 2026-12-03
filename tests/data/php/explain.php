@@ -2,9 +2,9 @@
 /*
  * DB-017: every statement of the product, as the rewriter renders it for this backend, put to the server itself: EXPLAIN
  * of it on the schema made from nothing (in the second database) must parse it and find every table, column and function
- * it names. A statement the scanner says the port still answers by hand (its "port" rules in server/schema/corpus.json)
- * may fail until then and is counted apart; any other that fails is a rendering or a rule the rewriter and the scanner
- * lack. A statement the code runs on some dialects alone (the corpus's "only", from its odq: marks) is put to those
+ * it names. A statement the scanner says must be written another way by hand (its "hand" rules in
+ * server/schema/corpus.json) may fail and is counted apart; any other that fails is a rendering or a rule the rewriter and
+ * the scanner lack. A statement the code runs on some dialects alone (the corpus's "only", from its odq: marks) is put to those
  * servers alone, and a dialect's own text the code hands to native() as it is written, never rendered (the layer runs
  * it so). Left out: what runs on SQLite alone, what the rewriter refuses, pieces of statements and statements with the
  * code's own {pieces} in them, and the SQLite path's scratch table.
@@ -64,9 +64,9 @@ foreach ($corpus['statements'] as $st) {
         $explained++;
     } catch (PDOException $e) {
         $where = $st['where'][0];
-        if (!empty($st['port'])) {
+        if (!empty($st['hand'])) {
             // The port's: said by the scanner, answered by hand at the call site.
-            $waiting[] = "$where (" . implode(', ', $st['port']) . ')';
+            $waiting[] = "$where (" . implode(', ', $st['hand']) . ')';
             continue;
         }
         check("DB-017 $where renders to what the server takes", false, preg_replace('/\s+/', ' ', substr($e->getMessage(), 0, 200))

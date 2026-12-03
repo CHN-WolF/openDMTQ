@@ -6,7 +6,7 @@ every screen is (shots.measure: text cut off, spacing, the design), with what ea
   the test's light, a failure's verdict is its step's finding without the step's name before it, and the steps a
   failure left untried show their ring and their name alone;
 - the server gone under an open, ready window: the test said, and at once the status line and PLAY's ready check say the
-  server does not answer (main kept "Ready to play." and the Server row lit until the window's next look);
+  server does not answer (before, it kept "Ready to play." and the Server row lit until the window's next look);
 - the sign-in refused: a ban until a time, a ban until lifted, an account switched off, each said under Sign in;
 - PLAY pressed while the server builds its app, with none on this PC;
 - the start after an update handed to Velopack: one that went in and one that did not, said on the status line.
@@ -132,7 +132,7 @@ def main():
         full = snap(name)
         result = app.connection_test["result"]
         shown = [x.cget("text") for x in shots.widgets_of(card) if isinstance(x, tk.Label) and x.winfo_ismapped()]
-        # The steps a failure left untried: their ring and their name, no line each (main: "Not tried: a step before it
+        # The steps a failure left untried: their ring and their name, no line each (before: "Not tried: a step before it
         # did not get through." under every one of them).
         if any(s.state == "skip" for s in result.steps) and w("test.skip") in shown:
             problems.append("%s: the steps not tried each say %r" % (full, w("test.skip")))

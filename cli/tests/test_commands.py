@@ -423,7 +423,8 @@ class PortCommandTest(unittest.TestCase):
     def test_behind_a_router_its_forward_is_said_and_a_routers_own_port_stays(self):
         # An internet address on the server's own port moves with it, and the router is told to forward the new one; one
         # that names a router's own port (8443, forwarded to 8791) stays with the app phones have, LISTEN_PORT moving
-        # alone and the forward of 8443 going to the new port (DEP-113; main rewrote the router's port into the address).
+        # alone and the forward of 8443 going to the new port (DEP-113; before, it rewrote the router's port into the
+        # address).
         for env_text, address, said, phones in (
                 ("PUBLIC_HOST=game.example.com:8791\nLISTEN_PORT=8791\nADMIN_PASSWORD=x\n", "game.example.com:9000",
                  "On the router(s), forward TCP 9000 to port 9000 of this PC, in place of the forward of TCP 8791.",
@@ -835,7 +836,7 @@ class UpTest(unittest.TestCase):
         # CLI-262: up with data/state/dmtq.db3 gone while the server's backups are beside it: the server starts (its own
         # start makes a new, empty database), the terminal says it with the backup to restore, and the admin pages find
         # the note beside the database (database-lost.json: its time, the backup, "empty"), which a restore takes away.
-        # A new server and a file that is there are no lost database (main started on an empty database without a word:
+        # A new server and a file that is there are no lost database (before, it started on an empty database without a word:
         # Status read as a new server's).
         with Sandbox("PUBLIC_HOST=192.168.0.10\nADMIN_PASSWORD=x\n") as sb:
             game_data(sb)
@@ -963,7 +964,7 @@ class MessageTest(unittest.TestCase):
 
     def test_an_owners_id_the_site_does_not_take_is_said_at_the_start(self):
         # ADMIN_USER of an e-mail address, a space, Hangul or more than 40 characters opens the admin pages (40 at most)
-        # and never the players' site: up says so with the rule, under the owner's sign-in (CLI-95; main said nothing).
+        # and never the players' site: up says so with the rule, under the owner's sign-in (CLI-95; before, it said nothing).
         for user in ("kang@home.example", "owner one", "김세나", "x" * 41):
             with Sandbox(f"PUBLIC_HOST=192.168.0.10:8791\nLISTEN_PORT=8791\nADMIN_USER={user}\nADMIN_PASSWORD=x\n") as sb:
                 game_data(sb)
@@ -980,8 +981,8 @@ class MessageTest(unittest.TestCase):
 
     def test_bind_address_is_where_up_waits_and_what_the_link_says(self):
         # BIND_ADDRESS, as docs/troubleshooting.md has a Linux owner set it, publishes the port on that address alone
-        # (CLI-92; main waited on 127.0.0.1, where nothing answered, for 30 s and said the admin pages were not answering,
-        # and printed http://localhost:<port>/ for an exposed server, which answered nothing either).
+        # (CLI-92; before, it waited on 127.0.0.1, where nothing answered, for 30 s and said the admin pages were not
+        # answering, and printed http://localhost:<port>/ for an exposed server, which answered nothing either).
         # A local network server: a visit on plain HTTP to that address is sent to the HTTPS door (the sandbox answers
         # it as a real server does), so up asks the admin service itself, and the link is the address phones use.
         lan = "PUBLIC_HOST=192.168.0.10:8790\nLISTEN_PORT=8790\nBIND_ADDRESS=192.168.0.10\nADMIN_PASSWORD=x\n"
@@ -1094,7 +1095,7 @@ class MessageTest(unittest.TestCase):
         # Exposed before 0.11.0 with `expose NAME --port 80`: its public port was its own and moves with it, and the start
         # says the router's forward goes to the new port; a public port that differs from its own (a router forwarding
         # 8443 to port 80) is the router's and stays, with the app and its address, the forward going to the new port
-        # (DEP-91; main rewrote the public port too and said nothing of the router). Never back to 80 after.
+        # (DEP-91; before, it rewrote the public port too and said nothing of the router). Never back to 80 after.
         for env_text, address, said in (
                 ("PUBLIC_HOST=game.example.com\nLISTEN_PORT=80\nADMIN_ON_PUBLIC_PORT=no\nADMIN_PASSWORD=x\n", "game.example.com:8791",
                  ["The server moved from port 80 to 8791: http://game.example.com:8791/",
@@ -1208,7 +1209,7 @@ class MessageTest(unittest.TestCase):
             self.assertEqual(sb.output().count("/opendmtq/admin/"), 3, sb.output())
             self.assertNotIn("localhost", sb.output())
             # The setup's end gives the password itself, beside where it is kept, as a host install's setup does (CLI-93;
-            # main named only where it was kept); up and status name where it is kept.
+            # before, it named only where it was kept); up and status name where it is kept.
             self.assertEqual(len(re.findall(r"Password +x  \(kept as ADMIN_PASSWORD in \.env\)", sb.output())), 1, sb.output())
 
     def test_help_keeps_deploy_out_of_the_newcomers_list(self):

@@ -178,7 +178,7 @@ class StartTest(HostCase):
     def test_the_runners_own_reason_is_said_when_it_stops_the_start(self):
         # CLI-267: the migrations' runner stopping with a reason of its own on its errors' stream ("opendmtq: ...", as for
         # a database another running server uses, status 5): the start says that reason (in the Windows window too),
-        # everything it said still in the programs' log (main: "could not be prepared (see programs.log)" for any).
+        # everything it said still in the programs' log (before: "could not be prepared (see programs.log)" for any).
         why = ("another OpenDMTQ server, at 192.168.1.20:8791, is using this database now: this server starts on it once "
                "that one has stopped")
         ran, said = self.prepare({}, runner=(5, f"opendmtq: {why}\n".encode()))
@@ -259,8 +259,8 @@ class SetupTest(HostCase):
         # CLI-265: the host program's start (the host install, the Windows zip) with data/state/dmtq.db3 gone while the
         # server's backups are beside it: noted beside it for the admin pages (database-lost.json) before the runner makes
         # a new, empty one, and the window says it with the backup and the Backups page; status says the database is
-        # missing in place of the file's description, and no "Players None" while the server answers without it (main
-        # started on an empty database without a word, and status said "Players None").
+        # missing in place of the file's description, and no "Players None" while the server answers without it (before,
+        # it started on an empty database without a word, and status said "Players None").
         backups = os.path.join(self.data, "backups")
         os.makedirs(backups)
         with open(os.path.join(backups, "opendmtq-server-backup-20261126-191900-stop.tar.gz"), "wb") as f:
@@ -443,7 +443,7 @@ class WindowsBundleTest(HostCase):
     def test_the_host_installs_drivers_install_on_every_python_it_takes(self):
         # DEP-361: the host install takes Python 3.9 and newer (Ubuntu 22.04 has 3.10); scramp 1.5.0 and the pg8000
         # 1.31.6 that asks for it install on 3.11 and newer only (their PyPI metadata, Requires-Python), so the host's
-        # list holds the newest pair that installs on 3.9: pg8000 1.31.5 (scramp>=1.4.5) and scramp 1.4.6 (main: pip found
+        # list holds the newest pair that installs on 3.9: pg8000 1.31.5 (scramp>=1.4.5) and scramp 1.4.6 (before: pip found
         # no scramp 1.5.0 on Ubuntu 22.04, after apt had installed some 120 packages). The Windows bundle (Python 3.12)
         # keeps its newer pair. One list for every Python: the closed network's kit downloads it on any computer.
         pins = dict(line.split(" ")[0].split("==") for line in read("host", "requirements-db.txt").splitlines()

@@ -1,6 +1,6 @@
 <?php
 /*
- * SQLite's step 0 (DESIGN.md 3.2, 3.3): what setup-db.php did at every start before 0.12.0, moved here whole, so that every
+ * SQLite's step 0: what setup-db.php did at every start before 0.12.0, moved here whole, so that every
  * old database it upgraded is upgraded the same way, under the migration lock, before the schema's versions
  * (OdqMigrate::run() calls it on SQLite). It creates the database on a first start, picks the journal mode the disk
  * allows, adds what later versions needed (tables, indexes), and repairs what older versions or forged results left

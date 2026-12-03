@@ -168,9 +168,9 @@ class Look(unittest.TestCase):
 
 class ButtonRoles(unittest.TestCase):
     def test_no_button_is_yellow(self):
-        # A button's colour is its role's (DESIGN.md: main lime, red where it removes for good, metal for the rest): no
+        # A button's colour is its role's (main lime, red where it removes for good, metal for the rest): no
         # look of art.BUTTON_LOOKS is filled with the warning's yellow, and every dialog's main button is lime or red
-        # (main had a yellow look for a dialog's Keep data and the cannot-start window's Start over, with no role).
+        # (before, it had a yellow look for a dialog's Keep data and the cannot-start window's Start over, with no role).
         from opendmtq_client import art, dialogs
         warn = theme.WARN.lower()
         for look, colours in art.BUTTON_LOOKS.items():
@@ -214,7 +214,7 @@ class Wording(unittest.TestCase):
         # A page shows what to do now and the state; how to use the game is in the players' guide (docs/play.md, On a
         # Windows PC): no How to play on PLAY or the guide's last step, no mouse, touch screen and keyboard cards on
         # Controls, no card of what to do when the game does not start on Help, no line on Sound about the in-game menu
-        # (main had them all).
+        # (before, it had them all).
         usage = re.compile(r"(play\.how|help\.trouble|controls\.(mouse|click|drag|wheel|touch|fingers|edges|bar|"
                            r"keyboard|esc|menu|minimise|alt_f4|typing))\b")
         self.assertEqual([k for k in i18n.TEXT if usage.match(k)], [])
@@ -222,8 +222,8 @@ class Wording(unittest.TestCase):
         self.assertNotIn("메뉴", i18n.TEXT["sound.sub"][1])
 
     def test_a_setting_says_what_it_does_never_what_may_go_wrong(self):
-        # The Screen page's lines say what a choice does (main: VSync off "with possible tearing", no limit "uses the
-        # processor in full", cautions the owner's rules leave out of the product); no limit says what it does.
+        # The Screen page's lines say what a choice does, never a caution (before: VSync off "with possible tearing", no
+        # limit "uses the processor in full"); no limit says what it does.
         for key in [k for k in i18n.TEXT if k.startswith(("screen.", "sound."))]:
             en, ko = i18n.TEXT[key]
             # "no tearing" is what VSync on does; tearing that may come is a caution.
@@ -234,8 +234,8 @@ class Wording(unittest.TestCase):
 
     def test_a_name_takes_its_own_room_in_both_languages(self):
         # A setting's or a form's name keeps room for its words in both languages, its own entry's: Online's 서버 주소 is
-        # also the report's words for "the servers' addresses", which main counted too, so Korean forms stood 39 px
-        # wider than English ones and the page moved as the language changed.
+        # also the report's words for "the servers' addresses", which before counted too, so that Korean forms stood
+        # 39 px wider than English ones and the page moved as the language changed.
         for language in ("en", "ko"):
             w = i18n.Words(language)
             self.assertEqual(i18n.every_language(w("online.address")), sorted(i18n.TEXT["online.address"]), language)
@@ -243,9 +243,9 @@ class Wording(unittest.TestCase):
             self.assertEqual(i18n.every_language(w("online.to_play", name="Club")), [w("online.to_play", name="Club")])
 
     def test_one_korean_sentence_says_one_thing(self):
-        # A Korean sentence two keys share says the same as both their English ones: main said "아직 플레이 기록이 없습니다."
+        # A Korean sentence two keys share says the same as both their English ones (before, "아직 플레이 기록이 없습니다."
         # for the records' "No plays recorded yet." and for the last game's "No game yet.", so the Korean PLAY page said
-        # there were no records beside the records it listed. Names and buttons aside (연결 테스트 for the test and its
+        # there were no records beside the records it listed). Names and buttons aside (연결 테스트 for the test and its
         # button, 로그인 for Sign-in and Sign in): Korean names them alike.
         said = {}
         for key, (en, ko) in i18n.TEXT.items():
@@ -258,8 +258,8 @@ class Wording(unittest.TestCase):
         self.assertIn("이 PC", i18n.TEXT["play.last.none"][1])
 
     def test_a_download_is_said_as_a_download(self):
-        # The owner's word for downloading is 다운로드 (main kept 받다 in twenty lines: "새 앱 받기" beside "앱 다운로드",
-        # the guide's "앱 받기", "받은 앱", "받다 만 파일"). 받다 stays only for a server that takes a connection or a sign-in.
+        # Downloading is 다운로드 in every line (before, 받다 in twenty: "새 앱 받기" beside "앱 다운로드", the guide's
+        # "앱 받기", "받은 앱", "받다 만 파일"). 받다 stays only for a server that takes a connection or a sign-in.
         for key, (_en, ko) in i18n.TEXT.items():
             for found in re.finditer("받", ko):
                 self.assertTrue(ko[:found.start()].endswith(("연결을 ", "로그인을 ", "로그인을 더 이상 ")), (key, ko))
@@ -267,7 +267,7 @@ class Wording(unittest.TestCase):
 
     def test_the_server_is_run_by_its_owner(self):
         # Where the words point a player to the person who runs the server, that person is its owner (소유자), as the docs
-        # and the site say (main: "the server's admin", "서버 관리자"). Windows' administrator rights stay 관리자 권한.
+        # and the site say (before: "the server's admin", "서버 관리자"). Windows' administrator rights stay 관리자 권한.
         for key, (en, ko) in i18n.TEXT.items():
             self.assertIsNone(re.search(r"(?i)\b(server's|its) admin\b", en), key)
             self.assertNotIn("서버 관리자", ko, key)
@@ -276,7 +276,7 @@ class Wording(unittest.TestCase):
             self.assertIn("소유자", i18n.TEXT[key][1], key)
 
     def test_english_as_a_person_writes_it(self):
-        # main's English read as translated: "All 5 asks answered: 3 ms in the middle", "18 ms out", "it is no OpenDMTQ
+        # Before, the English read as translated: "All 5 asks answered: 3 ms in the middle", "18 ms out", "it is no OpenDMTQ
         # server for PCs", "without the part for PCs", "where the game leaves room there", and "Files put back: 1. Some
         # are the launcher's own" for one file.
         for key, (en, _ko) in i18n.TEXT.items():
@@ -289,14 +289,14 @@ class Wording(unittest.TestCase):
         self.assertTrue(i18n.TEXT["help.repair.done.restart.one"][0].startswith("One file put back"))
 
     def test_one_title_for_one_thing(self):
-        # The Sound page's card of the last game's sound and PLAY's Last game are two things, with two titles (main
-        # called both Last game, 지난 플레이).
+        # The Sound page's card of the last game's sound and PLAY's Last game are two things, with two titles (before,
+        # both were called Last game, 지난 플레이).
         for i in (0, 1):
             self.assertNotEqual(i18n.TEXT["sound.last"][i], i18n.TEXT["play.last"][i])
 
     def test_the_uninstall_says_what_it_removes(self):
         # The installer's and the uninstall's lines say what they do, as a person writes it: "Removes OpenDMTQ from this
-        # PC", never "OpenDMTQ goes from this PC" or "they go too" (main).
+        # PC", never "OpenDMTQ goes from this PC" or "they go too".
         for key, (en, _ko) in i18n.TEXT.items():
             self.assertIsNone(re.search(r"\bgoes (back )?from\b|\bgo too\b|\bgo\.|^Gone:|only the program goes|"
                                         r"\{size\} goes", en), (key, en))
@@ -374,7 +374,7 @@ class KoreanParticles(unittest.TestCase):
 
     def test_a_server_responds_and_a_sound_plays(self):
         # As a Korean product says it: a server 응답합니다, the game's sound 재생합니다 or 들려줍니다, frames are drawn
-        # (화면을 그립니다), a file is 선택해 두었습니다 (main: 답합니다, 답함, 소리를 냅니다, 프레임을 내보냅니다, 선택되어
+        # (화면을 그립니다), a file is 선택해 두었습니다 (before: 답합니다, 답함, 소리를 냅니다, 프레임을 내보냅니다, 선택되어
         # 있습니다, read as translated).
         for key, (_en, ko) in i18n.TEXT.items():
             # 답 alone for an answer, never inside 응답.
@@ -394,9 +394,9 @@ class KoreanParticles(unittest.TestCase):
         for key, (_en, ko) in i18n.TEXT.items():
             for old in ("로그인이 끝났", "저절로 닫", "플레이어 ID", "배경음", "바쁜 PC", "잠시만요", "단추", "자기 주소", "사운드 장치"):
                 self.assertNotIn(old, ko, key)
-        # A sound device is 소리 장치 on the Sound page and in Help's report line alike (main: 사운드 장치 there); Back is
-        # 뒤로 in the guide and in the installer (main: 이전 in the installer); forgetting a server has a word of its own
-        # (main: 지우기, as Clear game data's button).
+        # A sound device is 소리 장치 on the Sound page and in Help's report line alike (before: 사운드 장치 there); Back is
+        # 뒤로 in the guide and in the installer (before: 이전 in the installer); forgetting a server has a word of its own
+        # (before: 지우기, as Clear game data's button).
         self.assertIn("소리 장치", i18n.TEXT["help.report.hint"][1])
         self.assertEqual(i18n.TEXT["setup.previous"][1], i18n.TEXT["guide.back"][1])
         self.assertNotEqual(i18n.TEXT["online.forget"][1], i18n.TEXT["help.clear.confirm"][1])

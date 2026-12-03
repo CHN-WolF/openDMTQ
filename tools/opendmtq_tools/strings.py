@@ -2753,7 +2753,7 @@ STRINGS = {
     },
 }
 
-# Each area's own lines, kept in a file of its own and merged here (DESIGN 14.1): the services' split's.
+# Each area's own lines, kept in a file of its own and merged here: those about the server's parts as services.
 from .strings_services import STRINGS as _SERVICES  # noqa: E402
 for _lang, _lines in _SERVICES.items():
     STRINGS[_lang].update(_lines)
@@ -2780,7 +2780,7 @@ def text(lang, key, **values):
 
 
 # The Server page's Settings card's lines (the database, the cache, monitoring, HTTPS), kept in a file of their own and
-# merged here at import (DESIGN 14.1): one table for every page. Last in the file, apart from the other areas' merges.
+# merged here at import: one table for every page. Last in the file, apart from the other areas' merges.
 from .strings_settings import STRINGS as _SETTINGS_LINES  # noqa: E402
 for _lang, _lines in _SETTINGS_LINES.items():
     STRINGS[_lang].update(_lines)

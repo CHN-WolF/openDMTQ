@@ -134,7 +134,7 @@ class State(Folder):
 
     def test_a_file_saved_again_by_notepad_is_read(self):
         # Notepad saves with a byte-order mark and Windows' line ends; a person types a language in capitals with spaces:
-        # the launcher reads it as it reads its own (P4), its settings, servers and language as they were.
+        # the launcher reads it as it reads its own, its settings, servers and language as they were.
         os.makedirs(st.config_dir())
         s = st.LauncherState()
         s.language = "ko"
@@ -460,7 +460,7 @@ class StatusLine(Folder):
 
     def test_a_sign_in_that_ended_is_said_while_play_can_go(self):
         # Ready with the app this PC has, the sign-in gone (the ready check's Sign-in row a yellow ring): the line says
-        # what that row says, in the warning's tone (main said "Ready to play." under a yellow row and a yellow card).
+        # what that row says, in the warning's tone (before, it said "Ready to play." under a yellow row and a yellow card).
         from opendmtq_client import actions
         state = st.LauncherState()
         state.add_server("http://stand.in", "Stand-in")
@@ -484,7 +484,7 @@ class StatusLine(Folder):
     def test_a_connection_test_that_finds_the_server_gone_is_said_at_once(self):
         # The test of the server PLAY plays on finds nothing answering at its port: the ready check takes that as its
         # last answer from the server and is made again, so the status line says the server does not answer at once
-        # (main: "Ready to play." and a lit Server row until the window's next look, a minute later); a test that finds
+        # (before: "Ready to play." and a lit Server row until the window's next look, a minute later); a test that finds
         # it answering again says it is back. A test of another address leaves the ready check as it is.
         from opendmtq_client import actions, connection
         from opendmtq_client import app as launcher

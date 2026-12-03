@@ -1,5 +1,5 @@
-"""Phones signing in and saving at once, against the game server as the game speaks to it (DESIGN.md A.4, with the
-server's own code instead of a probe's): PHONES phones start together, every fifth with the device id of the one before
+"""Phones signing in and saving at once, against the game server as the game speaks to it: PHONES phones start together,
+every fifth with the device id of the one before
 (two phones of one player); each signs in as the game does (the platform's login with its device id, then the game's own
 login with the token it gave), then plays PLAYS songs: a chart's start (game.getPreviewPlayInfo, which hands the play its
 token) and the play's save (game.savePlayResult with that token), each signed with its own sign-in's key. A 503 of the

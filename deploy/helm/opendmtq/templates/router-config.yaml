@@ -88,7 +88,7 @@ location / {
 }
 {{- end -}}
 
-{{- /* With a database server: each path to its part (DESIGN 6.1, the roles' paths as server/apache/site.conf has them),
+{{- /* With a database server: each path to its part (the roles' paths as server/apache/site.conf has them),
        the same limits and times as above. */}}
 {{- define "opendmtq.routerLocationsSplit" -}}
 client_max_body_size 2m;

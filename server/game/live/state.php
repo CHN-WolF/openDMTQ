@@ -9,7 +9,7 @@ require __DIR__ . '/../../portal/live_lib.php';
 // The live view's own writes of a player's row (src/live.php): the maintenance's mark and a new player's switch.
 require_once __DIR__ . '/../src/live.php';
 require_once __DIR__ . '/../src/data/metrics.php';
-// Monitoring counts this request from here (DESIGN 8; nothing with METRICS off).
+// Monitoring counts this request from here (nothing with METRICS off).
 OdqMetrics::begin();
 
 // The notices, by what changed, in the phone's own language: a short title, then where the broadcast and its recording can

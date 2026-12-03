@@ -1,4 +1,4 @@
-"""The Settings card's HTTPS group (DB-MSA decision 16): the certificate the server answers HTTPS with, as the edge says
+"""The Settings card's HTTPS group: the certificate the server answers HTTPS with, as the edge says
 it uses it (data/https/public, which these pages read at OPENDMTQ_HTTPS, else /srv/https): the server's own authority
 (ca.crt, made by ./opendmtq up), or a certificate of the owner's that server/edge/check.php passed (edge-owner: its
 subject, issuer, names, SHA-256 fingerprint and dates, and whether /ca.crt hands out the owner's authority or none for a
@@ -23,7 +23,7 @@ from .core import Refused, t
 # Where the edge says what it uses (compose mounts data/https/public there for these pages; a host install's program
 # names its own).
 FOLDER_DEFAULT = "/srv/https"
-# The Status page says an owner's certificate's end this many days ahead (decision 16), and so does this group's lamp.
+# The Status page says an owner's certificate's end this many days ahead, and so does this group's lamp.
 ENDING_DAYS = 30
 
 

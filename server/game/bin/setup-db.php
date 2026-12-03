@@ -1,7 +1,7 @@
 <?php
 /*
  * Prepares the database before the server starts, on SQLite as before and on MySQL, MariaDB and PostgreSQL: the schema's
- * migrations under the lock the whole database shares (OdqMigrate::run(), DESIGN.md 3.2), which on SQLite first run step
+ * migrations under the lock the whole database shares (OdqMigrate::run()), which on SQLite first run step
  * 0, what this program did before 0.12.0 (src/data/sqlite_upgrade.php: the folder, a new file, the journal mode, the
  * tables and indexes of every older version, the repairs); then, at a start on SQLite, the year's clean-up and the rest of
  * the maintenance, as before; then the address this start serves. Safe to run at every start, by whichever part starts

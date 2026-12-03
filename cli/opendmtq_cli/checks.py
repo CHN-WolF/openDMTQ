@@ -93,9 +93,9 @@ def ca_fingerprint():
 
 def https_problem(host):
     """None when the server's HTTPS door answers on this machine with a certificate that vouches for the address phones
-    use: the server's own, by its authority (data/https/ca.crt), and not running out within 30 days; or the owner's
-    (DB-MSA decision 16), as the edge says it answers with one, by the owner's authority (the one /ca.crt hands out then)
-    or by one this PC trusts, for a public one (its end ahead of time is https.owner_door_lines'). Else what is wrong."""
+    use: the server's own, by its authority (data/https/ca.crt), and not running out within 30 days; or the owner's, as
+    the edge says it answers with one, by the owner's authority (the one /ca.crt hands out then) or by one this PC
+    trusts, for a public one (its end ahead of time is https.owner_door_lines'). Else what is wrong."""
     owner = https.state_of(DATA)
     if owner["state"] == "owner":
         given = os.path.join(https.public_dir(DATA), "owner-ca.crt")
@@ -267,7 +267,7 @@ def players_in_backup(path):
             con = sqlite3.connect(f"file:{copy}?mode=ro", uri=True)
             try:
                 try:
-                    # odq:sqlite: an archive's database is a SQLite file from every database (DESIGN.md 5.1).
+                    # odq:sqlite: an archive's database is a SQLite file from every database.
                     return con.execute("SELECT COUNT(DISTINCT CAST(guid AS INTEGER)) FROM Member "
                                        "WHERE udid IS NOT ? AND guid IS NOT NULL", (CHECK_UDID,)).fetchone()[0]
                 except sqlite3.Error:
@@ -433,7 +433,7 @@ def doctor():
                 failures += 1
             # The same port also takes HTTPS, for browsers.
             tls_problem = https_problem(host)
-            # The owner's certificate, when the edge answers with one (DB-MSA decision 16): what it is, what /ca.crt
+            # The owner's certificate, when the edge answers with one: what it is, what /ca.crt
             # hands out, its end within 30 days.
             owners = None if tls_problem else https.owner_door_lines(DATA, f"https://{env.https_address(host)}/")
             if tls_problem:

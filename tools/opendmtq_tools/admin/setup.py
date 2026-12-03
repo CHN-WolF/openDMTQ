@@ -904,7 +904,7 @@ def setup_start():
 
 
 def database_choice():
-    """The address step's line of where the server keeps its data (DESIGN 10.2, the first setup's choice): the file on this
+    """The address step's line of where the server keeps its data (the first setup's choice): the file on this
     PC, or the database it names; and what changes it from here: the Database group's move form's fields, opened by a
     quiet link (a host install and the Windows zip, where these pages keep the database's settings: no step more for
     whoever keeps the file), or the commands that do it (Docker Compose, Kubernetes). The words a move that ended said
@@ -1052,7 +1052,7 @@ def setup_page():
         # changes the address keeps the Service on it. A router.service.port that --reuse-values keeps from a values
         # file of before 0.11.0 (80) would otherwise take the Service back there beside an address with a port.
         view["own_port"] = core.own_port() or view["port"]
-        # Where the server keeps its data, one line under the address (DESIGN 10.2: the first setup's choice).
+        # Where the server keeps its data, one line under the address (the first setup's choice).
         view["db"] = database_choice()
         # The sheet's check, once, in its step's list (lifecycle.keep_check).
         view["check"] = session.pop("settings_check", None)

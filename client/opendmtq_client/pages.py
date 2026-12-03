@@ -744,7 +744,7 @@ CHECK_NAMES = ("player", "server", "account", "app", "app_update")
 def check_row(check, w, on_play=False, in_guide=False, installed=False, ended=False):
     """How a ready-check row says one check: {"state": "ok", "change" or "bad", "value": what the row says of it, or
     None, "link": the link's words or None, "go": "repair", a page's name or None}. A row that is not fine says what is
-    wrong as its value, and the way to fix it follows (main showed a lamp and "ONLINE ›" alone for a sign-in or an app
+    wrong as its value, and the way to fix it follows (before, it showed a lamp and "ONLINE ›" alone for a sign-in or an app
     that is not there). A link is named after where it leads, as Help's lines name their pages: the page's name in the
     menu ("ONLINE ›"), the connection test, or Repair, which runs at once. `ended`: the sign-in this PC had on the server
     ran out (or its password changed), where none was ever made otherwise."""
@@ -1270,7 +1270,7 @@ def build_controls(app, parent):
 def lanes_card(app, parent):
     """Keyboard play's card: the switch for it, then each LINE mode's lanes with their keys (LaneKeys), in use while it
     is on, with Reset keys at the card's title, and dimmed while it is off: the keys stay on show, so that the card is
-    never the switch's alone (a box for one setting, as main's card was with keyboard play off). The switch changes the
+    never the switch's alone (a box for one setting, as it was before with keyboard play off). The switch changes the
     lanes' look in place, the rest of the page as it was."""
     ui, w = app.ui, app.words
     card = _card(parent, ui, w("controls.keys"), last=True)
@@ -2029,7 +2029,7 @@ def signin_panel(app, parent, rerender):
 def app_row(app, parent, rerender, named=True):
     """The server's app on this PC, as a row: what it has (or that the server has a newer one), what the last look or
     download said, and the download with its progress, or its button. `named` False: without the row's name, in the
-    guide's card titled The server's app (main said it twice, over the row and as its name)."""
+    guide's card titled The server's app (before, the title stood twice, over the row and as its name)."""
     ui, w = app.ui, app.words
     server = app.state.server()
     if server is None:
@@ -2222,7 +2222,7 @@ def test_step_shown(app, test, step):
     row["lamp"].configure(image=image)
     row["lamp"].odq_picture = picture
     # A step not tried shows its grey ring and its name alone: the verdict over the steps says what stopped them, and
-    # the same line under each of the steps after it said nothing more (main: "Not tried: a step before it did not get
+    # the same line under each of the steps after it said nothing more (before: "Not tried: a step before it did not get
     # through." eight times over). The copied text keeps its two words (connection.Result.text).
     found = "" if step.state == "skip" else app.words.say(step.said) if step.said else app.words("test.waiting")
     row["found"].configure(text=found, fg=theme.TEXT if step.state == "bad" else theme.MUTED)

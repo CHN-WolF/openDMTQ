@@ -223,7 +223,7 @@ foreach ([[150, 900, 'A', 1], [120, 950, 'S', 0], [200, 850, 'A', 1]] as [$score
         ':keys' => $keys, ':ac' => 'Y', ':pp' => 'N', ':p' => 1, ':u' => 1]);
 }
 same_rows("DB-026 the best row after three saves", 'SELECT score, judgement, grade, isAllCombo, isPerfectPlay, keys FROM Play');
-// The month's board with ties, as the rankings read it (every derived table named, as the port writes them).
+// The month's board with ties, as the rankings read it (every derived table named, as the code writes them).
 foreach ([$db, $lite] as $h) {
     $h->run('DELETE FROM PlayLog');
     $h->run('DELETE FROM Member');

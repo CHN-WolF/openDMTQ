@@ -127,8 +127,8 @@ jobs:
 
       # The SQL scanner (.github/sqlscan.py): its rules' detection on statements made up for it; then the tree's own: the
       # corpus the data layers' tests read (server/schema/corpus.json) is the tree's, and no statement of the product is
-      # left for the port to answer by hand (DESIGN.md 2.4). PHP's own tokenizer reads the PHP files (the php:8.3-cli image
-      # where the runner has no php).
+      # written a way one of the databases refuses. PHP's own tokenizer reads the PHP files (the php:8.3-cli image where the
+      # runner has no php).
       - name: SQL scanner
         run: python3 .github/sqlscan.py --selftest && python3 .github/sqlscan.py --check
 
@@ -320,7 +320,7 @@ jobs:
         env:
           BACKEND: ${{ matrix.backend }}
           NO_BUILD: "1"
-          # DESIGN.md A.4's crowd: 50 phones signing in and saving at once, the server's figures counting each.
+          # A crowd: 50 phones signing in and saving at once, the server's figures counting each.
           CROWD: "50"
         run: |
           url=$(KEEP=1 tests/data/run.sh --up --backend "$BACKEND" | awk -v b="$BACKEND" '$1 == b { print $2 }')

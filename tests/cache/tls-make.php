@@ -13,7 +13,7 @@
  *   other-ca.pem                   another authority (a wrong one to check the stores against)
  *   other-client.pem, .key         a client certificate signed by the other authority (the stores refuse it)
  *   users.acl                      the stores' users: default off; admin; odq limited to the tests' prefixes with what
- *                                  the cache needs (+@all -@dangerous +info +select, DESIGN.md 7.5); odqnopass the
+ *                                  the cache needs (+@all -@dangerous +info +select, docs/cache.md); odqnopass the
  *                                  same without a password
  *
  * Usage: php tests/cache/tls-make.php FOLDER NAME_OR_IP...   (PHP's openssl; nothing leaves the folder)

@@ -110,7 +110,7 @@ class Installer(unittest.TestCase):
                 os.environ["OPENDMTQ_SETUP_FILE"] = saved
 
     def test_the_server_is_named_once(self):
-        # Its name and its address, or its address alone when it calls itself by its address (main said that server
+        # Its name and its address, or its address alone when it calls itself by its address (before, it said that server
         # twice on the Install page: "192.168.1.10:8791  ·  http://192.168.1.10:8791").
         self.assertEqual(installer.server_words({"url": "http://192.168.1.10:8791", "name": "Club Night"}),
                          "Club Night  ·  http://192.168.1.10:8791")

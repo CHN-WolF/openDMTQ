@@ -359,7 +359,7 @@ class Table(unittest.TestCase):
 
     def test_dimmed_lanes_take_no_key(self):
         # Keyboard play off: the lanes stay on show, dimmed, and a click or a key on a box does nothing (the card keeps
-        # its keys in view, where main took them away and left the switch alone in its card).
+        # its keys in view, where before they went and left the switch alone in its card).
         self.table.enabled = False
         box = self.box()
         self.assertIsNone(self.table.pressed(box, press(36, "Return", "\r")))

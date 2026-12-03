@@ -1,7 +1,7 @@
 """The Server page's Settings card (admin/settings.py and the groups' modules), in English and Korean: the database, the
 cache, monitoring and HTTPS, what each group shows, what its forms take, the reasons a connection or a certificate is
-refused, and what each change says once done. Kept in a file of its own (DESIGN 14.1) and merged into strings.STRINGS,
-so that every page reads one table; tests/test_strings.py holds these lines to the same rules as the others.
+refused, and what each change says once done. Kept in a file of its own and merged into strings.STRINGS, so that every
+page reads one table; tests/test_strings.py holds these lines to the same rules as the others.
 
 A name the owner types (a database's address, a store's) never has a particle after it in the Korean lines: each line
 puts a noun after it or a colon, so that it reads right whatever its last letter is.
@@ -46,7 +46,7 @@ STRINGS = {
         "set.pem_not_kept": "The file could not be kept on the server: {why}",
         "set.change_set": "Changed a server setting",
         "set.change_unset": "Set a server setting back to its default",
-        # The Database group (DESIGN 10.2), with the reasons the data layers added (decision 16 and the port).
+        # The Database group, with a line for each reason the data layers give.
         "db.title": "Database",
         "db.state_ok": "Connected",
         "db.state_preparing": "Being prepared for this version",
@@ -155,7 +155,7 @@ STRINGS = {
         "db.change_set": "Changed how the database is reached",
         "db.change_move": "Moved the data to another database",
         "db.change_moved": "Started on the database the data moved to",
-        # The Cache group (DESIGN 10.3), with the reasons the cache's layer gives (data/cache.py why_of).
+        # The Cache group, with the reasons the cache's layer gives (data/cache.py why_of).
         "cache.title": "Cache",
         "cache.state_none": "Not used",
         "cache.state_ok": "Connected",
@@ -204,7 +204,7 @@ STRINGS = {
         "cache.bad_db": "A database number is a whole number, 0 or more.",
         "cache.change_set": "Changed the cache",
         "cache.change_empty": "Emptied the cache",
-        # The Monitoring group (DESIGN 10.4).
+        # The Monitoring group.
         "mon.title": "Monitoring",
         "mon.lead": "Other programs read this server's figures at the address below, in Prometheus' format.",
         "mon.metrics": "Figures",
@@ -235,7 +235,7 @@ STRINGS = {
         "mon.fixed": "Set in {where}.",
         "mon.bad_value": "{name} takes {choices}.",
         "mon.not_kept": "The setting could not be kept: {why}",
-        # The HTTPS group (DB-MSA decision 16): the certificate the server answers HTTPS with.
+        # The HTTPS group: the certificate the server answers HTTPS with.
         "https.title": "HTTPS",
         "https.state_own": "On, with this server's own certificate authority",
         "https.state_owner": "On, with the owner's certificate",

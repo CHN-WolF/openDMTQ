@@ -375,7 +375,7 @@ void error_box(const std::string& message, const std::string& detail, bool korea
 }
 
 #ifdef OVERLAY_TEST_HOOKS
-// The box's window picture at `scale` in each of its states, made with no window: for its probe only (_work/winprobe).
+// The box's window picture at `scale` in each of its states, made with no window: for a build with the test hooks only.
 void test_save_error_box(const std::wstring& prefix, const std::string& message, const std::string& detail,
                          bool korean, float scale) {
     CLSID png{0x557cf406, 0x1a04, 0x11d3, {0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e}};

@@ -18,7 +18,7 @@ define('APK_DIR', odq_apk_dir());
 require_once __DIR__ . '/ranking_lib.php';
 // The sign-in: who a browser is signed in as, and the gate of every page with content.
 require_once __DIR__ . '/auth.php';
-// The server's figures (DESIGN.md 8, game/src/data/metrics.php): this request counted at its end (its route, method, status
+// The server's figures (game/src/data/metrics.php): this request counted at its end (its route, method, status
 // and time, from Apache's own arrival time) with the data layer's statements and PHP's warnings; nothing on the command
 // line (the tests, the tools) nor while METRICS is off. Apache's log adds the bytes, and counts what PHP never runs.
 require_once __DIR__ . '/../game/src/data/metrics.php';

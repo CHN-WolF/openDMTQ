@@ -12,7 +12,7 @@
  *
  * Who is on air is also in the database (LiveSwitch.stream_at, the last segment's time, and stream_ended, when the phone
  * ended it), written with each upload and end: the site and the admin pages read it there, so that they need none of these
- * files, which are the live view's own (one replica of it, DESIGN.md 6.4).
+ * files, which are the live view's own (one replica of it).
  *
  * Each broadcast is also kept as a recording, /data/live-rec/<guid>/<id>/ (id: its start, epoch seconds):
  *   <n>.ts       hard links to the segments above, so a recording costs an upload no second write

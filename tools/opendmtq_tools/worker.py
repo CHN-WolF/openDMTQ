@@ -1,4 +1,4 @@
-"""The worker (DESIGN 6.1): what the server does by itself, once for the whole server whatever the number of its parts'
+"""The worker: what the server does by itself, once for the whole server whatever the number of its parts'
 copies: the webhooks' loop (admin/webhooks.py run_once, every few seconds), the daily backup's look (admin/backups.py,
 every half an hour), the daily clean-up of the database (the migrations' runner's maintenance: plays and purchases older
 than a year, what ran out of the sign-ins, links, throttles, leases and jobs), and the server's figures of the cache's

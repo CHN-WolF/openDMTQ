@@ -52,8 +52,8 @@ class CheckRow(unittest.TestCase):
         self.assertEqual((silent["state"], silent["value"], silent["link"]), ("change", EN("check.server.down"), None))
 
     def test_a_row_that_is_not_fine_says_what_is_wrong_before_its_link(self):
-        # Each row that is not fine says its state in words as its value, the way to fix it after it (main showed a lamp
-        # and "ONLINE ›" alone for the sign-in and the app, and "Test connection ›" alone for a server that does not
+        # Each row that is not fine says its state in words as its value, the way to fix it after it (before, it showed a
+        # lamp and "ONLINE ›" alone for the sign-in and the app, and "Test connection ›" alone for a server that does not
         # answer: the status line sent a player to a check that named no problem), in both languages, on PLAY, Help and
         # the guide (which has no link).
         cases = ((actions.Check("account", False, "not signed in", page="online"), False, "check.account.none"),

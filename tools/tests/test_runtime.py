@@ -507,8 +507,8 @@ def trickling(body, gap):
 
 class TrickleTest(unittest.TestCase):
     """DEP-118: a release's file that comes a byte at a time, each within a read's wait, stops at its deadline, its
-    headers' time counted: the runtime, the checksums and the PC client's update packages (main read a megabyte at a time,
-    or the whole file, with no deadline at all, and waited for as long as the server went on)."""
+    headers' time counted: the runtime, the checksums and the PC client's update packages (before, read a megabyte at a
+    time, or the whole file, with no deadline at all, for as long as the server went on)."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -546,7 +546,7 @@ class TrickleTest(unittest.TestCase):
                 mock.patch.object(windows_client.runtime, "release_url", return_value=url), \
                 mock.patch("builtins.print"):
             began = time.monotonic()
-            # runtime.Late, an OSError as a download's failures are; main read on and called the file damaged.
+            # runtime.Late, an OSError as a download's failures are; before, it read on and called the file damaged.
             with self.assertRaises(OSError):
                 windows_client.fetch(None, path)
         self.assertLess(time.monotonic() - began, 4)

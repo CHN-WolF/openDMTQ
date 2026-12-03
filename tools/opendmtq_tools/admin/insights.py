@@ -22,8 +22,8 @@ DB_ERRORS = (sqlite3.Error, DbError)
 
 
 def local_day(con, column):
-    """SQL for the local day of a time column (YYYY-MM-DD on this server's clock) in con's dialect: the data layer's
-    (DESIGN 2.4 rule 8), which on SQLite is the form these pages always wrote, also for a plain sqlite3 connection."""
+    """SQL for the local day of a time column (YYYY-MM-DD on this server's clock) in con's dialect: the data layer's,
+    which on SQLite is the form a plain sqlite3 connection takes too."""
     made = getattr(con, "local_day", None)
     return made(column) if made else f"date({column}, 'unixepoch', 'localtime')"
 
@@ -90,7 +90,7 @@ def top_players(con, rows_sql, check, days=30, limit=6, now=None):
     try:
         return [(r[0], (r[1] or "").strip(), r[2]) for r in con.execute(
             # Grouped by the name too, which the players' rows give one of per player: MySQL and PostgreSQL take no column
-            # that is neither grouped nor counted (DESIGN 2.4 rule 4), and the counts are the same.
+            # that is neither grouped nor counted, and the counts are the same.
             f"""SELECT m.guid, m.nickname, COUNT(*) AS n FROM PlayLog l JOIN ({rows_sql}) m ON m.guid = l.user_id
                  WHERE l.played_at > ? GROUP BY m.guid, m.nickname ORDER BY n DESC, m.guid LIMIT ?""",
             (check, math.floor(now - days * DAY), limit))]

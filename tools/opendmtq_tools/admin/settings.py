@@ -1,6 +1,6 @@
 """The Server page's Settings card: the server's settings in detail, one sheet of four groups (the database, the cache,
 monitoring, HTTPS), each a heading with its lamp and state, rows of label, value and where the value comes from, and a
-line of actions (DESIGN 10.1). This module holds what every group shares and the Monitoring group itself: the settings'
+line of actions. This module holds what every group shares and the Monitoring group itself: the settings'
 registry (server/schema/settings.json, which both data layers and the command line read), where each value comes from
 (the process's environment, .env, the Helm chart's values, these pages, the default) and whether these pages may change
 it, the behaviour settings these pages keep in the database (ServerState: name = the setting's key, value = its JSON
@@ -45,7 +45,7 @@ logs.CHANGE_WORDS.update({
 
 # ------------------------------------------------------------------------------------------------ the registry
 
-# The settings these pages keep in the database (DESIGN 4.2's behaviour settings), each with the words of its values.
+# The settings these pages keep in the database (read as the server runs, no restart), each with the words of its values.
 BEHAVIOUR = ("METRICS", "METRICS_FROM", "LOG_FORMAT", "LOG_LEVEL")
 CHOICE_WORDS = {
     "METRICS": {"on": "mon.on", "off": "mon.off"},
@@ -53,7 +53,7 @@ CHOICE_WORDS = {
     "LOG_FORMAT": {"text": "mon.format_text", "json": "mon.format_json"},
     "LOG_LEVEL": {"info": "mon.level_info", "debug": "mon.level_debug", "warning": "mon.level_warning"},
 }
-# The words of each place a value comes from (DESIGN 10.2 set.source_*), by its key, for a sentence that names it; and
+# The words of each place a value comes from, by its key, for a sentence that names it; and
 # one short word each for the rows' last cell, quiet beside the value the eye reads.
 SOURCE_WORDS = {"env_file": "set.source_env_file", "env": "set.source_env", "helm": "set.source_helm",
                 "db": "set.source_db", "default": "set.source_default"}
@@ -479,7 +479,7 @@ def day(seconds):
 
 
 def describe_cert(text):
-    """The first certificate of a PEM text, as the card says it (decision 16): {"subject", "issuer", "names",
+    """The first certificate of a PEM text, as the card says it: {"subject", "issuer", "names",
     "fingerprint", "begins", "ends" (Unix times)}, or None when it holds none that reads. Read with Python's own ssl, so
     that nothing new is needed for it."""
     m = CERT_RE.search(text or "")

@@ -4,14 +4,14 @@ and shell), with its file and line, the function it is in, what that function is
 SQLite-only or dialect-sensitive thing in it (RULES), each with the form it takes on MySQL and MariaDB and on PostgreSQL.
 
     python3 .github/sqlscan.py                    how many statements each part of the tree has
-    python3 .github/sqlscan.py --inventory DIR    the inventory into DIR: sql-statements.json, RULES.md, SQL-<area>.md
+    python3 .github/sqlscan.py --inventory DIR    the inventory into DIR: sql-statements.json, SQL-RULES.md, SQL-<area>.md
     python3 .github/sqlscan.py --write            server/schema/corpus.json made again from the tree: every statement of
                                                   the product with what the data layer's rewriter renders it to for each
                                                   dialect (its "cases", made by hand, are kept)
     python3 .github/sqlscan.py --check            the corpus is the tree's (exit 1 when a statement changed without
                                                   --write), and no statement of the product meets a rule the code must
-                                                  answer by hand (2.4 of the database design) or one the rewriter refuses:
-                                                  each is listed with its file and line (exit 1)
+                                                  answer by hand (CONTRIBUTING.md, Changing the database) or one the
+                                                  rewriter refuses: each is listed with its file and line (exit 1)
     python3 .github/sqlscan.py --selftest         the rules' detection on statements made up for it (exit 1 when one is
                                                   wrong); reads no tree
 
@@ -44,7 +44,7 @@ SQLITE_MARK = "odq:sqlite"
 # The markers of a statement that runs on some dialects alone, and those dialects (the corpus's names; MySQL's mark covers
 # MariaDB, whose text is MySQL's). A word boundary after each, so that no longer word is taken for one.
 DIALECT_MARKS = {"odq:sqlite": ("sqlite",), "odq:mysql": ("mysql", "mariadb"), "odq:pgsql": ("pgsql",)}
-# The names MySQL and MariaDB refuse unquoted (probe P1: every version tried), as the code writes them.
+# The names MySQL and MariaDB refuse unquoted (tried on every version the server works with), as the code writes them.
 MYSQL_RESERVED = ("before", "by", "key", "keys")
 
 # The rules: id -> (what it is, where it bites, the MySQL/MariaDB form, the PostgreSQL form). Detection is in detect().
@@ -381,7 +381,7 @@ def without_case(text):
 def in_derived_table(up, pos):
     """Whether position pos of a statement (literals blanked) is inside a derived table: a parenthesis that FROM or JOIN
     opens with a SELECT in it. MySQL and MariaDB make such a table whole before the statement around it changes a row,
-    which is why DESIGN.md 2.4.3 reads a statement's own table through one."""
+    which is why the code reads a statement's own table through one."""
     opened = []
     # The parentheses still open at pos, outermost first.
     for i, ch in enumerate(up[:pos]):
@@ -477,7 +477,7 @@ def detect(st, source_lines, text_cols, schema_names):
     if verb == "SELECT" and single and "ORDER BY" not in up and not aggregate_only and " FROM " in up:
         add("FIRST_ROW_NO_ORDER")
     # A LIMIT at the own depth of an IN (SELECT ...), as MySQL and MariaDB refuse it (error 1235) and the rewriter does: one
-    # inside a parenthesis of the subquery's own (a derived table, the form DESIGN.md 2.4.3 writes) is that table's.
+    # inside a parenthesis of the subquery's own (a derived table, the form the code writes) is that table's.
     for m in re.finditer(r"\bIN\s*\(\s*SELECT\b", updyn):
         opened = updyn.index("(", m.start())
         if re.search(r"\bLIMIT\b", top_level(updyn[opened + 1:balanced(updyn, opened)])):
@@ -790,7 +790,7 @@ def tree_commit(root):
 
 
 def write_inventory(root, statements, out_dir):
-    """sql-statements.json, RULES.md and SQL-<area>.md into out_dir."""
+    """sql-statements.json, SQL-RULES.md and SQL-<area>.md into out_dir."""
     os.makedirs(out_dir, exist_ok=True)
     commit = tree_commit(root)
     with open(os.path.join(out_dir, "sql-statements.json"), "w", encoding="utf-8") as f:
@@ -809,7 +809,7 @@ def write_inventory(root, statements, out_dir):
         c = counts.get(rule, {})
         lines.append(f"| {rule} | {md_escape(what)} | {md_escape(where)} | {md_escape(my)} | {md_escape(pg)} | "
                      f"{c.get('server', 0)} | {c.get('tools', 0)} | {c.get('cli-host', 0)} | {c.get('tests', 0)} |")
-    with open(os.path.join(out_dir, "RULES.md"), "w", encoding="utf-8") as f:
+    with open(os.path.join(out_dir, "SQL-RULES.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     titles = {"server": "server/ (PHP: the game server, the players' site, the start's database step)",
               "tools": "tools/ (Python: the admin pages and their API, the tools)",
@@ -821,7 +821,7 @@ def write_inventory(root, statements, out_dir):
         out = [f"# SQL inventory: {title}", "",
                f"{len(mine)} statements in {len(files)} files, made by .github/sqlscan.py from the tree at commit {commit}.",
                "Each row: the statement's id (its full text is in sql-statements.json under it), where it is, the function and",
-               "the call it is handed to, what it does, the tables, and the rules it meets (RULES.md). The SQL is cut to 220",
+               "the call it is handed to, what it does, the tables, and the rules it meets (SQL-RULES.md). The SQL is cut to 220",
                "characters.", ""]
         for file in files:
             rows = [s for s in mine if s["file"] == file]
@@ -850,11 +850,11 @@ def product_statements(statements):
     for s in statements:
         if s["area"] == "tests":
             continue
-        entry = by_text.setdefault(s["text"], {"sqlite": s["text"], "where": [], "port": set(), "sqlite_only": True,
+        entry = by_text.setdefault(s["text"], {"sqlite": s["text"], "where": [], "hand": set(), "sqlite_only": True,
                                                "only": set(), "everywhere": False, "native": True})
         entry["where"].append(f"{s['file']}:{s['line']}")
-        # The rules the port still answers by hand, and whether every place it is at runs on SQLite alone.
-        entry["port"] |= {r for r, _ in s["rules"] if r in HAND}
+        # The rules the code must answer by hand, and whether every place it is at runs on SQLite alone.
+        entry["hand"] |= {r for r, _ in s["rules"] if r in HAND}
         entry["sqlite_only"] = entry["sqlite_only"] and s["sqlite_only"]
         # The dialects its places run it on (one place with no mark: every one), and whether every place hands it to
         # native() as a dialect's own text.
@@ -863,12 +863,12 @@ def product_statements(statements):
         entry["native"] = entry["native"] and s["native"]
     out = []
     for e in by_text.values():
-        e["port"] = sorted(e["port"])
+        e["hand"] = sorted(e["hand"])
         e["only"] = [] if e.pop("everywhere") else sorted(e["only"])
         # Written only where they say something, so that most entries stay as short as before. SQLite's alone says so
         # by sqlite_only, as before.
-        if not e["port"]:
-            del e["port"]
+        if not e["hand"]:
+            del e["hand"]
         if not e["sqlite_only"]:
             del e["sqlite_only"]
         if not e["only"] or e.get("sqlite_only"):
@@ -891,7 +891,7 @@ def make_corpus(root, statements, old):
     renders = rendered(root, [e["sqlite"] for e in entries] + [c["sqlite"] for c in cases])
     for e, r in zip(entries, renders):
         # The renderings right after the text, the scanner's notes after them (a diff then reads in that order).
-        notes = {k: e.pop(k) for k in ("where", "port", "sqlite_only", "only", "native") if k in e}
+        notes = {k: e.pop(k) for k in ("where", "hand", "sqlite_only", "only", "native") if k in e}
         e.update(r)
         e.update(notes)
     for c, r in zip(cases, renders[len(entries):]):
@@ -937,12 +937,12 @@ def check(root, statements):
                 if o.get(d) != f.get(d):
                     problems.append(f"the corpus's {d} form of a statement is not what the layer renders now: "
                                     f"{o['sqlite'][:80]} (run --write)")
-            # What the tests read beside the forms (where it runs, what the port answers, a native text): the tree's too.
+            # What the tests read beside the forms (where it runs, what is answered by hand, a native text): the tree's too.
             # Its places (where) move with any line above them and are only named in messages: not held to it.
-            for note in ("port", "sqlite_only", "only", "native"):
+            for note in ("hand", "sqlite_only", "only", "native"):
                 if o.get(note) != f.get(note):
                     problems.append(f"the corpus's {note} of a statement is not the tree's: {o['sqlite'][:80]} (run --write)")
-    # The port's list: every product statement outside SQLite-only code that meets a hand rule or is refused. A dialect's
+    # What is left to write: every product statement outside SQLite-only code that meets a hand rule or is refused. A dialect's
     # own text handed to native() is never rendered: what it is held to is that dialect's server (DB-017).
     by_text = {e["sqlite"]: e for e in fresh["statements"]}
     for s in statements:
@@ -959,8 +959,8 @@ def check(root, statements):
     return problems
 
 
-# --selftest: made-up statements, each with the hand rules it must be flagged by and those it must not be (the forms of
-# DESIGN.md 2.4 the port writes are answered; the same reads written the way MySQL refuses are flagged).
+# --selftest: made-up statements, each with the hand rules it must be flagged by and those it must not be (the forms the
+# code writes are answered; the same reads written the way MySQL refuses are flagged).
 SELFTEST = [
     # A LIMIT right inside IN: MySQL's error 1235.
     ("DELETE FROM SignIn WHERE puid = :p AND access NOT IN (SELECT access FROM SignIn WHERE puid = :p LIMIT 8)",
@@ -1010,7 +1010,7 @@ def main():
     ap.add_argument("--root", default=DEFAULT_ROOT, help="the tree to read (default: this repository)")
     ap.add_argument("--inventory", metavar="DIR", help="write the inventory into DIR")
     ap.add_argument("--write", action="store_true", help="make server/schema/corpus.json again from the tree")
-    ap.add_argument("--check", action="store_true", help="the corpus is the tree's, and nothing is left to port by hand")
+    ap.add_argument("--check", action="store_true", help="the corpus is the tree's, and nothing is left to write by hand")
     ap.add_argument("--selftest", action="store_true", help="the rules' detection on statements made up for it, and nothing else")
     args = ap.parse_args()
     if args.selftest:

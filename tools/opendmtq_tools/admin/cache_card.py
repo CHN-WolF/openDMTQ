@@ -1,4 +1,4 @@
-"""The Settings card's Cache group (DESIGN 10.3, DB-MSA decisions 12 and 16): none, or a Redis-protocol store (Valkey,
+"""The Settings card's Cache group: none, or a Redis-protocol store (Valkey,
 Redis) the server's parts share, as rows (its kind and version, where it is, its key prefix, its encryption with the
 authority and client certificate in use, the share of looks found in it over the last hour, its memory and keys), its
 state, a test of it or of another, a store used (tested, written to .env, the server started again with it), the cache

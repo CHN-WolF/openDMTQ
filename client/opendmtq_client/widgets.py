@@ -142,11 +142,11 @@ def quiet_combobox_wheel(root):
 
 
 class Rail(tk.Frame):
-    """The column down the window's left side, as openDMT3's launcher has it: the wordmark with the version beside it
-    at its top (`brand`, a picture), then the menu (`nav`: the pages, one under another) or the first-start guide's
-    steps (`steps`), and at its foot what the window puts there (`foot`: the status and PLAY, or the guide's Back and
-    Next), placed over the column's foot by the window so that Tab reaches it after the page. Opaque, on the strip's
-    colour, with a seam along its right edge where the page begins."""
+    """The column down the window's left side: the wordmark with the version beside it at its top (`brand`, a picture),
+    then the menu (`nav`: the pages, one under another) or the first-start guide's steps (`steps`), and at its foot what
+    the window puts there (`foot`: the status and PLAY, or the guide's Back and Next), placed over the column's foot by
+    the window so that Tab reaches it after the page. Opaque, on the strip's colour, with a seam along its right edge
+    where the page begins."""
 
     # The column's width, the room inside it either side, above the wordmark, and under it (logical pixels).
     WIDTH, EDGE, TOP, UNDER_BRAND = 248, 18, 22, 24

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The server image's parts (ROLE, DESIGN.md 6.1) on SQLite with the stand-in game files (tests/ui/make_content.php): each
+# The server image's parts (ROLE) on SQLite with the stand-in game files (tests/ui/make_content.php): each
 # part answers its own paths and 404 for another part's (the router never sends one), every part its health and
 # readiness, all and api the whole server as before, and a ROLE that names no part stops the start (SVC-001 to SVC-012).
 # Then readiness says why not, each in its own words, and stays ready with the cache alone away (SVC-013 to SVC-021).
@@ -33,7 +33,7 @@ trap cleanup EXIT
 
 [ -n "${NO_BUILD:-}" ] || docker build -q -t "$IMAGE" "$ROOT/server" >/dev/null
 # The image as these checks run it: the server's own, with the two PDO drivers the network databases need added when the
-# image has none yet (DESIGN.md 11.1: the server image gets pdo_mysql and pdo_pgsql).
+# image has none (an older build).
 if ! docker run --rm --entrypoint php "$IMAGE" -m | grep -q '^pdo_pgsql$'; then
   docker build -q -t "$IMAGE-drivers" - >/dev/null <<DOCKERFILE
 FROM $IMAGE
@@ -192,7 +192,7 @@ docker pause "$DB_SERVER" >/dev/null
 expect "SVC-019 a database server that does not answer: not ready" '"why":"database"' "$(why)"
 docker unpause "$DB_SERVER" >/dev/null
 expect "SVC-019 and ready again once it answers" none "$(why)"
-# The cache alone away: said beside the answer with its reason, and the part stays ready (DESIGN.md 7.4); none without
+# The cache alone away: said beside the answer with its reason, and the part stays ready; none without
 # one; ok with a store that answers (a Valkey of the cache tests' versions on the data network, removed after).
 start site "CACHE_URL=redis://192.0.2.1:6379/0"
 expect "SVC-020 a cache that does not answer: still ready" none "$(why)"
@@ -216,7 +216,7 @@ expect "SVC-029 behind the admin pages' door, the figures answer a scrape from t
 expect "SVC-029 and refuse one a proxy passed on" 403 \
   "$(curl -s -o /dev/null -m 10 -H 'X-Real-IP: 192.0.2.9' -w '%{http_code}' "http://127.0.0.1:$PORT/opendmtq/metrics" || true)"
 
-# The figures (DESIGN.md 8), read as the server PC reads them (loopback, inside the container), each after a moment for
+# The figures, read as the server PC reads them (loopback, inside the container), each after a moment for
 # Apache's log reader, which writes its sums four times a second: one sample by its whole name, 0 when it is not there.
 fig() {
   sleep 1.2
@@ -294,7 +294,7 @@ for _ in 1 2 3; do code /opendmtq/health.php >/dev/null; done
 expect "SVC-028 an asset replica's health check asks no database" 0 \
   "$(docker logs "$NAME" 2>&1 | grep -c 'cannot reach its database' || true)"
 
-# The server's logs (DESIGN.md 8.3): LOG_FORMAT and LOG_LEVEL as the environment says them, or the admin pages' setting in
+# The server's logs: LOG_FORMAT and LOG_LEVEL as the environment says them, or the admin pages' setting in
 # the database where it says none, from the part's start (MON-054 to MON-057), read by tests/site/logs_check.py.
 logs_check() { python3 "$ROOT/tests/site/logs_check.py" "$@"; }
 # The part's standard output and its standard error since its start, each alone.

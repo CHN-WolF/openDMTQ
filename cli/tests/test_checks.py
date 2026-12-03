@@ -238,7 +238,7 @@ class WithoutItsDatabaseTest(unittest.TestCase):
                           said)
 
     def test_doctor_says_why_the_server_is_unhealthy_in_words(self):
-        # main printed the health page's JSON as the reason ("server unhealthy: {...}").
+        # Before, it printed the health page's JSON as the reason ("server unhealthy: {...}").
         with Sandbox() as sb:
             install(sb)
             answer = json.dumps({"ok": False, "host": sb.env()["PUBLIC_HOST"], "songs": 3, "patch": "1.003.005",
@@ -264,8 +264,8 @@ class EndToEndTest(unittest.TestCase):
             self.assertIn("all 2 songs", sb.output())
 
     def test_the_walk_fetches_the_served_lists_first_song_and_none_without_songs(self):
-        # CLI-261: the song and chart the walk downloads are the served list's first and its first chart (main asked for
-        # song 1 and chart 1 whatever the list held): a setup without the song data (--no-songs, the client data alone)
+        # CLI-261: the song and chart the walk downloads are the served list's first and its first chart (before, it asked
+        # for song 1 and chart 1 whatever the list held): a setup without the song data (--no-songs, the client data alone)
         # ended "error: 3 checks of the self-check failed above" on a server that works.
         asked = []
         server = game_server("192.168.0.10")

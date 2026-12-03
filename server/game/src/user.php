@@ -82,7 +82,7 @@ function odq_user_transfer_code(array $p)
         $new = odq_new_code($db);
         // On the very row it was read from, and only while it still holds that code (another request may have replaced it).
         // That row is found through a table of its own (r): MySQL and MariaDB take no UPDATE whose subquery reads the table
-        // it changes (DESIGN 2.4.3); SQLite reads it the same. The guid as the column holds it, text.
+        // it changes; SQLite reads it the same. The guid as the column holds it, text.
         if (!odq_try_run($db, 'UPDATE Member SET code = :new WHERE rowid = (SELECT rowid FROM
                                (SELECT rowid FROM Member WHERE guid = :guid AND code = :old ORDER BY rowid LIMIT 1) AS r)',
             [':new' => $new, ':guid' => (string)$member['guid'], ':old' => $code])) {

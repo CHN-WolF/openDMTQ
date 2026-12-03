@@ -1,6 +1,6 @@
 # The PHP the data layer's tests run in (tests/data/run.sh builds it): the server image's PHP (php:8.3, SQLite3 and
-# pdo_sqlite built in) with the two PDO drivers the network databases need, as the server image gets them (DESIGN: the
-# server image adds pdo_mysql and pdo_pgsql with libpq5 kept and libpq-dev only for the build). The command line image,
+# pdo_sqlite built in) with the two PDO drivers the network databases need, as the server image gets them (pdo_mysql and
+# pdo_pgsql, with libpq5 kept and libpq-dev only for the build). The command line image,
 # not Apache's: the tests are programs, and the layer is the same code under both.
 FROM php:8.3-cli
 

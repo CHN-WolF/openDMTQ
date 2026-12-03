@@ -38,7 +38,7 @@ $status['https'] = ((is_file("$https/ca.crt") || is_file("$https/edge-owner")) &
 $part = strtolower(trim((string)getenv('ROLE')));
 $status['role'] = in_array($part, ['game', 'site', 'live', 'assets'], true) ? $part : 'api';
 // The game writes players and scores: a database this server cannot write (data/state owned by another user, a server that
-// is a read-only replica) answers every read and silently loses every save. The data layer says which (DESIGN.md 6.3).
+// is a read-only replica) answers every read and silently loses every save. The data layer says which.
 // (An asset replica's never: it has none to ask.)
 $reach = $status['role'] === 'assets' ? null : site_db();
 try {

@@ -408,7 +408,7 @@ else
   pass "WIN-492 every PHP child of the server's found its file in the Korean folder"
 fi
 
-# The logs for a log collector (DESIGN.md 8.3; MON-063): LOG_FORMAT=json set with OpenDMTQ.exe settings (the database,
+# The logs for a log collector (MON-063): LOG_FORMAT=json set with OpenDMTQ.exe settings (the database,
 # as the admin pages keep it). Within ten seconds the requests are JSON lines in access.jsonl beside access.log, which
 # goes on in Apache's combined lines (the Logs page's), and Apache's own lines JSON lines in server.jsonl, written by the
 # bundle's windowless php-win.exe; back to text, the lines as always again.
@@ -478,7 +478,7 @@ expect "and nothing of it is left running" test -z "$(left)"
 
 # CLI-265 on the Windows zip: the database's file gone while the window was closed. OpenDMTQ.exe repair names the newest
 # backup and the Backups page in the install's words, and ends with its own status; the start below notes the lost
-# database for the admin pages and says it in its window (main started on a new, empty database without a word).
+# database for the admin pages and says it in its window (before, it started on a new, empty database without a word).
 rm -f data/state/dmtq.db3 data/state/dmtq.db3-wal data/state/dmtq.db3-shm
 # (Through a pipe, as above: Python under Wine cannot start with its output going straight to a file.)
 repaired=0

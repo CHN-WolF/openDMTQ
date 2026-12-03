@@ -400,7 +400,7 @@ class Deadlines(Folder):
     """One deadline for a whole answer (server.within): a server that trickles its answer a byte at a time, each byte
     within any read's wait, is given up at the wait of the answer, whether its body trickles, or its status line and
     headers, over plain HTTP or HTTPS; and the app's download, which may take as long as it needs, hears Cancel at
-    once while pieces trickle in (main: each went on for as long as the server trickled, here 5 s)."""
+    once while pieces trickle in (before: each went on for as long as the server trickled, here 5 s)."""
 
     def trickling(self, **kw):
         server = Trickling(**kw)

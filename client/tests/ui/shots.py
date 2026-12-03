@@ -400,7 +400,7 @@ def guide_check(app, site, out, tag, problems):
     guide = app.guide
     w = app.words
     # Where each step's first card stands under its heading (from the page area's top): one place on every step, so that
-    # Next and Back change the card's content and never its place (main: SOUND & SCREEN had no line under its question,
+    # Next and Back change the card's content and never its place (before: SOUND & SCREEN had no line under its question,
     # and its card stood 19 px higher than the steps before it).
     tops = {}
     for i, key in enumerate(guide_module.STEPS):
@@ -410,7 +410,7 @@ def guide_check(app, site, out, tag, problems):
         name = "%s_guide%d-%s" % (tag, i + 1, key)
         if key == "server":
             # The step asks the server the installer brought by itself: once it answered, the line under the address
-            # says so, with no Connect pressed (main: "Connecting..." for as long as the step showed).
+            # says so, with no Connect pressed (before: "Connecting..." for as long as the step showed).
             settle(app, 12, until=lambda: not guide.checking)
             settle(app)
             said = [x.cget("text") for x in widgets_of(app.root) if isinstance(x, tk.Label) and x.winfo_ismapped()]
@@ -458,7 +458,7 @@ def guide_check(app, site, out, tag, problems):
                     or slider.winfo_rooty() + slider.winfo_height() > bottom):
                 problems.append("%s: the volume is not in view without scrolling" % name)
             # What a first start needs and nothing more: the game's volume and the display's mode, two settings (the
-            # other volumes, the frames and the counter are the Sound and Screen pages'; main asked seven things here).
+            # other volumes, the frames and the counter are the Sound and Screen pages'; before, it asked seven things here).
             asked = [x for x in widgets_of(area.inner) if x.winfo_ismapped()
                      and isinstance(x, (widgets.Slider, widgets.Segmented, widgets.Toggle, widgets.Select))]
 
@@ -580,12 +580,12 @@ def play_head(app):
 
 
 def play_cards_check(app, name, problems):
-    """The PLAY page as its design composes it (DESIGN.md of the 0.11.1 design pass): its head card first, across the
+    """The PLAY page as it is composed: its head card first, across the
     page, with no title of its own, the server's name heading it in the head's face (the page's largest words); then the
     ready check and the last game side by side and one height, the ready check the wider, where the page has two
     columns, one under another and each as tall as what it holds where it has one; then My records across the page
-    when signed in. No card that only says how to play (the owner's rule: a page shows what to do now and the state;
-    usage is in the docs): main had its cards one under another, a plain list (and How to play before that)."""
+    when signed in. No card that only says how to play: a page shows what to do now and the state; usage is in the
+    docs (before: the cards one under another, a plain list, and How to play before that)."""
     import tkinter as tk
     w = app.words
     app.root.update()
@@ -629,8 +629,8 @@ def play_cards_check(app, name, problems):
 
 
 # The cards each page that has only these shows, in their order: what the page does and shows, none that only tells how
-# to use something (main had the mouse, the touch screen and the keyboard on Controls, and what to do when the game does
-# not start on Help).
+# to use something (before, it had the mouse, the touch screen and the keyboard on Controls, and what to do when the game
+# does not start on Help).
 PAGE_CARDS = {"controls": ("controls.keys",), "help": ("help.checks", "help.tools", "help.remove")}
 
 
@@ -1389,7 +1389,7 @@ def variants_check(app, site, out, tag, problems):
         measure(app, "%s_%s-signed-out" % (tag, page), problems)
         if page == "play":
             play_fits(app, "%s_play-signed-out" % tag, tag, problems)
-            # The status line says what the ready check's yellow Sign-in row says (main: "Ready to play.").
+            # The status line says what the ready check's yellow Sign-in row says (before: "Ready to play.").
             if app.status_text != w("status.signin_ended") or app.status_tone != "warn":
                 problems.append("%s_play-signed-out: the status line says %r beside a sign-in that ended" % (
                     tag, app.status_text))
@@ -1486,7 +1486,7 @@ def records_check(app, site, out, tag, problems):
         # Three of each list, no more: the rest is on the site.
         if shown.count("812,300") != 2:
             problems.append("%s: the records' lists do not each show three rows" % name)
-        # A chart's mode as How to play and Controls name it: "3 LINE Hard 9" (main: "3LINE Hard 9" on the same page).
+        # A chart's mode as How to play and Controls name it: "3 LINE Hard 9" (before: "3LINE Hard 9" on the same page).
         # Its name kept whole on its line, with a space that never ends one (pages.whole_modes).
         from opendmtq_client import pages
         glued = [t for t in shown if re.search(r"\dLINE|\d LINE", t)]
@@ -1590,7 +1590,7 @@ def test_check(app, site, out, tag, problems):
         shot(app.root, out, name)
         measure(app, name, problems)
         # The server card says the server does not answer, and its Sign in, which cannot reach it, is not the screen's
-        # lime main action (main said only "Not signed in yet." beside a lime Sign in).
+        # lime main action (before, it said only "Not signed in yet." beside a lime Sign in).
         server_card = play_head(app)
         said = [x.cget("text") for x in widgets_of(server_card) if isinstance(x, tk.Label)] if server_card else []
         lime = [x.words for x in widgets_of(server_card) if isinstance(x, widgets.Button)
@@ -1618,7 +1618,7 @@ def test_check(app, site, out, tag, problems):
         button(app, w("test.use")).press()
         settle(app, 12, until=lambda: app.state.current == site.url)
         settle(app, 30, until=lambda: app.connection_test is not None and not app.connection_test["running"])
-        # Said with the server's name, as PLAY's line names it (main named its address).
+        # Said with the server's name, as PLAY's line names it (before, it named its address).
         if app.state.current != site.url or "Stand-in" not in app.status_text or site.url in app.status_text:
             problems.append("%s: Use this address left PLAY on %s (%r)" % (name, app.state.current, app.status_text))
         other_web_check(app, site, out, tag, problems, closed)
@@ -2199,7 +2199,7 @@ def maintenance_check(app, out, tag, problems):
     wait_out(app.root, 2.0)
     settle(app)
     dialog = done.get("dialog")
-    # One file put back, the launcher's own: said as one (main: "Files put back: 1. Some are the launcher's own", and
+    # One file put back, the launcher's own: said as one (before: "Files put back: 1. Some are the launcher's own", and
     # no words of their own for one file, which this check then finds missing rather than stopping at).
     from opendmtq_client import i18n
     one = w("help.repair.done.restart.one") if "help.repair.done.restart.one" in i18n.TEXT else None

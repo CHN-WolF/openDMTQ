@@ -613,7 +613,7 @@ TEXT = {
                       "OpenDMTQ는 MIT 라이선스입니다. 런처에는 게임 파일이 없고, 앱은 플레이하는 서버에서 다운로드합니다."),
     "about.notice": ("An unofficial, non-commercial project, not affiliated with or endorsed by NEOWIZ. DJMAX and TECHNIKA Q belong to NEOWIZ.",
                      "NEOWIZ와 관련이 없는 비공식·비상업 프로젝트입니다. DJMAX와 TECHNIKA Q의 권리는 NEOWIZ에 있습니다."),
-    # The notice's second line, the owner's sentence word for word, as the site's footers have it.
+    # The notice's second line, word for word as the site's footers have it.
     "about.notice.2": ("OpenDMTQ contains no game data. If the copyright holder requests it, this project may be made private or shut down.",
                        "OpenDMTQ에는 게임 데이터가 포함되어 있지 않습니다. 저작권자의 요청이 있는 경우 본 프로젝트는 비공개되거나 폐쇄될 수 있습니다."),
 
@@ -647,7 +647,7 @@ TEXT = {
     "guide.download.title": ("Get the app", "앱 다운로드"),
     "guide.download.text": ("The server builds it for its own address, the same one its phones install. It comes once, and again only when the server has a newer one.",
                             "서버 주소에 맞춰 만든 앱으로, 휴대폰에 설치하는 앱과 같습니다. 한 번 다운로드하고, 서버에 새 버전이 있을 때만 다시 다운로드합니다."),
-    # The step named as its page names it (Sound and screen), one name for one step (main: SOUND CHECK in the column).
+    # The step named as its page names it (Sound and screen), one name for one step (before: SOUND CHECK in the column).
     "guide.sound.name": ("SOUND & SCREEN", "SOUND & SCREEN"),
     "guide.sound.title": ("Sound and screen", "소리와 화면"),
     # What the step sets, and where the rest of the two pages' settings are: a fact, as every step's line under its

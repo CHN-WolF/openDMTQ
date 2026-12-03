@@ -105,7 +105,7 @@ def measure(window, name, problems):
                 problems.append("%s: text under the strip: %r" % (name, w.cget("text")[:40]))
     if window.page_area.canvas.winfo_rooty() + window.page_area.canvas.winfo_height() > strip_top + 1:
         problems.append("%s: the page runs under the strip" % name)
-    # At the window's own size (800 x 540, at any scaling) a page fits it whole: no scroll bar (main's choose page with
+    # At the window's own size (800 x 540, at any scaling) a page fits it whole: no scroll bar (before, the choose page with
     # the launcher and the game both open ran its card under the strip, a scroll bar at its edge). A small screen's
     # smaller window may scroll.
     from opendmtq_client import setup_window
@@ -350,7 +350,7 @@ def main():
     shutil.rmtree(folder, ignore_errors=True)
     run("install", installer.Installer)
 
-    # A long user folder: the Program row's lines each end after a separator, a folder's name never cut (main broke
+    # A long user folder: the Program row's lines each end after a separator, a folder's name never cut (before, it broke
     # "OpenDMT / Q.Client" on Windows at 150 %).
     long_folder = os.path.join(home, "a-user-folder-whose-name-runs-long", "AppData", "Local", "Temp", "odq-test",
                                "OpenDMTQ.Client")
@@ -372,7 +372,7 @@ def main():
 
     run("install-long-folder", lambda: installer.Installer(folder=long_folder), [program_row])
 
-    # A server that calls itself by its address (no name of its own): said once (main: "192.168.1.10:8791  ·
+    # A server that calls itself by its address (no name of its own): said once (before: "192.168.1.10:8791  ·
     # http://192.168.1.10:8791").
     def server_once(made):
         said = [w.cget("text") for w in widgets_of(made.root) if w.winfo_class() == "Label" and w.winfo_ismapped()]
@@ -419,7 +419,7 @@ def main():
             return
         settle(made.root, 0.3)
         # Said: the close button dimmed while the work goes on, and a press of it (or Alt+F4) answered on the strip's
-        # line (main: the button looked pressable and nothing answered).
+        # line (before: the button looked pressable and nothing answered).
         from opendmtq_client import i18n
         if getattr(button, "enabled", True):
             problems.append("setup-%s: the close button looks pressable while the install is under way" % tag)
@@ -438,7 +438,7 @@ def main():
     program(__version__)
     run("choose", installer.Installer)
 
-    # The keyboard alone (P1: nothing reachable only by the pointer): Tab goes the choices, then the strip's buttons;
+    # The keyboard alone (nothing reachable only by the pointer): Tab goes the choices, then the strip's buttons;
     # the arrow keys move the choice; Enter on the choices does the main button's; Esc on the uninstall's page goes
     # back, on the first page closes the window.
     def keys(made):
@@ -615,7 +615,7 @@ def main():
 
     with mock.patch.object(installer, "launcher_open", lambda: notice["launcher"]), \
             mock.patch.object(installer, "game_running", lambda: notice["game"]):
-        # Opening OpenDMTQ closes nothing: the launcher's line is not there while it is chosen, open or not (main said
+        # Opening OpenDMTQ closes nothing: the launcher's line is not there while it is chosen, open or not (before, it said
         # "The launcher is open: it closes first." then too); Repair closes it, and the line comes and goes with it.
         run("choose-notices", installer.Installer,
             [lambda made: flip(made, "launcher", True, False), lambda made: choose(made, "repair"),
@@ -647,7 +647,7 @@ def main():
 
     with mock.patch.object(installer, "run_setup", setup_fails):
         run("failed", installer.Installer, [lambda made: made.work("repair"), lambda made: settle(made.root, 1.5)])
-    # The game open: the work waits for it, the column at the work's own step and the words its own (main showed
+    # The game open: the work waits for it, the column at the work's own step and the words its own (before, it showed
     # CHOOSE and OPEN, the first choice's, and "Installing replaces the game program" for a repair).
     def waits_for_the_game(made, action, steps):
         made.work(action)
@@ -670,7 +670,7 @@ def main():
         made.uninstall_page()
 
     def red_main_button(made):
-        """The uninstall's main button, Uninstall, filled red as a dialog's Delete all (main drew it in the quiet
+        """The uninstall's main button, Uninstall, filled red as a dialog's Delete all (before, in the quiet
         red-tinted metal, which read as off beside the quiet Cancel: a page with no main button)."""
         last = made.window.buttons[-1]
         # The look a dialog's Delete all has (art.BUTTON_LOOKS["danger"]), the quiet one being danger_quiet.
@@ -706,7 +706,7 @@ def main():
         [lambda made: settle(made.root, 1.5), red_main_button])
 
     # ---- The page switches filmed as the launcher's menu is (WIN-244, flicker.film_switch): the page before stays
-    # whole on the screen while the next one is made, and leaves it whole before its widgets go (main took its widgets
+    # whole on the screen while the next one is made, and leaves it whole before its widgets go (before, it took its widgets
     # away one by one on the screen, the page's flat frame showing where each had been, as the launcher's pages did).
     setup = {"fails": False}
 

@@ -1,7 +1,7 @@
 """Backups: made by hand or every day, kept to a limit, downloaded, brought in and restored. Each form's work is a function
 (create, upload, delete, restore_backup, set_auto) that the API calls as well (api.py).
 
-A backup is the same archive from every database the server can use (DESIGN 5): dmtq.db3 is a SQLite snapshot of the
+A backup is the same archive from every database the server can use: dmtq.db3 is a SQLite snapshot of the
 backup's tables at the schema's version, made by the data layer (data/move.py snapshot()), with the signing key and the
 added songs. A restore brings an archive of any release to this one's schema with the server's own runner (setup-db.php
 --snapshot), then puts it in place: on SQLite by the online backup into the live file, as before; on MySQL, MariaDB and
@@ -208,7 +208,7 @@ def snapshot(path):
 
 
 def change_mark():
-    """What tells whether the server's data changed since a backup (DESIGN 5.1): the schema's version, the rankings' change
+    """What tells whether the server's data changed since a backup: the schema's version, the rankings' change
     number, the newest change noted here, purchase made, play token handed out and player account; a network database
     has no file whose time says it. None while the database cannot say."""
     try:
@@ -1122,7 +1122,7 @@ def auto_backup_due(now, newest, last_change):
 
 
 def changed_since_backup():
-    """When a network database changed last as far as a backup can tell (DESIGN 5.1): now when its data is not as the
+    """When a network database changed last as far as a backup can tell: now when its data is not as the
     newest backup made here read it (change_mark(), kept with that backup), else when that backup was made; None while the
     database cannot say."""
     now_mark = change_mark()

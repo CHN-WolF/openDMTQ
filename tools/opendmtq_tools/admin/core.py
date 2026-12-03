@@ -105,8 +105,8 @@ CHECK_UDID = "opendmtq-check"
 # One row per player: scores are saved under the guid, and a transfer code gives a second phone's
 # Member row the same guid. The same pick as the public site (portal/ranking_lib.php PLAYER_ROWS); the
 # check account is left out.
-# The subquery has a name of its own (AS picked, as the site's): MySQL, MariaDB and PostgreSQL refuse one without (DESIGN
-# 2.4 rule 1), and SQLite takes it alike. Whoever reads from it names it too (FROM ({PLAYER_ROWS}) AS p).
+# The subquery has a name of its own (AS picked, as the site's): MySQL, MariaDB and PostgreSQL refuse one without, and
+# SQLite takes it alike. Whoever reads from it names it too (FROM ({PLAYER_ROWS}) AS p).
 PLAYER_ROWS = """SELECT guid, nickname FROM (
         SELECT CAST(guid AS INTEGER) AS guid, nickname,
                ROW_NUMBER() OVER (PARTITION BY CAST(guid AS INTEGER)
@@ -657,7 +657,7 @@ def pool(settings=None):
     with _pools_lock:
         found = _pools.get(key)
         if found is None:
-            # A request's handle: the statement's time limit of a request applies (DESIGN 2.5), the admin role names it.
+            # A request's handle: the statement's time limit of a request applies, the admin role names it.
             found = _pools[key] = dbm.Pool(s, "admin", schema=schema())
         return found
 
@@ -669,7 +669,7 @@ def db():
     damaged file aside, or swaps one in, finds no connection still holding the old one). An existing SQLite file only: a
     page asked for while the database is away must not leave an empty one in its place, which would then be taken for the
     database, and backed up as it. Each statement on its own is committed as it runs; a change of several statements is
-    one con.write(guard, work) (DESIGN 2.5)."""
+    one con.write(guard, work)."""
     return pool().connection()
 
 
@@ -1058,7 +1058,7 @@ def repoint_maintenance():
 at_start(repoint_maintenance)
 
 
-# The program that prepares the database (DESIGN 3.2): the migrations' runner, in PHP, which every part runs at its start
+# The program that prepares the database: the migrations' runner, in PHP, which every part runs at its start
 # under the lock the whole database shares (the first one migrates, the others wait and find nothing to do).
 def setup_db_command():
     """php and setup-db.php as this install has them: OPENDMTQ_PHP (the host program and the Windows zip name their own),
@@ -1114,7 +1114,7 @@ _prepared_how = [None]
 
 
 def prepare_database():
-    """The database brought to this release's schema at this service's start (DESIGN 3.2): setup-db.php --migrate-only,
+    """The database brought to this release's schema at this service's start: setup-db.php --migrate-only,
     which waits for another part that migrates at the same moment. On SQLite only when the file is there (the server's
     start makes a new one, as before: these pages never make the database). Then the start's work (at_start)."""
     try:

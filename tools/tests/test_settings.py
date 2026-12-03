@@ -1286,7 +1286,7 @@ class CacheAndHttps(unittest.TestCase):
                 look = https_card.look()
                 self.assertEqual((look["state"], look["authority"], look["certificate"]["subject"]),
                                  ("own", "own", "CN=Settings Test CA, O=OpenDMTQ tests"))
-            # The edge answering with the owner's certificate, as its check described it (W4's edge-owner).
+            # The edge answering with the owner's certificate, as its check described it (edge-owner).
             ends = int(time.time()) + 10 * 86400
             place.write("https/edge-owner", json.dumps({"ok": True, "subject": "CN=play.example.test", "issuer": "CN=Owner CA",
                                                          "names": ["DNS:play.example.test", "IP Address:192.168.1.10"],

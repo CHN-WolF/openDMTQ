@@ -9,7 +9,7 @@ from unittest import mock
 
 from opendmtq_client import art, frameless, setup_window, theme, window_room
 
-# Tk's wrapper round the installer's window as Wine reported it (tests/windows' probe of Tk 8.6.15): visible, clipping its
+# Tk's wrapper round the installer's window as Wine reported it (Tk 8.6.15): visible, clipping its
 # children and siblings, a caption, the system menu and minimise, no sizing frame or maximise (Tk's window cannot be
 # resized), and Tk's stray CS_DBLCLKS bit; its extended style WS_EX_WINDOWEDGE, which Windows gives a framed window.
 TK_STYLE, TK_EX_STYLE = 0x16CA0008, 0x00000100

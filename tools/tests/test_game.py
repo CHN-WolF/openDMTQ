@@ -190,7 +190,8 @@ class PlayerGamePageTest(unittest.TestCase):
 
     def test_a_ban_ending_further_off_than_the_longest_is_refused_in_words(self):
         # An end the API may send: refused with the longest ban there is, nothing kept, never an exception that a request
-        # turns into an error of the server (ADM-170; main raised ValueError for a year past 9999, OverflowError past 64 bits).
+        # turns into an error of the server (ADM-170; before, it raised ValueError for a year past 9999, OverflowError past
+        # 64 bits).
         with Install() as inst:
             self.server(inst)
             now = int(time.time())

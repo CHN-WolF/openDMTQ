@@ -1,5 +1,5 @@
 {
-  "about": "Who may read the figures (DESIGN.md 8.1), as both languages decide it (server/game/src/data/metrics.php allowed(), tools/opendmtq_tools/metrics.py allowed()): each case its METRICS_FROM, the visitor's address, the headers it sent, its bearer token (good: one that works, bad: one that does not), and the answer [allowed, status]. Made-up addresses only (192.168.1.10 a home network's, 203.0.113.7 the documentation range's).",
+  "about": "Who may read the figures, as both languages decide it (server/game/src/data/metrics.php allowed(), tools/opendmtq_tools/metrics.py allowed()): each case its METRICS_FROM, the visitor's address, the headers it sent, its bearer token (good: one that works, bad: one that does not), and the answer [allowed, status]. Made-up addresses only (192.168.1.10 a home network's, 203.0.113.7 the documentation range's).",
   "cases": [
     {"about": "loopback", "from": "lan", "addr": "127.0.0.1", "expect": [true, 200]},
     {"about": "loopback, IPv6", "from": "lan", "addr": "::1", "expect": [true, 200]},

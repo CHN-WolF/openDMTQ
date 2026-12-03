@@ -1,6 +1,6 @@
 <?php
 /*
- * Each part's health and readiness (DESIGN.md 6.3), for Kubernetes' probes and whatever else watches the server, on every
+ * Each part's health and readiness, for Kubernetes' probes and whatever else watches the server, on every
  * role (site.conf names both addresses for each):
  *
  *   GET /opendmtq/health  200 {"ok": true, "role"}: the part answers. Nothing else is asked (a liveness probe must not
@@ -11,8 +11,7 @@
  *                         the client data, the live view its window folder writable. Else 503 {"ready": false, "why",
  *                         "role", "cache"}, why one of database, schema_behind, schema_ahead, read_only, game_data,
  *                         live_folder. The cache's state ("ok", "down" or "none", and with down its reason, "cache_why")
- *                         is said beside it and never makes a part unready: the server works without its cache (DESIGN.md
- *                         7.4).
+ *                         is said beside it and never makes a part unready: the server works without its cache.
  *
  * No sign-in, and nothing more than ready or why not. Loads none of the site's pages: a probe every few seconds costs one
  * look at the database and two at the disk.
