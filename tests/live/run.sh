@@ -284,7 +284,7 @@ docker run -d --name "$SITE-small" --network "$NET" --cpus 1 --memory 512m -u 33
   -v "$ROOT/data/content:/srv/content:ro" -v "$DATA/state:/data" -v "$DATA/apk/out:/srv/apk:ro" -v "$DATA/custom:/srv/custom:ro" \
   -p "127.0.0.1:$((SITE_PORT + 2)):8080" "opendmtq-server:$TAG" >/dev/null
 for _ in $(seq 1 60); do
-  curl -s -o /dev/null "http://127.0.0.1:$((SITE_PORT + 2))/opendmtq/health.php" && break
+  curl -s -m 5 -o /dev/null "http://127.0.0.1:$((SITE_PORT + 2))/opendmtq/health.php" && break
   sleep 1
 done
 code=$(curl -s -o /dev/null -w '%{http_code}' -H "X-Live-Token: $TOKEN" --data-binary @"$BODY" "http://127.0.0.1:$((SITE_PORT + 2))/live/upload?ids=$IDS&dur=2000&seq=2")
@@ -307,7 +307,7 @@ docker run -d --name "$SITE-tls" --network "$NET" --cpus 1 --memory 512m -u 33:3
   -v "$ROOT/data/content:/srv/content:ro" -v "$DATA/state:/data" -v "$DATA/apk/out:/srv/apk:ro" -v "$DATA/custom:/srv/custom:ro" \
   -v "$DATA/https:/srv/https:ro" -p "127.0.0.1:$((SITE_PORT + 3)):8080" "opendmtq-server:$TAG" >/dev/null
 for _ in $(seq 1 60); do
-  curl -s -o /dev/null "http://127.0.0.1:$((SITE_PORT + 3))/opendmtq/health.php" && break
+  curl -s -m 5 -o /dev/null "http://127.0.0.1:$((SITE_PORT + 3))/opendmtq/health.php" && break
   sleep 1
 done
 # The status and where it leads, for one request: method, path, user agent.
@@ -407,13 +407,16 @@ class Echo(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 http.server.HTTPServer(("0.0.0.0", 8000), Echo).serve_forever()' >/dev/null
+# A server of its own, at another address: on a database of its own (one starts on no database another server uses).
+mkdir -p "$DATA/state-router"
+chmod 0777 "$DATA/state-router"
 docker run -d --name "$SITE-router" --network "$NET" --cpus 2 --memory 1g -u 33:33 --read-only \
   --tmpfs /var/opendmtq:mode=1777 --tmpfs /tmp:mode=1777 \
   -e PUBLIC_HOST=game.example.com:8790 -e EDGE_DOORS=no -e ROUTER_TLS=yes -e ADMIN_ON_PUBLIC_PORT=yes -e ADMIN_URL="http://$SITE-echo:8000" -e TZ=Asia/Seoul \
-  -v "$ROOT/data/content:/srv/content:ro" -v "$DATA/state:/data" -v "$DATA/apk/out:/srv/apk:ro" -v "$DATA/custom:/srv/custom:ro" \
+  -v "$ROOT/data/content:/srv/content:ro" -v "$DATA/state-router:/data" -v "$DATA/apk/out:/srv/apk:ro" -v "$DATA/custom:/srv/custom:ro" \
   -p "127.0.0.1:$((SITE_PORT + 4)):8080" "opendmtq-server:$TAG" >/dev/null
 for _ in $(seq 1 60); do
-  curl -s -o /dev/null "http://127.0.0.1:$((SITE_PORT + 4))/opendmtq/health.php" && break
+  curl -s -m 5 -o /dev/null "http://127.0.0.1:$((SITE_PORT + 4))/opendmtq/health.php" && break
   sleep 1
 done
 # The status and where it leads, for a visit the router marked plain or HTTPS.

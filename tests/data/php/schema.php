@@ -93,6 +93,15 @@ $renewer = proc_open([PHP_BINARY, '-r', $renew, "$dir/start/dmtq.db3"], [], $pip
 check_same('DB-173 a lease renewed while the start watches: that server\'s address', '192.168.1.11:8791',
     odq_used_by_another($db, '192.168.1.10:8791', 4));
 check_same('DB-173 the same address is this server\'s own', null, odq_used_by_another($db, '192.168.1.11:8791', 2));
+// DB-181: renewed by this server's own worker, up before this part at the server's new address (the chart's pods after
+// publicHost changed, Docker Compose's two containers): no other server, at once; another address's worker is one.
+$db->run("UPDATE Lease SET note = '192.168.1.10:8791' WHERE name = 'worker'");
+$began = microtime(true);
+check_same('DB-181 a lease of this server\'s own worker at its new address is no other server\'s', [null, true],
+    [odq_used_by_another($db, '192.168.1.10:8791', 4), microtime(true) - $began < 1]);
+$db->run("UPDATE Lease SET note = '192.168.1.12:8791' WHERE name = 'worker'");
+check_same('DB-181 one of a worker at a third address is', '192.168.1.11:8791', odq_used_by_another($db, '192.168.1.10:8791', 4));
+$db->run("UPDATE Lease SET note = '192.168.1.11:8791' WHERE name = 'worker'");
 exec('PUBLIC_HOST=192.168.1.10:8791 OPENDMTQ_STATE=' . escapeshellarg("$dir/start") . ' ' . escapeshellarg(PHP_BINARY) . ' '
     . escapeshellarg(ODQ_REPO . '/server/game/bin/setup-db.php') . ' ' . escapeshellarg("$dir/start/dmtq.db3") . ' 2>&1', $said, $code);
 check_same('DB-173 setup-db.php refuses that start with its own status, in words', [5, true],

@@ -15,7 +15,7 @@
   "9. pgsql: the ORDER BY terms (after ORDER BY, split by commas at the clause's depth, to a ) closing that depth, a ;, the statement's end, or LIMIT OFFSET FETCH FOR UNION EXCEPT INTERSECT WINDOW ROWS RANGE GROUPS at that depth), from the one that ends last: unless it says NULLS, ' NULLS LAST' right after its last significant token when that is DESC, else ' NULLS FIRST'.",
   "10. Names. mysql, mariadb: a word that is exactly before, by, key or keys (as written, small letters) in backticks; a double-quoted name in backticks (\"\" inside is \", ` inside doubled). pgsql: a word with both a small and a capital ASCII letter in double quotes; a backticked name in double quotes (`` inside is `, \" inside doubled)."
  ],
- "commit": "244e73d8",
+ "commit": "7993f86d",
  "dialects": [
   "mysql",
   "mariadb",
@@ -928,12 +928,12 @@
    ]
   },
   {
-   "sqlite": "SELECT until FROM Lease WHERE name = 'worker'",
-   "mysql": "SELECT until FROM Lease WHERE name = 'worker'",
-   "mariadb": "SELECT until FROM Lease WHERE name = 'worker'",
-   "pgsql": "SELECT until FROM \"Lease\" WHERE name = 'worker'",
+   "sqlite": "SELECT until, note FROM Lease WHERE name = 'worker'",
+   "mysql": "SELECT until, note FROM Lease WHERE name = 'worker'",
+   "mariadb": "SELECT until, note FROM Lease WHERE name = 'worker'",
+   "pgsql": "SELECT until, note FROM \"Lease\" WHERE name = 'worker'",
    "where": [
-    "server/game/src/config.php:231"
+    "server/game/src/config.php:233"
    ]
   },
   {
@@ -942,7 +942,7 @@
    "mariadb": "SELECT value FROM ServerState WHERE name = :n",
    "pgsql": "SELECT value FROM \"ServerState\" WHERE name = :n",
    "where": [
-    "server/game/src/config.php:255",
+    "server/game/src/config.php:257",
     "server/portal/site_db.php:63"
    ]
   },
@@ -952,7 +952,7 @@
    "mariadb": "INSERT INTO ServerState (name, value, changed_at) VALUES (:n, :v, :t)\n              ON DUPLICATE KEY UPDATE value = VALUES(value), changed_at = VALUES(changed_at)",
    "pgsql": "INSERT INTO \"ServerState\" (name, value, changed_at) VALUES (:n, :v, :t)\n              ON CONFLICT (name) DO UPDATE SET value = excluded.value, changed_at = excluded.changed_at",
    "where": [
-    "server/game/src/config.php:267"
+    "server/game/src/config.php:269"
    ]
   },
   {
@@ -2142,7 +2142,7 @@
    "pgsql": "DELETE FROM \"AdminSession\" WHERE until < ?",
    "where": [
     "tools/opendmtq_tools/admin/auth.py:126",
-    "tools/opendmtq_tools/worker.py:98"
+    "tools/opendmtq_tools/worker.py:100"
    ]
   },
   {
@@ -3254,7 +3254,7 @@
    "pgsql": "DELETE FROM \"OneTimeLink\" WHERE expires < ?",
    "where": [
     "tools/opendmtq_tools/admin/site_links.py:39",
-    "tools/opendmtq_tools/worker.py:99"
+    "tools/opendmtq_tools/worker.py:101"
    ]
   },
   {
@@ -4065,7 +4065,7 @@
    "pgsql": "DELETE FROM \"ShownOnce\" WHERE expires < ?",
    "where": [
     "tools/opendmtq_tools/shared.py:174",
-    "tools/opendmtq_tools/worker.py:100"
+    "tools/opendmtq_tools/worker.py:102"
    ]
   },
   {
@@ -4137,7 +4137,7 @@
    "mariadb": "DELETE FROM SignInTry WHERE at < ?",
    "pgsql": "DELETE FROM \"SignInTry\" WHERE at < ?",
    "where": [
-    "tools/opendmtq_tools/worker.py:101"
+    "tools/opendmtq_tools/worker.py:103"
    ]
   },
   {
@@ -4146,7 +4146,7 @@
    "mariadb": "DELETE FROM Lease WHERE until < ?",
    "pgsql": "DELETE FROM \"Lease\" WHERE until < ?",
    "where": [
-    "tools/opendmtq_tools/worker.py:102"
+    "tools/opendmtq_tools/worker.py:104"
    ]
   },
   {
@@ -4155,7 +4155,7 @@
    "mariadb": "DELETE FROM Job WHERE ended IS NOT NULL AND id NOT IN (SELECT id FROM (SELECT id FROM Job WHERE ended IS NOT NULL ORDER BY ended DESC, id DESC LIMIT 20) AS keep)",
    "pgsql": "DELETE FROM \"Job\" WHERE ended IS NOT NULL AND id NOT IN (SELECT id FROM (SELECT id FROM \"Job\" WHERE ended IS NOT NULL ORDER BY ended DESC NULLS LAST, id DESC NULLS LAST LIMIT 20) AS keep)",
    "where": [
-    "tools/opendmtq_tools/worker.py:105"
+    "tools/opendmtq_tools/worker.py:107"
    ]
   }
  ]

@@ -77,7 +77,9 @@ def hold():
     database cannot be asked (nothing is done then: a database away has no work to give)."""
     try:
         with shared.database() as con:
-            return shared.take_lease(con, LEASE, SECONDS, note="worker")
+            # With the address this server serves: a start on this database tells its own worker, which came up before it at
+            # a new address, from another server's (odq_used_by_another in game/src/config.php).
+            return shared.take_lease(con, LEASE, SECONDS, note=os.environ.get("PUBLIC_HOST", ""))
     except Exception:  # noqa: BLE001 - a database that cannot be asked: no work this round
         return False
 

@@ -242,6 +242,14 @@ class WorkerTest(unittest.TestCase):
             self.assertEqual(ran, [])
             self.assertFalse(worker.state["holder"])
 
+    def test_the_lease_names_the_address_served(self):
+        # DB-181: a start at this server's new address tells its own worker from another server's by it.
+        with Install(), mock.patch.dict(os.environ, {"PUBLIC_HOST": "192.168.1.10:8791"}):
+            self.assertTrue(worker.hold())
+            with admin.core.db() as con:
+                self.assertEqual(shared.lease_holder(con, worker.LEASE)[2], "192.168.1.10:8791")
+            worker.give_up()
+
     def test_it_gives_the_lease_back_when_it_stops(self):
         with Install() as inst:
             self.run_rounds(lambda n: None, 2)

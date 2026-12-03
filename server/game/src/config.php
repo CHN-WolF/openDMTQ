@@ -192,8 +192,9 @@ function odq_note_address($db = null, ?string $now = null): ?array
  * Another server is one whose last start served another address than this start's ('address') and whose worker holds
  * its lease here now and renews it while this start watches (a server that stopped without giving it back renews
  * nothing, and its lease runs out by itself): $watch seconds at most, a look a second. A first start (no address noted),
- * the same address (this server's own run before, its other parts and copies), a lease not held: none. $db: the start's
- * own handle; a database that cannot say (not prepared yet) holds none.
+ * the same address (this server's own run before, its other parts and copies), a lease not held, one held by a worker
+ * that serves this start's address (this server's own, up before this part after its address changed: a container or a
+ * pod of its own): none. $db: the start's own handle; a database that cannot say (not prepared yet) holds none.
  */
 function odq_used_by_another(OdqDb $db, ?string $here = null, int $watch = 15): ?string
 {
@@ -203,17 +204,17 @@ function odq_used_by_another(OdqDb $db, ?string $here = null, int $watch = 15): 
     if ($there === '' || $there === $here) {
         return null;
     }
-    $until = odq_worker_lease($db);
-    if ($until === null || $until < time()) {
+    [$until, $for] = odq_worker_lease($db);
+    if ($until === null || $until < time() || $for === $here) {
         return null;
     }
     // Renewed while this start watches: a server that runs (its worker renews the lease every few seconds).
     $end = time() + $watch;
     while (time() < $end) {
         sleep(1);
-        $now = odq_worker_lease($db);
-        if ($now === null || $now < time()) {
-            // Given back, or run out: that server stopped.
+        [$now, $for] = odq_worker_lease($db);
+        if ($now === null || $now < time() || $for === $here) {
+            // Given back, or run out: that server stopped (and this one's own worker may have taken the work over).
             return null;
         }
         if ($now > $until) {
@@ -224,15 +225,16 @@ function odq_used_by_another(OdqDb $db, ?string $here = null, int $watch = 15): 
     return null;
 }
 
-/* When the worker's lease here runs out (Unix seconds), or null: none, or a database that cannot say (not prepared). */
-function odq_worker_lease(OdqDb $db): ?int
+/* The worker's lease here: [when it runs out (Unix seconds), the address its holder serves], or [null, '']: none, or a
+   database that cannot say (not prepared). */
+function odq_worker_lease(OdqDb $db): array
 {
     try {
-        $until = $db->value("SELECT until FROM Lease WHERE name = 'worker'");
+        $row = $db->row("SELECT until, note FROM Lease WHERE name = 'worker'");
     } catch (OdqDbError $e) {
-        return null;
+        return [null, ''];
     }
-    return is_numeric($until) ? (int)$until : null;
+    return is_array($row) && is_numeric($row['until'] ?? null) ? [(int)$row['until'], (string)($row['note'] ?? '')] : [null, ''];
 }
 
 /* The last move of the server, while it is recent (ODQ_MOVED_DAYS) and to the address served now: ['from', 'to', 'at'],

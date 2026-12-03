@@ -450,6 +450,47 @@ def main():
             got = visit(f"http://{cluster.address(pods[part][0][0])}:{port}{path}")
             check(f"Prometheus reads the {part}'s figures at its pod's {port}{path}",
                   got["code"] == 200 and "opendmtq_build_info" in got["body"], (got["code"], got["body"][:120]))
+
+        # DB-181: the server's address changed (helm upgrade with another publicHost). The worker's pod is replaced first
+        # (Recreate: the old one ends, then the new one takes its work over and renews its lease); a game pod of the new
+        # address starts beside the old address's, and the database notes the new one. (Before: it took its own new worker
+        # for another server's, refused to start, and so did every one after it.)
+        if "worker" in pods:
+            moved = subprocess.run(["helm", "template", RELEASE, CHART, "--namespace", NAMESPACE,
+                                    *[w.replace("192.168.1.10:8791", "192.168.1.11:8791") for w in words]],
+                                   capture_output=True, text=True, check=True).stdout
+            again = os.path.join(work, "later")
+            os.makedirs(again)
+            later = Cluster(run.Reader(again).objects(moved), again, data)
+            # One list of what to remove at the end.
+            later.started = cluster.started
+            template = {d["spec"]["template"]["metadata"]["labels"][PART]: d["spec"]["template"] for d in later.of_kind("Deployment")}
+            docker("stop", "-t", "30", pods["worker"][0][0])
+            later.start(template["worker"], f"{PREFIX}-pods-worker-later")
+
+            def asked(statement):
+                return docker("exec", DATABASE, "mariadb", "-h127.0.0.1", f"-u{parsed.username}", f"-p{password}", "-N", "-e",
+                              statement, parsed.path.lstrip("/"), ok=False).stdout.strip()
+            for _ in range(60):
+                holder = asked("SELECT note FROM Lease WHERE name = 'worker' AND until > UNIX_TIMESTAMP()")
+                if holder == "192.168.1.11:8791":
+                    break
+                time.sleep(1)
+            check("after the server's address changed, the new worker's pod holds the work for it", holder == "192.168.1.11:8791", holder)
+            name = f"{PREFIX}-pods-game-later"
+            container = template["game"]["spec"]["containers"][0]
+            later.start(template["game"], name)
+            for _ in range(60):
+                if docker("inspect", "-f", "{{.State.Running}}", name, ok=False).stdout.strip() != "true":
+                    break
+                if probe(name, container, "readinessProbe") == 200:
+                    break
+                time.sleep(1)
+            logs = docker("logs", "--tail", "5", name, ok=False)
+            check("a game pod of the new address starts beside the old address's", probe(name, container, "readinessProbe") == 200,
+                  (logs.stdout + logs.stderr)[-400:])
+            noted = asked("SELECT value FROM ServerState WHERE name = 'address'")
+            check("and the database notes the new address", "192.168.1.11:8791" in noted, noted)
     finally:
         if not os.environ.get("KEEP"):
             # Each container with the unnamed volumes its image made (-v): none is left behind.
