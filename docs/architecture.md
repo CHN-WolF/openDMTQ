@@ -1255,7 +1255,9 @@ The README's quick start and the install guide download a release's files from t
 line copied from them fetches what it says. `.github/doc_versions.py` reads every such line in the README,
 CONTRIBUTING.md and the guides against the chart's version, and the files each names against the release's names and
 the tree; the release commit runs it with `--write`, and the repository checks and the release's gates refuse a tree
-whose lines name another release.
+whose lines name another release. The README's badges are files in `docs/images/badges/`, which `.github/badges.sh`
+takes from shields.io once a release, so that the README loads nothing from there; the release badge names the chart's
+version, under the same checks.
 
 ## Without containers
 

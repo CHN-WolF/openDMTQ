@@ -7,8 +7,9 @@ The README's quick start and the guides download a release's files from that rel
 (raw.githubusercontent.com/kanggu12/openDMTQ/v1.2.3/host/get.sh) and clone the source at its tag for Docker (git
 clone --branch v1.2.3, and git fetch origin tag v1.2.3 to update), so a line copied from them fetches what it names.
 Every version written so must be the Helm chart's (deploy/helm/opendmtq/Chart.yaml), which a release raises, and every
-file such a link names must be one of that release's (.github/release_assets.py) or of the tree. 1.2.3 is no release:
-the guides write it where any release goes. Lists each place that names another version, or a file that is not there,
+file such a link names must be one of that release's (.github/release_assets.py) or of the tree. The README's release
+badge, a file of the tree that .github/badges.sh draws, names the same version. 1.2.3 is no release: the guides write it
+where any release goes. Lists each place that names another version, or a file that is not there,
 and exits 1; --write puts the chart's version in place of every other (a release raises the chart, then runs this with
 --write). CHANGELOG.md keeps each release's own names and is not read. The standard library only, as
 release_notes.py.
@@ -44,7 +45,13 @@ PATTERNS = [
     # The Docker way's clone of the release by its tag, and its update to a release's tag: a copy of the source is of one
     # release, as the downloads are, and follows no branch.
     re.compile(r"git (?:clone --branch|fetch origin tag|checkout -q) v(" + V + r")\b"),
+    # What the README's release badge says in the picture's place.
+    re.compile(r'alt="Release v(' + V + r')"'),
 ]
+# The release badge and the version its picture says: drawn anew for another (its width goes by its words), never written
+# over.
+BADGE = "docs/images/badges/release.svg"
+BADGE_SAYS = re.compile(r'aria-label="release: v([^"]+)"')
 # A link to one file to download, with its version and the file: a release's file, or the tree's file at a tag. It ends
 # where Markdown, a shell or a quote ends it.
 LINKS = [
@@ -105,6 +112,12 @@ def stale(root, version=None):
                         found.append((page, number, m.group(2), f"release {version} has no such file"))
                     elif kind == "tree" and not (root / m.group(2)).is_file():
                         found.append((page, number, m.group(2), "the tree has no such file"))
+    # The picture itself, where the tree has one.
+    badge = root / BADGE
+    if badge.is_file():
+        said = BADGE_SAYS.search(badge.read_text(encoding="utf-8"))
+        if not said or said.group(1) != version:
+            found.append((BADGE, 1, said.group(1) if said else "no release", f"the chart is {version}"))
     return found
 
 
@@ -145,9 +158,11 @@ def main(argv=None):
             print(f"{page}: now names {version}")
     problems = stale(args.root, version)
     # One line each, as the place, what it names and why, so that one run says everything there is to change; another
-    # version has its fix in --write, a file that is not there needs the page itself changed.
+    # version has its fix in --write (the badge's in its own script), a file that is not there needs the page itself
+    # changed.
     for page, number, what, why in problems:
         fix = " (.github/doc_versions.py --write)" if why.startswith("the chart") else ""
+        fix = " (sh .github/badges.sh)" if page == BADGE else fix
         print(f"{page}:{number} names {what}: {why}{fix}", file=sys.stderr)
     return 1 if problems else 0
 

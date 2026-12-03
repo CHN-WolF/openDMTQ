@@ -12,9 +12,9 @@
 
 <p align="center">
   <a href="https://github.com/kanggu12/openDMTQ/actions/workflows/ci.yml"><img src="https://github.com/kanggu12/openDMTQ/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/kanggu12/openDMTQ/releases/latest"><img src="https://img.shields.io/badge/download-latest%20release-8cf23d" alt="Download the latest release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-8cf23d" alt="License: MIT"></a>
-  <a href="#quick-start"><img src="https://img.shields.io/badge/server%20runs%20on-Windows%20%7C%20Linux%20%7C%20macOS-2c343d" alt="The server runs on Windows, Linux and macOS"></a>
+  <a href="https://github.com/kanggu12/openDMTQ/releases/latest"><img src="docs/images/badges/release.svg" alt="Release v0.12.0"></a>
+  <a href="LICENSE"><img src="docs/images/badges/license.svg" alt="License: MIT"></a>
+  <a href="#quick-start"><img src="docs/images/badges/runs-on.svg" alt="The server runs on Windows, Linux and macOS"></a>
 </p>
 
 <p align="center">

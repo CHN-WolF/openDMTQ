@@ -116,7 +116,8 @@ gates() {
   # One version in the chart and CHANGELOG.md, with notes for it.
   python3 .github/release_notes.py "v$VERSION" > "$OUT/release-notes.md" || problems=1
   # The README's quick start and the guides download this release's files by their names (the release commit runs
-  # .github/doc_versions.py --write), so that a line copied from them fetches what it says.
+  # .github/doc_versions.py --write), so that a line copied from them fetches what it says; its release badge names this
+  # release too (.github/badges.sh).
   python3 .github/doc_versions.py || problems=1
   # CI on GitHub: every check of this commit finished and passed (a skipped one counts as passed, as for a deploy).
   if ! gh api "repos/$REPO/commits/$sha/check-runs?per_page=100" --jq '.check_runs[] | "\(.name)=\(.status)/\(.conclusion)"' \

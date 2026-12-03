@@ -366,6 +366,43 @@ class DocVersionsTest(unittest.TestCase):
             self.assertIn(("README.md", 2, "host/get.sh", "the tree has no such file"), self.versions.stale(root))
 
 
+class BadgesTest(unittest.TestCase):
+    """DEP-381: the README's badges are files of the repository, which .github/badges.sh draws (GitHub shows a picture of
+    another site through a proxy that gives up after seconds, and a broken one then), the release badge at the chart's
+    version; CI's own badge alone is GitHub's."""
+
+    def test_the_readmes_badges_are_files_and_the_release_badge_true(self):
+        from pathlib import Path
+        versions = DocVersionsTest
+        versions.setUpClass()
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as f:
+            readme = f.read()
+        # No picture from another site but CI's.
+        away = re.findall(r'src="(https?://[^"]+)"', readme)
+        self.assertEqual(away, ["https://github.com/kanggu12/openDMTQ/actions/workflows/ci.yml/badge.svg"])
+        badges = re.findall(r'src="docs/images/badges/([^"]+)"', readme)
+        self.assertEqual(badges, ["release.svg", "license.svg", "runs-on.svg"])
+        self.assertEqual(sorted(os.listdir(os.path.join(ROOT, "docs", "images", "badges"))), sorted(badges))
+        version = versions.versions.chart_version(Path(ROOT))
+        self.assertIn(f'alt="Release v{version}"', readme)
+        # Another release's badge is said with its fix, by the check the release's gates run; one that says nothing too.
+        import contextlib
+        import io
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root = versions.tree(self, d, "2.0.0", '<img src="docs/images/badges/release.svg" alt="Release v1.9.0">\n')
+            (root / "docs" / "images" / "badges").mkdir(parents=True)
+            for label, says in (("release: v1.9.0", "1.9.0"), ("", "no release")):
+                (root / "docs" / "images" / "badges" / "release.svg").write_text(f'<svg aria-label="{label}"></svg>', encoding="utf-8")
+                said = io.StringIO()
+                with contextlib.redirect_stderr(said), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(versions.versions.main(["--root", d, "--write"]), 1)
+                self.assertEqual(said.getvalue(),
+                                 f"docs/images/badges/release.svg:1 names {says}: the chart is 2.0.0 (sh .github/badges.sh)\n")
+            # --write has put the version in the words under the picture.
+            self.assertIn('alt="Release v2.0.0"', (root / "README.md").read_text(encoding="utf-8"))
+
+
 class FiguresTest(unittest.TestCase):
     """The guides' figures name what the program has now: no setting it reads no more (ADMIN_PORT, the admin pages' own
     port before 0.11.0), no loopback address with a port, no build's file name a player never has."""
