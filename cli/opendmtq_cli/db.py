@@ -375,13 +375,15 @@ def step_look(env):
     return out
 
 
-def step_test(env, own_id=None, here=False, own_address=None):
+def step_test(env, own_id=None, here=False, own_address=None, own_env=None, change=False):
     """Whether the database env names answers and could take this server's data (DESIGN.md 5.3 step 1, the Database
     group's Test): data.move.check_target's answer, with its settings (described()) and its size when it answers. own_id:
     this server's database id (step_look's db_id), which tells a copy of its own data there from another server's. here:
     whether env names the database the server runs on now, whose worker's lease is its own: True (its own settings, or new
     ones for it), or the server's own database's look (step_look's answer) to tell it by its address. own_address: the
-    server's address (PUBLIC_HOST), which tells its own data from a server's that took it as it is. The answer says here."""
+    server's address (PUBLIC_HOST), which tells its own data from a server's that took it as it is. own_env: the server's
+    own database's environment, by which the same database under another name is known; change: that one is taken as the
+    database the server runs on (a test, new settings for it), where a move refuses it. The answer says here."""
     data_db, data_move, _, _ = _layer()
     s, refused = parsed(env)
     # An address that names nothing: the parser's refusal is the test's answer.
@@ -391,10 +393,11 @@ def step_test(env, own_id=None, here=False, own_address=None):
     # The server's own database named by its address: the one it runs on, as a move and a test by address may name it.
     if isinstance(here, dict):
         here = same_database(out, here)
-    out["here"] = bool(here)
+    own = parsed(own_env)[0] if own_env else None
     # The data layer's test (it answers, its version, the account's rights, what it holds and whose, a server on it),
     # over the settings' own words.
-    out.update(data_move.check_target(s.for_tool(), own_id=own_id, here=bool(here), own_address=own_address or None))
+    out.update(data_move.check_target(s.for_tool(), own_id=own_id, here=bool(here), own_address=own_address or None,
+                                      own=own.for_tool() if own is not None else None, change=bool(change)))
     out["size"] = None
     if out.get("ok") and s.dialect == "sqlite":
         # The file's size with its log and the log's shared memory, where there is one already (as the server's is told).
@@ -1077,7 +1080,8 @@ class Commands:
         # The server's own (no address, or an address that names it) is the one it runs on: its worker's lease there is
         # its own. Another database with a lease is another server's, whatever data it holds; whose data is there, by
         # the server's address too.
-        t = self.runner.run("test", env, own.get("db_id"), own if url else True, self.own_address())
+        t = self.runner.run("test", env, own.get("db_id"), own if url else True, self.own_address(),
+                            self.place.environ() if url else None, True)
         if t.get("why") == "same":
             # The database in use, reached by another name: it answers, and it is this server's.
             t = dict(t, ok=True, here=True)
@@ -1158,7 +1162,7 @@ class Commands:
         self.place.say("Testing the new database")
         # The server's own database named again is said as such just after; another one with a lease is another
         # server's, even one that took this server's data and shares its id (whose data it is, by the address too).
-        t = self.runner.run("test", env, source.get("db_id"), source, self.own_address())
+        t = self.runner.run("test", env, source.get("db_id"), source, self.own_address(), self.place.environ())
         if not fresh and (t.get("why") == "same" or same_database(t, source)):
             # Asked for what is so already: said, and nothing to do (as `host` with the address in use).
             self.place.ok(f"The server keeps its data in {was} already.")
@@ -1365,12 +1369,15 @@ class Commands:
         source = self.runner.run("look", self.place.environ())
         env, updates, typed = self.target(url, password_file)
         # New settings for the database the server runs on: its worker's lease there is its own (another database is
-        # refused right after, by name).
-        t = self.runner.run("test", env, None, True)
+        # refused right after).
+        t = self.runner.run("test", env, source.get("db_id"), source, self.own_address(), self.place.environ(), True)
         if not t.get("ok"):
             self.place.die("Nothing changed: with these settings the database cannot be used: "
                            f"{why_words(t.get('why'), t.get('detail', ''), where_of(t))}")
-        if not same_database(t, source):
+        # The same database: by its names, by another name for it (here), or, where the one in .env does not answer, by this
+        # server's own address noted as the last that started there (its database server has a new address).
+        moved = source.get("state") == "down" and bool(t.get("address")) and t["address"] == self.own_address()
+        if not (same_database(t, source) or t.get("here") or moved):
             self.place.die(f"{where_shown(t)} is another database than the server's: {self.place.cli} db move {url} "
                            "moves the data there")
         if typed:

@@ -686,7 +686,9 @@ def test(target=None, move=False):
         current = None
     out = data_move.check_target(target.for_tool(), own_id=own_id(),
                                  here=current is not None and same_database(current, target),
-                                 own_address=core.PUBLIC_HOST or None)
+                                 own_address=core.PUBLIC_HOST or None,
+                                 # The same database by another name: what a change of its settings names, and no move's.
+                                 own=current.for_tool() if current is not None else None, change=not move)
     look_ = dict(described(target), **out)
     size = None
     if out.get("ok") and target.dialect == "sqlite":
@@ -792,7 +794,11 @@ def apply_change(form, files):
     if not out.get("ok"):
         raise Refused(409, "db_unreachable", t("db.not_applied", why=why_words(out.get("why"), out.get("detail", ""),
                                                                                where_of(described(s)))))
-    if not same_database(own, s):
+    # The same database: by its settings' names, by another name for it (here), or, where the one in .env does not answer,
+    # by this server's own address noted as the last that started there (its database server has a new address).
+    moved = not out.get("here") and look(own)["state"] == "down" and bool(out.get("address")) and \
+        out["address"] == core.PUBLIC_HOST
+    if not (same_database(own, s) or out.get("here") or moved):
         raise Refused(409, "another", t("db.why_another"))
     write_env(s, password, key_password, persistent, keep_password=password is None)
     changed("server_settings:database", shown(s))
@@ -1102,7 +1108,7 @@ def start_move(form, files):
                                           source=named(source)))
     if same_database(source, target):
         raise Refused(409, "same_database", t("db.move_failed", why=t("db.why_same"), source=named(source)))
-    checked = test(target)
+    checked = test(target, move=True)
     if not checked.get("ok"):
         raise Refused(409, API_CODES.get(checked.get("why"), "db_unreachable"),
                       t("db.move_failed", why=why_words(checked.get("why"), checked.get("detail", ""),

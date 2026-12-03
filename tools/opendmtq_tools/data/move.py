@@ -358,10 +358,17 @@ def load(db, path, whole=True, progress=None, tables=None, guarded=True):
     schema = schema_of(db)
     copied = [t for t in copied_tables(schema, whole) if tables is None or t.name in tables]
     snap = open_snapshot(path)
+
+    def work(tx):
+        if whole and tables is None:
+            # A move's whole copy: the server that starts on it next waits for no lease an earlier run left there.
+            forget_leases(tx)
+        return fill(tx, snap, copied, progress)
+
     try:
         if guarded:
-            return db.write("restore", lambda tx: fill(tx, snap, copied, progress))
-        return unguarded(db, lambda tx: fill(tx, snap, copied, progress))
+            return db.write("restore", work)
+        return unguarded(db, work)
     finally:
         snap.close()
 
@@ -576,11 +583,16 @@ def put_live(db, kept):
 
 def put_state(db, kept):
     """ServerState today's (the address records, the admin pages' settings, the database's id), the backup's notice
-    with them."""
+    with them. A server with none to keep (its database gone or damaged) has the backup's id, or a new one where the
+    backup has none: without an id no cache is used, and no copy of this server's data is told from another server's."""
+    restored = [r for r in table_rows(db, "ServerState") if r["name"] == "db_id"]
     # The restored rows but the backup's own (the notice) go; today's take their place.
     db.execute("DELETE FROM ServerState WHERE name <> ?", BACKUP_STATE)
+    state = list(kept["state"])
+    if not any(r["name"] == "db_id" for r in state):
+        state += restored or [{"name": "db_id", "value": json.dumps(secrets.token_hex(8)), "changed_at": int(time.time())}]
     db.executemany("INSERT INTO ServerState (name, value, changed_at) VALUES (?, ?, ?)",
-                   [(r["name"], r["value"], r["changed_at"]) for r in kept["state"]])
+                   [(r["name"], r["value"], r["changed_at"]) for r in state])
 
 
 def put_private(db, kept):
@@ -884,11 +896,20 @@ SERVER_PLACE = ("address", "address_moved", "port_moved")
 
 
 def forget_place(db):
-    """The rows of SERVER_PLACE taken out of db (another server's data, which this server now takes as it is). Returns
-    how many there were."""
+    """The rows of SERVER_PLACE taken out of db (another server's data, which this server now takes as it is), and the
+    leases its server's processes left (forget_leases). Returns how many rows of SERVER_PLACE there were."""
+    forget_leases(db)
     marks = ", ".join("?" for _ in SERVER_PLACE)
     db.execute(f"DELETE FROM ServerState WHERE name IN ({marks})", SERVER_PLACE)
     return db.changes()
+
+
+def forget_leases(db):
+    """The leases in db gone: those of a server that ran there before and that this server's start on it would wait for (a
+    move's restart leaves them on the database it leaves, as its hold keeps them from being given back: the worker's for
+    up to 30 s, a restore's, which no backup, restore or move runs beside, for up to 60 s). Only on a database this
+    server is about to start on, where no other runs (check_target)."""
+    db.execute("DELETE FROM Lease")
 
 
 def database_id(db):
@@ -967,7 +988,30 @@ def last_address(db):
     return host if isinstance(host, str) else ""
 
 
-def check_target(target_settings, own_id=None, here=False, own_address=None):
+def one_database(own, db):
+    """True when db is the very database the settings own name, by whatever name or address each is reached; False when it
+    is another; None where it cannot be told (own does not answer, or takes no write). A lease of a random name written
+    through the one is read through the other, and goes again (its time runs out within a minute should this stop here;
+    no backup or move carries a lease)."""
+    name = "same-" + secrets.token_hex(12)
+    try:
+        there = db_module.Database.connect(own, "move", timed=False)
+    except DbError:
+        return None
+    try:
+        there.execute("INSERT INTO Lease (name, holder, until, note) VALUES (?, ?, ?, ?)",
+                      (name, name, int(time.time()) + 60, "same"))
+        try:
+            return db.value("SELECT holder FROM Lease WHERE name = ?", (name,)) == name
+        finally:
+            there.execute("DELETE FROM Lease WHERE name = ?", (name,))
+    except DbError:
+        return None
+    finally:
+        there.close()
+
+
+def check_target(target_settings, own_id=None, here=False, own_address=None, own=None, change=False):
     """Whether a database can take this server's data (a move's first step, and the Database card's Test): it answers within
     the connect time limit, its version is supported, the account may make, change and drop a table there (and, on
     PostgreSQL, a function and citext), it takes writes, and it is empty or holds only OpenDMTQ's tables at this schema's
@@ -976,14 +1020,18 @@ def check_target(target_settings, own_id=None, here=False, own_address=None):
     here: the database is the one this server runs on now (a change of its settings), whose worker's lease is its own.
     own_address: this server's address (PUBLIC_HOST), which tells its own data from that of a server that took it as it
     is (both have its id; every start notes its server's address there).
-    Returns {"ok", "why", "detail", "dialect", "version", "ms", "schema_version", "has_data", "own", "holds"}: why
-    one of the pages' reasons (refused, name, timeout, login, no_database, certificate, tls_needed, no_tls, old,
-    privileges, public, read_only, other_data, newer, in_use), has_data whether another OpenDMTQ server's data is there
+    own: this server's own database's settings (for_tool()), by which the same database under another name is known
+    (one_database()): change=True (how that database is reached changes, a test) takes it as the one the server runs on,
+    else it is refused as no other (same), as a move there would copy the data onto itself.
+    Returns {"ok", "why", "detail", "dialect", "version", "ms", "schema_version", "has_data", "own", "holds", "here",
+    "address"}: here whether it is the database the server runs on, address the one the last server that started there
+    served, why one of the pages' reasons (refused, name, timeout, login, no_database, certificate, tls_needed, no_tls,
+    old, privileges, public, read_only, other_data, newer, in_use, same), has_data whether another OpenDMTQ server's data is there
     (holdings(): players, plays, accounts, webhooks), own whether what is there is a copy of this server's own data
     instead (a move that went there before), holds the counts: another server's data is replaced only after the page or
     the command line asks, and kept in a backup first."""
     out = {"ok": False, "why": None, "detail": "", "dialect": target_settings.dialect, "version": "", "ms": None,
-           "schema_version": None, "has_data": False, "own": False, "holds": {}}
+           "schema_version": None, "has_data": False, "own": False, "holds": {}, "here": bool(here), "address": ""}
     if target_settings.dialect == "sqlite":
         # A move back to SQLite makes its file from the snapshot; a file there already is kept aside.
         out["ok"] = True
@@ -1034,17 +1082,27 @@ def check_target(target_settings, own_id=None, here=False, own_address=None):
         # or an earlier copy of its data from a move) by its database id, and where an address is noted, by the address
         # the last server that started there served. A server that took this server's data as it is shares its id, and
         # its own starts note its own address: its data is another server's, running or stopped.
-        there = last_address(db) if "ServerState" in names else ""
-        mine = (bool(own_id) and database_id(db) == own_id
-                and not (own_address and there and there != own_address))
+        there = out["address"] = last_address(db) if "ServerState" in names else ""
+        its_id = database_id(db) if "ServerState" in names else None
+        mine = bool(own_id) and its_id == own_id and not (own_address and there and there != own_address)
+        # The database the server runs on, reached by another name or address: one with its id that a lease written
+        # through the server's own settings is read in. None: it could not be told.
+        same = True if here else None
+        if not here and own is not None and own.dialect != "sqlite" and "Lease" in names and its_id == (own_id or None):
+            same = one_database(own, db)
+        if same and not here:
+            if not change:
+                out["why"] = "same"
+                return out
+            here = out["here"] = True
         if "Lease" in names and not here and in_use(db):
             # A server works there now: neither its data replaced nor taken while it writes there. Another server's at
             # once; on this server's own data, a lease that is not renewed while the check watches is the one this server
-            # left behind (a move's restart, whose hold kept it from giving it back, or a run that ended at once), and a
-            # renewed one where this server's own address is noted is this server's own database reached by another
-            # name.
+            # left behind (a move's restart, whose hold kept it from giving it back, or a run that ended at once). A
+            # renewed one where this server's own address is noted is this server's own database by another name, where
+            # that could not be told above; else another server's of the same address (a copy of the install).
             if not mine or renewed(db):
-                out["why"] = "same" if mine and own_address and there == own_address else "in_use"
+                out["why"] = "same" if same is None and mine and own_address and there == own_address else "in_use"
                 return out
         # What a server keeps there of its own (the migrations' keys, id and first rows are no one's yet), and whose: a
         # copy of this server's own data (an earlier move) is no other server's.

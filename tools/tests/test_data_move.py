@@ -390,6 +390,71 @@ class Checks(FreshDatabases):
             report = move.check_target(s, own_id="made-up-id", own_address=own)
         self.assertEqual((report["ok"], report["own"]), (True, True), report)
 
+    def test_one_database_by_two_names(self):
+        # DB-178: the database this server runs on, named another way (its server's name for its address), running or
+        # stopped: told by a lease written through the server's own settings and read there, whatever the names. A move
+        # there is refused as no other (same; before, with the server stopped, a move copied the database onto itself: its
+        # tables emptied, then filled again), a change of how it is reached and a test take it as the server's own. Another
+        # database never is, and nothing stays of the look.
+        s = backend_settings()
+        if s is None:
+            self.skipTest("no network database: OPENDMTQ_TEST_DATABASE_URL is not set")
+        own = "192.168.1.10:8791"
+        seed(self.net, plays=6)
+        self.net.execute("INSERT INTO ServerState (name, value, changed_at) VALUES ('address', ?, 1)",
+                         (f'{{"host": "{own}"}}',))
+        for running in (False, True):
+            if running:
+                self.net.execute("INSERT INTO Lease (name, holder, until, note) VALUES ('worker', 'host-1:9:now', ?, 'worker')",
+                                 (int(time.time()) + 28,))
+            report = move.check_target(s, own_id="made-up-id", own_address=own, own=s)
+            self.assertEqual((report["ok"], report["why"], report["here"]), (False, "same", False), (running, report))
+            report = move.check_target(s, own_id="made-up-id", own_address=own, own=s, change=True)
+            self.assertEqual((report["ok"], report["why"], report["here"], report["own"]), (True, None, True, True),
+                             (running, report))
+            self.assertEqual(report["address"], own)
+        self.assertEqual([r[0] for r in self.net.rows("SELECT name FROM Lease")], ["worker"])
+        # Another database: never the same. One that does not answer, or cannot be written to: not told.
+        self.assertIs(move.one_database(self.lite.settings, self.net), False)
+        self.assertIsNone(move.one_database(sqlite_settings(self.folder, "no-such-folder/none.db3"), self.net))
+        self.assertEqual(self.lite.value("SELECT COUNT(*) FROM Lease"), 0)
+
+    def test_the_leases_an_earlier_run_left_are_gone_from_where_a_move_goes(self):
+        # DB-179: a move's restart cannot give the old database's leases back (its hold refuses the write): the worker's
+        # (30 s) and a restore's (60 s), which no backup, restore or move runs beside. A move back clears them with its
+        # copy, and a server that takes another's data as it is clears that server's (before: the server back on that
+        # database refused every backup, restore and move for up to a minute, "busy with a restore, a backup or another
+        # move").
+        seed(self.lite, plays=2)
+        path = os.path.join(self.folder, "leases.db3")
+        move.snapshot(self.lite, path, whole=True)
+        for d in self.dbs:
+            with self.subTest(dialect=d.dialect):
+                for take in (lambda: move.load(d, path), lambda: move.forget_place(d)):
+                    d.execute("DELETE FROM Lease")
+                    d.executemany("INSERT INTO Lease (name, holder, until, note) VALUES (?, 'host-1:77:old', ?, '')",
+                                  [("worker", int(time.time()) + 25), ("restore", int(time.time()) + 55)])
+                    take()
+                    self.assertEqual(d.value("SELECT COUNT(*) FROM Lease"), 0)
+
+    def test_a_restored_database_always_has_an_id(self):
+        # DB-180: a restore where the live database is gone or damaged keeps nothing of it, and the restored one still has
+        # its id: the backup's, or a new one where the backup has none (before: none at all with Docker Compose's restore
+        # of a lost file, and from then on no cache and no telling this server's own data apart).
+        restored = dbm.Database.connect(sqlite_settings(self.folder, "id.db3"), "test", schema=self.schema, create=True)
+        self.addCleanup(restored.close)
+        make_schema(restored, self.schema)
+        seed(restored, plays=1)
+        restored.write("restore", lambda tx: move.put_kept(tx, move.KEPT_NOTHING))
+        self.assertEqual(move.database_id(restored), "made-up-id")
+        restored.execute("DELETE FROM ServerState WHERE name = 'db_id'")
+        restored.write("restore", lambda tx: move.put_kept(tx, move.KEPT_NOTHING))
+        self.assertRegex(move.database_id(restored), r"^[0-9a-f]{16}$")
+        # Today's id where today's server has one: never the backup's.
+        restored.write("restore", lambda tx: move.put_kept(tx, dict(move.KEPT_NOTHING, state=[
+            {"name": "db_id", "value": '"today"', "changed_at": 1}])))
+        self.assertEqual(move.database_id(restored), "today")
+
 
 def keep_fixture(live, backup):
     """Today's server (live) and a backup's database (backup), as the keep rules' test has them."""

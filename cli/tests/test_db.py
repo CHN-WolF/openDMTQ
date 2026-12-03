@@ -333,8 +333,7 @@ class TestTest(Case):
         seen = []
         own = {"dialect": "mariadb", "host": "192.168.1.20", "port": 3306, "name": "opendmtq", "schema_name": None}
         with mock.patch.object(data_move, "check_target",
-                               lambda s, own_id=None, here=False, own_address=None: seen.append((s.name, own_id, here))
-                               or {"ok": False}):
+                               lambda s, own_id=None, here=False, **kw: seen.append((s.name, own_id, here)) or {"ok": False}):
             db.step_test({"DATABASE_URL": "mysql://opendmtq@192.168.1.20/opendmtq"}, "id-1", own)
             db.step_test({"DATABASE_URL": "mariadb://opendmtq@192.168.1.20/odq_other"}, "id-1", own)
             db.step_test({"DATABASE_URL": "mariadb://opendmtq@192.168.1.20/odq_other"}, None, True)
@@ -662,6 +661,22 @@ class SetTest(Case):
         self.assertEqual(self.run_command(commands.set, "postgres://x@other/n"), 1)
         self.assertIn("is another database than the server's: ./opendmtq db move postgres://x@other/n moves the data there",
                       self.place.said())
+        # CLI-276: the same database by another name (the test found it so), and one whose address changed (the address in
+        # .env does not answer, and this server's own address is noted there): the server's own, reached another way
+        # (before: "another database", and `db move` said the data was there already: no way from one name to the other).
+        env.save(self.place.env_file, {"PUBLIC_HOST": "192.168.1.10:8791"})
+        runner.answers["target"] = dict(look, host="db.lan", shown="postgres://x@db.lan:5432/n", tls="prefer", here=True)
+        self.assertEqual(self.run_command(commands.set, "postgres://x@db.lan/n"), 0, self.place.said())
+        self.assertEqual(self.place.values()["DATABASE_URL"], "postgres://x@db.lan/n")
+        # The test is given the server's own settings, as a change of how the database is reached.
+        self.assertEqual(runner.seen["test"][4:], (dict(self.place.environ(), DATABASE_URL="postgres://x@h:5432/n?tls=verify&"
+                                                        "ca=/etc/ca.pem"), True))
+        down = dict(look, state="down", ok=True, why="refused")
+        for address, code in (("192.168.1.10:8791", 0), ("192.168.1.22:8791", 1), ("", 1)):
+            runner.run = lambda step, *args: down if step == "look" else Stand.run(runner, step, *args)
+            runner.answers["target"] = dict(look, host="10.0.0.9", shown="postgres://x@10.0.0.9:5432/n", tls="prefer",
+                                            here=False, address=address)
+            self.assertEqual(self.run_command(commands.set, "postgres://x@10.0.0.9/n"), code, (address, self.place.said()))
 
 
 class DumpTest(Case):

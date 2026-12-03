@@ -395,6 +395,7 @@ class RealDatabaseTest(unittest.TestCase):
             live.execute("INSERT INTO ServerKey (name, secret, made_at) VALUES ('site_cookie', 'key of now', 1)")
             live.execute("INSERT INTO AdminSession (id_hash, who, made_at, until) VALUES ('s1', 'admin', 1, 4102444800)")
             live.execute("INSERT INTO ServerState (name, value, changed_at) VALUES ('address', '{\"host\": \"now\"}', 1)")
+            live.execute("INSERT INTO ServerState (name, value, changed_at) VALUES ('db_id', '\"id of now\"', 1)")
             live.commit()
             live.close()
 
@@ -402,12 +403,17 @@ class RealDatabaseTest(unittest.TestCase):
                 old.execute("INSERT INTO ServerKey (name, secret, made_at) VALUES ('site_cookie', 'key of then', 1)")
                 old.execute("INSERT INTO ServerState (name, value, changed_at) VALUES ('notice', '{\"text\": \"then\"}', 1)")
                 old.execute("INSERT INTO ServerState (name, value, changed_at) VALUES ('address', '{\"host\": \"then\"}', 1)")
+                old.execute("INSERT INTO ServerState (name, value, changed_at) VALUES ('db_id', '\"id of then\"', 1)")
             name = self.archived(sb, fill, release="0.12")
             self.assertEqual(sb.call(app.cmd_restore, name=name, with_key=False), 0, sb.output())
             self.assertEqual(self.rows_in(backup.DB, "SELECT secret FROM ServerKey"), [("key of now",)])
             self.assertEqual(self.rows_in(backup.DB, "SELECT id_hash FROM AdminSession"), [("s1",)])
             self.assertEqual(sorted(self.rows_in(backup.DB, "SELECT name, value FROM ServerState")),
-                             [("address", '{"host": "now"}'), ("notice", '{"text": "then"}')])
+                             [("address", '{"host": "now"}'), ("db_id", '"id of now"'), ("notice", '{"text": "then"}')])
+            # The file gone, then restored: the backup's id with its data (DB-180; before, a database with none).
+            os.remove(backup.DB)
+            self.assertEqual(sb.call(app.cmd_restore, name=name, with_key=False), 0, sb.output())
+            self.assertEqual(self.rows_in(backup.DB, "SELECT value FROM ServerState WHERE name = 'db_id'"), [('"id of then"',)])
 
     @staticmethod
     def with_webhooks(con, *urls, queued=True):

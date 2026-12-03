@@ -144,7 +144,8 @@ after the move too. The password, from `--password-file` or asked once when ther
   `dmtq.db3` already in `data/state`, the data from before an earlier move, is kept as `dmtq.db3.before-move-<time>`.
 - **The same database another way** (a new password, its encryption, authority or client certificate, its time limits):
   `./opendmtq db set <url>`. It tests the database with the new settings, writes them into `.env` and starts the server
-  again; an address of another database is refused (that is a move).
+  again; an address of another database is refused (that is a move). The address may be another name for the same
+  database, or its new one where the server in `.env` no longer answers.
 - **Kubernetes:** a move is a backup, `helm upgrade` with the new `database` values, and that backup restored
   ([Kubernetes](kubernetes.md#moving-to-a-database-server-and-back)).
 
