@@ -1638,6 +1638,64 @@ class DeleteAndRepairTest(unittest.TestCase):
         self.assertEqual((r.status_code, r.get_json()), (200, {"deleted": "database-lost"}))
         self.assertFalse(os.path.exists(self.inst.path("state/database-lost.json")))
 
+    def test_a_database_server_that_does_not_answer_is_said_as_that(self):
+        # ADM-571: the server's data on a database server that does not answer: a page, the Status page and the API say why
+        # and what changes how it is reached, its new address by the command (before: "the game database is missing or
+        # damaged. If damaged, restore a backup", and only the Server page's tile said that nothing answers).
+        url = {"DATABASE_URL": "mariadb://opendmtq@127.0.0.1:9/opendmtq", "DATABASE_PASSWORD": "x"}
+        with admin.app.test_request_context():
+            _, token = admin.tokens.make("test", "read", ("admin", True, None))
+        with mock.patch.dict(os.environ, url), mock.patch.object(admin.core, "_pools", {}):
+            for lang, said, how in (
+                    ("en", "The database cannot be used: nothing answers at 127.0.0.1:9.",
+                     "a new address of its server: <code>./opendmtq db set &lt;address&gt; --new-address</code>"),
+                    ("ko", "데이터베이스를 쓸 수 없습니다: 127.0.0.1:9에서 응답하는 곳이 없습니다.",
+                     "주소가 바뀌었다면: <code>./opendmtq db set &lt;주소&gt; --new-address</code>")):
+                with admin.app.test_request_context(headers={"Cookie": f"opendmtq_lang={lang}"}):
+                    words = str(admin.core.database_words())
+                self.assertTrue(words.startswith(said), words)
+                self.assertIn(how, words)
+                self.assertNotIn("damaged", words)
+            r = self.inst.client.get("/opendmtq/api/v1/players", headers={"Authorization": f"Bearer {token}"})
+            self.assertEqual((r.status_code, r.get_json()["error"]["code"]), (503, "database_unavailable"))
+            self.assertIn("nothing answers at 127.0.0.1:9", r.get_json()["error"]["message"])
+        # SQLite's file: missing or damaged, as before.
+        with admin.app.test_request_context():
+            self.assertIn("missing or damaged", str(admin.core.database_words()))
+
+    def test_a_silent_database_server_is_waited_for_once(self):
+        # ADM-572: a database server that leaves a connection without an answer: the page's next ones fail at once for a few
+        # seconds (before: each waited its five seconds out: 25 s for Status, 47 s for an API call); one that refuses is
+        # asked each time, and one that answers again is used.
+        from opendmtq_tools.data import db as dbm
+        tries = []
+
+        class Answer:
+            pass
+
+        def connect(*a, **k):
+            tries.append(1)
+            if len(tries) == 1:
+                clock[0] += 5
+                raise dbm.DbError("timed out", why="timeout")
+            if len(tries) == 2:
+                raise dbm.DbError("refused", why="refused")
+            return Answer()
+
+        clock = [100.0]
+        pool = dbm.Pool(mock.Mock(dialect="pgsql", connect_timeout=5))
+        with mock.patch.object(dbm.Database, "connect", connect), mock.patch.object(dbm.time, "monotonic", lambda: clock[0]):
+            for _ in range(3):
+                with self.assertRaises(dbm.DbError) as e:
+                    pool.get()
+                self.assertEqual(e.exception.why, "timeout")
+            self.assertEqual(len(tries), 1)
+            clock[0] += dbm.SILENT
+            with self.assertRaises(dbm.DbError) as e:
+                pool.get()
+            self.assertEqual((e.exception.why, len(tries)), ("refused", 2))
+            self.assertIsInstance(pool.get(), Answer)
+
     def test_a_restore_or_the_database_emptied_on_purpose_ends_the_lost_line(self):
         # The line stays until the data is back or the owner starts afresh: a backup's Restore, or Delete the database on
         # the Server page, removes the start's note (ADM-553).

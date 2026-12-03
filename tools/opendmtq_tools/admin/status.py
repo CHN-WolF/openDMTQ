@@ -578,7 +578,8 @@ def dashboard():
     # its link: another line may lead to the same page (an old backup's to the Backups page).
     nexts = (t("alert.db_lost_go"), t("setup.continue"))
     main_index = next((n for n, line in enumerate(lines) if line[3] in nexts), -1)
-    return render_template("dashboard.html", health=health, counts=counts, usage=usage, client=f["client"], no_plays=no_plays,
+    from . import database_card
+    return render_template("dashboard.html", db_away=None if counts else database_card.away_words(), health=health, counts=counts, usage=usage, client=f["client"], no_plays=no_plays,
                            setting_up=setting_up, main_index=main_index,
                            last_backup=saved[0][0] if saved else None, build=build, build_failed=failed,
                            app_other_host=(health or {}).get("apk_matches_host") is False,

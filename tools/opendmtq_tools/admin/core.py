@@ -873,9 +873,18 @@ def database_failed(e):
             back = url_for("dashboard")
         return render_template("moving_now.html", ping=url_for("setup_ping"), instance=setup.STARTED, back=back), 503
     app.logger.exception("database failure on %s", request.path)
+    text = database_words(e)
     if in_api():
-        return json_error(503, "database_unavailable", plain(t("err.db_text")))
-    return render_template("error.html", title=t("err.db_title"), text=t("err.db_text")), 503
+        return json_error(503, "database_unavailable", plain(text))
+    return render_template("error.html", title=t("err.db_title"), text=text), 503
+
+
+def database_words(e=None):
+    """What the pages and the API say of a database that cannot be read (e: what failed, when known): of one on a server
+    why it cannot be used and what changes how it is reached; of SQLite's file, or one that answers, that it is missing or
+    damaged."""
+    from . import database_card
+    return database_card.away_words(e if isinstance(e, DbError) and e.why else None) or t("err.db_text")
 
 
 @app.errorhandler(500)

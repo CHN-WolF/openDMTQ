@@ -27,6 +27,8 @@ from ..data import db as dbm
 from ..data import move as data_move
 from ..data import schema as data_schema
 from ..data import settings as data_settings
+from markupsafe import Markup
+
 from . import api, core, insights, jobs, lifecycle, logs, settings, setup
 from .core import Refused, changed, t, tp
 
@@ -275,6 +277,28 @@ def look(s=None):
     finally:
         db.close()
     return out
+
+
+def away_words(e=None):
+    """What the pages say where the server's database cannot be used (e: the connection's error, else asked now): of a
+    network database why, as its tile does, and the command that gives its server's new address; None for SQLite's file, or
+    where it answers."""
+    try:
+        s = settings.database_settings()
+    except data_settings.SettingsError:
+        return None
+    if s.dialect == "sqlite":
+        return None
+    where = described(s)
+    reason, detail = getattr(e, "why", None), str(e or "")
+    if reason is None:
+        seen = look(s)
+        if seen["state"] != "down":
+            return None
+        where, reason, detail = seen, seen.get("why"), seen.get("detail", "")
+    words = t("db.test_failed", why=why_words(reason, detail, where_of(where))) + Markup(". ")
+    return words + (t("db.away_k8s") if settings.install_kind() == "kubernetes" else
+                    t("db.away_set", command=tp("db.away_command", cli=settings.command_line())))
 
 
 def state_words(look_):
@@ -794,11 +818,8 @@ def apply_change(form, files):
     if not out.get("ok"):
         raise Refused(409, "db_unreachable", t("db.not_applied", why=why_words(out.get("why"), out.get("detail", ""),
                                                                                where_of(described(s)))))
-    # The same database: by its settings' names, by another name for it (here), or, where the one in .env does not answer,
-    # by this server's own address noted as the last that started there (its database server has a new address).
-    moved = not out.get("here") and look(own)["state"] == "down" and bool(out.get("address")) and \
-        out["address"] == core.PUBLIC_HOST
-    if not (same_database(own, s) or out.get("here") or moved):
+    # The same database: by its settings' names, or by another name for it (here).
+    if not (same_database(own, s) or out.get("here")):
         raise Refused(409, "another", t("db.why_another"))
     write_env(s, password, key_password, persistent, keep_password=password is None)
     changed("server_settings:database", shown(s))

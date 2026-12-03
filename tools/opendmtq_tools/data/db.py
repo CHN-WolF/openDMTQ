@@ -1582,6 +1582,10 @@ class Joined:
         return False
 
 
+# How long a pool fails at once after a connection that its server left without an answer (seconds).
+SILENT = 5
+
+
 class Pool:
     """The connections of one process, at most size of them (gunicorn's and waitress's threads): one handed out per
     request (get), given back at its end (put: rolled back first if a transaction was left open). SQLite's file is opened
@@ -1602,6 +1606,26 @@ class Pool:
         self._lock = threading.Condition()
         # The process the connections belong to: a fork must not use its parent's.
         self._pid = os.getpid()
+        # The last connection that failed after a wait, and until when the next ones fail with it at once (connect()).
+        self._silent = None
+
+    def connect(self):
+        """A new connection. A server that did not answer within the connect time limit (its address silent) is not waited
+        for again for SILENT seconds: a page that asks several things fails after one wait, not one each (before: 25 to 47
+        seconds for a page)."""
+        silent = self._silent
+        if silent and time.monotonic() < silent[1]:
+            e = silent[0]
+            raise DbError(str(e), e.state, e.code, e.why, e.kind)
+        started = time.monotonic()
+        try:
+            db = Database.connect(self.settings, self.role, self.timed, self.schema)
+        except DbError as e:
+            if time.monotonic() - started >= 1:
+                self._silent = (e, time.monotonic() + SILENT)
+            raise
+        self._silent = None
+        return db
 
     def _check_fork(self):
         """After a fork, the parent's connections are its own: forgotten here (not closed: that would end the
@@ -1636,7 +1660,7 @@ class Pool:
                 db.close()
                 db = None
             if db is None:
-                db = Database.connect(self.settings, self.role, self.timed, self.schema)
+                db = self.connect()
             return db
         except BaseException:
             # No connection after all: its place is free for the next request.

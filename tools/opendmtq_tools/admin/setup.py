@@ -1120,15 +1120,17 @@ def setup_what():
 
 def import_failure(lines):
     """Why an import failed, in the page's words, from what the importer said (in English); None when it does not say."""
+    from . import apps
     text = "\n".join(lines)
     # A full disk (no space, or the user's share of it): the words every page has for it (the importer's own line, with
     # the file it was writing, stays in the job's log).
     if "[Errno 28]" in text or "No space left on device" in text or "[Errno 122]" in text:
-        return t("err.disk_full")
-    # A file or folder this server's user may not read or write, named as the importer named it.
-    denied = re.search(r"\[Errno (?:1|13)\][^\n]*?: ['\"]([^'\"\n]+)['\"]", text)
+        return apps.as_sentence(core.tp("err.disk_full"))
+    # A file or folder this server's user may not read or write, named as the importer named it; of a move into place
+    # ("'content.new/web' -> 'content/web'") the place, not the importer's own work beside it.
+    denied = re.search(r"\[Errno (?:1|13)\][^\n]*?: ['\"]([^'\"\n]+)['\"](?: -> ['\"]([^'\"\n]+)['\"])?", text)
     if denied:
-        return t("setup.why_denied", path=denied.group(1))
+        return apps.as_sentence(core.tp("setup.why_denied", path=denied.group(2) or denied.group(1)))
     for mark, key in (("cannot read", "setup.why_cannot_read"),
                       ("import the client data first", "setup.why_game_data_first"),
                       ("7-Zip could not unpack", "setup.why_archive"), ("7-Zip cannot list", "setup.why_archive")):
@@ -1338,7 +1340,9 @@ def start_build():
         why = busy()
         if why:
             raise Refused(409, "busy", why)
-        job = jobs.start_job("build", cmd, host=core.PUBLIC_HOST)
+        from . import apps
+        # Why it failed, said as it ends, as the App page's own builds say it.
+        job = jobs.start_job("build", cmd, explain=apps.build_failure(core.PUBLIC_HOST), host=core.PUBLIC_HOST)
     changed("app_page:", core.PUBLIC_HOST)
     return job
 

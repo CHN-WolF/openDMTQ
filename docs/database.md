@@ -145,7 +145,8 @@ after the move too. The password, from `--password-file` or asked once when ther
 - **The same database another way** (a new password, its encryption, authority or client certificate, its time limits):
   `./opendmtq db set <url>`. It tests the database with the new settings, writes them into `.env` and starts the server
   again; an address of another database is refused (that is a move). The address may be another name for the same
-  database, or its new one where the server in `.env` no longer answers.
+  database. Where its server has a new address and the one in `.env` does not answer, `--new-address` takes it; the
+  command says first what the database there holds.
 - **Kubernetes:** a move is a backup, `helm upgrade` with the new `database` values, and that backup restored
   ([Kubernetes](kubernetes.md#moving-to-a-database-server-and-back)).
 

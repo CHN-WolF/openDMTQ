@@ -88,8 +88,8 @@ def check_token():
     scheme, _, token = sent.strip().partition(" ")
     try:
         row = tokens.check(token.strip()) if scheme.lower() == "bearer" else None
-    except core.DB_ERRORS:
-        return json_error(503, "database_unavailable", plain(core.t("err.db_text")))
+    except core.DB_ERRORS as e:
+        return json_error(503, "database_unavailable", plain(core.database_words(e)))
     if row is None:
         ip = auth.client_ip()
         # Over the limit: answered without another count, as a sign-in over it is not counted either.
@@ -1410,7 +1410,7 @@ def logs_plays(args):
     page = logs.plays_page_number(str(args.get("page", 1)))
     found = logs.plays_found_page(wanted, page, strict=True)
     if found["broken"]:
-        raise Refused(503, "database_unavailable", plain(core.t("err.db_text")))
+        raise Refused(503, "database_unavailable", plain(core.database_words()))
     # Past the last page: the last page there is, as the tab's own address leads there.
     if page > found["last_page"]:
         page = found["last_page"]

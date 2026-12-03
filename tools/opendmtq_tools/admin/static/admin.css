@@ -58,7 +58,7 @@ body[data-section="admin"] { --gap: 14px; }
 }
 
 /* A message about what just happened. */
-.flash { padding: 11px 14px; margin: 0; font-size: var(--t-md); }
+.flash { padding: 11px 14px; margin: 0; font-size: var(--t-md); overflow-wrap: anywhere; }
 .flash code { background: rgba(255, 255, 255, 0.12); }
 .flash.ok { background: color-mix(in srgb, var(--ok) 13%, var(--deck)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok) 42%, transparent); color: #d4fbb0; }
 .flash.bad { background: color-mix(in srgb, var(--bad) 15%, var(--deck)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 46%, transparent); color: #ffc4cb; }
@@ -1532,6 +1532,8 @@ details.more-settings > .fields { margin-top: 14px; }
 .checks .mark { grid-row: 1 / span 2; width: 22px; height: 22px; margin-top: -1px; border-radius: 50%; background: #262d35 no-repeat center / 13px 13px; }
 .checks .what { font-size: var(--t-md); font-weight: 600; color: #fff; }
 .checks .note { grid-column: 2; font-size: var(--t-sm); line-height: 1.45; color: var(--ash); overflow-wrap: anywhere; }
+/* A reason that follows "cannot be used: " elsewhere starts its own line here. */
+.checks .note::first-letter { text-transform: uppercase; }
 .checks li.c-ok .mark { background-color: color-mix(in srgb, var(--ok) 22%, #0b0f13); background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238cf23d' stroke-width='3' stroke-linecap='square'%3E%3Cpath d='M6 12.5l4 4 8-9'/%3E%3C/svg%3E"); }
 .checks li.c-bad .mark { background-color: color-mix(in srgb, var(--bad) 24%, #0b0f13); background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ff5f72' stroke-width='3' stroke-linecap='square'%3E%3Cpath d='M7 7l10 10M17 7L7 17'/%3E%3C/svg%3E"); }
 .checks li.c-bad .note { color: #ffc4cb; }
@@ -1616,6 +1618,12 @@ details.more-settings > .fields { margin-top: 14px; }
 .copy-box { position: relative; min-width: 0; }
 .copy-box pre, .copy-box code.line { display: block; margin: 0; padding: 12px 84px 12px 14px; overflow-x: auto; color: #fff; background: #0b0f13; box-shadow: inset 2px 2px 5px rgba(0, 0, 0, 0.6), inset -1px -1px 0 rgba(255, 255, 255, 0.05); font: var(--t-xs)/1.6 var(--mono); white-space: pre; }
 .copy-box .btn { position: absolute; top: 6px; right: 6px; }
+/* A line to copy wraps in a narrow box rather than run on under its button; where a finger presses, the box is as tall as
+   the larger button with its margins. */
+.copy-box code.line { white-space: pre-wrap; overflow-wrap: break-word; }
+.sheet p + .copy-box { margin-top: 12px; }
+.sheet .copy-box + .copy-box { margin-top: 8px; }
+@media (pointer: coarse) { .copy-box pre, .copy-box code.line { box-sizing: border-box; min-height: calc(var(--ctl) + 12px); padding-block: calc((var(--ctl) + 12px - 1.6em) / 2); } }
 /* The certificate in use, as a card of its own: what it is for, who issued it, its names, how much of its time is left
    (a bar, in the game's green, its yellow in the last 30 days, its red once ended), its fingerprint. */
 .cert-card { display: grid; gap: 14px; padding: 18px 20px; background: linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0.02) 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), inset 0 0 0 1px rgba(255, 255, 255, 0.05); clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 0 100%); }

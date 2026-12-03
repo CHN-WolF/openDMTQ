@@ -1352,9 +1352,12 @@ class Commands:
         self.place.restart()
         return 0
 
-    def set(self, url, password_file=None):
+    def set(self, url, password_file=None, new_address=False):
         """./opendmtq db set URL: the server's own database reached another way (another password, encryption, authority,
-        client certificate or time limits): tested first, then written to .env, and a running server started again."""
+        client certificate or time limits, another name for its server): tested first, then written to .env, and a running
+        server started again. new_address: the database server has a new address, and the one in .env does not answer: the
+        database named is taken for the server's own on the owner's word, as nothing in it tells it from an earlier copy of
+        the data (a move leaves one); what it holds is said first, without the word, and again with it."""
         fixed = self.fixed_by_environment(DATABASE_KEYS)
         if fixed:
             self.place.die(f"{fixed} is set in the environment, which .env does not change; change it there")
@@ -1374,10 +1377,19 @@ class Commands:
         if not t.get("ok"):
             self.place.die("Nothing changed: with these settings the database cannot be used: "
                            f"{why_words(t.get('why'), t.get('detail', ''), where_of(t))}")
-        # The same database: by its names, by another name for it (here), or, where the one in .env does not answer, by this
-        # server's own address noted as the last that started there (its database server has a new address).
-        moved = source.get("state") == "down" and bool(t.get("address")) and t["address"] == self.own_address()
-        if not (same_database(t, source) or t.get("here") or moved):
+        # The same database: by its names, or by another name for it (here).
+        known = same_database(t, source) or t.get("here")
+        holds = t.get("holds") or {}
+        held = (f"{counted(holds.get('players', 0), 'player', 'players')}, {counted(holds.get('plays', 0), 'play', 'plays')}"
+                if any(holds.values()) else "")
+        if not known and source.get("state") == "down" and held:
+            # The one in .env does not answer, and a server's data is at the other address.
+            if not new_address:
+                self.place.die(f"Nothing changed: the database in .env does not answer, and {where_shown(t)} holds a server's "
+                               f"data ({held}). Where that is the same database at a new address: {self.place.cli} db set "
+                               f"{url} --new-address")
+            known = True
+        if not known:
             self.place.die(f"{where_shown(t)} is another database than the server's: {self.place.cli} db move {url} "
                            "moves the data there")
         if typed:
@@ -1386,6 +1398,8 @@ class Commands:
         self.place.save({k: v for k, v in updates.items() if v is not None}, drop=PASSWORD_KEYS)
         self.place.ok(f"The server reaches {t.get('shown')} with the new settings (encryption: "
                       f"{TLS_WORDS.get(t.get('tls'), t.get('tls', '')).lower()}).")
+        if new_address and held:
+            self.place.say(f"It holds {held}.")
         self.place.restart()
         return 0
 
@@ -1661,9 +1675,11 @@ def add_commands(sub, run):
                                                          "with no players, plays, accounts or webhooks of its own)")
     m.set_defaults(fn=lambda a: run("db-move", a))
     s = dsub.add_parser("set", help="reach the server's own database another way: password, encryption, its "
-                                    "certificates, time limits")
+                                    "certificates, time limits, its address")
     s.add_argument("url", help="the same database's address with its new options (?tls=verify&ca=..., cert=, key=)")
     s.add_argument("--password-file", metavar="FILE", help="a file whose first line is the password")
+    s.add_argument("--new-address", action="store_true", help="the database server has a new address, and the one in .env "
+                                                             "does not answer")
     s.set_defaults(fn=lambda a: run("db-set", a))
     dsub.add_parser("migrate", help="bring the database to this release's schema").set_defaults(
         fn=lambda a: run("db-migrate", a))
@@ -1708,7 +1724,7 @@ def dispatch(commands, name, args):
         "db-show": lambda: commands.show(),
         "db-test": lambda: commands.test(args.url, args.password_file),
         "db-move": lambda: commands.move(args.url, args.password_file, args.replace, getattr(args, "use_data", False)),
-        "db-set": lambda: commands.set(args.url, args.password_file),
+        "db-set": lambda: commands.set(args.url, args.password_file, getattr(args, "new_address", False)),
         "db-migrate": lambda: commands.migrate(),
         "db-dump": lambda: commands.dump(args.file),
         "cache-show": lambda: commands.cache_show(),

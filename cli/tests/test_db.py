@@ -661,9 +661,11 @@ class SetTest(Case):
         self.assertEqual(self.run_command(commands.set, "postgres://x@other/n"), 1)
         self.assertIn("is another database than the server's: ./opendmtq db move postgres://x@other/n moves the data there",
                       self.place.said())
-        # CLI-276: the same database by another name (the test found it so), and one whose address changed (the address in
-        # .env does not answer, and this server's own address is noted there): the server's own, reached another way
-        # (before: "another database", and `db move` said the data was there already: no way from one name to the other).
+        # CLI-276: the same database by another name (the test found it so): the server's own, reached another way (before:
+        # "another database", and `db move` said the data was there already: no way from one name to the other). One whose
+        # server has a new address, the one in .env silent: only with --new-address, as nothing there tells it from an
+        # earlier copy a move left; without it, what it holds is said and nothing changes. Never while the one in .env
+        # answers, nor where there is no data.
         env.save(self.place.env_file, {"PUBLIC_HOST": "192.168.1.10:8791"})
         runner.answers["target"] = dict(look, host="db.lan", shown="postgres://x@db.lan:5432/n", tls="prefer", here=True)
         self.assertEqual(self.run_command(commands.set, "postgres://x@db.lan/n"), 0, self.place.said())
@@ -671,12 +673,22 @@ class SetTest(Case):
         # The test is given the server's own settings, as a change of how the database is reached.
         self.assertEqual(runner.seen["test"][4:], (dict(self.place.environ(), DATABASE_URL="postgres://x@h:5432/n?tls=verify&"
                                                         "ca=/etc/ca.pem"), True))
-        down = dict(look, state="down", ok=True, why="refused")
-        for address, code in (("192.168.1.10:8791", 0), ("192.168.1.22:8791", 1), ("", 1)):
-            runner.run = lambda step, *args: down if step == "look" else Stand.run(runner, step, *args)
+        holds = {"players": 15, "plays": 1, "accounts": 2, "webhooks": 0}
+        at = env.load(self.place.env_file)["DATABASE_URL"]
+        for state, held, new_address, code in (("down", holds, False, 1), ("down", {}, True, 1), ("ok", holds, True, 1),
+                                               ("down", holds, True, 0)):
+            seen = dict(look, state=state, ok=True, host="db.lan")
+            runner.run = lambda step, *args, seen=seen: seen if step == "look" else Stand.run(runner, step, *args)
             runner.answers["target"] = dict(look, host="10.0.0.9", shown="postgres://x@10.0.0.9:5432/n", tls="prefer",
-                                            here=False, address=address)
-            self.assertEqual(self.run_command(commands.set, "postgres://x@10.0.0.9/n"), code, (address, self.place.said()))
+                                            here=False, holds=held)
+            self.assertEqual(self.run_command(commands.set, "postgres://x@10.0.0.9/n", None, new_address), code,
+                             (state, held, new_address, self.place.said()))
+            self.assertEqual(self.place.values()["DATABASE_URL"], at if code else "postgres://x@10.0.0.9/n")
+            if state == "down" and held and not new_address:
+                self.assertIn("the database in .env does not answer, and postgres://x@10.0.0.9:5432/n holds a server's data "
+                              "(15 players, 1 play). Where that is the same database at a new address: ./opendmtq db set "
+                              "postgres://x@10.0.0.9/n --new-address", self.place.said())
+        self.assertIn("It holds 15 players, 1 play.", self.place.said())
 
 
 class DumpTest(Case):

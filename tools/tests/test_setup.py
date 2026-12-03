@@ -1297,10 +1297,12 @@ class ImportTest(unittest.TestCase):
                      (["import error: cannot read /in as uid 1000; make it readable"], "This program cannot read that folder"),
                      # SRV-332: a full disk, in the words every page has for it (main: no why, "the lines above say why").
                      (["base APK: x.apk (original)", "import error: [Errno 28] No space left on device: "
-                       "'/srv/data/apk/base/client.apk.part'"], "the disk is full"),
+                       "'/srv/data/apk/base/client.apk.part'"], "The disk is full."),
                      # ADM-570: a folder this server's user may not write, by its path (before: no reason but the log).
                      (["import error: [Errno 13] Permission denied: '/srv/data/content/DMQ'"],
-                      "access to /srv/data/content/DMQ is denied"),
+                      "Access to /srv/data/content/DMQ is denied."),
+                     (["import error: [Errno 13] Permission denied: '/srv/data/content.new/web' -> '/srv/data/content/web'"],
+                      "Access to /srv/data/content/web is denied."),
                      (["songs: s has no song list, and the server has no client data to make one from: import the client data first, then the songs"], "The songs need the client data on the server first"),
                      (["something else"], None)]
             for lines, words in cases:

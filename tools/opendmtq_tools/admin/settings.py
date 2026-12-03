@@ -202,8 +202,11 @@ class Opened:
         self.settings, self.role, self.db = settings, role, None
 
     def __enter__(self):
-        s = self.settings or database_settings()
-        self.db = dbm.Database.connect(s, self.role)
+        if self.settings is None and self.role == "admin" and database_settings().dialect != "sqlite":
+            # The server's own database: one that does not answer is waited for once by a page (Pool.connect).
+            self.db = core.pool().connect()
+        else:
+            self.db = dbm.Database.connect(self.settings or database_settings(), self.role)
         return self.db
 
     def __exit__(self, *exc):
