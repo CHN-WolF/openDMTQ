@@ -220,7 +220,7 @@ done
 
 # 7. The phone app, built on the setup's last step from the client that came in with the import.
 if [ -n "${APK:-}" ]; then
-  expect "the client came in with the import" have "Android app" <<<"$files"
+  expect "the client came in with the import" have app <<<"$files"
   job=$(web "$admin" -o /dev/null -w '%{redirect_url}' --data-urlencode "csrf=$(web "$admin" "$A/setup?step=app" | token)" \
     "$A/setup/build" | job_of)
   expect "the setup starts the app's build" test -n "$job"
@@ -240,7 +240,7 @@ if [ -n "${APK:-}" ]; then
   size=$(web "$site" -o /dev/null -w '%{size_download}' "http://127.0.0.1:$PORT/apk")
   expect "signed in, the site offers the app ($size bytes)" test "${size:-0}" -gt 1000000
 else
-  expect "without a client the files step says the APK is missing" test "$(have "Android app" <<<"$files" && echo yes)" = ""
+  expect "without a client the files step says the APK is missing" test "$(have app <<<"$files" && echo yes)" = ""
 fi
 
 # 8. Stopped, then started again: the same data, answering again. A stop the admin pages asked of the run before and that
