@@ -602,14 +602,16 @@ class HostRepairCommandTest(unittest.TestCase):
         self.assertEqual(self.commands.REPAIR_DATABASE_MISSING, repair.DATABASE_MISSING)
         code, said, restarted = self.run_repair(repair.DATABASE_MISSING, 4242)
         self.assertEqual((code, restarted), (repair.DATABASE_MISSING, False))
-        self.assertIn("The server was not started again: its start would make a new, empty database there. Until a backup "
-                      "is restored, it runs without its database. The admin pages' Backups page restores "
-                      "opendmtq-server-backup-20261201-120000-stop.tar.gz into its place.", said)
+        # The backup and its restore said once, by the repair's own line above this.
+        self.assertIn("The server was not started again: its start would make a new, empty database there. Until that "
+                      "backup is restored, it runs without its database.", said)
+        self.assertNotIn("Backups page", said)
         code, said, restarted = self.run_repair(repair.DATABASE_MISSING, None)
         self.assertEqual((code, restarted), (repair.DATABASE_MISSING, False))
         self.assertIn("Its next start makes a new, empty database there, and says so on the admin pages' Status page.", said)
         # CLI-266: a backup only where the repair named one of this server's own (another server's data, an upload: none).
-        code, said, restarted = self.run_repair(repair.DATABASE_MISSING, None, backup="")
+        code, said, restarted = self.run_repair(repair.DATABASE_MISSING, 4242, backup="")
+        self.assertIn("It runs without its database.", said)
         self.assertNotIn("Backups page", said)
         self.assertNotIn("newest backup", said)
 

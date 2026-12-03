@@ -490,9 +490,11 @@ def restore_key(path):
             system.die(f"the signing key in {name} is the one in place already; nothing changed")
         kept = None
         if os.path.isdir(KEYSTORE):
-            # The key in place stays within reach: apps signed with it since update only with it.
-            kept = kept_key_folder()
-            os.replace(KEYSTORE, kept)
+            # The key in place stays within reach: apps signed with it since update only with it. A folder whose key is gone
+            # (the password of it left) is put aside too, but no key was kept.
+            aside = kept_key_folder()
+            kept = aside if key_digest(KEYSTORE) is not None else None
+            os.replace(KEYSTORE, aside)
         shutil.copytree(restored, KEYSTORE)
     # The key is the containers' user's to read, as every file of data/ (a run as root hands them over).
     system.own_data_dirs(subs=("apk",))

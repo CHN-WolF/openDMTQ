@@ -282,7 +282,7 @@ uninstall() {
 # candidate <package>: the version apt would install from the system's sources, as its numbers alone ("2:8.1+92ubuntu1"
 # is 8.1, "3.10.6-1~22.04.1" 3.10.6); nothing when apt knows none.
 candidate() {
-  apt-cache policy "$1" 2>/dev/null | sed -n 's/^ *Candidate: *//p' | head -n 1 | sed -e 's/^[0-9]*://' -e 's/[+~-].*//' \
+  LC_ALL=C.UTF-8 LANGUAGE='' apt-cache policy "$1" 2>/dev/null | sed -n 's/^ *Candidate: *//p' | head -n 1 | sed -e 's/^[0-9]*://' -e 's/[+~-].*//' \
     -e 's/^(none)$//'
 }
 

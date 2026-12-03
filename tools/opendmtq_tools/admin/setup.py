@@ -1068,7 +1068,7 @@ def setup_page():
         view["offer"] = next((b for b in apps.builds() if b["current"]), None)
         # The words for the build button, put back on it when a build fails.
         view["build_word"] = t("app.rebuild") if view["offer"] else t("app.build")
-        view["failed"] = apps.build_error()
+        view["failed"] = apps.build_error_sentence()
         # A build these pages started, or the one the server runs at its start (after a new address, say).
         view["running"] = bool(jobs.running_build()) or builder_running()
         # The runtime for phones without 32-bit support: in the app when it is here.
@@ -1125,6 +1125,10 @@ def import_failure(lines):
     # the file it was writing, stays in the job's log).
     if "[Errno 28]" in text or "No space left on device" in text or "[Errno 122]" in text:
         return t("err.disk_full")
+    # A file or folder this server's user may not read or write, named as the importer named it.
+    denied = re.search(r"\[Errno (?:1|13)\][^\n]*?: ['\"]([^'\"\n]+)['\"]", text)
+    if denied:
+        return t("setup.why_denied", path=denied.group(1))
     for mark, key in (("cannot read", "setup.why_cannot_read"),
                       ("import the client data first", "setup.why_game_data_first"),
                       ("7-Zip could not unpack", "setup.why_archive"), ("7-Zip cannot list", "setup.why_archive")):

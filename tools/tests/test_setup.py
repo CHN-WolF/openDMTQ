@@ -659,7 +659,7 @@ class FirstRunPagesTest(unittest.TestCase):
                 self.assertTrue(admin.jobs._jobs[job_id]["ended"].wait(30))
                 inst.client.set_cookie("opendmtq_lang", "ko", path="/")
                 why = inst.client.get(f"{BASE}/jobs/{job_id}").get_json()["why"]
-                self.assertTrue(why.startswith("휴대폰의 앱에 서명한 키가 없고, 그 키가 든 백업도 여기에 없습니다."), why)
+                self.assertTrue(why.startswith("휴대폰의 앱에 서명한 키가 없고, 그 키가 든 백업도 없습니다."), why)
                 self.assertNotIn("더 보기", why)
                 inst.client.set_cookie("opendmtq_lang", "en", path="/")
                 why = inst.client.get(f"{BASE}/jobs/{job_id}").get_json()["why"]
@@ -1298,6 +1298,9 @@ class ImportTest(unittest.TestCase):
                      # SRV-332: a full disk, in the words every page has for it (main: no why, "the lines above say why").
                      (["base APK: x.apk (original)", "import error: [Errno 28] No space left on device: "
                        "'/srv/data/apk/base/client.apk.part'"], "the disk is full"),
+                     # ADM-570: a folder this server's user may not write, by its path (before: no reason but the log).
+                     (["import error: [Errno 13] Permission denied: '/srv/data/content/DMQ'"],
+                      "access to /srv/data/content/DMQ is denied"),
                      (["songs: s has no song list, and the server has no client data to make one from: import the client data first, then the songs"], "The songs need the client data on the server first"),
                      (["something else"], None)]
             for lines, words in cases:
@@ -2108,7 +2111,7 @@ class AppStepTest(unittest.TestCase):
                 # A build that fails after it is the owner's to know, with why.
                 inst.status(state="failed", error="smali: expected 1 match(es), found 0", time=int(time.time()) + 2)
                 self.assertIn("alert bad", inst.page(BASE + "/"))
-                self.assertIn("The last build failed: smali: expected 1 match(es), found 0",
+                self.assertIn("The last build failed. smali: expected 1 match(es), found 0.",
                               inst.page(BASE + "/setup?step=app"))
 
     def test_a_failure_with_no_app_on_offer_does_not_promise_one(self):
@@ -2117,7 +2120,7 @@ class AppStepTest(unittest.TestCase):
             inst.status(state="failed", error="smali: expected 1 match(es), found 0", time=int(time.time()) + 2)
             inst.sign_in()
             page = inst.page(BASE + "/setup?step=app")
-            self.assertIn("The last build failed: smali", page)
+            self.assertIn("The last build failed. smali", page)
             self.assertNotIn("Players still get this one", page)
 
     def test_nothing_is_asked_about_the_runtime_for_newer_phones(self):

@@ -712,6 +712,13 @@ class RestoreTest(unittest.TestCase):
             self.assertEqual(sb.read("data/state/dmtq.db3"), b"current")
             self.assertFalse([n for n in os.listdir(sb.path("data/apk")) if n.startswith("keystore-before-")])
             self.assertNotIn("kept in", sb.output())
+            # Its password left in the folder without it: no key was kept, and none is said to be (DEP-371; before: "the key
+            # before it is kept in ..." of a folder that held a password alone).
+            os.remove(sb.path("data/apk/keystore/opendmtq.jks"))
+            said = len(sb.output())
+            self.assertEqual(sb.call(app.cmd_restore, name=name, with_key=False, key_only=True), 0, sb.output())
+            self.assertEqual(sb.read("data/apk/keystore/opendmtq.jks"), b"old key")
+            self.assertNotIn("keystore-before-", sb.output()[said:])
 
     def test_the_key_alone_refuses_what_it_cannot_do_and_changes_nothing(self):
         # No key in the archive; the key in place already; asked together with --with-key: each said, nothing changed.

@@ -506,7 +506,7 @@ def facts():
     # The players' page asks them to tell the owner when the app could not be built: here is why. A
     # failed rebuild is shown too, above the earlier app that phones still get. Without a client nothing can be built:
     # the builder's try at a new server's first start is the setup's next step, not a failure.
-    failed = apps.build_error() if client else None
+    failed = apps.build_error_sentence() if client else None
     return {"health": health, "counts": counts, "recent": recent, "figures": figures, "usage": usage, "saved": saved,
             "backup_age": backup_age, "maintenance": on, "build": build, "failed": failed, "client": client,
             # Counted with the disk's figures (disk_counts): every recording is read at most once a minute for both.

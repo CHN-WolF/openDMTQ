@@ -130,6 +130,12 @@ def as_sentence(words):
     return text if text[-1] in ".!?" else text + "."
 
 
+def build_error_sentence():
+    """build_error() as a sentence of its own, for the pages' lines that say it after their own sentence, or None."""
+    failed = build_error()
+    return as_sentence(failed) if failed else None
+
+
 def build_error():
     """Why the builder's last run for this address failed (data/apk/out/build.json, which the portal
     and ./opendmtq doctor read too), or None. Also when an app for this address exists: a failed
@@ -252,7 +258,7 @@ def offer_state(listed=None):
     # Without a client nothing can be built: a try for want of one is the setup's next step (the page says it with the way
     # there), not a failure, and the app on offer goes on as it is.
     from . import setup
-    failed = build_error() if setup.has_base_apk() else None
+    failed = build_error_sentence() if setup.has_base_apk() else None
     if offer is None:
         state = None
     elif failed:

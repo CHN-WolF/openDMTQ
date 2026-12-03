@@ -570,7 +570,7 @@ class AppPageTest(unittest.TestCase):
             with mock.patch.object(admin.setup, "has_base_apk", lambda: True):
                 page = self.page(inst)
             self.assertIn('class="lamp wait"', page)
-            self.assertIn("The last build failed (smali: expected 1 match(es), found 0). Players still get this one.", page)
+            self.assertIn("The last build failed, and players still get this one. smali: expected 1 match(es), found 0.", page)
             # Its client gone since: the app on offer goes on, and only a new build waits for the client, said as the
             # setup's app step says it (a plain note, no failure).
             inst.status(state="failed", error="no base APK in data/apk/base; run ./opendmtq import <folder> first")
@@ -2773,8 +2773,18 @@ class RestoreRefusesAndRescuesTest(unittest.TestCase):
             # Once more: the key in place already, said, nothing changed.
             r = inst.client.post(f"/opendmtq/admin/backups/{self.NAME}", data={"csrf": csrf, "action": "key"})
             said = inst.client.get("/opendmtq/admin/backups").get_data(as_text=True)
-            self.assertIn("is the one in use already: nothing changed", said)
+            self.assertRegex(said, r"The signing key in the backup of \d{4}-\d\d-\d\d \d\d:\d\d is the one in use already: nothing "
+                                   r"changed")
             self.assertEqual(len([n for n in os.listdir(inst.path("apk")) if n.startswith("keystore-before-")]), 1)
+            # The key gone, its password left in the folder: no key in use before, and none is said to be kept (DEP-371).
+            os.remove(inst.path("apk/keystore/opendmtq.jks"))
+            inst.write("apk/keystore/password.txt", "left")
+            with mock.patch.object(admin.apps, "start_build", return_value=("job1", HOST)), \
+                    mock.patch.object(admin.backups, "kept_key_folder", lambda: inst.path("apk/keystore-before-2")):
+                inst.client.post(f"/opendmtq/admin/backups/{self.NAME}", data={"csrf": csrf, "action": "key"})
+            said = inst.client.get("/opendmtq/admin/backups").get_data(as_text=True)
+            self.assertIn("is in place.", said)
+            self.assertNotIn("The key in use before is kept", said)
 
     def test_a_backup_and_its_restore_work_beside_the_backups_not_in_tmp(self):
         # This service's /tmp is a tmpfs in memory with Docker Compose (1.5 GB): a server whose database and added songs

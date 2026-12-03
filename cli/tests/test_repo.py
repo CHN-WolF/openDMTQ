@@ -1594,7 +1594,9 @@ for i, pkg in enumerate(("apache2", "php8.3-cli", "default-jre-headless")):
                 stubs = os.path.join(d, "bin")
                 os.makedirs(stubs)
                 policy = {"php-cli": php, "python3": python}
-                cache = "#!/bin/sh\ncase \"$2\" in\n" + "".join(
+                # In the system's language unless told otherwise, as apt-cache's translated words are (Ubuntu 22.04's).
+                cache = "#!/bin/sh\nif [ \"$LC_ALL\" != C.UTF-8 ]; then printf '%s:\\n  설치함: (없음)\\n  후보:  %s\\n' \"$2\" 1; exit 0; fi\n"
+                cache += "case \"$2\" in\n" + "".join(
                     f"  {p}) printf '%s:\\n  Installed: (none)\\n  Candidate: %s\\n  Version table:\\n' {p} '{v}' ;;\n"
                     for p, v in policy.items()) + "esac\n"
                 with open(os.path.join(stubs, "apt-cache"), "w", encoding="utf-8") as f:
@@ -1602,7 +1604,8 @@ for i, pkg in enumerate(("apache2", "php8.3-cli", "default-jre-headless")):
                 os.chmod(os.path.join(stubs, "apt-cache"), 0o755)
                 script = f'set -euo pipefail; source "{ROOT}/host/install.sh"; system_new_enough; echo went-on'
                 done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60,
-                                      env=dict(os.environ, PATH=f"{stubs}:{os.environ['PATH']}"))
+                                      env=dict(os.environ, PATH=f"{stubs}:{os.environ['PATH']}", LANG="ko_KR.UTF-8",
+                                               LC_ALL="ko_KR.UTF-8"))
                 if stops:
                     self.assertEqual(done.returncode, 1, name)
                     self.assertNotIn("went-on", done.stdout, name)

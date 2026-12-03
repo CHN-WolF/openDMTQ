@@ -752,14 +752,16 @@ def restore_key(name):
             restored = os.path.join(tmp, "keystore")
             theirs = key_digest_of(os.path.join(restored, "opendmtq.jks"))
             if theirs is None:
-                raise Refused(422, "no_key", t("bak.key_none", name=name))
+                raise Refused(422, "no_key", t("bak.key_none", when=made_words(name)))
             if theirs == current_key_digest():
-                raise Refused(409, "same_key", t("bak.key_same", name=name))
+                raise Refused(409, "same_key", t("bak.key_same", when=made_words(name)))
             kept = None
             if os.path.isdir(keystore):
-                # The key in place stays within reach: apps signed with it since update only with it.
-                kept = kept_key_folder()
-                os.replace(keystore, kept)
+                # The key in place stays within reach: apps signed with it since update only with it. A folder whose key is
+                # gone (the password of it left) is put aside too, but no key was kept.
+                aside = kept_key_folder()
+                kept = aside if current_key_digest() is not None else None
+                os.replace(keystore, aside)
             os.replace(restored, keystore)
             # As private as the builder makes them: the key and its password are its user's alone.
             os.chmod(keystore, 0o700)
