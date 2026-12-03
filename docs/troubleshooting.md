@@ -167,7 +167,7 @@ Android says "App not installed" for several reasons. Check them in this order.
 - Play Protect may warn about an app it does not know; choose to install anyway.
 
 To see which phone a player used, find their requests on the Logs page of the admin pages: browsers inside apps
-(KakaoTalk, for example) send the model name, such as `SM-S948N`.
+(KakaoTalk, for example) send the model name, such as `SM-G991N`.
 
 ### Setup cannot find the game files
 

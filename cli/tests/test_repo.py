@@ -1158,13 +1158,13 @@ class HostPortsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, ".env")
             with open(path, "w", encoding="utf-8", newline="") as f:
-                f.write("# kept\r\nPUBLIC_HOST=192.168.0.2\r\nLISTEN_PORT=80\r\nADMIN_PASSWORD=x\r\nADMIN_PORT=8791\r\n"
+                f.write("# kept\r\nPUBLIC_HOST=192.168.1.10\r\nLISTEN_PORT=80\r\nADMIN_PASSWORD=x\r\nADMIN_PORT=8791\r\n"
                         "ADMIN_BIND=127.0.0.1\r\n")
             with mock.patch.object(self.settings, "ENV_FILE", path):
                 values = self.settings.forget_old_admin_port()
-            self.assertEqual(values, {"PUBLIC_HOST": "192.168.0.2", "LISTEN_PORT": "80", "ADMIN_PASSWORD": "x"})
+            self.assertEqual(values, {"PUBLIC_HOST": "192.168.1.10", "LISTEN_PORT": "80", "ADMIN_PASSWORD": "x"})
             with open(path, encoding="utf-8") as f:
-                self.assertEqual(f.read(), "# kept\nPUBLIC_HOST=192.168.0.2\nLISTEN_PORT=80\nADMIN_PASSWORD=x\n")
+                self.assertEqual(f.read(), "# kept\nPUBLIC_HOST=192.168.1.10\nLISTEN_PORT=80\nADMIN_PASSWORD=x\n")
 
     def test_a_move_to_another_port_and_one_another_program_holds(self):
         # The host program's port command (OpenDMTQ.exe port, ./opendmtq port on a host install): from the next start.

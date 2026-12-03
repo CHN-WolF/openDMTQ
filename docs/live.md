@@ -13,7 +13,7 @@ game then shows that player a short notice between songs at every change of thei
 theirs is on: on, off, and with broadcasts off for the server, that theirs waits for them or stays off then. Playing is
 not affected: the phone or the PC encodes and uploads on its own threads, and drops video rather than hold the game up.
 
-Broadcasting needs Android 8 or newer on a phone or a tablet, for its video encoder, or the player for Windows
+Broadcasting needs Android 8 or newer on a phone or a tablet, for its video encoder, or the PC client
 ([from a PC](#from-a-pc)). The app must include the arm32 bundle, which the server's app builder adds by itself. The
 bundle also holds the shim used on phones that still run 32-bit apps. On an older device a switched-on player's row
 stays at "Waiting"; they can still play and watch.
@@ -40,7 +40,7 @@ running time on the picture, and the player's name and profile under it.
   turned off on the Players page stay off. Until the owner chooses there,
   `LIVE_DEFAULT=on` in `.env` (`live.default` in the Helm chart) turns on every player whose switch the owner has not
   set, the players already there included.
-- **The quality:** on the Broadcasts page, one of four ([Limits](#limits)). Phones and the PC player follow a new one
+- **The quality:** on the Broadcasts page, one of four ([Limits](#limits)). Phones and the PC client follow a new one
   within 15 seconds.
 - **Find it:** LIVE is in the site's main menu on every page while broadcasts are on, with a small count while someone
   is on air. While someone is, the home page has a section listing them with nickname and song, and the rankings and
@@ -80,7 +80,7 @@ The video shows the game's picture and sound. Nothing else on the device is capt
 
 While broadcasts are off for the server, which is how a new server starts:
 
-- Phones and the PC player are told off at every look (`/live/state`), with no key, and every upload is refused, which
+- Phones and the PC client are told off at every look (`/live/state`), with no key, and every upload is refused, which
   stops one that was sending. Every player switched on as broadcasts went off is told once, between songs, that the
   broadcast ended and that broadcasts are off on the server for now; a player switched off hears nothing of it. A
   player's own switch flipped meanwhile still tells them: that theirs is on and starts once broadcasts are on, or that
@@ -101,7 +101,7 @@ Each stream has the quality the owner picks on the Broadcasts page, plus sound (
 player's, and each viewer takes the same again through the server's own connection.
 
 | Quality | Picture | An hour, recorded or uploaded | Each viewer |
-|---|---|---|---|
+|---|---|---:|---:|
 | Light | 480p, 30 fps, 1 Mbit/s | about 0.5 GB | about 1.2 Mbit/s |
 | Standard (the default) | 720p, 30 fps, 2 Mbit/s | about 1 GB | about 2.3 Mbit/s |
 | Smooth | 720p, 60 fps, 4 Mbit/s | about 1.8 GB | about 4.4 Mbit/s |
@@ -113,7 +113,7 @@ and uploads one before it can be served, and the web player stays two segments b
 
 ## From a PC
 
-The player for Windows ([the PC client](windows-player.md)) broadcasts as a phone does, to the same endpoints with the
+[The PC client](windows-player.md) broadcasts as a phone does, to the same endpoints with the
 same stream: H.264 at the owner's quality, AAC sound at 128 kbit/s, two-second MPEG-TS segments. Windows' own encoders
 (Media Foundation's, on the processor) make it, on threads of their own. The frame the game draws is scaled
 to the stream's size and turned into the encoder's picture format on the graphics card, and read back a frame or two
@@ -132,7 +132,7 @@ Measured on a 240 Hz display (Ryzen 9 9950X, RTX 4090), the game in a 1280 by 72
 minutes, the same song three times:
 
 | | Broadcast off | Standard (720p30) | Sharp (1080p60) |
-|---|---|---|---|
+|---|---:|---:|---:|
 | Frames a second in the song | 237.7 | 237.5 | 237.5 |
 | Frames late | 0.05 % | 0.06 % | 0.06 % |
 | Gaps in the sound | 0 | 0 | 0 |

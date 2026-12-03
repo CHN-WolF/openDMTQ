@@ -2,8 +2,8 @@
 
 For players on a Windows PC, or on Linux under Wine ([below](#on-linux-with-wine)): the PC client is an installer and a
 launcher that connects to the server, signs in, downloads the server's app (the same app its phones install) and keeps
-it up to date, sets the picture and the sound up for the PC, and starts the game in the player for Windows. The game
-then plays against the server as it does on a phone.
+it up to date, sets the picture and the sound up for the PC, and starts the game in a window of its own. The game then plays against
+the server as it does on a phone.
 
 <p align="center">
   <img src="images/game-pc-live.jpg" alt="The game on a Windows PC through the player: notes and the judgment line over

@@ -1,4 +1,3 @@
-# OpenDMTQ is a private game server for invited players: its pages (player names, the server's
-# address) and the game's files are not for search engines.
+# The pages of an OpenDMTQ server are behind a sign-in and not for search engines, nor are the game's files.
 User-agent: *
 Disallow: /

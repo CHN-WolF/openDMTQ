@@ -115,10 +115,10 @@ On the server's one port, under `/opendmtq/admin/`:
 
 | Install | Address |
 |---|---|
-| Docker Compose, on the server PC | The address `./opendmtq setup` ends with, which `./opendmtq up` and `./opendmtq status` show too: the server's address with `/opendmtq/admin/`. `http://localhost:<port>/opendmtq/admin/` stays on plain HTTP |
+| Docker Compose, on the server PC | The address `./opendmtq setup` ends with, which `./opendmtq up` and `./opendmtq status` show too: the server's address with `/opendmtq/admin/`. Opened as localhost there, they stay on plain HTTP |
 | Docker Compose, from the local network | `https://<server>:<port>/opendmtq/admin/` (a plain-HTTP visit is sent there) |
-| Docker Compose, exposed to the internet | Only on the server PC, at `http://localhost:<port>/opendmtq/admin/`, unless `./opendmtq expose --admin-public`: then over HTTPS from anywhere |
-| Host install and Windows | The address `./opendmtq status` shows, and on Windows the server's window: `http://<server>:<port>/opendmtq/admin/`; exposed to the internet, on the server PC only, at `http://localhost:<port>/opendmtq/admin/` |
+| Docker Compose, exposed to the internet | Only on the server PC, at the address `./opendmtq status` shows, unless `./opendmtq expose --admin-public`: then over HTTPS from anywhere |
+| Host install and Windows | The address `./opendmtq status` shows, and on Windows the server's window: `http://<server>:<port>/opendmtq/admin/`; exposed to the internet, the address they show opens on the server PC only |
 | Kubernetes | Through the router when `admin.onPublicPort` allows it, else `kubectl port-forward` ([kubernetes.md](kubernetes.md)) |
 
 Their API is at the same addresses, under `/opendmtq/api/v1/`, for scripts and other programs ([api.md](api.md)).
@@ -255,7 +255,7 @@ The server's own life in one place, a card each:
   address; empty, the address names the app. A name with a quote, `$`, `#`, a backslash or a backquote, or over 80
   characters, is refused.
 - **The owner's password:** by the owner alone, typed twice: written to `.env` and taken at once, for these pages and
-  the players' site; the owner's other sign-ins end, this one stays.
+  the players' site; the owner is signed out everywhere else.
 - **Settings:** where the server keeps its data and its cache, who reads its figures, and how it answers HTTPS, a tile
   each ([the server's settings](#the-servers-settings)).
 - **Repair**, **Check and repair:** the folders, the database's integrity, the owner's sign-in for the players' site,

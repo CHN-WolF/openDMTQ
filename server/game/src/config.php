@@ -37,7 +37,7 @@ function odq_env(string $name, string $default): string
     return ($value === false || $value === '') ? $default : $value;
 }
 
-/* The address phones use, host and port as in PUBLIC_HOST ("192.168.0.2:8790", or a name without a port for 80). */
+/* The address phones use, host and port as in PUBLIC_HOST ("192.168.1.10:8791", or a name without a port for 80). */
 function odq_host(): string
 {
     return odq_env('PUBLIC_HOST', '127.0.0.1');

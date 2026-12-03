@@ -5,7 +5,7 @@ and of its client data, and of its song data for the songs. This page says what 
 takes, and how to check your files before you import them. Please use only files you have the right to use.
 
 | | Needed | What it gives |
-|---|---|---|
+|---|:---:|---|
 | [The Android app](#the-android-app) | Yes | Every phone's app is built from it |
 | [The client data](#the-client-data-and-the-song-data): `patch/phone_new` | Yes | The data the game downloads: its tables, the images of its screens, its fonts, every song's preview and tile (about 120 MB) |
 | [The song data](#the-song-data-on-its-own): `DMQ`, with `viewImg` | No | The songs' music, charts and jackets (4.5 GB); without it the song list is empty |

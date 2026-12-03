@@ -150,7 +150,7 @@ agree on one build at a time in the database; the song list is made by the admin
 database's lease.
 
 | Value | Default | Meaning |
-|---|---|---|
+|---|:---:|---|
 | `database.driver` | sqlite | `sqlite`, `mysql`, `mariadb` or `postgres` |
 | `database.host`, `database.port` | | The server's name or address; the port empty for 3306 (MySQL, MariaDB) or 5432 (PostgreSQL) |
 | `database.name`, `database.user` | opendmtq | The database and the account ([what it needs](database.md#the-servers-account)) |
@@ -189,7 +189,7 @@ replica, the data as it was before the move, and the restore brings the backup m
 ### Figures and logs
 
 | Value | Default | Meaning |
-|---|---|---|
+|---|:---:|---|
 | `metrics.enabled` | true | false: the figures off, and the admin pages say the chart set it so |
 | `metrics.from` | (empty) | `local`, `lan` or `token`, fixed here; empty: as the admin pages set it (`lan`) |
 | `metrics.serviceMonitor.enabled`, `.interval`, `.labels` | false, 30s, {} | A ServiceMonitor (monitoring.coreos.com/v1) for the Prometheus Operator, reading each part's port and path through a Service of each |
@@ -206,7 +206,7 @@ the worker at `:8001/metrics` ([monitoring](monitoring.md)).
 The main ones; see `values.yaml` for all.
 
 | Value | Default | Meaning |
-|---|---|---|
+|---|:---:|---|
 | `publicHost` | (required) | The IPv4 address or host name phones use, with its `:port` (8791 when it names none); goes into server URLs and the app. |
 | `data.existingClaim` / `data.hostPath` | (one required) | Game files volume. |
 | `router.replicas` | 2 | |
@@ -346,7 +346,7 @@ things.
 Latest figures, ten runs:
 
 | Drill | API recovery | Failed downloads | Data |
-|---|---|---|---|
+|---|---:|---:|:---:|
 | API pod force-deleted | 4.5 to 6.9 s | 0 in every run | Player intact |
 | Worker node running the api stopped | 42.6 to 48.4 s | 0 to 3 of 45-49 probes | Player intact |
 
