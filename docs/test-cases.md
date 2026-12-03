@@ -1037,6 +1037,7 @@ it runs ([testing.md](testing.md)):
 | DEP-373 | The tools' tests in the local gate (`tests/qa.sh`) and in CI | The same folders of `server/` beside them (before: the local gate left out the database's schema) | `cli/tests/test_repo.py#test_the_local_gate_gives_the_tools_tests_every_folder_ci_does` | unit |
 | DEP-374 | The variables `.github/ci_local.py` gives every job (names, the image tag, ports) and a step of `ci.yml` reads without a default | The job's `env` sets them, so that the step finds them on GitHub too | `cli/tests/test_repo.py#test_the_names_the_local_run_gives_are_the_workflows_too` | unit |
 | DEP-375 | `opendmtq start` (a host install) on a slow computer, where the admin pages answer a moment after the game; where they do not come; where the server ended | "running" with the admin pages' address once they answer, after 30 s at most, at once where the server ended (before: their first request could get 503) | `cli/tests/test_host_database.py#test_a_start_waits_for_the_admin_pages_too` | unit |
+| DEP-376 | CI on a push of the guides alone, right after a commit whose run passed, failed or was stopped by this push; GitHub not answering | The heavy jobs are skipped only after a commit CI passed on (before: they were skipped always, and CI passed with the code of the commit before never tested) | `cli/tests/test_ci.py#test_the_guides_alone_skip_nothing_after_a_commit_ci_did_not_pass` | unit |
 
 ## TS-WIN: the player for Windows and its installer
 

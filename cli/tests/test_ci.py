@@ -3,10 +3,14 @@ the suites they split, and the runner of CI's jobs on a computer of one's own (.
 library only: the workflow is read as text, as the runner of CI's jobs is the one that needs PyYAML."""
 
 import importlib.util
+import http.server
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 import unittest
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
@@ -81,6 +85,59 @@ class ChangesTest(unittest.TestCase):
             else:
                 # After a job that is itself skipped on the guides alone.
                 self.assertIn(needs.group(1), jobs, name)
+
+    def test_the_guides_alone_skip_nothing_after_a_commit_ci_did_not_pass(self):
+        # DEP-376: a push of the guides alone, right after one whose run failed or was stopped (by this very push): everything
+        # runs (before: the heavy jobs were skipped and CI passed, with the code of the commit before never tested). A base CI
+        # passed on skips them as before; GitHub not answering runs everything; a pull request and one's own computer ask
+        # nobody.
+        if not shutil.which("git"):
+            self.skipTest("no git here (the oldest Python's image has none)")
+        answers = []
+
+        class Runs(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append((self.path, self.headers.get("Authorization")))
+                status, body = answers[0]
+                self.send_response(status)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+        asked = []
+        server = http.server.HTTPServer(("127.0.0.1", 0), Runs)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        with tempfile.TemporaryDirectory() as repo:
+            def git(*args):
+                return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-C", repo, *args],
+                                      check=True, capture_output=True, text=True).stdout.strip()
+            git("init", "-q")
+            commits = []
+            for name in ("code.py", "README.md"):
+                with open(os.path.join(repo, name), "w", encoding="utf-8") as f:
+                    f.write("x")
+                git("add", "-A")
+                git("commit", "-q", "-m", name)
+                commits.append(git("rev-parse", "HEAD"))
+
+            def said(event="push", token="t"):
+                env = dict(os.environ, GH_TOKEN=token, GITHUB_REPOSITORY="a/b", GITHUB_EVENT_NAME=event,
+                           GITHUB_API_URL=f"http://127.0.0.1:{server.server_port}", no_proxy="*")
+                return subprocess.run([sys.executable, os.path.join(ROOT, ".github", "changes.py"), *commits], cwd=repo, env=env,
+                                      check=True, capture_output=True, text=True).stdout.strip()
+            for answer, event, token, code in (((200, b'{"total_count": 1}'), "push", "t", "false"),
+                                               ((200, b'{"total_count": 0}'), "push", "t", "true"),
+                                               ((403, b"{}"), "push", "t", "true"),
+                                               ((200, b'{"total_count": 0}'), "pull_request", "t", "false"),
+                                               ((200, b'{"total_count": 0}'), "push", "", "false")):
+                answers[:] = [answer]
+                self.assertEqual(said(event, token), f"code={code}", (answer, event, token))
+            self.assertEqual(len(asked), 3)
+            self.assertEqual(asked[0], (f"/repos/a/b/actions/workflows/ci.yml/runs?head_sha={commits[0]}&status=success&per_page=1",
+                                        "Bearer t"))
 
 
 class WorkflowTest(unittest.TestCase):

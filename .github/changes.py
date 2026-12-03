@@ -6,12 +6,16 @@
 A change to the guides alone (README.md, CONTRIBUTING.md, docs/ and the other pages of words below) runs CI's test job,
 whose repository checks read them, and skips the heavy jobs, whose builds, programs and tests read none of them. Anything
 else is code: a path outside the guides, a guide a heavy job's test reads all the same, no paths at all, or a base that
-cannot be told (a new branch, a release's tag, a history written again). Then everything runs.
+cannot be told (a new branch, a release's tag, a history written again). Then everything runs. So it does where CI did not
+pass on the base of a push (its run failed, or a newer push stopped it): what that commit changed is untested.
 """
 
 import fnmatch
+import json
+import os
 import subprocess
 import sys
+import urllib.request
 
 # The pages of words for people: none of them is built into anything, served, or read by the heavy jobs' checks.
 GUIDES = (
@@ -47,6 +51,25 @@ def changed(base, head):
     return result.stdout.splitlines() if result.returncode == 0 else None
 
 
+def passed(base):
+    """True when CI passed on the commit base, or where nobody can be asked (no GitHub token: a run on one's own computer).
+    False when it did not, or GitHub did not say."""
+    token, repo = os.environ.get("GH_TOKEN"), os.environ.get("GITHUB_REPOSITORY")
+    if not token or not repo or os.environ.get("GITHUB_EVENT_NAME") != "push":
+        return True
+    ask = urllib.request.Request(
+        f"{os.environ.get('GITHUB_API_URL') or 'https://api.github.com'}/repos/{repo}/actions/workflows/ci.yml/runs"
+        f"?head_sha={base}&status=success&per_page=1",
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "User-Agent": "changes.py"})
+    try:
+        with urllib.request.urlopen(ask, timeout=20) as r:
+            return int(json.load(r)["total_count"]) > 0
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        # Everything runs then: a slower run, never an untested commit.
+        print(f"changes: GitHub did not say whether CI passed on {base}: {e}", file=sys.stderr)
+        return False
+
+
 def code(paths):
     """True unless every path is one of the guides; no paths is code too (nothing to go by)."""
     return not paths or not all(is_guide(p) for p in paths)
@@ -57,6 +80,9 @@ def main():
         paths = [line.strip() for line in sys.stdin if line.strip()]
     elif len(sys.argv) == 3:
         paths = changed(sys.argv[1], sys.argv[2])
+        if paths and not code(paths) and not passed(sys.argv[1]):
+            print(f"changes: the guides alone, but CI has not passed on {sys.argv[1]}: everything runs", file=sys.stderr)
+            paths = None
     else:
         sys.exit(__doc__)
     print(f"code={'true' if code(paths) else 'false'}")

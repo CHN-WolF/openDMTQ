@@ -34,6 +34,8 @@ jobs:
         id: changes
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          # To ask whether CI passed on the commit before: a push of the guides alone skips the heavy jobs only then.
+          GH_TOKEN: ${{ github.token }}
         run: python3 .github/changes.py "$BASE" "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
 
   arm32:
