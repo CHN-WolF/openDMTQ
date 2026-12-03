@@ -385,7 +385,7 @@ class Scrub:
 
 
 def _short_path(path):
-    """A path in Windows' short form (C:\\Users\\KANGG~1), as the temporary folder may be written; the path itself
+    """A path in Windows' short form (C:\\Users\\PLAYER~1), as the temporary folder may be written; the path itself
     elsewhere, or when Windows says nothing."""
     if sys.platform != "win32":
         return path

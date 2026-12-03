@@ -104,7 +104,7 @@ after the database is deleted.
 
 OpenDMTQ 0.11.3 closes a hole that let anyone who could reach a game server take over another player's account, makes
 backups, restores and port moves hold on every install kind, and smooths the launcher, the installer, the site, the
-admin pages and the pieces over the game wherever a second full review found them wrong or awkward.
+admin pages and the pieces over the game wherever they were wrong or awkward.
 
 ### Security
 

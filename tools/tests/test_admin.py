@@ -365,8 +365,8 @@ class OwnerIdTest(unittest.TestCase):
 
     def test_the_status_page_says_an_id_the_site_does_not_take(self):
         # (One longer than 40 signs in nowhere: these pages take 40 characters of an ID typed. The starts say it.)
-        for user, said in (("kang@home.example", True), ("owner one", True), ("김세나", True),
-                           ("admin", False), ("kang.home_2-x", False), ("x" * 40, False)):
+        for user, said in (("mina@home.example", True), ("owner one", True), ("김세나", True),
+                           ("admin", False), ("mina.home_2-x", False), ("x" * 40, False)):
             with Install() as inst, mock.patch.object(admin.core, "ADMIN_USER", user):
                 inst.client.post("/opendmtq/admin/login", data={"name": user, "password": "pw"})
                 page = html.unescape(inst.client.get("/opendmtq/admin/").get_data(as_text=True))

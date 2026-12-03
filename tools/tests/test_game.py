@@ -162,7 +162,7 @@ class PlayerGamePageTest(unittest.TestCase):
     def test_a_ban_leaves_its_notice_for_the_game_as_it_is_made(self):
         # ADM-210: the ban made (the page's form, the API's route: both game.ban) leaves the ban's notice for the player's
         # game at once, in place of a notice not read yet and with a new number each time, as a refused sign-in leaves
-        # it; a ban made again (a new reason) leaves a new one; lifted, the notice not read yet goes. Main left none: a
+        # it; a ban made again (a new reason) leaves a new one; lifted, the notice not read yet goes. Before, it left none: a
         # player banned while in the game heard nothing until the game signed in again.
         with Install() as inst:
             csrf, seen = self.server(inst)

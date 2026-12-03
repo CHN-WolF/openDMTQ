@@ -1153,9 +1153,8 @@ table.purchases td.r { font-variant-numeric: tabular-nums; white-space: nowrap; 
 .password-form .password-rule, .password-form .btn-line { grid-column: 1 / -1; margin: 0; }
 @media (max-width: 620px) { .password-form { grid-template-columns: minmax(0, 1fr); } }
 
-/* One set of parts for every admin page, with depth (the owner's taste: what can be pressed stands up, lit from the top
-   left with its shade to the bottom right; what takes typing or holds a value is sunk into the panel; what floats is
-   frosted glass). The site's own parts (style.css) stay as they are on the players' pages; these pages draw them so. Each
+/* One set of parts for every admin page, with depth: what can be pressed stands up, lit from the top left with its
+   shade to the bottom right; what takes typing or holds a value is sunk into the panel; what floats is frosted glass. The site's own parts (style.css) stay as they are on the players' pages; these pages draw them so. Each
    keeps a background colour of its own under its light, so that the pages' contrast checks read the face they are on. */
 .btn {
   background-color: #323a44;

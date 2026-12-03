@@ -1627,8 +1627,8 @@ void sound_panel_checks() {
     // A notice in a song while the panel is open (WIN-471): its card centred in the room left of the panel, less the
     // overlay's 8 (notice_free_right), as wide as overlay_scale.h's notice_song_most lets it be: 400 at least at 720 lines,
     // as with the panel closed at 16:9, and clear of the pause button's column at the left, of the pause screen's Q and
-    // MAX at the right (from the area's own edge) and of the panel. Main took the Q and MAX's room from the panel's edge,
-    // which left the words their least, 160, in every shape but 21:9: a ban's two lines in five.
+    // MAX at the right (from the area's own edge) and of the panel. (Before, the Q and MAX's room was taken from the panel's
+    // edge, which left the words their least, 160, in every shape but 21:9: a ban's two lines in five.)
     int notice_bad = 0;
     for (const Shape& sh : shapes) {
         const float k0 = scale_for(sh.h, sh.dpi);

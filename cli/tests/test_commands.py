@@ -965,7 +965,7 @@ class MessageTest(unittest.TestCase):
     def test_an_owners_id_the_site_does_not_take_is_said_at_the_start(self):
         # ADMIN_USER of an e-mail address, a space, Hangul or more than 40 characters opens the admin pages (40 at most)
         # and never the players' site: up says so with the rule, under the owner's sign-in (CLI-95; before, it said nothing).
-        for user in ("kang@home.example", "owner one", "김세나", "x" * 41):
+        for user in ("mina@home.example", "owner one", "김세나", "x" * 41):
             with Sandbox(f"PUBLIC_HOST=192.168.0.10:8791\nLISTEN_PORT=8791\nADMIN_USER={user}\nADMIN_PASSWORD=x\n") as sb:
                 game_data(sb)
                 with mock.patch.object(app.time, "sleep"):
@@ -973,7 +973,7 @@ class MessageTest(unittest.TestCase):
                 self.assertIn(f"ADMIN_USER={user} cannot sign in to the players' site: an ID there is 1 to 40 letters "
                               "(A-Z, a-z), digits, '.', '_' or '-'; change it in .env, then start the server again",
                               sb.output(), user)
-        with Sandbox("PUBLIC_HOST=192.168.0.10:8791\nLISTEN_PORT=8791\nADMIN_USER=kang.home_2-x\nADMIN_PASSWORD=x\n") as sb:
+        with Sandbox("PUBLIC_HOST=192.168.0.10:8791\nLISTEN_PORT=8791\nADMIN_USER=mina.home_2-x\nADMIN_PASSWORD=x\n") as sb:
             game_data(sb)
             with mock.patch.object(app.time, "sleep"):
                 self.assertEqual(sb.call(app.cmd_up), 0, sb.output())

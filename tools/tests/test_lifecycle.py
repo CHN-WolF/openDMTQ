@@ -573,7 +573,7 @@ class ServerPageTest(unittest.TestCase):
     def test_the_stopped_page_gives_the_command_to_copy_and_keeps_no_menu(self):
         # DEP-365: the command that starts it again, in a box to copy: the one on the PATH where the install made one (it
         # works in any folder), else the install's own by its path; on these last pages the bar keeps its name alone (no
-        # menu, sign-out or language switch, which nothing answers once the server has stopped). Main: "./opendmtq start"
+        # menu, sign-out or language switch, which nothing answers once the server has stopped). Before: "./opendmtq start"
         # in a sentence, no folder, the menu still there.
         for link, command in (("/usr/local/bin/opendmtq", "opendmtq start"), (None, "/srv/My Server/opendmtq start")):
             with Install() as inst, self.host(inst), mock.patch.object(admin.lifecycle, "path_link", lambda: link), \
@@ -597,7 +597,7 @@ class ServerPageTest(unittest.TestCase):
         # DEP-366: once nothing answers, "removed" (the program removes itself within seconds of the stop); with the data
         # kept, the folder it stays in and the one command into it (a host install) or the zip unpacked there again (the
         # Windows zip); the command on the PATH that the removal cannot take away by itself (sudo asks for a password) and
-        # how to remove it, both in boxes to copy. Main: "is removing itself. This page was its last" for good, nothing on
+        # how to remove it, both in boxes to copy. Before: "is removing itself. This page was its last" for good, nothing on
         # the way back, and the page listed the command among what it removes.
         command = "curl -fsSL https://raw.githubusercontent.com/kanggu12/openDMTQ/v0.12.0/host/get.sh | OPENDMTQ_DIR=/srv/odq sh"
         with Install() as inst, self.host(inst), mock.patch.multiple(admin.lifecycle, install_kind=lambda: "host",

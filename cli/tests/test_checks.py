@@ -222,7 +222,7 @@ class WithoutItsDatabaseTest(unittest.TestCase):
     """CLI-264: a server that answers without its database (its file gone under it), in status's and doctor's words."""
 
     def test_status_says_the_database_missing_and_no_players_none(self):
-        # main: "players  None", and the database line as if its file were there.
+        # Before: "players  None", and the database line as if its file were there.
         with Sandbox("PUBLIC_HOST=192.168.0.10\nADMIN_PASSWORD=pw\n") as sb:
             install(sb)
             sb.write("data/backups/opendmtq-server-backup-20261126-191900-stop.tar.gz", b"x")

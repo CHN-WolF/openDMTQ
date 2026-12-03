@@ -1765,7 +1765,7 @@ bool window_unlisted() {
     static const bool unlisted = [] {
         const char* value = std::getenv("PLAYER_WINDOW_UNLISTED");
         const bool on = value && std::strcmp(value, "1") == 0;
-        // Nor any box of Windows' own for a crash or a missing disk, from here on (main asks first thing): a test's
+        // Nor any box of Windows' own for a crash or a missing disk, from here on (main.cpp asks first thing): a test's
         // crash is in its log and its exit code, and Windows' "stopped working" box would be on the person's desktop.
         if (on) SetErrorMode(GetErrorMode() | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
         return on;
