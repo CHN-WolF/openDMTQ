@@ -94,7 +94,7 @@ is at `/opendmtq/admin/setup`, and the status page leads there until every step 
    when the setup is open on the Windows bundle's server PC itself. Players install the app as
    [playing on a server](play.md) says.
 
-![The setup's last step on the server PC: the app ready for 192.168.1.10:8791, newer phones included, Build again, Play on this PC, and the server set up with the way to the status page](images/setup-app.jpg)
+![The setup's last step on the server PC: the app ready for 192.168.1.10:8791, newer phones included, Build again, the download page and its QR code, Play on this PC, and the server set up with the way to the status page](images/setup-app.jpg)
 
 With Docker Compose the pages run in a container and cannot see the PC's folders, so the first two steps name the
 commands instead (`./opendmtq import --songs <folder>`, `./opendmtq host <address>`), which restart the containers. The
