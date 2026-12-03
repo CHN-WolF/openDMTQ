@@ -114,7 +114,9 @@ fi
 # The network, unless a kept run left it: with DATA_SUBNET, the addresses Docker hands out on its own kept to the lower
 # half of the first 256, away from the TLS servers' fixed ones.
 if ! docker network inspect "$NET" >/dev/null 2>&1; then
-  docker network create ${DATA_SUBNET:+--subnet "$DATA_SUBNET" --ip-range "${DATA_SUBNET%.*/*}.0/25"} "$NET" >/dev/null
+  # shellcheck source=tests/net.sh
+  . "$ROOT/tests/net.sh"
+  make_net "$NET" "${DATA_SUBNET:-}" "${DATA_SUBNET:+${DATA_SUBNET%.*/*}.0/25}"
   made_net=1
 fi
 # The first three numbers of the network's addresses, for the TLS servers' (a network of 256 addresses or more).

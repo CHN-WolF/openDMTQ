@@ -95,11 +95,9 @@ trap cleanup EXIT
 # A clean start: this run's containers and network from an earlier kept run go first.
 for c in $(docker ps -aq --filter "name=^$NAME_PREFIX-cache-"); do docker rm -f -v "$c" >/dev/null; done
 docker network rm "$NET" >/dev/null 2>&1 || true
-if [ -n "${CACHE_SUBNET:-}" ]; then
-  docker network create --subnet "$CACHE_SUBNET" "$NET" >/dev/null
-else
-  docker network create "$NET" >/dev/null
-fi
+# shellcheck source=tests/net.sh
+. "$ROOT/tests/net.sh"
+make_net "$NET" "${CACHE_SUBNET:-}"
 # Fixed addresses inside the network's range, so that the stores' certificate can name them.
 SUBNET=$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "$NET")
 BASE=$(echo "$SUBNET" | cut -d/ -f1 | awk -F. '{print $1"."$2"."$3}')

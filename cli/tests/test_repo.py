@@ -2605,6 +2605,44 @@ class HostVersionTest(unittest.TestCase):
             self.assertEqual(system.code_version(), "")
 
 
+class TestNetworksTest(unittest.TestCase):
+    """What the test scripts ask of Docker works on GitHub's runners too, whose Docker is older than a developer's."""
+
+    def test_a_fixed_address_is_given_on_a_network_with_a_named_range(self):
+        # DEP-372: Docker before 29 takes --ip only on a network made with --subnet (tests/net.sh's make_net names one).
+        # (Before: nine jobs passed here on Docker 29 and failed on GitHub with "user specified IP address is supported
+        # only when connecting to networks with user configured subnets".)
+        seen = 0
+        for folder, _, names in os.walk(os.path.join(ROOT, "tests")):
+            for name in names:
+                path = os.path.join(folder, name)
+                if not name.endswith(".sh") or name == "net.sh":
+                    continue
+                with open(path, encoding="utf-8") as f:
+                    text = f.read()
+                if not re.search(r"--ip[ =]", text):
+                    continue
+                seen += 1
+                # The script's networks: each by make_net, or with its range in the same command.
+                made = re.findall(r"docker network create[^\n]*", text)
+                bare = [m for m in made if not re.search(r"--subnet \S", re.sub(r"\$\{[^}]*\}", "", m))]
+                self.assertEqual(bare, [], os.path.relpath(path, ROOT))
+                self.assertTrue(made or "make_net " in text, os.path.relpath(path, ROOT))
+        self.assertGreaterEqual(seen, 6)
+
+    def test_the_local_gate_gives_the_tools_tests_every_folder_ci_does(self):
+        # DEP-373: tests/qa.sh and ci.yml mount the same folders of server/ beside the tools' tests (before: the local gate
+        # left out server/schema, and what makes a database there failed).
+        with open(os.path.join(ROOT, "tests", "qa.sh"), encoding="utf-8") as f:
+            gate = f.read()
+        with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
+            line = [x for x in f if "unittest discover" in x and '"$PWD/tools:/t:ro"' in x]
+        self.assertEqual(len(line), 1, line)
+        mounts = set(re.findall(r":(/server/\w+):ro", line[0]))
+        self.assertIn("/server/schema", mounts)
+        self.assertEqual(mounts - set(re.findall(r":(/server/\w+):ro", gate)), set())
+
+
 class LineEndingTest(unittest.TestCase):
     def test_scripts_keep_lf_on_every_checkout(self):
         # Git for Windows checks text out with CRLF unless told otherwise; a CRLF shebang line

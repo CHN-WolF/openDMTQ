@@ -78,11 +78,9 @@ fi
 if wants apache; then
   for c in $(docker ps -aq --filter "name=^$NAME_PREFIX-metrics-"); do docker rm -f "$c" >/dev/null; done
   docker network rm "$NET" >/dev/null 2>&1 || true
-  if [ -n "${METRICS_SUBNET:-}" ]; then
-    docker network create --subnet "$METRICS_SUBNET" "$NET" >/dev/null
-  else
-    docker network create "$NET" >/dev/null
-  fi
+  # shellcheck source=tests/net.sh
+  . "$ROOT/tests/net.sh"
+  make_net "$NET" "${METRICS_SUBNET:-}"
   # Addresses inside the network's range, from its own first address.
   SUBNET=$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "$NET")
   first=$(echo "$SUBNET" | cut -d/ -f1)
