@@ -77,7 +77,7 @@ They need Docker on Linux (or Docker Engine in WSL 2), Python 3, `curl` and GNU 
 ## Run the tests
 
 <p align="center">
-  <img src="docs/images/chart-checks.svg" alt="2289 automated checks: Tools and admin pages (unit) 686; The server on the real game files 330; The PC client (unit) 262; Command line and repository (unit) 241; All pages in a real browser 207; An upgrade from the last release 186; Host install on a clean system 133; Windows bundle under Wine 118; The game server's contract 110; Players sharing one server under load 16" width="100%">
+  <img src="docs/images/chart-checks.svg" alt="4342 automated checks: Tools and admin pages (unit) 1227; All pages in a real browser 834; Command line and repository (unit) 579; The PC client (unit) 466; The server on the real game files 350; The game server's contract 245; An upgrade from the last release 205; Host install on a clean system 191; Windows bundle under Wine 167; Who reaches an exposed server's admin pages 61; Players sharing one server under load 17" width="100%">
 </p>
 
 You do not have to run them all: pick the line for what you changed, and CI runs most of the rest on your pull request
