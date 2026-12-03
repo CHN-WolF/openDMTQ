@@ -295,6 +295,36 @@ class SetupTest(HostCase):
         self.assertIn("the database %s was gone: the server starts with a new, empty one.", source)
 
 
+    def test_a_start_waits_for_the_admin_pages_too(self):
+        # DEP-375: `opendmtq start` says the server runs, with the admin pages' address, once these answer too: they come up
+        # a moment after the game, and a sign-in sent at once got 503 on a slow computer. One whose admin pages do not come
+        # says it after a short wait all the same, and a server that ended is not waited for.
+        values = {"PUBLIC_HOST": "192.168.1.10:8791", "ADMIN_USER": "owner"}
+        answers, order, clock = [False, False, True], [], [100.0]
+        server = self.commands.wait_admin.__globals__
+
+        def asked(v):
+            order.append("asked")
+            return answers.pop(0) if answers else False
+
+        class Started:
+            def poll(self):
+                return None
+        with mock.patch.multiple(self.commands, require_settings=lambda: values, leave_port_80=lambda: None,
+                                 programs=lambda: {}, running_pid=lambda: None, make_folders=lambda: None,
+                                 wait_healthy=lambda v, gone=None: {"ok": True}, ok=order.append, say=lambda line: None,
+                                 warn=lambda line: None, WINDOWS=False, version=lambda: "0.12.0"), \
+                mock.patch.object(self.commands.subprocess, "Popen", lambda *a, **k: Started()), \
+                mock.patch.object(self.commands.look, "banner", lambda version: None), \
+                mock.patch.dict(server, admin_answers=asked,
+                                time=mock.Mock(time=lambda: clock[0], sleep=lambda s: clock.__setitem__(0, clock[0] + s))):
+            self.assertEqual(self.commands.cmd_start(argparse.Namespace(cmd="start")), 0)
+            self.assertEqual(order, ["asked"] * 3 + ["running: http://192.168.1.10:8791/"])
+            self.assertFalse(self.commands.wait_admin(values, timeout=5))
+            self.assertEqual(clock[0], 106.0)
+            self.assertFalse(self.commands.wait_admin(values, gone=lambda: True))
+            self.assertEqual(clock[0], 106.0)
+
     def test_a_lost_database_is_said_at_the_terminals_start_and_status(self):
         # CLI-271: after a start found data/state/dmtq.db3 gone and went on with a new, empty one (its note beside it),
         # `opendmtq start` and `opendmtq status` say so in the terminal, with the backup that holds the data from before
@@ -315,7 +345,8 @@ class SetupTest(HostCase):
                     return None
             with mock.patch.multiple(self.commands, require_settings=lambda: values, leave_port_80=lambda: None,
                                      programs=lambda: {}, running_pid=lambda: None, make_folders=lambda: None,
-                                     wait_healthy=lambda v, gone=None: {"ok": True}, ok=said.append, say=said.append,
+                                     wait_healthy=lambda v, gone=None: {"ok": True},
+                                     wait_admin=lambda v, gone=None: True, ok=said.append, say=said.append,
                                      warn=said.append, WINDOWS=False, version=lambda: "0.12.0"), \
                     mock.patch.object(self.commands.subprocess, "Popen", lambda *a, **k: Started()), \
                     mock.patch.object(self.commands.look, "banner", lambda version: None):

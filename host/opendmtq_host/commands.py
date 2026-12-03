@@ -16,7 +16,7 @@ from .output import die, ok, say, tell, warn
 from .programs import programs
 from .settings import admin_url, leave_port_80, listen_port, require_settings, settings, site_url
 from .folders import make_folders, tool, version
-from .server import health, running_pid, wait_healthy
+from .server import health, running_pid, wait_admin, wait_healthy
 from .database import described as database_described, lost_note, lost_now, lost_words
 
 
@@ -47,6 +47,9 @@ def cmd_start(args):
         # Still running: only slow. Setup looks at it again, and opens what is left in the browser.
         die(f"no answer from the server after {START_WAIT} s; it may still be starting. Run {CLI} setup again in a "
             f"minute, or see {os.path.join(LOGS, 'host.log')} and {os.path.join(LOGS, 'server.log')}")
+    # The admin pages too, which answer a moment after the game: what comes next (their address below, a script's sign-in)
+    # finds them.
+    wait_admin(values, gone=lambda: run.poll() is not None)
     ok(f"running: http://{values['PUBLIC_HOST']}/")
     # A database this start (or one before it) found gone: said here as the window and the Status page say it, until the
     # data is back or taken as it is (host.log alone had it).

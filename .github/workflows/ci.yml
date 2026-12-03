@@ -235,6 +235,8 @@ jobs:
         backend: [mariadb1011, mariadb123, mysql84, mysql97, pg14, pg19]
     env:
       TAG: uitest
+      # The start of the names tests/data/run.sh gives its servers and their network, which the steps after it use.
+      NAME_PREFIX: odq
     steps:
       - uses: actions/checkout@v5
       - uses: docker/setup-buildx-action@v4

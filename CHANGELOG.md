@@ -70,6 +70,7 @@ were walked again on every install kind and made to hold.
 - A failed app build's reason is a sentence of its own on the App, Status and setup pages; a build stopped by its missing
   signing key says where the key can come back from, or what comes with a new one.
 - Docker Compose's setup with no songs passes its self-check.
+- On a host install `opendmtq start` says the server runs once the admin pages answer too, as Docker Compose's `up` does.
 - On a host install and the Windows bundle the pages' error words name the log file, as `./opendmtq logs` is not there.
 - `opendmtq uninstall --keep-data` ends with the command that installs again over the data; the command on the PATH goes
   too where sudo asks for a password, or the last page says it stayed; the last page says when the removal is done.

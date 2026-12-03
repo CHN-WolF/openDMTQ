@@ -2643,6 +2643,30 @@ class TestNetworksTest(unittest.TestCase):
         self.assertEqual(mounts - set(re.findall(r":(/server/\w+):ro", gate)), set())
 
 
+class WorkflowVariablesTest(unittest.TestCase):
+    """What CI's steps read is there on GitHub, not only where .github/ci_local.py runs them."""
+
+    def test_the_names_the_local_run_gives_are_the_workflows_too(self):
+        # DEP-374: ci_local.py gives every job names, a tag and ports of its own in variables; a step that reads one without
+        # a default finds it on GitHub only when the job's env sets it. (Before: the db job's Python step looked for the
+        # network "-data-net" there.)
+        with open(os.path.join(ROOT, ".github", "ci_local.py"), encoding="utf-8") as f:
+            own = re.search(r"def own\(self\):.*?return \{(\"NAME_PREFIX\".*?)\}", f.read(), re.S).group(1)
+        given = set(re.findall(r'"([A-Z_]+)":', own))
+        self.assertIn("SMOKE_PORT", given)
+        with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
+            jobs = re.split(r"^  (?=[a-z][\w-]*:$)", f.read().split("\njobs:\n", 1)[1], flags=re.M)
+        read = 0
+        for job in jobs:
+            lines = [x for x in job.split("\n") if not x.lstrip().startswith("#")]
+            sets = {m.group(1) for m in (re.match(r"\s+([A-Z_]+):\s", x) for x in lines) if m}
+            # $NAME or ${NAME}, as is or cut (${NAME%x}); one read as ${NAME:-something} needs nothing set.
+            reads = {a or b for a, b in re.findall(r"\$(?:([A-Z_]+)\b|\{([A-Z_]+)\b(?!:?-))", "\n".join(lines))} & given
+            read += len(reads)
+            self.assertEqual(reads - sets, set(), job.split("\n", 1)[0])
+        self.assertGreaterEqual(read, 4)
+
+
 class LineEndingTest(unittest.TestCase):
     def test_scripts_keep_lf_on_every_checkout(self):
         # Git for Windows checks text out with CRLF unless told otherwise; a CRLF shebang line

@@ -762,15 +762,25 @@ def admin_answers(values):
         return False
 
 
+def wait_admin(values, timeout=ADMIN_WAIT, gone=None):
+    """True once the admin pages answer: they start beside Apache, which answers first (503 for them until then). A short
+    wait at most, as the server runs without them. gone: as wait_healthy's."""
+    end = time.time() + timeout
+    while time.time() < end:
+        if admin_answers(values):
+            return True
+        if gone and gone():
+            return False
+        time.sleep(0.5)
+    return False
+
+
 def open_setup(values):
     """The setup pages in this computer's browser, with their one-time link and the way in from another computer
     written out as well: a browser may say it opened and show nothing (a session over SSH, a screen no longer there)."""
-    # The pages start beside Apache, which answered first: a browser that came now could find nobody there. A short
-    # wait at most, since the link printed below still works once they are up.
-    for _ in range(ADMIN_WAIT):
-        if admin_answers(values):
-            break
-        time.sleep(1)
+    # A browser that came before the pages answer could find nobody there; the link printed below still works once they
+    # are up.
+    wait_admin(values)
     url = setup_link(values)
     say("")
     say("Finish the setup in the browser: the game's files, the address, the players' accounts and the app.")
